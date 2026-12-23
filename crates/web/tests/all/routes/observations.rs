@@ -42,7 +42,7 @@ async fn planned() -> Running {
         &json!({ "kind": "open", "item": 2 }),
     )
     .await;
-    assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
+    assert_eq!(resumed.0, StatusCode::OK, "{}", resumed.1);
     pass(2000).await;
     running
 }

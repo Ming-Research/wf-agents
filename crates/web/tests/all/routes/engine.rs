@@ -22,10 +22,8 @@ pub(crate) fn item(title: &str) -> Value {
 
 /// The owner opens the item in the running scope, or every project's root where none is named.
 pub(crate) async fn open(router: &axum::Router, item: Option<u64>) {
-    assert_eq!(
-        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": item })).await,
-        (StatusCode::NO_CONTENT, Value::Null)
-    );
+    let (status, body) = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": item })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 /// Adds an item of the trial flow under a home, its item and its work being this by number, and has the owner open it

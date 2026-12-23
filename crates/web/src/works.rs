@@ -241,8 +241,8 @@ pub struct Item {
     /// it depends on none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order: Vec<u64>,
-    /// Why it is on hold, where it is: put on hold itself, where `from` is its own number, or held with every item that
-    /// depends on it and has not ended, `from` naming the item put on hold ([`store::standing::Items::hold_of`]); left
+    /// Why it is on hold, where it is: put on hold itself, where `from` is its own number, or held with every item of its
+    /// project that depends on it and has not ended, `from` naming the item put on hold ([`store::standing::Items::hold_of`]); left
     /// out where it is not on hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<ItemHold>,
@@ -918,7 +918,7 @@ pub enum Now {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<work::Actor>,
     },
-    /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and the hold keeps it from
+    /// Its item is on hold, by its own hold or by the holds of every item of its project that depends on it, and the hold keeps it from
     /// its next round at this cell, which waits until the item is let go on: said before whatever else the work waits
     /// for, which is `on`, each as a wait says it, none where it waits for nothing else. `ran` is whether a round of it
     /// has begun; `hold` is the item's hold, as the item gives it.
@@ -930,7 +930,7 @@ pub enum Now {
         on: Vec<Waited>,
     },
     /// Its item is outside the running scope, and what it would do next is begin a round at this cell, which waits
-    /// until the owner opens an item that reaches it. `ran` is whether a round of it has begun.
+    /// until the owner opens an item of its project that brings it into the scope. `ran` is whether a round of it has begun.
     OutOfScope {
         at: String,
         ran: bool,
@@ -2702,8 +2702,8 @@ pub enum ChangeAsked {
     /// The item's work stops, or stops no more, before the check that precedes the merge, until the owner lets it
     /// merge.
     HoldsBeforeMerge { item: u64, holds: bool },
-    /// The item is put on hold, for this reason: its work begins no round until it is let go on, nor does any item only
-    /// items on hold wait for. A project's root is refused.
+    /// The item is put on hold, for this reason: its work begins no round until it is let go on, nor does any item of its
+    /// project only items on hold wait for. A project's root is refused.
     Hold { item: u64, why: String },
     /// The item's own hold is lifted. An item not put on hold itself is refused.
     Unhold { item: u64 },
@@ -3303,7 +3303,7 @@ pub struct Said {
     pub reached: String,
 }
 
-/// An item the owner adds, with its work, which begins no round until an item open in the running scope reaches it.
+/// An item the owner adds, with its work, which begins no round until the running scope of its project has it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewItem {
@@ -3426,6 +3426,60 @@ pub struct RunningScope {
     pub whole: bool,
 }
 
+/// What an open did, the answer to an open: the command line says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    /// The projects with items that came to run, by name.
+    pub projects: Vec<OpenedProject>,
+    /// The items of other projects that items which came to run wait for and that do not run, by number.
+    pub awaited: Vec<Awaited>,
+    /// The item whose hold keeps the item opened from running, where one item was opened and is on hold.
+    pub held: Option<u64>,
+}
+
+/// The items of a project that came to run by an open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedProject {
+    pub project: Option<String>,
+    pub running: usize,
+    /// How many of them wait for items they depend on.
+    pub waiting: usize,
+}
+
+/// An item of another project that an item which came to run waits for, and that does not run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Awaited {
+    pub item: u64,
+    pub project: Option<String>,
+    /// The item whose hold it is on, or none where it is outside the running scope.
+    pub hold: Option<u64>,
+}
+
+impl Opened {
+    pub fn of(opened: service::Opened) -> Opened {
+        Opened {
+            projects: (opened.projects.into_iter())
+                .map(|p| OpenedProject {
+                    project: p.project,
+                    running: p.running,
+                    waiting: p.waiting,
+                })
+                .collect(),
+            awaited: (opened.awaited.into_iter())
+                .map(|a| Awaited {
+                    item: a.item.0,
+                    project: a.project,
+                    hold: a.hold.map(|h| h.0),
+                })
+                .collect(),
+            held: opened.held.map(|h| h.0),
+        }
+    }
+}
+
 /// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: opening and closing
 /// every project and the switch that keeps sessions warm are the owner's on the pages, an item opened or closed alone is
 /// asked for on the command line, and the stop is asked for there too, by whoever installs a new build, which closes
@@ -3440,14 +3494,14 @@ pub struct RunningScope {
     deny_unknown_fields
 )]
 pub enum EngineAct {
-    /// Opens the item in the running scope, or the root of every project where none is named: what it depends on,
-    /// directly or not, runs where it is not on hold.
+    /// Opens the item in the running scope, or the root of every project where none is named: what it depends on in its
+    /// project, directly or through running items, runs where it is not on hold. Answered with [`Opened`].
     Open {
         #[serde(default)]
         item: Option<u64>,
     },
-    /// Closes the item in the running scope, or every item where none is named: what it reached runs no more unless
-    /// another open item reaches it. A round under way ends, and a check or merge under way goes on to its end.
+    /// Closes the item in the running scope, or every item where none is named: what it brought into the scope runs no
+    /// more unless another open item brings it. A round under way ends, and a check or merge under way goes on to its end.
     Close {
         #[serde(default)]
         item: Option<u64>,

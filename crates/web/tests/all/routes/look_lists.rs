@@ -50,7 +50,7 @@ fn change(driver: &mut driver::Driver, at: u64, why: &str, asked: Vec<(ItemNumbe
     driver.change(Time(at), Some(why), &Actor::Owner, asked).unwrap();
 }
 
-/// The owner lets the work on at this time: opens its item in the running scope where no open item reaches it, and
+/// The owner lets the work on at this time: opens its item in the running scope where it is outside it, and
 /// lifts the engine's pause of it, for this reason, where the engine paused it. A work in the running scope that no
 /// pause holds runs already.
 fn let_on(driver: &mut driver::Driver, at: u64, work: WorkNumber, why: &str) {

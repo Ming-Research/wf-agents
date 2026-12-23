@@ -39,9 +39,9 @@ use crate::talks::Talks;
 use crate::usage::UsagePage;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, Cut, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
-    ForkLaterPage, ForkPage, ForkPreviewPage, HaltPage, ItemChanges, ItemsChanged, LayerOrdered, NewItem, PreviewAsked,
-    ProjectsPage, Refusal, RoundPage, RunPage, Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage,
-    VersionsPart, Warned, WorkPage, fork_later_mark, warnings,
+    ForkLaterPage, ForkPage, ForkPreviewPage, HaltPage, ItemChanges, ItemsChanged, LayerOrdered, NewItem, Opened,
+    PreviewAsked, ProjectsPage, Refusal, RoundPage, RunPage, Said, StepsPart, SystemPage, ToldPage, VERSIONS,
+    VersionPage, VersionsPart, Warned, WorkPage, fork_later_mark, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -239,14 +239,18 @@ async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, 
                 Some(item) => service::ScopeAct::Open(store::ItemNumber(item)),
                 None => service::ScopeAct::OpenAll,
             };
-            handle.scope(act, by).await
+            return match handle.scope(act, by).await {
+                Ok(Some(opened)) => Json(Opened::of(opened)).into_response(),
+                Ok(None) => StatusCode::NO_CONTENT.into_response(),
+                Err(refusal) => refused(&refusal),
+            };
         }
         (EngineAct::Close { item }, Some(Extension(by))) => {
             let act = match item {
                 Some(item) => service::ScopeAct::Close(store::ItemNumber(item)),
                 None => service::ScopeAct::CloseAll,
             };
-            handle.scope(act, by).await
+            handle.scope(act, by).await.map(drop)
         }
         (EngineAct::Open { .. } | EngineAct::Close { .. }, None) => {
             return fail(StatusCode::BAD_REQUEST, crate::guard::names_nobody());

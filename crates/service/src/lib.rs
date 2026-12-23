@@ -100,7 +100,8 @@ pub use carriers::{
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::record_fault_words;
 pub use driver::{
-    Along, Children, Crowded, Going, InUse, Instead, Judging, ProgramRead, Queued, Said, Under, Window, WorkUse,
+    Along, Awaited, Children, Crowded, Going, InUse, Instead, Judging, Opened, OpenedProject, ProgramRead, Queued,
+    Said, Under, Window, WorkUse,
 };
 pub use fork_tool::{result as fork_tool_result, written as fork_written};
 pub use levels::{Level, Levels, LevelsFault, ordered as ordered_levels};
@@ -506,9 +507,10 @@ pub enum AccountChange {
 /// A change of the running scope, which says which items run ([`Driver::open_item`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopeAct {
-    /// The item and every item it depends on, directly or not, run where they are not on hold.
+    /// The item and every item of its project it depends on, directly or through items that run, run where they are not
+    /// on hold.
     Open(ItemNumber),
-    /// The item is closed: what it reached runs no more unless another open item reaches it.
+    /// The item is closed: what it brought into the scope runs no more unless another open item brings it.
     Close(ItemNumber),
     /// The root of every project is opened: everything runs that is not on hold.
     OpenAll,
@@ -597,7 +599,7 @@ pub enum Message {
     Scope {
         act: ScopeAct,
         by: Actor,
-        reply: oneshot::Sender<Result<(), Refusal>>,
+        reply: oneshot::Sender<Result<Option<driver::Opened>, Refusal>>,
     },
     /// The launch the loop runs for ends, and with it the loop, at once: the signal the program was sent, the fault that
     /// stopped it or the server that ended; `why` says which, in words.
@@ -2051,6 +2053,13 @@ impl Service {
             }
             Message::Scope { act, by, reply } => {
                 let now = self.now()?;
+                // What an open did is read against what ran before it.
+                let opening = match act {
+                    ScopeAct::Open(item) => Some(Some(item)),
+                    ScopeAct::OpenAll => Some(None),
+                    ScopeAct::Close(_) | ScopeAct::CloseAll => None,
+                };
+                let before = opening.map(|_| self.driver.running_items());
                 let done = match act {
                     ScopeAct::Open(item) => self.driver.open_item(now, item, &by),
                     ScopeAct::Close(item) => self.driver.close_item(now, item, &by),
@@ -2060,8 +2069,9 @@ impl Service {
                 match done {
                     Ok(todos) => {
                         self.publish_measurements(now)?;
+                        let opened = (opening.zip(before)).map(|(named, before)| self.driver.opened(&before, named));
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
-                        let _ = reply.send(Ok(()));
+                        let _ = reply.send(Ok(opened));
                         self.hand(now, todos)?;
                         // What every work does now may have changed, though no record of one grew, and how each item
                         // stands as to running.
@@ -4557,7 +4567,8 @@ impl Handle {
     }
 
     /// Opens or closes items in the running scope, as the owner, or a session on their word, asks ([`ScopeAct`]).
-    pub async fn scope(&self, act: ScopeAct, by: Actor) -> Result<(), Refusal> {
+    /// An open gives what it did ([`driver::Opened`]); a close gives none.
+    pub async fn scope(&self, act: ScopeAct, by: Actor) -> Result<Option<driver::Opened>, Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
             .send(Message::Scope { act, by, reply })

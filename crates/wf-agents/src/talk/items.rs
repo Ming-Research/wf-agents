@@ -15,12 +15,13 @@ use super::present::{self, shared_wait};
 use super::said::{Fit, continues_words, duration, item_ref, level};
 use super::{LISTED, clock, encoded, item_number, running, send, standing, warned, work_number};
 
-/// Adds the item, which runs while an open item of the running scope reaches it.
+/// Adds the item, which runs while it is in the running scope.
 pub(super) async fn ask_add(address: SocketAddr, item: NewItem) -> Result<String, String> {
     let added: Added = send(address, Method::POST, "/api/v1/items", Some(&item)).await?;
     let (item, work) = (item_number(added.item), work_number(added.work));
     let said = format!(
-        "Added item {item} with its work {work}: it runs while an open item reaches it, as `wf-agents open {}` makes it.",
+        "Added item {item} with its work {work}: it runs while it is open or a running item of its project depends on \
+         it; `wf-agents open {}` opens it.",
         added.item
     );
     Ok(warned(said, &added.warnings))
@@ -737,7 +738,8 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
                 format!("{item} was on hold for that reason already.", item = item_number(*item))
             }
             (ChangeAsked::Unhold { item }, _) => format!(
-                "{item} is taken off hold: its work runs while an open item reaches it and no other hold stops it.",
+                "{item} is taken off hold: its work runs while it is open or a running item of its project depends on it, \
+                 and no other hold stops it.",
                 item = item_number(*item)
             ),
             (ChangeAsked::Order { item, under, .. }, false) => format!(
@@ -771,7 +773,8 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
                 item = item_number(*item)
             ),
             (ChangeAsked::Reopen { item }, _) => format!(
-                "{item} is reopened: it runs again while an open item reaches it and it is not on hold.",
+                "{item} is reopened: it runs again while it is open or a running item of its project depends on it, and \
+                 it is not on hold.",
                 item = item_number(*item)
             ),
         })

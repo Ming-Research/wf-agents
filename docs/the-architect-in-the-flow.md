@@ -240,7 +240,7 @@ release the overseer relays for the owner waits no ten minutes.
 | Datum | Written by | What it is | What a round is given of it |
 | --- | --- | --- | --- |
 | `start` | the engine | the work first came to run: its item in the running scope and not on hold | one version |
-| `running` | the engine | whether the item runs, is on hold (by its own hold or by the holds of every item that depends on it) or is outside the running scope; while it does not run, the work begins no round of an agent's cell | the latest |
+| `running` | the engine | whether the item runs, is on hold (by its own hold or by the holds of every item of its project that depends on it) or is outside the running scope; while it does not run, the work begins no round of an agent's cell | the latest |
 | `place` | S1 | the architect's read-only directory | one version |
 | `main` | the engine | the head of main, which the directory is moved to before each run | the latest |
 | `answering` | the engine | whether the owner has switched on that the architects answer the questions put to the owner, in the work of each project's root | the latest |
@@ -284,7 +284,7 @@ owner's switch or a work's immediate wait can run K1 sooner. K1 acknowledges the
 return. The rest stay new for a later run.
 
 The engine filters out changes made by the architect's own acts. It tells the architect what follows from those
-acts, such as the items put on hold with an item it put on hold, as only items on hold depend on them. At startup it
+acts, such as the items put on hold with an item it put on hold, as only items on hold of their project depend on them. At startup it
 writes changes caused by the startup, such as a pause for a refused look or a newly installed flow revealing a stuck
 work.
 
@@ -860,7 +860,7 @@ owner on the page. D2 ends the work once the items it depends on have ended and 
 only where `outside_step` is `owner`, and waits for `owner_done`, which the owner's count reads as any block the owner
 writes. `wf-agents wait` gives the overseer a line for each work that waits for `outside_step`, whatever else it waits
 for: with the items it still waits for and where each stands, and with none once they have ended, which is when the
-step is the overseer's to do. A step whose item is on hold, by its own hold or by the holds of every item that depends
+step is the overseer's to do. A step whose item is on hold, by its own hold or by the holds of every item of its project that depends
 on it, has no line until the hold is lifted: the hold says the step is not to be done yet. The engine takes a person's
 write of a block whose source is the overseer, and the architect's `act` refuses it (`OutOfReach::NotYours`, its words
 `not_yours` in `act.toml`). A cell that ends the work may have a condition where a later cell that ends it has none: the

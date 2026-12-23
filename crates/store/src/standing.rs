@@ -7,9 +7,11 @@
 //!   on. A project's order is a walk from its root down through each item's dependencies in their order, each item
 //!   taking the place of the first time the walk reaches it: an item several items depend on takes the earliest of their
 //!   places. An item that has ended stands in no order.
-//! - An item is on hold where it was put on hold itself, or, not having ended, where every item that depends on it and
-//!   has not ended is on hold: the hold comes from the item put on hold that the first of them, by number, has it from.
-//! - An item is in the running scope where it is open, or an item that depends on it, directly or not, is.
+//! - What one project does never starts or holds another's: of the items that depend on an item, only those of its own
+//!   project that have not ended count for both rules below.
+//! - An item is on hold where it was put on hold itself, or, not having ended, where it has such dependents and every one
+//!   is on hold: the hold comes from the item put on hold that the first of them, by number, has it from.
+//! - An item is in the running scope where it is open, or one of those dependents is in the scope and not on hold.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -23,9 +25,9 @@ use crate::{Item, ItemNumber};
 pub enum ItemStanding {
     /// It is in the running scope and not on hold: its work goes on.
     Running,
-    /// It is on hold: put on hold itself, or by every item that depends on it ([`Items::hold_of`]).
+    /// It is on hold: put on hold itself, or by every item of its project that depends on it ([`Items::hold_of`]).
     OnHold(Hold),
-    /// It is outside the running scope: no open item reaches it.
+    /// It is outside the running scope: it is not open and no running item of its project depends on it.
     Out,
 }
 
@@ -247,9 +249,9 @@ impl<'a> Items<'a> {
         positions
     }
 
-    /// Why the item is on hold, where it is: put on hold itself, or every item that depends on it and has not ended
-    /// is on hold, the hold then coming from that of the first of them by number. An item nothing that has not ended
-    /// depends on, and one that has ended, is on hold only where it was put on hold itself.
+    /// Why the item is on hold, where it is: put on hold itself, or every item of its project that depends on it and
+    /// has not ended is on hold, the hold then coming from that of the first of them by number. An item nothing of its
+    /// project that has not ended depends on, and one that has ended, is on hold only where it was put on hold itself.
     pub fn hold_of(&self, item: ItemNumber) -> Option<Hold> {
         if let Some(known) = self.holds.borrow().get(&item) {
             return known.clone();
@@ -270,25 +272,32 @@ impl<'a> Items<'a> {
         if self.ended(item) {
             return None;
         }
-        let dependents: Vec<ItemNumber> = (self.index.dependents.get(&item).into_iter().flatten())
-            .filter(|n| !self.ended(**n))
-            .copied()
-            .collect();
         let mut first = None;
-        for dependent in dependents {
+        for dependent in self.dependents_within(item) {
             let hold = self.hold_of(dependent)?;
             first.get_or_insert(hold);
         }
         first
     }
 
-    /// Whether the item is in the running scope: it is open, or an item that depends on it, directly or not, is.
+    /// The items of this item's own project that depend on it and have not ended, in the order of their numbers.
+    fn dependents_within(&self, item: ItemNumber) -> Vec<ItemNumber> {
+        let project = self.item(item).map(|it| it.project.as_deref());
+        (self.index.dependents.get(&item).into_iter().flatten())
+            .filter(|n| !self.ended(**n) && self.item(**n).map(|it| it.project.as_deref()) == project)
+            .copied()
+            .collect()
+    }
+
+    /// Whether the item is in the running scope: it is open, or an item of its project that depends on it and has not
+    /// ended is in the scope and not on hold.
     pub fn in_scope(&self, item: ItemNumber) -> bool {
         if let Some(known) = self.scoped.borrow().get(&item) {
             return *known;
         }
         let scoped = self.open.contains(&item)
-            || (self.index.dependents.get(&item).into_iter().flatten()).any(|dependent| self.in_scope(*dependent));
+            || (self.dependents_within(item).into_iter())
+                .any(|dependent| self.in_scope(dependent) && self.hold_of(dependent).is_none());
         self.scoped.borrow_mut().insert(item, scoped);
         scoped
     }

@@ -105,7 +105,7 @@ async fn hosted(trial: Said, other: Said) -> Running {
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 4 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(5000).await;
     running

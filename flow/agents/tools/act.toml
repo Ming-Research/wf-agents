@@ -26,8 +26,8 @@ words = '''
     Set or clear the item's hold before its work's first merge check starts. Clear only holds your project's architect set.
     The owner answers the merge hold question.
   - With `answering` on, `{"new_session": "#n", "line": "..."}` starts the line's next round in a new session.
-  - `{"hold": "#n", "reason": "..."}`: puts the item on hold: its work begins no new round, and an item only items on
-    hold depend on is on hold with it. `{"unhold": "#n"}` lifts its own hold. Never your root.
+  - `{"hold": "#n", "reason": "..."}`: puts the item on hold: its work begins no new round, and an item of yours that
+    only items of yours on hold depend on is on hold with it. `{"unhold": "#n"}` lifts its own hold. Never your root.
   - `{"order": "#n", "parent": "#p", "before": "#m"}`, or `"first": true` or `"last": true` for `before`: moves the
     item among what `parent` depends on. Free slots go to your project's items in that order, from your root down.
   - `{"order_layer": "#p", "items": ["#a", "#b", ...]}`: puts what `#p` depends on and has not ended in that order,

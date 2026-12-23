@@ -397,10 +397,10 @@ describe('what a work does now, in words', () => {
   // Reference: decisions a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold,
   // a-works-state-says-its-items-hold-first and the-running-scope-is-the-owners: a work whose item is on hold is said so,
   // in the tone of a hold, at the cell it would begin its next round at, before what else it waits for, and where the hold
-  // is another item's, with that item; one that no open item reaches is out of scope, in the quiet tone. Fails where
+  // is another item's, with that item; one outside the running scope is out of scope, in the quiet tone. Fails where
   // either is said as a pause, names no cell, a hold of another item is said as the item's own, or the items the work
   // still waits for are left out.
-  it("says On hold of a work its item's hold keeps back and Out of scope of one no open item reaches", () => {
+  it("says On hold of a work its item's hold keeps back and Out of scope of one outside the running scope", () => {
     const held = (from: number, on: Waited[] = []): Now => ({
       kind: 'onHold',
       ran: true,
@@ -473,7 +473,7 @@ describe('what a work does now, in words', () => {
     expect(givenAgain({ kind: 'onHold', ran: true, at: 'plan', hold: { from: 1, reason: 'After the release.', time: 0 }, on: [] })).toBe(
       'to be given once the hold is lifted',
     );
-    expect(givenAgain({ kind: 'outOfScope', ran: true, at: 'plan' })).toBe('to be given once the engine is started');
+    expect(givenAgain({ kind: 'outOfScope', ran: true, at: 'plan' })).toBe('to be given once its item is in the running scope');
     expect(givenAgain({ kind: 'next', cell: 'plan' })).toBe('to be given again');
   });
 

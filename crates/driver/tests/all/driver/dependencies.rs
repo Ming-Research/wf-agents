@@ -278,9 +278,10 @@ fn an_item_waits_for_the_item_of_another_project_it_depends_on_as_for_one_of_its
     assert_eq!(project(&h, wa).as_deref(), Some("two"));
     assert_eq!(project(&h, wb).as_deref(), Some(PROJECT));
     assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
-    // Opened, it brings the item it depends on into the running scope, of whichever project, which begins.
-    assert_eq!(rounds(&h.let_on(wb)), [(wa, "draft".to_string(), 1)]);
+    // Opened, it does not bring the item of another project into the running scope: that project's own opening does.
+    assert_eq!(rounds(&h.let_on(wb)), []);
     assert_eq!(h.decision(wb), waits_for_dependencies("write"));
+    assert_eq!(rounds(&h.let_on(wa)), [(wa, "draft".to_string(), 1)]);
     to_merge(&mut h, wa);
     assert_eq!(
         h.decision(wb),

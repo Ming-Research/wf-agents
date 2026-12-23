@@ -71,8 +71,10 @@ wf-agents runs coding agents through a defined flow.
   until the work's branch is made with the kinds `continue-branch=<name>`, `continue-pull=<number>` and
   `no-longer-continues`);
   `wf-agents close --all` closes the running scope, so that nothing runs, and `wf-agents open <item>` or
-  `close <item>` opens or closes one item with what it depends on; `wf-agents hold <item> --why <sentence>` puts an item
-  on hold, so that its work begins no round, nor does any item only items on hold depend on, `wf-agents unhold <item>`
+  `close <item>` opens or closes one item with what it depends on in its own project (what it depends on in another
+  project runs only as that project's own items are opened); `wf-agents hold <item> --why <sentence>` puts an item
+  on hold, so that its work begins no round, nor does any item of its project that only items on hold depend on,
+  `wf-agents unhold <item>`
   lifts that hold, and `wf-agents order <item> --under <item> --before <item>` (or `--first`, `--last`) moves an item
   among what the item it stands under depends on, `wf-agents order-layer <item> <item>... --why <sentence>` puts all
   that an item depends on and has not ended in the order named, and `wf-agents layer <item>` lists them in their order

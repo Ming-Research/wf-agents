@@ -2242,7 +2242,7 @@ impl OnCopies<'_> {
             first.push((Event::Followed { added: true, why: None }, true));
         }
         first.extend(driver.block(&flow, &[], &kept).into_iter().map(|event| (event, false)));
-        let standing = driver.standing_under(&under);
+        let standing = driver.standing_under(Some(&self.project), &under);
         first.extend(crate::running::block_running(&flow, &standing, &kept).map(|event| (event, false)));
         first.extend(adding.writes.into_iter().map(|write| {
             let wrote = Event::Wrote {

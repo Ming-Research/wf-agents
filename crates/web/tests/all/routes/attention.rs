@@ -185,10 +185,7 @@ async fn what_wait_gives_as_waiting_on_the_owner_is_what_the_page_counts() {
     // A second item waits at its limit as well, and the first, let go on, fails its round and is paused by the engine.
     assert_eq!(add_item(router, &item("Second", json!([]))).await.0, StatusCode::OK);
     let open = json!({ "kind": "open", "item": 4 });
-    assert_eq!(
-        post(router, "/api/v1/engine/acts", &open).await.0,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(post(router, "/api/v1/engine/acts", &open).await.0, StatusCode::OK);
     let go_on = json!({ "kind": "goOn", "halt": 2 });
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &go_on).await.0,
@@ -275,10 +272,7 @@ async fn a_step_is_a_line_for_the_overseer_until_it_is_handed_to_the_owner_and_t
     assert_eq!(add_item(router, &step).await.0, StatusCode::OK);
     pass(1000).await;
     let open = json!({ "kind": "open", "item": 2 });
-    assert_eq!(
-        post(router, "/api/v1/engine/acts", &open).await.0,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(post(router, "/api/v1/engine/acts", &open).await.0, StatusCode::OK);
     pass(1000).await;
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(kinds(&answer), ["forTheOverseer"], "{answer}");
@@ -506,10 +500,7 @@ async fn a_round_waiting_for_a_runner_and_a_turn_held_while_another_waits_are_gi
     }
     for work in [2, 4] {
         let open = json!({ "kind": "open", "item": work });
-        assert_eq!(
-            post(router, "/api/v1/engine/acts", &open).await.0,
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(post(router, "/api/v1/engine/acts", &open).await.0, StatusCode::OK);
     }
     pass(6000).await;
     for work in [2, 4] {
@@ -636,10 +627,7 @@ async fn a_measurement_waiting_for_its_machine_is_given_once_it_has_waited_the_s
     }
     for work in [2, 4] {
         let open = json!({ "kind": "open", "item": work });
-        assert_eq!(
-            post(router, "/api/v1/engine/acts", &open).await.0,
-            StatusCode::NO_CONTENT
-        );
+        assert_eq!(post(router, "/api/v1/engine/acts", &open).await.0, StatusCode::OK);
     }
     pass(6000).await;
     for work in [2, 4] {
@@ -759,7 +747,7 @@ async fn a_request_held_open_is_answered_as_soon_as_something_comes() {
     );
     pass(1000).await;
     let resumed = post(&router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
-    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    assert_eq!(resumed.0, StatusCode::OK);
     let marked = mark(&get_json(&router, "/api/v1/attention").await);
     let held =
         tokio::spawn(async move { get_json(&router, &format!("/api/v1/attention?since={marked}&wait=600")).await });
@@ -803,7 +791,7 @@ async fn a_work_that_ended_while_a_request_was_held_is_given_once() {
         StatusCode::OK
     );
     let resumed = post(&router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
-    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    assert_eq!(resumed.0, StatusCode::OK);
     pass(500).await;
     let marked = mark(&get_json(&router, "/api/v1/attention").await);
     let asking = router.clone();
@@ -1097,7 +1085,7 @@ async fn what_the_owner_said_in_a_talk_stands_in_the_rank_of_what_a_work_waits_o
     assert_eq!(says(router, 2, "owner", 0, "Early.").await.0, StatusCode::OK);
     pass(900).await;
     let resumed = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
-    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    assert_eq!(resumed.0, StatusCode::OK);
     pass(5000).await;
     assert_eq!(add_item(router, &item("Another", json!([]))).await.0, StatusCode::OK);
     pass(100).await;
@@ -1452,7 +1440,7 @@ async fn a_thing_that_comes_to_stand_by_time_alone_wakes_a_held_request_once() {
         post(&router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(6000).await;
     let go_on = json!({ "kind": "goOn", "halt": 2 });

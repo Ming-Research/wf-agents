@@ -99,7 +99,7 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 /// - `held`: the engine paused the item's work, saying `{why}`.
 /// - `at_limit`: the item's work waits at the limit of the cell `{cell}`, which the owner lets it go on past.
 /// - `waits_stopped`: the item's work waits for items none of which is going on: `{others}` each of them as one of
-///   `stopped_paused`, `stopped_on_hold`, `stopped_owner`, `stopped_stalled`, `stopped_items` and `stopped_fault`
+///   `stopped_paused`, `stopped_on_hold`, `stopped_owner`, `stopped_stalled`, `stopped_items`, `stopped_out` and `stopped_fault`
 ///   says why `{other}` is not going on, `stopped_held` adding the reason of a hold to another of them, and
 ///   `stopped_between` between two.
 /// - `stuck`: no cell of the item's work will write what it waits for; `at_fault`: the engine cannot go on with it, for
@@ -115,12 +115,12 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 ///   `{who}`.
 /// - `holds`: the items of the project on hold, `{holds}`: for each item put on hold itself, in the project's order,
 ///   `on_hold`, that it was put on hold by `{who}`, then `because`, its reason, and, where items are on hold with it as
-///   only items on hold depend on them, `with_it`, naming them in `{items}`.
+///   only items on hold of their project depend on them, `with_it`, naming them in `{items}`.
 /// - `owner`, `session` (`{name}`), `architect` (`{project}`), `engine`: who did it; `because`, `{why}`: the first
 ///   words of the reason they gave, after the sentence, where they gave one; `between`, between two items or names.
 /// - `not_found`: what stands in place of a part of an entry the records do not give, the entry being written all the
 ///   same.
-pub const HAPPENED_WORDS: [&str; 46] = [
+pub const HAPPENED_WORDS: [&str; 47] = [
     "added",
     "completed",
     "main_red",
@@ -145,6 +145,7 @@ pub const HAPPENED_WORDS: [&str; 46] = [
     "stopped_owner",
     "stopped_stalled",
     "stopped_items",
+    "stopped_out",
     "stopped_fault",
     "stopped_held",
     "stopped_between",
@@ -2170,6 +2171,7 @@ impl Driver {
             Stuck::ForAPerson => "stopped_owner",
             Stuck::Stalled => "stopped_stalled",
             Stuck::ItemsNotGoingOn => "stopped_items",
+            Stuck::OutOfScope => "stopped_out",
             Stuck::Fault => "stopped_fault",
         };
         let standing = fill(
@@ -2232,7 +2234,7 @@ impl Driver {
     }
 
     /// The words of the entry that tells which items of the project are on hold: for each item put on hold itself, in
-    /// the project's order, who put it on hold, why, and the items on hold with it as only items on hold depend on
+    /// the project's order, who put it on hold, why, and the items on hold with it as only items on hold of their project depend on
     /// them.
     fn holds_words(&self, project: Option<&str>, writes: &flow::Texts) -> String {
         let words = |key: &str| writes.must(key);

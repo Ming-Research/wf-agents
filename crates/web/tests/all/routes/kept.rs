@@ -386,10 +386,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
 
     // A work whose item is opened begins a round.
     let open = json!({ "kind": "open", "item": 3 });
-    assert_eq!(
-        post(router, "/api/v1/engine/acts", &open).await.0,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(post(router, "/api/v1/engine/acts", &open).await.0, StatusCode::OK);
     pass(500).await;
     page.is_whole(router, &handle, "a round under way").await;
     assert_eq!(page.items[&3]["work"]["now"]["kind"], "round");
@@ -405,10 +402,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
         StatusCode::NO_CONTENT
     );
     page.is_whole(router, &handle, "every item closed").await;
-    assert_eq!(
-        post(router, "/api/v1/engine/acts", &open).await.0,
-        StatusCode::NO_CONTENT
-    );
+    assert_eq!(post(router, "/api/v1/engine/acts", &open).await.0, StatusCode::OK);
     page.is_whole(router, &handle, "the first item opened again").await;
 
     // An item is retitled.
@@ -512,7 +506,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(1000).await;
     page.is_whole(router, &handle, "a round under way, not said to run as a CI run")
@@ -550,7 +544,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
             post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work }))
                 .await
                 .0,
-            StatusCode::NO_CONTENT
+            StatusCode::OK
         );
         pass(500).await;
     }
@@ -591,7 +585,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
             post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work }))
                 .await
                 .0,
-            StatusCode::NO_CONTENT
+            StatusCode::OK
         );
     }
     pass(6000).await;
@@ -664,7 +658,7 @@ async fn a_work_whose_flow_never_ends_is_worked_out_again_and_told_as_its_spend_
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(60_000).await;
     let spent = |read: &Value| -> u64 {
@@ -705,7 +699,7 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_git_is_not_ask
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(1000).await;
     let first = read(router, None).await;
@@ -759,7 +753,7 @@ async fn a_cursor_read_refreshes_only_the_named_waiting_bar_and_carries_other_ch
             post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work }))
                 .await
                 .0,
-            StatusCode::NO_CONTENT
+            StatusCode::OK
         );
     }
     pass(1_000).await;
@@ -816,7 +810,7 @@ async fn a_work_under_way_is_looked_at_for_each_new_record_and_never_for_time_pa
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(1000).await;
     let first = read(router, None).await;
@@ -1007,7 +1001,7 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_when_the_work_moves
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     read(router, None).await;
     pass(100).await;
@@ -1064,7 +1058,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     read(router, Some(&cursor(&held))).await;
     pass(10).await;
@@ -1114,7 +1108,7 @@ async fn a_look_whose_carrier_broke_is_a_look_that_failed_and_no_read_waits_for_
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     tokio::time::timeout(Duration::from_secs(5), self::read(router, None))
         .await

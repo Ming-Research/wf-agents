@@ -100,7 +100,7 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
     );
     assert_eq!(
         engine.says(&["reopen", "5", "--why", "Not joined after all."]),
-        "#5 is reopened: it runs again while an open item reaches it and it is not on hold.\n"
+        "#5 is reopened: it runs again while it is open or a running item of its project depends on it, and it is not on hold.\n"
     );
     let shown = engine.until(&["show", "5"], |line| {
         line.contains(": reopened, by the session architect, because ")
@@ -500,7 +500,7 @@ fn the_plan_is_read_by_what_changed_a_search_a_walk_and_the_text_of_an_item() {
 
 // A list counts the items of each project by state, from the state the engine gives, and is asked of one project alone;
 // a project the installation does not name is refused with the names it knows. A work added and not let on has begun no
-// round: it is not started, and out of the running scope until an open item reaches it.
+// round: it is not started, and out of the running scope until it is opened or a running item of its project depends on it.
 #[test]
 fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknown_one() {
     let place = Place::new(SCRIPT);
@@ -554,7 +554,7 @@ fn an_item_is_put_on_hold_taken_off_it_and_moved_among_its_siblings_from_the_com
     );
     assert_eq!(
         engine.says(&["unhold", "3", "--why", "Its turn came."]),
-        "#3 is taken off hold: its work runs while an open item reaches it and no other hold stops it.\n"
+        "#3 is taken off hold: its work runs while it is open or a running item of its project depends on it, and no other hold stops it.\n"
     );
     assert!(!engine.refuses(&["unhold", "3", "--why", "Again."]).is_empty());
     assert_eq!(
@@ -563,7 +563,7 @@ fn an_item_is_put_on_hold_taken_off_it_and_moved_among_its_siblings_from_the_com
     );
     assert_eq!(
         engine.says(&["unhold", "1", "--why", "The root goes on."]),
-        "#1 is taken off hold: its work runs while an open item reaches it and no other hold stops it.\n"
+        "#1 is taken off hold: its work runs while it is open or a running item of its project depends on it, and no other hold stops it.\n"
     );
     // The homes, #2 and #4, stand under the root, #1, in the order they were added.
     assert_eq!(

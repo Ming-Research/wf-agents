@@ -107,7 +107,7 @@ pub fn home_waits(item: u64) -> String {
 }
 
 /// What `list` says of the home of this item, which is the item before it, once the item has ended:
-/// nothing holds the home but that no open item reaches it. No line break ends it.
+/// nothing holds the home but that it is outside the running scope. No line break ends it.
 pub fn home_left(item: u64) -> String {
     let home = item - 1;
     format!(

@@ -5,7 +5,7 @@
 //! last read them, as these tests read it.
 
 use driver::attention::{Heed, Line, NotGoingOn, Stuck};
-use driver::{Asked, NewItem};
+use driver::{Asked, Awaited, NewItem, OpenedProject};
 use rusqlite::{Connection, params};
 use store::ItemChange;
 
@@ -385,8 +385,8 @@ fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_on_hold_is_a_line_too()
     );
 }
 
-// A work its item's hold holds back, by its own hold or by the holds of every item that depends on it, that waits for
-// the items it depends on stands as its hold means it to: it is no line, and a work that is not held and waits for it
+// A work its item's hold holds back, by its own hold or by the holds of every item of its project that depends on it,
+// that waits for the items it depends on stands as its hold means it to: it is no line, and a work that is not held and waits for it
 // says that it is on hold. Here b is held, and a with it, as b alone depends on a; c, over b, is not. Fails where the
 // held work waiting for a held item is given as one waiting for items none of which is going on, or where the work over
 // it says it waits in turn for items rather than that it is on hold.
@@ -1961,4 +1961,197 @@ fn a_work_on_hold_or_outside_the_scope_waits_on_no_person_but_for_the_questions_
     assert_eq!(h.d().held(quiet), Some(decide::Holder::Stopped));
     assert_eq!(for_a_person(&h), [asks]);
     assert_eq!(cards(&h, quiet), Vec::<String>::new());
+}
+
+// A running item that waits only for items of another project outside the running scope is a line, which says so: the
+// open of its own project does not bring them in, and nothing else would tell its planner. The same item outside the
+// scope is no line. Reference: the plan of #1805, its acceptance 7. Fails where such a wait is told to no one, or where
+// closing everything lists every waiting work.
+#[test]
+fn a_running_work_waiting_for_an_item_of_a_project_not_open_is_a_line_that_says_so() {
+    let mut h = H::new();
+    let (a, _) = h.add(NewItem {
+        project: "other".to_string(),
+        ..new_item("a", &[], "short")
+    });
+    let (b, wb) = h.add(new_item("b", &[a], "judged"));
+    let before = h.d().running_items();
+    h.let_on(wb);
+    assert_eq!(h.decision(wb), waits_for_dependencies("write"));
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![Heed::ItemsNotGoingOn {
+            work: wb,
+            items: vec![NotGoingOn {
+                item: a,
+                why: Stuck::OutOfScope
+            }],
+        }]
+    );
+    // What the open did: one item of the project runs now and waits for one of the other, outside the scope.
+    let opened = h.d().opened(&before, Some(b));
+    assert_eq!(
+        opened.projects,
+        vec![OpenedProject {
+            project: Some(PROJECT.to_string()),
+            running: 1,
+            waiting: 1
+        }]
+    );
+    assert_eq!(
+        opened.awaited,
+        vec![Awaited {
+            item: a,
+            project: Some("other".to_string()),
+            hold: None
+        }]
+    );
+    assert_eq!(opened.held, None);
+    // Running by its own project's open, the item awaited is not listed.
+    h.open(a);
+    let opened = h.d().opened(&before, Some(b));
+    assert_eq!(opened.awaited, vec![]);
+    h.close(a);
+    h.close(b);
+    assert_eq!(heeds(&since(&h, None)), vec![]);
+    // Put on hold, the item awaited says by whose hold.
+    h.open(b);
+    hold(&mut h, a);
+    assert_eq!(h.d().opened(&before, Some(b)).awaited[0].hold, Some(a));
+    h.close(b);
+    // Opened while on hold, the item says by whose hold, and nothing of it comes to run.
+    hold(&mut h, b);
+    let before = h.d().running_items();
+    h.open(b);
+    let opened = h.d().opened(&before, Some(b));
+    assert_eq!((opened.projects, opened.held), (vec![], Some(b)));
+}
+
+// An item added under items stands by the same rules as one there, in what its work is written as it is added, which
+// decides whether it begins a round: held by those of its own project alone, which an open item of another project that
+// waits for it does not lift; and brought into the scope by none that is open and on hold. Reference: the plan of #1805,
+// its acceptance 5. Fails where the add counts an item of another project, or an item on hold, as bringing it to run.
+#[test]
+fn an_item_added_under_a_held_item_of_its_project_and_one_of_another_is_held() {
+    let mut h = H::new();
+    let (over, _) = h.add(new_item("over", &[], "short"));
+    hold(&mut h, over);
+    let (elsewhere, _) = h.add(NewItem {
+        project: "other".to_string(),
+        ..new_item("elsewhere", &[], "short")
+    });
+    h.open(elsewhere);
+    // What the work of an item added under these was written as, having begun nothing.
+    let added = |h: &mut H, title, under: Vec<ItemNumber>| {
+        let (_, work) = h.add(NewItem {
+            under,
+            ..new_item(title, &[], "short")
+        });
+        let kept = h.d().work(work).expect("the work is there");
+        assert!(kept.work.records.started.is_empty(), "{title} began as it was added");
+        decide::stop_value(&kept.flow.flow, &kept.work.records)
+    };
+    assert_eq!(
+        added(&mut h, "under both", vec![over, elsewhere]).as_deref(),
+        Some(driver::ON_HOLD)
+    );
+    let (held, _) = h.add(new_item("open and held", &[], "short"));
+    hold(&mut h, held);
+    h.open(held);
+    let (closed, _) = h.add(new_item("closed", &[], "short"));
+    assert_eq!(
+        added(&mut h, "under held and closed", vec![held, closed]).as_deref(),
+        Some(driver::OUT)
+    );
+}
+
+// An item waited for that leaves the running scope stops going on then, though it waits for items before and after: the
+// line of the running work that waits for it stands since the close, not since that item began to wait. Reference: the
+// doc of `Reader::since`. Fails where the line is given as standing since before the close, which a read from a mark
+// taken before the close then leaves out.
+#[test]
+fn a_wait_for_an_item_closed_while_it_waits_for_items_stands_since_the_close() {
+    let mut h = H::new();
+    let other = |title, on: &[ItemNumber], flow| NewItem {
+        project: "other".to_string(),
+        ..new_item(title, on, flow)
+    };
+    let (d, _) = h.add(other("d", &[], "short"));
+    let (a, wa) = h.add(other("a", &[d], "judged"));
+    let (_, wb) = h.add(new_item("b", &[a], "judged"));
+    h.let_on(wb);
+    h.let_on(wa);
+    let before = since(&h, None);
+    assert_eq!(heeds(&before), vec![]);
+    h.close(a);
+    assert_eq!(
+        heeds(&since(&h, Some(&before.mark))),
+        vec![Heed::ItemsNotGoingOn {
+            work: wb,
+            items: vec![NotGoingOn {
+                item: a,
+                why: Stuck::OutOfScope
+            }],
+        }]
+    );
+}
+
+// An item that comes to run after the item it waits for is already outside the running scope stops then: the line stands
+// since that open, though the item waited for its dependency before and after it, so that a read from a mark taken before
+// the open gives it. Reference: the doc of `Answer` here and of `Reader::since`. Fails where the line is given as
+// standing since the item began to wait, which the read from the mark leaves out.
+#[test]
+fn a_wait_that_begins_to_matter_as_the_waiting_item_comes_to_run_stands_since_then() {
+    let mut h = H::new();
+    let (a, _) = h.add(NewItem {
+        project: "other".to_string(),
+        ..new_item("a", &[], "short")
+    });
+    let (_, wb) = h.add(new_item("b", &[a], "judged"));
+    let before = since(&h, None);
+    assert_eq!(heeds(&before), vec![]);
+    h.let_on(wb);
+    assert_eq!(
+        heeds(&since(&h, Some(&before.mark))),
+        vec![Heed::ItemsNotGoingOn {
+            work: wb,
+            items: vec![NotGoingOn {
+                item: a,
+                why: Stuck::OutOfScope
+            }],
+        }]
+    );
+}
+
+// What an open did names what any item it brought to run waits for in another project, not only what the item opened
+// depends on itself: here `top` waits for `middle` of its own project, which waits for `far` of another. Reference:
+// acceptance 6 of #1805. Fails where only the dependencies of the item opened are read.
+#[test]
+fn an_open_names_what_an_item_brought_to_run_under_it_waits_for_elsewhere() {
+    let mut h = H::new();
+    let (far, _) = h.add(NewItem {
+        project: "other".to_string(),
+        ..new_item("far", &[], "short")
+    });
+    let (middle, _) = h.add(new_item("middle", &[far], "judged"));
+    let (top, _) = h.add(new_item("top", &[middle], "judged"));
+    let before = h.d().running_items();
+    h.open(top);
+    let opened = h.d().opened(&before, Some(top));
+    assert_eq!(
+        opened.projects,
+        vec![OpenedProject {
+            project: Some(PROJECT.to_string()),
+            running: 2,
+            waiting: 2
+        }]
+    );
+    assert_eq!(
+        opened.awaited,
+        vec![Awaited {
+            item: far,
+            project: Some("other".to_string()),
+            hold: None
+        }]
+    );
 }

@@ -23,7 +23,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
             "--write",
             "request=Greet the user, please."
         ]),
-        "Added item #3 with its work W3: it runs while an open item reaches it, as `wf-agents open 3` makes it.\n"
+        "Added item #3 with its work W3: it runs while it is open or a running item of its project depends on it; `wf-agents open 3` opens it.\n"
     );
     assert_eq!(
         plain(&engine.says(&["list"])),
@@ -184,7 +184,7 @@ fn a_work_is_opened_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
             "--write",
             "request=Bye."
         ]),
-        "Added item #5 with its work W5: it runs while an open item reaches it, as `wf-agents open 5` makes it.\n"
+        "Added item #5 with its work W5: it runs while it is open or a running item of its project depends on it; `wf-agents open 5` opens it.\n"
     );
     // A precondition holds the work before its cell whether or not its item is open, and the items it depends on, not
     // the owner, can make it hold: it waits for those that have not merged.
@@ -309,7 +309,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     ]);
     assert_eq!(
         second,
-        "Added item #5 with its work W5: it runs while an open item reaches it, as `wf-agents open 5` makes it.\n"
+        "Added item #5 with its work W5: it runs while it is open or a running item of its project depends on it; `wf-agents open 5` opens it.\n"
     );
     // The home of the first lets go of it: the second stands over it, so it has a parent.
     assert_eq!(

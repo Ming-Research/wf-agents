@@ -2743,6 +2743,35 @@ fn an_item_whose_dependencies_all_stopped_is_told_once_with_why_each_did() {
     assert_eq!(waiting(&h), said, "told once");
 }
 
+// A running item that waits only for an item of another project outside the running scope is told the architect, who
+// would otherwise hear nothing of a wait that no open of its own project ends. The architect's root is open, and the item
+// stands under it. Reference: acceptance 7 of #1805; the words are those of `flow/data/happened.toml`. Fails where the
+// wait is told to no one, or where the open of one project brings in the item of the other.
+#[test]
+fn an_item_waiting_for_one_of_another_project_outside_the_scope_is_told_the_architect() {
+    let mut h = H::with_slots(vec![project_architect(true), short(), plain()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (elsewhere, _) = h.add(NewItem {
+        project: "other".to_string(),
+        ..new_item("elsewhere", &[], "short")
+    });
+    let (item, _) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("waiting", &[elsewhere], "short")
+    });
+    let mut said = told(&h, ours);
+    said.retain(|entry| entry.contains("none of which is going on"));
+    assert_eq!(
+        said,
+        [format!(
+            "{item} \"waiting\" waits for items none of which is going on: {elsewhere} \"elsewhere\" is outside the \
+             running scope."
+        )]
+    );
+}
+
 // A restart does not tell the architect again of an item whose dependencies had all stopped before it. Expected from
 // what stands at an opening being no news. Fails where it is told a second time.
 #[test]
@@ -3844,7 +3873,7 @@ fn the_items_on_hold_are_told_at_each_review_and_as_a_policy_is_put_in_force() {
     );
     h.tick(review, None);
     let said = holds(&[format!(
-        "{a} \"a\" was put on hold by the owner. Why: {reason} On hold with it, as only items on hold depend on them: \
+        "{a} \"a\" was put on hold by the owner. Why: {reason} On hold with it, as only items on hold of their project depend on them: \
          {b} \"b\"."
     )]);
     assert_eq!(

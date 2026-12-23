@@ -775,9 +775,7 @@ pub async fn greeted(router: &Router) {
     let work = answer["work"].as_u64().expect("the item has a work");
     assert_eq!(answer["item"], answer["work"]);
     pass(1000).await;
-    assert_eq!(
-        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work })).await,
-        (StatusCode::NO_CONTENT, Value::Null)
-    );
+    let (status, body) = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     pass(5000).await;
 }

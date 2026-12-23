@@ -124,7 +124,7 @@ pub struct NotGoingOn {
 pub enum Stuck {
     /// The engine paused its work, as after a round that failed, and a person lets it on.
     Paused,
-    /// It is on hold, by its own hold or by the holds of every item that depends on it.
+    /// It is on hold, by its own hold or by the holds of every item of its project that depends on it.
     OnHold,
     /// Its work waits on the owner.
     ForAPerson,
@@ -132,6 +132,8 @@ pub enum Stuck {
     Stalled,
     /// Its work waits in turn for items none of which is going on.
     ItemsNotGoingOn,
+    /// It is outside the running scope, which the item that waits for it is in.
+    OutOfScope,
     /// The walk found faulty records or the driver stopped its work at fault.
     Fault,
 }
@@ -597,9 +599,12 @@ enum Standing {
     Paused {
         at: Seq,
     },
-    /// Its item is on hold, by its own hold or by the holds of every item that depends on it: whoever keeps the items
-    /// lets it go on.
+    /// Its item is on hold, by its own hold or by the holds of every item of its project that depends on it: whoever
+    /// keeps the items lets it go on.
     OnHold,
+    /// The running scope holds it back: it goes on for the planner, and an item of another project that waits for it
+    /// is told it is not going on.
+    Out,
     /// It is stalled, and nothing pauses it: no cell will write what it waits for, and it rests until someone writes
     /// what runs a cell.
     Still,
@@ -672,7 +677,7 @@ impl Standing {
             },
             // A work its item's hold or the running scope holds back waits on no person: the owner and the architect
             // keep the holds and the scope with the items, and the work's open questions are waits of their own. One out
-            // of the scope goes on for the planner, as every item an open item reaches is in it.
+            // of the scope gives no line of its own.
             Decision::Stopped { value, .. } => held_back(&value),
             Decision::Wait { .. }
             | Decision::Busy { .. }
@@ -685,11 +690,11 @@ impl Standing {
 }
 
 /// How a work stands that its item's hold or the running scope holds back, by the value of the datum that holds it
-/// ([`crate::RUNNING`]): on hold, or going on for the planner where it is outside the scope.
+/// ([`crate::RUNNING`]): on hold, or out of the scope.
 fn held_back(value: &str) -> Standing {
     match value == crate::ON_HOLD {
         true => Standing::OnHold,
-        false => Standing::Going,
+        false => Standing::Out,
     }
 }
 
@@ -852,7 +857,7 @@ impl Reader<'_> {
             ),
             // The engine's pause of a work waits on a person, who is told of it as a wait on them; a hold is the choice
             // of whoever keeps the items, which they review as a whole.
-            Standing::Paused { .. } | Standing::OnHold | Standing::Going => return None,
+            Standing::Paused { .. } | Standing::OnHold | Standing::Out | Standing::Going => return None,
         };
         Some((
             rank,
@@ -876,12 +881,29 @@ impl Reader<'_> {
         for on in self.rests_on(number) {
             since = since.max(self.since(on));
         }
+        // An item outside the running scope stops one that runs, from when the one left the scope or the other came to
+        // run, whichever is later: neither need stand otherwise for it.
+        if let Some(Some(items)) = self.not_going_on.get(&number) {
+            for item in items.iter().filter(|item| item.why == Stuck::OutOfScope) {
+                since = since
+                    .max(self.scope_since(number))
+                    .max(self.scope_since(self.of_item[&item.item]));
+            }
+        }
         if matches!(self.not_going_on.get(&number), Some(Some(_))) {
             let ended = (self.works[&number].item.depends_on.iter()).filter_map(|item| self.skipped_at.get(item));
             since = ended.fold(since, |since, at| since.max(*at));
         }
         self.since.insert(number, since);
         since
+    }
+
+    /// Since when the work's item has run, or been held back by its item's hold or the running scope, as it is now.
+    fn scope_since(&self, number: WorkNumber) -> Time {
+        let kept = &self.works[&number];
+        let at = decide::stop_value_since(&kept.flow.flow, &kept.work.records).and_then(|at| kept.work.time_of(at));
+        // default: a work whose running was never written has run since it was added.
+        at.unwrap_or(kept.head.added)
     }
 
     /// The works the work has stood as it does no longer than: for a work that waits for items none of which is going
@@ -966,6 +988,19 @@ impl Reader<'_> {
         order
     }
 
+    /// Whether the work's item runs, as its work was written.
+    fn runs(&self, number: WorkNumber) -> bool {
+        let kept = &self.works[&number];
+        decide::stop_value(&kept.flow.flow, &kept.work.records).is_none()
+    }
+
+    /// Whether the running scope holds the work back: it is outside it, and stands in no queue to check and merge.
+    fn outside_scope(&self, number: WorkNumber) -> bool {
+        let kept = &self.works[&number];
+        decide::stop_value(&kept.flow.flow, &kept.work.records).as_deref() == Some(crate::OUT)
+            && !decide::queued_as_stopped(&kept.flow.flow, &kept.work.records)
+    }
+
     /// The items the work waits for, where it waits for items and none of them is going on. An item waited for is read
     /// before the work ([`Reader::dependencies_first`]).
     fn not_going_on_of(&self, number: WorkNumber) -> Option<Vec<NotGoingOn>> {
@@ -980,7 +1015,11 @@ impl Reader<'_> {
                     false => return None,
                 }
             };
+            // An item outside the running scope is waited for without end by one that runs: the engine brings it in
+            // only as its own project is opened. One finishing in its queue goes on.
+            let out = self.runs(number) && self.outside_scope(*on);
             let why = match self.standing(*on) {
+                Standing::Items { .. } | Standing::Out if out => Stuck::OutOfScope,
                 // A cancelled item is waited for no more than a merged one.
                 Standing::Ended(_) => continue,
                 Standing::Fault(_) | Standing::HeldAtFault { .. } => Stuck::Fault,
@@ -993,7 +1032,7 @@ impl Reader<'_> {
                     Stuck::ItemsNotGoingOn
                 }
                 // The overseer is told of its own wait by a line of its own, which the work above does not repeat.
-                Standing::Going | Standing::Overseer { .. } => return None,
+                Standing::Out | Standing::Going | Standing::Overseer { .. } => return None,
             };
             items.push(NotGoingOn { item: *item, why });
         }

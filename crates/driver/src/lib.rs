@@ -201,7 +201,7 @@ pub use outage::{
     Candidate, Check, Checked, Found, LatestLimit, Limit, Move, Outage, OutsideFailure, OutsideSpan, Service, Until,
 };
 pub use refused::{Lacks, Source, clause as refused_clause, hold_words, no_one_clause, record_fault_words};
-pub use running::{Layer, Layered, Ordered};
+pub use running::{Awaited, Layer, Layered, Opened, OpenedProject, Ordered};
 use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
     ItemNumber, Mains, NewObservation, OnRestart, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
@@ -2443,7 +2443,7 @@ impl Driver {
         // runs are the engine's. It runs as the items it stands under leave it: on hold where each is, in the running
         // scope where one is. Whether it runs is written first, as a write taken in the room below may begin an act of
         // the engine's, which takes no slot.
-        let standing = self.standing_under(&under);
+        let standing = self.standing_under(Some(&new.project), &under);
         let mut first: Vec<_> = (running::block_running(&flow, &standing, &work).into_iter())
             .map(|event| (event, false))
             .collect();

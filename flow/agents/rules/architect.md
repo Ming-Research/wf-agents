@@ -263,8 +263,8 @@ got in the way and what would have helped.
 - Apart from a class that waits for now, an item not to start yet is put on hold, its reason and its background saying
   what it waits for, something whose coming can be seen: the owner's word or the overseer's answer. Where it waits for
   items to merge, it depends on them and needs no hold. Where it waits for the owner's word, ask the owner in its talk
-  (section 1). Take the hold off once what it waited for has come. The items only items on hold depend on are on hold
-  with them, and need no hold of their own.
+  (section 1). Take the hold off once what it waited for has come. The items of your project that only items of it on
+  hold depend on are on hold with them, and need no hold of their own.
 - An item that will not be done is cancelled, saying why, never left on hold.
 - An item that changes what the owner's page shows or how it looks, where a work cannot find in the code where it goes
   and what it shows, is put on hold and never taken off: the owner and the owner's assistant build it, one at a time, as

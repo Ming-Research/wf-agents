@@ -9,7 +9,10 @@ A work starts by itself as a slot of its project comes free, where its item come
 - rejected: an agent proposed starting an item as it is added when whoever adds it says so; the owner rejected it, because a work that starts by itself is a defect.
 
 ### decision the-running-scope-is-the-owners
-The owner opens items, each with what it depends on, and only what is open runs; a start opens nothing unless the stop chose to keep it, and a close lets works in line check and merge.
+Only items the owner opened run, and what they depend on in their project through running items; a start opens none unless the stop kept them, and a close lets works in line check and merge.
+- replaced: An open item bringing into the scope what it depends on in every project was on main; the architect changed it for the owner, because one project's open started another's work and closing that project did not stop it.
+- replaced: A dependency coming into the scope through an item on hold or ended was on main; the architect changed it for the owner, because work could run, and be paid for, that no advancing item needed.
+- rejected: an agent proposed keeping the reach and adding a parameter that opens only the own project; the architect rejected it for the owner, because others would still start by default, the parameter must be remembered, and closing a project would not stop what another's open started in it.
 - replaced: Pause all and the engine's pause at start, each a batch of pauses of every work going on, was on main; the owner changed it, because a batch said no reason, nothing said who was to end it, and to test the engine or think of a new direction the owner needs only to narrow what runs.
 - rejected: an agent proposed one switch for every project with no scope of one item and what it depends on; the owner rejected it, because a test of the engine or a new direction would then be held back item by item with holds, which carry a reason and which the architect looks at again.
 - replaced: Stopping the queue between a check and its merge and leaving the turn with a work paused in a batch was on main; the owner changed it, because letting another work on alone left it waiting indefinitely for a work still paused.
@@ -18,7 +21,9 @@ The owner opens items, each with what it depends on, and only what is open runs;
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
 ### decision a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold
-A hold, with its reason, is kept on its item and lifted only there; an item is on hold with it while every item that depends on it is on hold, a project's root as any.
+A hold, with its reason, is kept on its item and lifted only there; an item is on hold with it while every item of its project that depends on it is on hold, a project's root as any.
+- replaced: An item on hold only where every item of any project that depends on it is on hold was on main; the architect changed it for the owner, because one item of another project could then start an item under a held root, so the root's hold did not hold its project.
+- rejected: an agent proposed that only a project's root hold the whole project, a hold lower down still undone by another project's dependent; the architect rejected it for the owner, because it is a case apart for the root, and a hold on part of a project would still be undone from outside.
 - replaced: A project's root never put on hold, a project stopped only by closing its running scope, was on main; the owner changed it, because a project kept back for a reason is a hold, which keeps its reason through a restart and an open of every root, where the running scope keeps neither.
 - replaced: A person's pause of a work, with a reason or none, was on main; the owner changed it, because one paused state held eight meanings, a pause of many works said no reason, and nothing said who was to end a pause or come back to it.
 - replaced: A person's pause that waited on the owner, which only the owner or the overseer could lift and its maker could withdraw, was on main; the owner changed it, because what waits for the owner's decision is a question, and a hold says only what is not done now and why.

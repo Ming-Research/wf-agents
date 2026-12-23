@@ -68,8 +68,8 @@ pub(super) enum Command {
         #[arg(long)]
         new: bool,
     },
-    /// Adds an item with its work, which starts by itself once an open item reaches it, nothing it stands under holds
-    /// it, and a slot of its project is free, in the order of its siblings: it goes last among them (`wf-agents
+    /// Adds an item with its work, which starts by itself once it is in the running scope (open, or depended on by a
+    /// running item of its project), nothing it stands under holds it, and a slot of its project is free, in the order of its siblings: it goes last among them (`wf-agents
     /// order` moves it). It says where it stands: --under the item of its own project that waits for it, or --root where
     /// its project has no root yet.
     Add {
@@ -224,7 +224,7 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Reopens a cancelled item: its work goes on from its records while an open item reaches it and it is not on hold,
+    /// Reopens a cancelled item: its work goes on from its records while it is in the running scope and not on hold,
     /// making its place again on the branch it kept; the items that depend on it wait for it again, a work that has
     /// started where it stands. Refused while an item that merged, or one whose merge is under way, depends on
     /// it, or while its cancel still lets go of what its work held.
@@ -547,8 +547,9 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Puts an item on hold, for this reason: its work begins no round until it is let go on, nor does any item only
-    /// items on hold wait for, which shows as on hold with this one. A round under way ends, and gives back its slot. A
+    /// Puts an item on hold, for this reason: its work begins no round until it is let go on, nor does any item of its
+    /// project that only items on hold wait for, which shows as on hold with this one. What items of other projects
+    /// depend on changes nothing. A round under way ends, and gives back its slot. A
     /// project's root is put on hold as any item, and holds every item of the project, its architect's work too. An
     /// item on hold with another is put on a hold of its own the same way, and stays on hold when that one is let go.
     Hold {
@@ -615,9 +616,11 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Opens an item in the running scope: it and every item it depends on, directly or not, run where they are not on
-    /// hold. With --all, opens the root of every project: everything runs that is not on hold, the architects among it.
-    /// The owner opens items, or the overseer on their word.
+    /// Opens an item in the running scope: it and every item of its project it depends on, directly or through items
+    /// that run, run where they are not on hold. Items of other projects it depends on run only as their own project
+    /// is opened. The answer says what came to run in each project and what it waits for elsewhere. With --all, opens
+    /// the root of every project: everything runs that is not on hold, the architects among it. The owner opens items,
+    /// or the overseer on their word.
     Open {
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         item: Option<u64>,
@@ -626,7 +629,8 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Closes an item in the running scope: what it reached runs no more unless another open item reaches it. With
+    /// Closes an item in the running scope: what it brought into the scope, within its project, runs no more unless
+    /// another open item brings it. With
     /// --all, closes every item: nothing runs. A round under way ends, and a check or merge under way goes on to its
     /// end.
     Close {

@@ -62,7 +62,7 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
     add("Build it", "engineer", None);
     assert_eq!(
         add("Deliver it", "deliver", Some("3")),
-        "Added item #5 with its work W5: it runs while an open item reaches it, as `wf-agents open 5` makes it.\n"
+        "Added item #5 with its work W5: it runs while it is open or a running item of its project depends on it; `wf-agents open 5` opens it.\n"
     );
     add("Build on it", "engineer", Some("5"));
     engine.says(&["open", "7"]);

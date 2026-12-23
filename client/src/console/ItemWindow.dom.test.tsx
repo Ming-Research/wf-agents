@@ -513,7 +513,7 @@ describe('the panel of the item selected', () => {
     await act(async () => button(el, 'Hold').click());
     expect(el.querySelector('.cw-ask')?.getAttribute('aria-label')).toBe('Put this item on hold?');
     // Before it is made, the hold says it reaches the items only held items depend on, more than its name says.
-    expect(el.querySelector('.cw-ask')?.textContent).toContain('only held items depend on are put on hold with it');
+    expect(el.querySelector('.cw-ask')?.textContent).toContain('of its project only held items depend on are put on hold with it');
     expect(button(el, 'Put on hold').disabled).toBe(true);
     type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, ' Wait for the review ');
     await act(async () => button(el, 'Put on hold').click());

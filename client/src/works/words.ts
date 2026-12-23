@@ -685,10 +685,10 @@ export const STATE = {
   paused: 'Paused',
   /// The engine paused the work before any round of it began.
   notStarted: 'Not started',
-  /// The work's item is on hold, by its own hold or by the holds of every item that depends on it; where the hold is
-  /// another item's, its words name it (`onHoldWith`).
+  /// The work's item is on hold, by its own hold or by the holds of every item of its project that depends on it;
+  /// where the hold is another item's, its words name it (`onHoldWith`).
   onHold: 'On hold',
-  /// The work's item is outside the running scope: no open item reaches it.
+  /// The work's item is outside the running scope: not open, and no running item of its project depends on it.
   outOfScope: 'Out of scope',
   running: 'Running',
   merged: 'Merged',
@@ -715,15 +715,15 @@ export const holdWith = (s: Pick<Summary, 'item' | 'now'>): number | null =>
   s.now.kind === 'onHold' && s.now.hold.from !== s.item ? s.now.hold.from : null;
 
 /// When a round that is to be given again is given: as the work goes on; while its pause holds it, once that pause is
-/// lifted; while its item's hold holds it, once the hold is lifted; while it is out of the running scope, once the
-/// engine is started.
+/// lifted; while its item's hold holds it, once the hold is lifted; while it is out of the running scope, once its item
+/// is in the scope.
 export const givenAgain = (now: Now): string =>
   now.kind === 'paused'
     ? 'to be given once the pause is lifted'
     : now.kind === 'onHold'
       ? 'to be given once the hold is lifted'
       : now.kind === 'outOfScope'
-        ? 'to be given once the engine is started'
+        ? 'to be given once its item is in the running scope'
         : 'to be given again';
 
 /// What pointing at a work's card says where the engine has its run's last round to be given again and a pause holds
@@ -839,9 +839,9 @@ export const ASK_CANCEL = {
 export const HOLD_WORDS = {
   hold: {
     trigger: 'Hold',
-    title: 'Put the item on hold: its work begins no round, nor does the work of any item only held items depend on',
+    title: 'Put the item on hold: its work begins no round, nor does the work of any item of its project only held items depend on',
     question: 'Put this item on hold?',
-    does: 'The items only held items depend on are put on hold with it. A round under way ends as it would; a check or merge under way goes on to its end',
+    does: 'The items of its project only held items depend on are put on hold with it. A round under way ends as it would; a check or merge under way goes on to its end',
     reason: 'Why it is put on hold',
     why: 'Why it is put on hold, in a sentence',
     confirm: 'Put on hold',
@@ -2327,11 +2327,13 @@ export const STANDING_WORDS: Record<
   },
   onHold: {
     name: STATE.onHold,
-    title: 'Its item is on hold, or every item that depends on it is: it begins no round until the hold is lifted',
+    title:
+      'Its item is on hold, or every item of its project that depends on it is: it begins no round until the hold is lifted',
   },
   outOfScope: {
     name: STATE.outOfScope,
-    title: 'No open item reaches its item: it begins no round until the engine is started',
+    title:
+      'Its item is not open, and no running item of its project depends on it: it begins no round until it is in the running scope',
   },
   notStarted: {
     name: STATE.notStarted,

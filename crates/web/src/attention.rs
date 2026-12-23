@@ -361,7 +361,7 @@ pub struct NotGoingOn {
 pub enum Stuck {
     /// The engine paused its work, as after a round that failed, and a person lets it on.
     Paused,
-    /// It is on hold, by its own hold or by the holds of every item that depends on it.
+    /// It is on hold, by its own hold or by the holds of every item of its project that depends on it.
     OnHold,
     /// Its work waits on the owner.
     ForAPerson,
@@ -369,6 +369,8 @@ pub enum Stuck {
     Stalled,
     /// Its work waits in turn for items none of which is going on.
     ItemsNotGoingOn,
+    /// It is outside the running scope, which the item that waits for it is in.
+    OutOfScope,
     /// A fault stopped its work.
     Fault,
 }
@@ -381,6 +383,7 @@ impl Stuck {
             of::Stuck::ForAPerson => Stuck::ForAPerson,
             of::Stuck::Stalled => Stuck::Stalled,
             of::Stuck::ItemsNotGoingOn => Stuck::ItemsNotGoingOn,
+            of::Stuck::OutOfScope => Stuck::OutOfScope,
             of::Stuck::Fault => Stuck::Fault,
         }
     }

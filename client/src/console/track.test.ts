@@ -78,7 +78,7 @@ describe("a work's time track", () => {
   });
 
   // Reference: decisions a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold and
-  // the-running-scope-is-the-owners: the bar draws a stretch the item's hold held and one no open item reached apart
+  // the-running-scope-is-the-owners: the bar draws a stretch the item's hold held and one outside the running scope apart
   // from a pause, as each is ended by another hand, each saying what it was on pointing at it. Fails where either is
   // drawn as a pause, or as nothing.
   it('draws a hold and a stretch out of the running scope as blocks of their own, apart from a pause', () => {

@@ -3,7 +3,7 @@
 # the value is not `running`, the default, the work begins no round of an agent's cell, nor any round before it has
 # begun one that takes a slot; an act of the engine's of a work that has begun goes on, so that a check and a merge
 # under way end. A run for the owner's words to a cell that has run still runs. No cell reads it.
-what = "Whether the work's item runs: `running` while it is in the running scope and not on hold; `on_hold` while it or every item that depends on it is on hold; `out` while no open item reaches it."
+what = "Whether the work's item runs: `running` while it is in the running scope and not on hold; `on_hold` while it or every item of its project that depends on it is on hold; `out` while it is not open and no running item of its project depends on it."
 values = ["running", "on_hold", "out"]
 default = "running"
 from = "running"

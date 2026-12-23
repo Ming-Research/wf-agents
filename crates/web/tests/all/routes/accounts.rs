@@ -1342,15 +1342,13 @@ async fn the_page_lists_every_account_taken_in_the_last_seven_days_newest_first_
     assert_eq!(status, StatusCode::OK, "{item}");
     let work = item["work"].as_u64().unwrap();
     let route = format!("/api/v1/works/{work}");
-    assert_eq!(
-        post(
-            &running.router,
-            "/api/v1/engine/acts",
-            &json!({ "kind": "open", "item": work })
-        )
-        .await,
-        (StatusCode::NO_CONTENT, Value::Null)
-    );
+    let opened = post(
+        &running.router,
+        "/api/v1/engine/acts",
+        &json!({ "kind": "open", "item": work }),
+    )
+    .await;
+    assert_eq!(opened.0, StatusCode::OK, "{}", opened.1);
     let work = get_json(&running.router, &route).await;
     assert_eq!(
         work["summary"]["now"]["on"],

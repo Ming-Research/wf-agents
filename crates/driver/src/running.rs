@@ -64,18 +64,22 @@ impl Driver {
         &self.scope
     }
 
-    /// How an item added under these items stands, as they leave it: on hold where each of them that has not ended is,
-    /// by the hold of the first of them by number; else in the running scope where one of them is. An item added under
-    /// none, a project's root, is in the scope only once it is opened.
-    pub(crate) fn standing_under(&self, under: &[ItemNumber]) -> ItemStanding {
+    /// How an item of the project added under these items stands, as those of its project that have not ended leave it:
+    /// on hold where each of them is, by the hold of the first of them by number; else in the running scope where one of
+    /// them is in it and not on hold. An item added under none of its project, a project's root, is in the scope only
+    /// once it is opened.
+    pub(crate) fn standing_under(&self, project: Option<&str>, under: &[ItemNumber]) -> ItemStanding {
         let items = self.standings();
-        let mut going: Vec<ItemNumber> = under.iter().copied().filter(|item| !items.ended(*item)).collect();
+        let mut going: Vec<ItemNumber> = (under.iter().copied())
+            .filter(|item| !items.ended(*item))
+            .filter(|item| items.item(*item).is_some_and(|it| it.project.as_deref() == project))
+            .collect();
         going.sort();
         let holds: Option<Vec<_>> = going.iter().map(|item| items.hold_of(*item)).collect();
         if let Some(first) = holds.and_then(|holds| holds.into_iter().next()) {
             return ItemStanding::OnHold(first);
         }
-        match going.iter().any(|item| items.in_scope(*item)) {
+        match (going.iter()).any(|item| items.in_scope(*item) && items.hold_of(*item).is_none()) {
             true => ItemStanding::Running,
             false => ItemStanding::Out,
         }
@@ -183,9 +187,72 @@ impl Driver {
             .collect()
     }
 
+    /// The items that have not ended and run now.
+    pub fn running_items(&self) -> BTreeSet<ItemNumber> {
+        let items = self.standings();
+        (self.works.unsettled())
+            .filter(|held| held.standing == Standing::Going)
+            .map(|held| held.item.number)
+            .filter(|item| items.standing(*item) == ItemStanding::Running)
+            .collect()
+    }
+
+    /// What an open did, read after it against the items that ran before it ([`Driver::running_items`]): per project,
+    /// how many items run now that did not, and how many of those wait for items; the items of other projects those
+    /// wait for that do not run; and the hold on the item opened, where `named` is one and is on hold.
+    pub fn opened(&self, before: &BTreeSet<ItemNumber>, named: Option<ItemNumber>) -> Opened {
+        let items = self.standings();
+        let mut projects: BTreeMap<Option<String>, (usize, usize)> = BTreeMap::new();
+        let mut awaited: BTreeMap<ItemNumber, Awaited> = BTreeMap::new();
+        let newly = self.running_items();
+        for number in newly.difference(before) {
+            let Some(held) = self.of_item.get(number).and_then(|work| self.works.get(work)) else {
+                continue;
+            };
+            let count = projects.entry(held.item.project.clone()).or_default();
+            count.0 += 1;
+            if !waits_for_items(&held.flow, &held.work) {
+                continue;
+            }
+            count.1 += 1;
+            for on in &held.item.depends_on {
+                let Some(other) = items.item(*on) else {
+                    continue;
+                };
+                if other.project == held.item.project || items.ended(*on) {
+                    continue;
+                }
+                let hold = match items.standing(*on) {
+                    ItemStanding::Running => continue,
+                    ItemStanding::OnHold(hold) => Some(hold.from),
+                    ItemStanding::Out => None,
+                };
+                awaited.insert(
+                    *on,
+                    Awaited {
+                        item: *on,
+                        project: other.project.clone(),
+                        hold,
+                    },
+                );
+            }
+        }
+        Opened {
+            projects: (projects.into_iter())
+                .map(|(project, (running, waiting))| OpenedProject {
+                    project,
+                    running,
+                    waiting,
+                })
+                .collect(),
+            awaited: awaited.into_values().collect(),
+            held: named.and_then(|item| items.hold_of(item)).map(|hold| hold.from),
+        }
+    }
+
     /// Opens the item in the running scope, at the time the caller's clock gives, as the owner or a session asks: the
-    /// item and every item it depends on, directly or not, run where they are not on hold, and their works are given
-    /// the free slots. A project's architect does not open items: it orders them and puts them on hold. An item open
+    /// item and every item of its project it depends on, directly or through running items, run where they are not on
+    /// hold, and their works are given the free slots. A project's architect does not open items: it orders them and puts them on hold. An item open
     /// already is no change, and nothing is kept.
     pub fn open_item(&mut self, now: Time, item: ItemNumber, by: &Actor) -> Result<Vec<Todo>, Failed> {
         self.scope_change(now, vec![Some(item)], true, by)
@@ -198,8 +265,8 @@ impl Driver {
         self.scope_change(now, roots, true, by)
     }
 
-    /// Closes the item in the running scope, as [`Driver::open_item`] opens it: the items it reached run no more
-    /// unless another open item reaches them. A round under way ends, and a work checking or merging goes on to its
+    /// Closes the item in the running scope, as [`Driver::open_item`] opens it: the items it brought into the scope run
+    /// no more unless another open item brings them. A round under way ends, and a work checking or merging goes on to its
     /// end. An item not open is no change.
     pub fn close_item(&mut self, now: Time, item: ItemNumber, by: &Actor) -> Result<Vec<Todo>, Failed> {
         self.scope_change(now, vec![Some(item)], false, by)
@@ -315,6 +382,35 @@ impl Driver {
         }
         Ok(())
     }
+}
+
+/// What an open did ([`Driver::opened`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    /// The projects with items that came to run, by name.
+    pub projects: Vec<OpenedProject>,
+    /// The items of other projects that items which came to run wait for and that do not run, by number.
+    pub awaited: Vec<Awaited>,
+    /// The item whose hold keeps the item opened from running, where one item was opened and is on hold.
+    pub held: Option<ItemNumber>,
+}
+
+/// The items of a project that came to run by an open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenedProject {
+    pub project: Option<String>,
+    pub running: usize,
+    /// How many of them wait for items they depend on.
+    pub waiting: usize,
+}
+
+/// An item of another project that an item which came to run waits for, and that does not run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Awaited {
+    pub item: ItemNumber,
+    pub project: Option<String>,
+    /// The item whose hold it is on, or none where it is outside the running scope.
+    pub hold: Option<ItemNumber>,
 }
 
 /// A work of an item of a project that has not ended, as the project's order lists it ([`Driver::project_order`]).

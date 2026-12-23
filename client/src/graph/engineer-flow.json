@@ -3277,7 +3277,7 @@
           "on_hold",
           "out"
         ],
-        "what": "Whether the work's item runs: `running` while it is in the running scope and not on hold; `on_hold` while it or every item that depends on it is on hold; `out` while no open item reaches it.",
+        "what": "Whether the work's item runs: `running` while it is in the running scope and not on hold; `on_hold` while it or every item of its project that depends on it is on hold; `out` while it is not open and no running item of its project depends on it.",
         "writes": [
           [
             "running",

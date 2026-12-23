@@ -183,8 +183,8 @@ fn a_step_behind_an_item_outside_the_running_scope_is_told_to_the_overseer_with_
     );
 }
 
-// A step whose item is on hold, by its own hold or by the holds of every item that depends on it, is no step for the
-// overseer to do while the hold stands, whatever else it waits for, and is told again once the hold is lifted. Fails
+// A step whose item is on hold, by its own hold or by the holds of every item of its project that depends on it, is no
+// step for the overseer to do while the hold stands, whatever else it waits for, and is told again once the hold is lifted. Fails
 // where the overseer is told of a held step, which it would do against the hold.
 #[test]
 fn a_step_on_hold_is_no_line_for_the_overseer_until_its_hold_is_lifted() {

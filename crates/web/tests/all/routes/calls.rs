@@ -116,7 +116,7 @@ async fn a_stretch_of_the_bar_nothing_ran_in_says_what_the_work_waited_for() {
     pass(30_000).await;
     assert_eq!(
         post(router, "/api/v1/engine/acts", &scope("open")).await.0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(1000).await;
     let bar = get_json(router, "/api/v1/works/2").await["summary"]["bar"]

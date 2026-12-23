@@ -29,7 +29,7 @@ async fn merged() -> crate::routes::Running {
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     let resumed = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
-    assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
+    assert_eq!(resumed.0, StatusCode::OK, "{}", resumed.1);
     pass(60_000).await;
     // It merged when the merge's run finished, the last finish of all its runs.
     let page = get_json(router, "/api/v1/works/2").await;

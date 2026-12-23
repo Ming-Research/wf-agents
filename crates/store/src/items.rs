@@ -136,8 +136,8 @@ pub struct Item {
     /// numbers, each it came to depend on since after them, and each moved where an [`ItemChange::Order`] put it. The
     /// first of them is the first to be done.
     pub order: Vec<ItemNumber>,
-    /// Why it is on hold, where it is: the latest [`ItemChange::Hold`] made to it. An item only items on hold depend on
-    /// is on hold with them, which this does not say (`standing::hold_of`).
+    /// Why it is on hold, where it is: the latest [`ItemChange::Hold`] made to it. An item only items on hold of its
+    /// project depend on is on hold with them, which this does not say (`standing::hold_of`).
     pub hold: Option<String>,
     /// The tags it carries, in the order of their names: those it was added with, with each it came to carry since,
     /// but those it no longer carries.
@@ -234,7 +234,8 @@ pub enum ItemChange {
     /// Links the item to a failure of main, or clears its link.
     RepairsMain(Option<String>),
     /// It is put on hold for this reason, or, with none, taken off hold: on hold, its work begins nothing new that is
-    /// not to finish a check and merge under way, and an item that only items on hold depend on is on hold with it.
+    /// not to finish a check and merge under way, and an item that only items on hold of its project depend on is on hold
+    /// with it.
     Hold(Option<String>),
     /// Of the items it depends on, this one moves to this place: the order of what an item depends on is the order in
     /// which free slots go to their works.

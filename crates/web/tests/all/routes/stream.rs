@@ -50,7 +50,7 @@ async fn the_stream_says_as_it_opens_that_everything_may_have_changed_and_then_e
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     assert_eq!(
         next(&mut body).await,

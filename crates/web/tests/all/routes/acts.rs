@@ -20,6 +20,12 @@ fn scope(kind: &str) -> Value {
     json!({ "kind": kind, "item": 2 })
 }
 
+/// Opens the item in the running scope, which answers with what came to run.
+async fn open(router: &axum::Router) {
+    let (status, body) = post(router, SCOPE, &scope("open")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn each_act_is_taken_as_what_happened_to_the_work() {
     let running = running();
@@ -413,7 +419,7 @@ async fn plan_ran(router: &axum::Router) {
         (page["blocks"].as_array().unwrap().iter())
             .any(|b| b["name"] == "plan" && b["versions"].as_array().is_some_and(|v| !v.is_empty()))
     };
-    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
+    open(router).await;
     for _ in 0..100 {
         pass(250).await;
         if planned().await {
@@ -559,7 +565,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     // The item is out of the running scope, and the plan's line has not replied yet: the conversation says the message
     // is not answered.
     assert_eq!(answered(router).await, [false]);
-    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
+    open(router).await;
     let mut work = Value::Null;
     for _ in 0..100 {
         pass(250).await;
@@ -809,7 +815,7 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
     };
     plan_ran(router).await;
     assert_eq!(post(router, ACTS, &say("Keep it short.")).await.0, StatusCode::OK);
-    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
+    open(router).await;
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
     assert_eq!(post(router, SCOPE, &scope("close")).await, done);
@@ -818,7 +824,7 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
     // and the owner's two messages are no reply and no news.
     assert_eq!(post(router, ACTS, &say("Shorter.")).await.0, StatusCode::OK);
     assert_eq!(new_replies().await, (json!(0), json!(0)));
-    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
+    open(router).await;
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
     // The conversation holds the owner's message, the first reply, the owner's message and the second reply, by their

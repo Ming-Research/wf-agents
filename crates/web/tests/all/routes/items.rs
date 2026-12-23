@@ -363,7 +363,7 @@ async fn raised_at_on(level: &str, levels: service::Levels) -> crate::routes::Ru
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     let resumed = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
-    assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
+    assert_eq!(resumed.0, StatusCode::OK, "{}", resumed.1);
     running
 }
 

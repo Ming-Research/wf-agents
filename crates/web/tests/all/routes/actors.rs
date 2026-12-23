@@ -141,10 +141,8 @@ async fn an_open_and_a_close_of_the_running_scope_are_kept_with_who_asked() {
         done
     );
     let open = json!({ "kind": "open", "item": 2 });
-    assert_eq!(
-        post_as(router, ENGINE_ACTS, &open, Some("session:architect")).await,
-        done
-    );
+    let opened = post_as(router, ENGINE_ACTS, &open, Some("session:architect")).await;
+    assert_eq!(opened.0, StatusCode::OK, "{}", opened.1);
     let records = store::Store::open(&path).unwrap().scope_since_cleared().unwrap();
     let kept: Vec<_> = (records.into_iter())
         .map(|record| (record.item.map(|item| item.0), record.open, record.by))

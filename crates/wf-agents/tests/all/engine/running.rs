@@ -4,7 +4,7 @@
 
 use crate::engine::{Engine, Place, SCRIPT, STOPPED, launches, plain, plain_line, unstamped};
 
-// Fails where an open or a close leaves another scope than it says, or where a work runs while no open item reaches it.
+// Fails where an open or a close leaves another scope than it says, or where a work runs outside the running scope.
 #[test]
 fn open_and_close_set_what_runs_and_say_how_the_engine_stands_after_them() {
     let place = Place::new(SCRIPT);
@@ -23,7 +23,9 @@ fn open_and_close_set_what_runs_and_say_how_the_engine_stands_after_them() {
     // Opened whole, the project runs: the greeting runs its plan until the plan reaches its limit of returns.
     let said = engine.says(&["open", "--all"]);
     assert!(
-        said.starts_with("Running: every project is open; slots held: script "),
+        said.starts_with(
+            "script: 3 more items run now, 2 of them waiting for items.\nRunning: every project is open; slots held: script "
+        ),
         "{said}"
     );
     assert!(plain(&engine.says(&["list"])).starts_with("Running: every project is open; "));
@@ -37,7 +39,9 @@ fn open_and_close_set_what_runs_and_say_how_the_engine_stands_after_them() {
     // Opened alone, the greeting goes on to its end.
     let said = engine.says(&["open", "3"]);
     assert!(
-        said.starts_with("Running in part: open are #3 and what they depend on; "),
+        said.starts_with(
+            "script: 1 more item runs now, 0 of them waiting for items.\nRunning in part: open are #3 and what they depend on; "
+        ),
         "{said}"
     );
     engine.until(&["list", "--all"], |line| {

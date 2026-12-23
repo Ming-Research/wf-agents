@@ -488,7 +488,7 @@ async fn what_a_rounds_agent_does_is_sent_as_it_comes_to_the_page_following_it_a
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     let resumed = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
-    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    assert_eq!(resumed.0, StatusCode::OK);
     // The plan's first round is under way for a second and a half.
     pass(100).await;
     let path = "/api/v1/works/2/runs/1/rounds/1/doing/stream";
@@ -618,7 +618,7 @@ async fn what_a_round_kept_that_its_carrier_cannot_read_is_said_by_every_route_t
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     let resumed = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
-    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    assert_eq!(resumed.0, StatusCode::OK);
     pass(100).await;
     // A page following the round is sent what its agent did, and then, as the carrier can read no more, why.
     let path = "/api/v1/works/2/runs/1/rounds/1/doing/stream";

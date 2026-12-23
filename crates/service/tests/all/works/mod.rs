@@ -94,7 +94,7 @@ pub fn act_on(
     (answer.try_recv().expect("the loop answers at once"), taken)
 }
 
-/// Lets the work on through the loop, as the owner does: opens its item in the running scope where no open item reaches
+/// Lets the work on through the loop, as the owner does: opens its item in the running scope where it is outside
 /// it, then lifts the engine's pause of it where one holds it; a work neither holds back runs already. Gives what the
 /// loop answered and what came of its taking it, of the last thing done.
 pub fn let_on(service: &mut Service, work: WorkNumber) -> (Result<(), Refusal>, Result<(), service::Fault>) {
@@ -109,7 +109,7 @@ pub fn let_on(service: &mut Service, work: WorkNumber) -> (Result<(), Refusal>, 
         });
         let answer = answer.try_recv().expect("the loop answers at once");
         if answer.is_err() || taken.is_err() {
-            return (answer, taken);
+            return (answer.map(|_| ()), taken);
         }
     }
     let kept = service.driver().work(work).expect("the driver has the work");
@@ -742,7 +742,7 @@ impl Trial {
             .expect("the scope's change is taken");
     }
 
-    /// The owner lets the work on: opens its item in the running scope where no open item reaches it, then lifts the
+    /// The owner lets the work on: opens its item in the running scope where it is outside it, then lifts the
     /// engine's pause of it where one holds it; a work neither holds back runs already.
     pub fn let_on(&mut self, work: WorkNumber) {
         let kept = self.service.driver().work(work).expect("the driver has the work");

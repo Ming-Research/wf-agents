@@ -519,8 +519,8 @@ pub struct SlotsRecord {
     pub at: Time,
 }
 
-/// An item was opened, so that it and every item it depends on, directly or not, run; or closed, so that they no longer
-/// run unless another open item reaches them: what the store keeps of a change of the running scope, every one in order.
+/// An item was opened, so that it and every item of its project it depends on, directly or through running items, run;
+/// or closed, so that they no longer run unless another open item brings them: what the store keeps of a change of the running scope, every one in order.
 /// A record with no item closes every item, as the engine does as it starts after a stop the owner did not choose to go
 /// on from. `by` is who changed it; none for the engine.
 #[derive(Clone, Debug, PartialEq, Eq)]

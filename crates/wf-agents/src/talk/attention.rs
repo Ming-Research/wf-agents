@@ -749,6 +749,7 @@ fn stuck(why: Stuck) -> &'static str {
         Stuck::ForAPerson => "waiting for the owner",
         Stuck::Stalled => "stalled",
         Stuck::ItemsNotGoingOn => "waiting in turn for items none of which is going on",
+        Stuck::OutOfScope => "outside the running scope",
         Stuck::Fault => "unable to go on",
     }
 }

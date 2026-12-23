@@ -38,8 +38,9 @@ An architect may ask for five kinds of thing:
    again opens no item, unless the stop chose that what was open stays open, and nothing runs until the owner starts
    it. The overseer opens or closes items (`wf-agents open`, `wf-agents close`) only on the owner's word. What runs
    is set by the one global switch, Start (`wf-agents open --all`) and Stop (`wf-agents close --all`), and by holds:
-   what should not run is held at its root, with its reason. Opening a single item is only for a trial, such as
-   running one item while the engine is stopped.
+   what should not run is held at its root, with its reason. An item opened brings only what it depends on in its own
+   project; another project's items run only as that project's are opened. Opening a single item is only for a trial,
+   such as running one item while the engine is stopped.
 4. **A serious fault of the system**: the owner's page cannot show the items, the engine cannot run the works, or one
    fault holds many works back, such as a limit they share being spent or every merge being stuck. It comes before
    every other request. The overseer has it fixed at once: it starts subagents, one for each fault, each ending in a

@@ -1373,6 +1373,23 @@ pub fn queued_as_stopped(flow: &Flow, records: &Records) -> bool {
     records.with_index(|index, _, _| Walk::new(flow, Indexed::new(records, index)).queued_as_stopped())
 }
 
+/// The place of the version of the block whose source holds back the work's rounds from which it has had its value now
+/// without a break: since when the work has run, or been held back as it is. None where the flow has no such block, or
+/// it has no version.
+pub fn stop_value_since(flow: &Flow, records: &Records) -> Option<Seq> {
+    let (block, _) = flow.holds_rounds()?;
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        let versions = ix.block(block)?;
+        let now = ix.raw(versions, versions.count().checked_sub(1)?).value;
+        let mut first = versions.count() - 1;
+        while first > 0 && ix.raw(versions, first - 1).value == now {
+            first -= 1;
+        }
+        Some(ix.raw(versions, first).at)
+    })
+}
+
 /// The place of the first version of the block whose source holds back the work's rounds that lets them go on, its
 /// default ([`crate::Outsiders::holds_rounds`]): where the work first came to run. None where the flow has no such
 /// block, or no version of it has let the rounds go on.

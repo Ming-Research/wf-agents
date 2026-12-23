@@ -40,6 +40,7 @@ import type {
   Following,
   Engine,
   EngineAct,
+  Opened,
   Item,
   ItemChanges,
   Items,
@@ -117,7 +118,7 @@ export interface Source {
   changeItems?(changes: ItemChanges): Promise<ItemsChanged | null>;
   /// How the engine stands as a whole, and its running scope; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
-  actOnEngine?(what: EngineAct): Promise<null>;
+  actOnEngine?(what: EngineAct): Promise<Opened | null>;
   /// Tells `onChanged` each time something happened, and `onOpened` each time the stream of changes opens again after
   /// it was lost, when changes may have been missed; gives the way to stop.
   changes(onChanged: (changed: Changed) => void, onOpened: () => void): () => void;

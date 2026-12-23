@@ -57,7 +57,8 @@
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
 // - `GET  /api/v1/engine`: the engine as a whole, the slots of each project and the running scope (`Engine`).
-// - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a work.
+// - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a
+//   work, but an open with what came of it (`Opened`).
 // - `GET  /api/v1/changes`: a stream of server-sent events, one each time something happened (`Changed`), on which a
 //   page reads again what it shows.
 
@@ -283,9 +284,9 @@ export type Now =
     }
   /// It is paused, and what it would do next is begin a round. `ran` says whether a round of it has begun.
   | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null; actor?: Actor | null }
-  /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and the hold keeps it from
-  /// its next round at this cell: said before whatever else the work waits for, `on`, empty where it waits for nothing
-  /// else. `hold` is the item's hold, as the item gives it.
+  /// Its item is on hold, by its own hold or by the holds of every item of its project that depends on it, and the
+  /// hold keeps it from its next round at this cell: said before whatever else the work waits for, `on`, empty where it
+  /// waits for nothing else. `hold` is the item's hold, as the item gives it.
   | { kind: 'onHold'; at: string; ran: boolean; hold: ItemHold; on: Waited[] }
   /// Its item is outside the running scope, and what it would do next is begin a round at this cell, once the owner
   /// starts the engine.
@@ -629,8 +630,8 @@ export interface Item {
   /// The items it depends on, in its order of them, the first the first to be done: the order the console draws them
   /// under it in. Absent from an engine that does not give it yet, read as the order of their numbers.
   order?: number[];
-  /// Why it is on hold, where it is: put on hold itself, where `from` is its own number, or held with every item that
-  /// depends on it, `from` naming the item put on hold. Absent where it is not on hold.
+  /// Why it is on hold, where it is: put on hold itself, where `from` is its own number, or held with every item of its
+  /// project that depends on it, `from` naming the item put on hold. Absent where it is not on hold.
   hold?: ItemHold | null;
   /// The one work done for it, which was added with it.
   work: Summary;
@@ -1562,8 +1563,8 @@ export type ChangeAsked =
   | { kind: 'account'; item: number; account: string | null }
   /// The item's work stops, or stops no more, before the check that precedes the merge.
   | { kind: 'holdsBeforeMerge'; item: number; holds: boolean }
-  /// The item is put on hold, for this reason: its work begins no round until the hold is lifted, nor does any item
-  /// only items on hold wait for. A project's root is put on hold as any item.
+  /// The item is put on hold, for this reason: its work begins no round until the hold is lifted, nor does any item of
+  /// its project that only items on hold wait for. A project's root is put on hold as any item.
   | { kind: 'hold'; item: number; why: string }
   /// The item's own hold is lifted. An item not put on hold itself is refused.
   | { kind: 'unhold'; item: number }
@@ -1814,6 +1815,14 @@ export interface RunningScope {
   whole: boolean;
 }
 
+/// What an open did, the answer to an open: the projects with items that came to run, the items of other projects those
+/// wait for that do not run, and the item whose hold keeps the opened item from running, where it is on hold.
+export interface Opened {
+  projects: { project: string | null; running: number; waiting: number }[];
+  awaited: { item: number; project: string | null; hold: number | null }[];
+  held: number | null;
+}
+
 /// What the owner does to the engine as a whole: opens the root of every project in the running scope (Start), closes
 /// every item in it (Stop), or sets whether waiting sessions are kept warm or whether the architects answer. A switch's
 /// act says where the switch now stands, not which way it was moved.
@@ -2000,4 +2009,4 @@ export const sayInTalk = (item: number, said: NewTalkMessage) => send<TalkAdded>
 export const addItem = (item: NewItem) => send<Added>('/api/v1/items', item);
 export const changeItems = (changes: ItemChanges) => send<ItemsChanged>('/api/v1/items/changes', changes);
 export const loadEngine = () => read<Engine>('/api/v1/engine');
-export const actOnEngine = (what: EngineAct) => send<null>('/api/v1/engine/acts', what);
+export const actOnEngine = (what: EngineAct) => send<Opened>('/api/v1/engine/acts', what);

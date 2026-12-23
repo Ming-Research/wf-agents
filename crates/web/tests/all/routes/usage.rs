@@ -127,7 +127,7 @@ async fn a_works_usage_draws_a_work_that_never_ends_over_its_latest_days() {
         post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     pass(60_000).await;
     pass(8 * DAY).await;

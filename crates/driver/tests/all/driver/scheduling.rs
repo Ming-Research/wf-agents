@@ -1,7 +1,8 @@
-//! The driver as the scheduler: a work goes on once an open item of the running scope reaches it; no more rounds of
-//! agents of a project's works go on at once than the project has slots, a work taking a slot of its own project and no
-//! project's works waiting for another's, a work whose round ends keeping its slot for its next round, and a slot of a
-//! project that comes free going first to the project's works that have begun and then to those that wait for one, in
+//! The driver as the scheduler: a work goes on once its item is opened, or a running item of its project depends on
+//! it; no more rounds of agents of a project's works go on at once than the project has slots, a work taking a slot of
+//! its own project and no project's works waiting for another's, a work whose round ends keeping its slot for its next
+//! round, and a slot of a project that comes free going first to the project's works that have begun and then to those
+//! that wait for one, in
 //! the engine's order, which a move among the items an item depends on changes; a work that has begun keeping its slot
 //! while it waits for a tool, its review, the owner's answer or its merge, or while the engine's pause holds it, until
 //! it ends, its item stops running or it waits for items, the slots held being read back as the driver opens, and the
@@ -839,8 +840,8 @@ fn a_close_lets_the_round_under_way_end_and_then_the_work_gives_back_its_slot() 
     assert_eq!(h.d().held(first), Some(Holder::Slot));
 }
 
-// A hold stops its item's work and, as every item that depends on it is on hold, the item it depends on: the round
-// under way ends, no round begins after it and no slot is held, and once the hold is lifted the work goes on. Fails
+// A hold stops its item's work and, as every item of its project that depends on it is on hold, the item it depends
+// on: the round under way ends, no round begins after it and no slot is held, and once the hold is lifted the work goes on. Fails
 // where a hold is not handed down to an item only held items wait for, or stops a round under way.
 #[test]
 fn a_hold_stops_the_items_only_held_items_wait_for_until_it_is_lifted() {

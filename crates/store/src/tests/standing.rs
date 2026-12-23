@@ -152,34 +152,83 @@ fn the_running_scope_reaches_down_from_each_open_item() {
     assert_eq!(none.standing(ItemNumber(1)), ItemStanding::Out);
 }
 
-// An item is on hold where every item that depends on it is, whatever project each is of, and a hold is said before
-// the running scope: an item on hold outside the scope stands on hold, which names why. Reference: the plan of #1486,
-// part 2 (`hold_of`: an item is on hold where its dependents that have not ended, of any project, are not empty and all
-// are on hold; `standing`: on hold is decided before out). Fails where the hold of an item of another project is not
-// handed down, or where an item outside the scope stands out though it is on hold.
+// An item is on hold where every item of its project that depends on it is, and a hold is said before the running
+// scope: an item on hold outside the scope stands on hold, which names why. What items of other projects depend on
+// changes nothing. Reference: the answers of #1805 (a hold goes down within a project; decided before out). Fails where
+// a hold is handed to an item of another project, or where an item outside the scope stands out though it is on hold.
 #[test]
-fn a_hold_is_handed_down_across_projects_and_said_before_the_running_scope() {
+fn a_hold_is_handed_down_within_a_project_and_said_before_the_running_scope() {
     let of = |project: &str, mut item: Item| {
         item.project = Some(project.into());
         item
     };
-    // 1, of the project `p`, is on hold; 2, of the project `q`, only 1 depends on; 3, of `q`, 1 and 4 depend on.
+    // 1, of the project `p`, is on hold and depends on 2, of `p`, and on 3 and 5, of `q`; 4, of `q`, depends on 3.
     let all = [
-        item(1, &[2, 3], vec![ItemChange::Hold(Some("after the release".into()))]),
-        of("q", item(2, &[], Vec::new())),
+        item(1, &[2, 3, 5], vec![ItemChange::Hold(Some("after the release".into()))]),
+        item(2, &[], Vec::new()),
         of("q", item(3, &[], Vec::new())),
         of("q", item(4, &[3], Vec::new())),
+        of("q", item(5, &[], Vec::new())),
     ];
     let items = Items::new(&all, BTreeSet::new(), set(&[4]));
     let held = Hold {
         from: ItemNumber(1),
         reason: "after the release".into(),
     };
-    assert_eq!(items.hold_of(ItemNumber(2)), Some(held.clone()));
     assert_eq!(items.standing(ItemNumber(2)), ItemStanding::OnHold(held.clone()));
     assert_eq!(items.standing(ItemNumber(1)), ItemStanding::OnHold(held));
-    // 4, not on hold and open, keeps 3 running.
-    assert_eq!(items.hold_of(ItemNumber(3)), None);
+    assert_eq!(items.standing(ItemNumber(3)), ItemStanding::Running);
+    // Only an item of another project depends on 5: it is held by none, and reached by none.
+    assert_eq!(items.standing(ItemNumber(5)), ItemStanding::Out);
+}
+
+// An open item brings into the scope only what it depends on in its own project: what it depends on in another runs as
+// that project's own items are opened. Reference: the answers of #1805. Fails where the scope goes into another project.
+#[test]
+fn the_running_scope_does_not_reach_into_another_project() {
+    let of = |project: &str, mut item: Item| {
+        item.project = Some(project.into());
+        item
+    };
+    // 1 and 2 are of `p`, 3 and 4 of `q`: 1 depends on 2 and on 3, which depends on 4.
+    let all = [
+        item(1, &[2, 3], Vec::new()),
+        item(2, &[], Vec::new()),
+        of("q", item(3, &[4], Vec::new())),
+        of("q", item(4, &[], Vec::new())),
+    ];
+    let items = Items::new(&all, BTreeSet::new(), set(&[1]));
+    assert_eq!(items.standing(ItemNumber(2)), ItemStanding::Running);
+    assert_eq!(items.standing(ItemNumber(3)), ItemStanding::Out);
+    assert_eq!(items.standing(ItemNumber(4)), ItemStanding::Out);
+    // With the root of each project opened, 1 and 3, every item of both runs.
+    let items = Items::new(&all, BTreeSet::new(), set(&[1, 3]));
+    for number in 1..=4 {
+        assert_eq!(items.standing(ItemNumber(number)), ItemStanding::Running, "{number}");
+    }
+}
+
+// Only an item that goes on brings what it depends on into the scope: one on hold or ended does not, though it is open.
+// Reference: the answers of #1805 (held-pull). Fails where an item runs for a dependent that does not go on while its
+// other one is closed.
+#[test]
+fn an_item_on_hold_or_ended_brings_nothing_into_the_running_scope() {
+    // 3 is depended on by 1, open, and by 2, neither open nor on hold.
+    let all = |changes| {
+        [
+            item(1, &[3], changes),
+            item(2, &[3], Vec::new()),
+            item(3, &[], Vec::new()),
+        ]
+    };
+    let held = all(vec![ItemChange::Hold(Some("later".into()))]);
+    let items = Items::new(&held, BTreeSet::new(), set(&[1]));
+    assert_eq!(items.standing(ItemNumber(3)), ItemStanding::Out);
+    let ended = all(Vec::new());
+    let items = Items::new(&ended, set(&[1]), set(&[1]));
+    assert_eq!(items.standing(ItemNumber(3)), ItemStanding::Out);
+    // Open and going on, 1 brings it.
+    let items = Items::new(&ended, BTreeSet::new(), set(&[1]));
     assert_eq!(items.standing(ItemNumber(3)), ItemStanding::Running);
 }
 
@@ -203,4 +252,23 @@ fn an_item_that_has_ended_is_on_hold_only_where_it_was_put_on_hold_itself() {
     // Not ended, 3 is on hold with 1 and 2.
     let items = Items::new(&all, set(&[4]), BTreeSet::new());
     assert_eq!(items.hold_of(ItemNumber(3)).map(|h| h.from), Some(ItemNumber(1)));
+}
+
+// A hold on a project's root keeps every item of the project, one that an item of another project depends on too
+// (#1805: under Whitefoot's held root, an item a wf-agents item depended on ran). Reference: the help of
+// `wf-agents hold`: a project's root holds every item of the project.
+#[test]
+fn a_held_root_keeps_an_item_that_another_project_depends_on() {
+    let of = |project: &str, mut item: Item| {
+        item.project = Some(project.into());
+        item
+    };
+    // 1 is the root of `p`, on hold, and depends on 2; 3 is the root of `q` and depends on 2 too.
+    let all = [
+        item(1, &[2], vec![ItemChange::Hold(Some("later".into()))]),
+        item(2, &[], Vec::new()),
+        of("q", item(3, &[2], Vec::new())),
+    ];
+    let items = Items::new(&all, BTreeSet::new(), set(&[1, 3]));
+    assert_eq!(items.hold_of(ItemNumber(2)).map(|hold| hold.from), Some(ItemNumber(1)));
 }

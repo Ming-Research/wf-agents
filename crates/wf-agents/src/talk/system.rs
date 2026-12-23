@@ -6,7 +6,7 @@ use hyper::Method;
 use web::outside::{By, Cannot};
 use web::system::usage::Usage;
 use web::system::{Figure, Going, LISTED, LatestStanding, LeftOf, Past, Rest, System, UnderWay, WaitReason, WaitedFor};
-use web::works::{Against, Engine, EngineAct};
+use web::works::{Against, Engine, EngineAct, Opened};
 
 use super::said::{call_past, cost_past, dollars, duration, given_by, spent, time_past, utc};
 use super::{clock, item_number, send, standing, usage, work_number};
@@ -166,11 +166,72 @@ pub(crate) async fn rounds_under_way(address: SocketAddr) -> Result<Vec<String>,
         .collect())
 }
 
-/// Opens or closes items in the running scope, and says how the engine stands after it.
+/// Opens or closes items in the running scope, and says what an open did and how the engine stands after it.
 pub(super) async fn scope(address: SocketAddr, act: EngineAct) -> Result<String, String> {
-    send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
+    let did = match act {
+        EngineAct::Open { item } => {
+            let opened: Opened = send(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
+            Some(opened_said(&opened, item))
+        }
+        _ => {
+            send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
+            None
+        }
+    };
     let after: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
-    Ok(standing(&after))
+    let now = standing(&after);
+    Ok(match did {
+        Some(did) => format!("{did}\n{now}"),
+        None => now,
+    })
+}
+
+/// How many items of other projects the answer of an open names; the rest it counts.
+const AWAITED_LISTED: usize = 10;
+
+/// What an open did, in lines: what came to run in each project, what that waits for in other projects and does not
+/// run, and the hold on the item opened.
+fn opened_said(opened: &Opened, item: Option<u64>) -> String {
+    let mut lines = Vec::new();
+    if let (Some(item), Some(by)) = (item, opened.held) {
+        let item = item_number(item);
+        let by = item_number(by);
+        lines.push(format!(
+            "{item} is on hold by the hold of {by}: it does not run until that hold is lifted."
+        ));
+    }
+    if opened.projects.is_empty() {
+        lines.push("No item that did not run before runs now.".to_string());
+    }
+    for of in &opened.projects {
+        // default: an item kept before items had projects is of none.
+        let project = of.project.as_deref().unwrap_or("no project");
+        let items = if of.running == 1 { "item runs" } else { "items run" };
+        lines.push(format!(
+            "{project}: {} more {items} now, {} of them waiting for items.",
+            of.running, of.waiting
+        ));
+    }
+    if !opened.awaited.is_empty() {
+        lines.push("They wait for these items of other projects, which do not run:".to_string());
+        for awaited in opened.awaited.iter().take(AWAITED_LISTED) {
+            let number = item_number(awaited.item);
+            // default: an item kept before items had projects is of none.
+            let project = awaited.project.as_deref().unwrap_or("no project");
+            let why = match awaited.hold {
+                Some(by) => format!("on hold by the hold of {}; lift that hold first", item_number(by)),
+                None => format!("outside the running scope; `wf-agents open {}` runs it", awaited.item),
+            };
+            lines.push(format!("  {number} ({project}): {why}."));
+        }
+        let more = opened.awaited.len().saturating_sub(AWAITED_LISTED);
+        if more > 0 {
+            lines.push(format!(
+                "  and {more} more; `wf-agents layer <item>` lists what an item depends on and how each stands."
+            ));
+        }
+    }
+    lines.join("\n")
 }
 
 /// A measure of a round under way, in words: what it is, and whether it is past the line it is judged by, with what
@@ -717,7 +778,7 @@ fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<St
 mod tests {
     use super::*;
     use web::system::{Counts, Whole};
-    use web::works::Spent;
+    use web::works::{Awaited, OpenedProject, Spent};
 
     // The system view says, by project and day, the latest first and bounded as every list is, how many calls of
     // run_tests the fast check's budget kept tests of from their end, and how many tests it stopped, did not start and
@@ -1687,5 +1748,50 @@ mod tests {
         let asked = asked.join().expect("the server ran");
         assert!(asked[0].contains("by=model&limit=3"), "{}", asked[0]);
         assert!(asked[1].contains("by=account&limit=3"), "{}", asked[1]);
+    }
+
+    // What an open did is said per project, with each item of another project it waits for told as outside the scope or
+    // held, and no more than ten of them. Reference: the plan of #1805, its acceptance 6. Fails where a held item is
+    // told to be opened, where the hold on the opened item is left out, or where the list is not cut.
+    #[test]
+    fn an_open_says_what_came_to_run_and_what_it_waits_for_elsewhere() {
+        let awaited = |item: u64, hold: Option<u64>| Awaited {
+            item,
+            project: Some("q".into()),
+            hold,
+        };
+        let opened = Opened {
+            projects: vec![OpenedProject {
+                project: Some("p".into()),
+                running: 3,
+                waiting: 1,
+            }],
+            awaited: vec![awaited(20, None), awaited(21, Some(30))],
+            held: None,
+        };
+        assert_eq!(
+            opened_said(&opened, Some(7)),
+            "p: 3 more items run now, 1 of them waiting for items.\n\
+             They wait for these items of other projects, which do not run:\n  \
+             #20 (q): outside the running scope; `wf-agents open 20` runs it.\n  \
+             #21 (q): on hold by the hold of #30; lift that hold first."
+        );
+
+        let held = Opened {
+            projects: Vec::new(),
+            awaited: (1..=12).map(|item| awaited(item, None)).collect(),
+            held: Some(2),
+        };
+        let said = opened_said(&held, Some(7));
+        assert!(
+            said.starts_with("#7 is on hold by the hold of #2: it does not run until that hold is lifted.\n"),
+            "{said}"
+        );
+        assert!(said.contains("\nNo item that did not run before runs now.\n"), "{said}");
+        assert!(said.contains("#10 (q)") && !said.contains("#11 (q)"), "{said}");
+        assert!(
+            said.ends_with("and 2 more; `wf-agents layer <item>` lists what an item depends on and how each stands."),
+            "{said}"
+        );
     }
 }

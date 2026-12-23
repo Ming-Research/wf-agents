@@ -1,6 +1,6 @@
 //! `POST /api/v1/items/changes` of holds: an item put on hold stops its work once the round under way ends, and so does
-//! every item that only items on hold wait for, each saying so in what it does now, the hold first and with the item it
-//! was put on, before whatever else the work waits for; the hold lifted, they run again.
+//! every item of its project that only items on hold wait for, each saying so in what it does now, the hold first and
+//! with the item it was put on, before whatever else the work waits for; the hold lifted, they run again.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
