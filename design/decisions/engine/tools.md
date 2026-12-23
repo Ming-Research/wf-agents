@@ -93,6 +93,13 @@ Before each start of an isolated read, the installed program is run on a copy of
 - rejected: an agent proposed that the engine work out which tests a change affects and run those; the architect rejected it for the owner, because the changes that broke were to flow words and fixtures, which nearly every test depends on, and the working out would be kept.
 - rejected: an agent proposed also reading the logs and artifacts of any run by its number; the architect rejected it for the owner, because every project's agents could then read any run of the repository, and how much of an artifact to give would need rules.
 
+### decision a-run-that-names-only-checks-is-not-told-test-results-are-missing
+A run that names no test is not told test results are missing: with a passed check it says no test was named and what came of its JUnit files; an unreadable file says why.
+- replaced: Telling a names-only run with no JUnit file that no test's result is known was on main; the architect changed it for the owner, because a normal run read as a failed one.
+- rejected: an agent proposed that a project declare which checks run tests, and that a declared check which passes without JUnit results be named in the result; the architect rejected it for the owner, because it adds a declaration key and an engine rule for a case the repository has not had.
+- rejected: an agent proposed saying nothing of result files where no test is named; the architect rejected it for the owner, because a check that runs tests and uploads no result would then pass as normal.
+- rejected: an agent proposed an exception to principle nothing-passes-for-normal for a names-only run; the architect rejected it for the owner, because a sentence said beside the passed check meets the principle.
+
 ### decision no-cell-runs-the-tests
 No cell of a flow runs the tests a cell asks for: they stay a call within that cell's run.
 - rejected: an agent proposed a cell of the engine that runs the tests each cell asks for, with the request and the result as data; the owner rejected it, because it was there only to show a cell's CI run on the page, and a row for each tool on the chart shows that just as well.

@@ -3390,6 +3390,14 @@ pub struct ResultWords {
     /// What it came to: `{passed}` of `{total}`, tests and checks, apart by `came_join`.
     pub came_tests: String,
     pub came_checks: String,
+    /// Said after `came_checks` of a fast run that names no test, where a check passed and no JUnit file came. Absent in
+    /// earlier flows.
+    pub came_no_results: Option<String>,
+    /// Said after `came_checks` of a fast run that names no test, where a check passed and JUnit files came: `{jobs}` the
+    /// jobs that sent one. Absent in earlier flows.
+    pub came_results: Option<String>,
+    /// Said after `came_results` where a passed check sent no file: `{checks}` those checks. Absent in earlier flows.
+    pub came_results_unknown: Option<String>,
     pub came_join: String,
     /// What the fast run came to beside what was asked for: `{failed}` tests nobody named that did not pass, and the
     /// jobs `{jobs}` that are no named check and did not pass.

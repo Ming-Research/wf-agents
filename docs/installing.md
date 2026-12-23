@@ -2,10 +2,10 @@
 
 How to get the program `wf-agents` that an installation runs: for whoever installs a new build, which is the overseer,
 the session outside the engine that does for the projects' architects what they cannot. It covers the one command that
-installs a build; what the engine keeps of each run it makes; the GitHub App the engine acts as on GitHub; and, at its
-end, what a machine of self-hosted runners needs where measurements run on it: the gate, or the promise that only the
-engine dispatches there. What belongs to one machine, such as how the engine is started again after it stops, is that
-installation's own and is not said here beyond what the command needs.
+installs a build; what the engine keeps of each run it makes; the files a project declares `temporary`; the GitHub App
+the engine acts as on GitHub; and, at its end, what a machine of self-hosted runners needs where measurements run on it:
+the gate, or the promise that only the engine dispatches there. What belongs to one machine, such as how the engine is
+started again after it stops, is that installation's own and is not said here beyond what the command needs.
 
 The program is made by the workflow `build.yml` on each push to `main`, for macOS on arm64, with the owner's page and
 the flows built into it, and kept 30 days as the artifact `wf-agents-macos-arm64-<commit>`. Nothing is compiled on the
@@ -619,6 +619,34 @@ for a commit no agent made:
 4. Check, in each project's repository after a fetch, that `git log --all --format='%an <%ae>|%cn <%ce>' | sort -u`
    gives the identity alone.
 5. Write `[commits]` into the settings, and start the new engine.
+
+## Files a project declares temporary
+
+A project's `wf-agents.toml` can name files that a work makes for a trial and that must never merge. They go in the
+`temporary` list of the `[protected]` table:
+
+```toml
+[protected]
+paths = [".github/workflows/", "wf-agents.toml"]
+temporary = [".github/workflows/tmp-*"]
+```
+
+Each entry ends in one `*`. The text before the `*` is the start of a file's name, and it must lie under a directory
+named in `paths`. The `*` stands for the rest of the name, which may not contain `/`: `.github/workflows/tmp-*` matches
+`.github/workflows/tmp-a.yml`, and not `.github/workflows/tmp-x/a.yml`. An entry that breaks these rules makes the whole
+`wf-agents.toml` unusable.
+
+A file that a work holds is never asked about and never merges. While the work holds one, the check before its merge
+fails and names each such file. Deleting a file that main holds is a change like any other, and is asked about.
+
+What happens when the declaration cannot be used depends on when the engine sees it:
+
+- If main gains an unusable `wf-agents.toml` while the engine runs, the engine keeps the last declaration it could use,
+  and says why main's cannot be used.
+- If the engine starts while main already holds one, the project is held: its works do not advance. Once main holds a
+  usable declaration, restart the engine; the project is not carried again before then. Changing the project's
+  repository, main branch or GitHub repository in the settings is no way round this: that makes another project, which
+  runs on the new repository or branch.
 
 ## A machine only the engine dispatches to
 

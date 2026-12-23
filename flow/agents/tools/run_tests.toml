@@ -53,6 +53,11 @@ which_fast = "fast workflow"
 which_full = "full workflows"
 came_tests = "{passed} of the {total} tests passed"
 came_checks = "{passed} of the {total} checks passed"
+# Said after `came_checks` of a fast run that names no test, where a check passed: where no JUnit file came, `came_no_results`;
+# where one came, `came_results`, with `came_results_unknown` for the passed checks that sent no file.
+came_no_results = "no test named, no test result file"
+came_results = "no test named; test result files came from {jobs}"
+came_results_unknown = "no result file came from {checks}, and the engine cannot tell whether they have test results"
 came_beside = "tests you did not name that did not pass: {failed}"
 came_jobs = "failed jobs: {jobs}"
 no_job = "No job named {job} ran in the fast run of this request."

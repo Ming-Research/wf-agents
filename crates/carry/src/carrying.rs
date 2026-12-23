@@ -443,8 +443,9 @@ impl Carrying {
             let running = state.settings.projects.get(name);
             let carried = state.projects.get(name);
             let same = running.is_some_and(|running| same_repository(running, project));
-            // A project the engine holds for its declaration stays held until the engine starts again: nothing reads its
-            // declaration again as the settings change.
+            // A project the engine holds for its declaration stays held until the engine starts again.
+            // A change of its repository, main branch or GitHub repository makes another project, read
+            // from its own main. Nothing else reads its declaration again as the settings change.
             if same && carried.is_none() {
                 continue;
             }

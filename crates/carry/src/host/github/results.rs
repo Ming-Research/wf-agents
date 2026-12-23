@@ -196,19 +196,37 @@ fn directory_and_name(path: &str) -> (&str, &str) {
     }
 }
 
+/// Whether the files of an artifact hold a `.xml` file, which [`read`] takes as JUnit.
+pub fn holds_xml(files: &[(String, Vec<u8>)]) -> bool {
+    files.iter().any(|(path, _)| path.ends_with(".xml"))
+}
+
+/// Adds to a run the nightly lists its files hold, each as [`read`] reads them.
+fn add_nightly_lists(files: &[(String, Vec<u8>)], run: &mut Run) -> Result<(), String> {
+    for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(NIGHT_FILES)) {
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
+        run.night.add(text);
+    }
+    Ok(())
+}
+
+/// What the files of a run that names no test say, where the run holds no `.xml` file: no test result, as none is due,
+/// and the nightly lists the files hold, as [`read`] reads them. Fails as [`read`] does where a list is not text.
+pub fn read_unnamed(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
+    let mut run = Run::default();
+    add_nightly_lists(files, &mut run)?;
+    Ok(run)
+}
+
 /// Reads the files of a run's artifact, each as its path in the artifact and its bytes: every file whose path ends in
 /// `.xml`, and every file that lists the project's nightly tests ([`NIGHT_FILES`]), the others left alone. Fails, saying
 /// which file and why, when one is not JUnit XML the engine reads, or a list is not text, or when there is no JUnit
 /// file: a test of a file that cannot be read may be any of those named, so none is read as passed.
 pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
     let mut run = Run::default();
-    let mut any = false;
-    for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(NIGHT_FILES)) {
-        let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
-        run.night.add(text);
-    }
+    let any = holds_xml(files);
+    add_nightly_lists(files, &mut run)?;
     for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(".xml")) {
-        any = true;
         let job = job_of(path);
         if !run.reported.iter().any(|j| j == job) {
             run.reported.push(job.to_string());
@@ -1087,6 +1105,25 @@ error[E0599]: no method named `rounds_mark` found
         let none = read(std::slice::from_ref(&junit)).unwrap();
         assert_eq!(none.night, Night::default(), "no list names no test");
         let broken = read(&[junit, ("nightly-tests.txt".to_string(), vec![0xff, 0xfe])]);
+        assert!(broken.unwrap_err().contains("nightly-tests.txt is not UTF-8"));
+    }
+
+    // A run that names no test uploads no `.xml` file, but a list of the nightly tests its artifact holds is still read,
+    // as a run with a JUnit file reads it: no test result is due, and the list is kept. Without a list, the read is empty.
+    #[test]
+    fn a_run_that_names_no_test_keeps_the_nightly_lists_its_files_hold() {
+        let list = file("rust-nightly-tests.txt", "binary::a\tslow_one\n");
+        let files = std::slice::from_ref(&list);
+        assert!(!holds_xml(files));
+        let run = read_unnamed(files).unwrap();
+        assert!(run.night.has("binary::a", "slow_one"), "the list is kept");
+        assert!(run.cases.is_empty(), "no test is due, so none is read");
+        assert!(
+            read(files).unwrap_err().contains("no JUnit file"),
+            "a read that wants JUnit still says it is missing"
+        );
+        assert_eq!(read_unnamed(&[]).unwrap().night, Night::default(), "no files, no list");
+        let broken = read_unnamed(&[("nightly-tests.txt".to_string(), vec![0xff, 0xfe])]);
         assert!(broken.unwrap_err().contains("nightly-tests.txt is not UTF-8"));
     }
 

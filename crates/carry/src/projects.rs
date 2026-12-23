@@ -10,11 +10,11 @@
 //! work's item ([`ByProject`]). A project whose declaration cannot be used is held, and says why: nothing of its works
 //! is carried out, each round of them fails with the reason, which pauses the work with it, and the other projects go
 //! on. The declaration is read as the engine starts, so that a held project is carried again by a start after it is
-//! mended, and read again as the project's main moves ([`crate::refresh`]): a newer one the engine cannot use holds
-//! nothing, and the project goes on with the last it could use. A work whose item has no project these settings name
-//! has its round fail, saying so, and its call answered in the words beside the flows: nothing of it is carried out in a
-//! repository that is not its own. A work whose item has no project at all, as one added before items had projects, made
-//! nothing in any repository the engine knows of now, and is let go of as it ends.
+//! mended. A running project is read again as the project's main moves ([`crate::refresh`]): a newer one the engine
+//! cannot use holds nothing, and the project goes on with the last it could use. A work whose item has no project these
+//! settings name has its round fail, saying so, and its call answered in the words beside the flows: nothing of it is
+//! carried out in a repository that is not its own. A work whose item has no project at all, as one added before items
+//! had projects, made nothing in any repository the engine knows of now, and is let go of as it ends.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;

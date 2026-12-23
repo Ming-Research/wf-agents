@@ -43,9 +43,11 @@
 //!
 //! What is said of a run: each test, with what became of it, how long it took and what a failed one said; and each
 //! job of the workflow, with how it ended and, where it ran to a conclusion, the wall time GitHub records for it. A
-//! run that uploaded no JUnit the engine can read is said so: no result is guessed from a log. A job that failed with
-//! no failed test of its own to say why, as a lint, is said with what the step that failed it printed, whole, read from
-//! its log on GitHub with the engine's token (`log`); a log that cannot be read is said so, and nothing else.
+//! run that names a test, or is a full workflow, and uploaded no JUnit the engine can read is said so: no result is
+//! guessed from a log. A run that names no test, with a check passed, says that no test was named; with no JUnit file
+//! it says none came, and with one it says which jobs sent one and which passed checks sent none. A job that failed
+//! with no failed test of its own to say why, as a lint, is said with what the step that failed it printed, whole, read
+//! from its log on GitHub with the engine's token (`log`); a log that cannot be read is said so, and nothing else.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -269,6 +271,11 @@ struct Plan<'a> {
     /// A job of the run, asked to run again in its own run in place of the run being asked for anew: the wait asks for
     /// that, where the run does not show the attempt after it already, and waits for the run to end as that attempt.
     rerun: Option<Rerun>,
+    /// Whether this is a fast run that names no test, so that its tests job does not run and uploads no JUnit file:
+    /// where its artifact holds no `.xml` file, its result is what [`Reader::read_unnamed`] gives, not a missing file.
+    /// False for a full workflow, whose tests job runs without names, so a missing JUnit file is a missing result there,
+    /// and for a measurement, which has its own workflow and reads metrics, not JUnit.
+    names_no_test: bool,
 }
 
 /// A job of a run that is asked to run again in its run: the run's number and the job's.
@@ -581,6 +588,12 @@ trait Reader: Sync {
     /// What the files of the artifact say, or why they say nothing.
     fn read(&self, files: &[File]) -> Result<Self::Read, String>;
 
+    /// What the reader gives for a run that names no test whose artifact holds no `.xml` file, as the files it does
+    /// read say; none where the reader has no such result, and its artifact is then an error to read.
+    fn read_unnamed(&self, _files: &[File]) -> Option<Result<Self::Read, String>> {
+        None
+    }
+
     /// What each step of the commands the run's jobs ran took, as the files of seconds of the artifact say, and the
     /// budgets its files of budgets give; none for a reader whose artifact has none.
     fn seconds(&self, _artifacts: &[Artifact]) -> Result<results::Steps, String> {
@@ -599,6 +612,10 @@ impl Reader for Junit {
 
     fn read(&self, files: &[File]) -> Result<results::Run, String> {
         results::read(files)
+    }
+
+    fn read_unnamed(&self, files: &[File]) -> Option<Result<results::Run, String>> {
+        Some(results::read_unnamed(files))
     }
 
     fn seconds(&self, artifacts: &[Artifact]) -> Result<results::Steps, String> {
@@ -2657,6 +2674,7 @@ impl<A: Api> GitHub<A> {
             notes: None,
             beside_first: None,
             rerun: None,
+            names_no_test: false,
         };
         // What each way out of this leaves of the turn asked for: the engine keeps it, as it ended ([`HoldRecord`]).
         let mut record = None;
@@ -3108,6 +3126,7 @@ impl<A: Api> GitHub<A> {
             notes,
             beside_first: None,
             rerun: None,
+            names_no_test: named.tests.is_empty(),
         };
         let source = request.runs.source(false);
         match self.execute(&plan, commit, stop, &Junit).await? {
@@ -3519,6 +3538,7 @@ impl<A: Api> GitHub<A> {
             notes: None,
             beside_first,
             rerun,
+            names_no_test: false,
         };
         Ok(self.execute(&plan, request.commit, stop, &Junit).await?.map(Some))
     }
@@ -5280,8 +5300,16 @@ impl<A: Api> GitHub<A> {
                             stop.note_read(fill(&check.copy_taken, &slots));
                         }
                     }
-                    let read = (reader.read(&Artifact::into_files(artifacts)))
-                        .map_err(|why| artifact(&said.artifact_unreadable, &why));
+                    let files = Artifact::into_files(artifacts);
+                    // A run that names no test uploads no JUnit file for one to be missing from: where its files hold
+                    // no `.xml` file, what they hold is read as it is, and no test result is missing.
+                    let unnamed = plan.names_no_test && !results::holds_xml(&files);
+                    // default: a run that names no test and whose reader has a result for one reads its files that way; every other run reads its files as they are.
+                    let read = match unnamed.then(|| reader.read_unnamed(&files)).flatten() {
+                        Some(read) => read,
+                        None => reader.read(&files),
+                    };
+                    let read = read.map_err(|why| artifact(&said.artifact_unreadable, &why));
                     match timed {
                         Ok(found) => {
                             steps = found;
@@ -5290,7 +5318,12 @@ impl<A: Api> GitHub<A> {
                         Err(why) => Err(artifact(&said.artifact_unreadable, &why)),
                     }
                 }
-                Ok(None) => Err(artifact(&said.artifact_missing, "")),
+                // No artifact at all: a run that names no test has no file to be missing, so its result is what no
+                // files give.
+                Ok(None) => match plan.names_no_test.then(|| reader.read_unnamed(&[])).flatten() {
+                    Some(read) => read,
+                    None => Err(artifact(&said.artifact_missing, "")),
+                },
                 // GitHub's limit, or its own fault, keeps the results from being read for now: not a run without
                 // results.
                 Err(failed) if failed.hindrance.is_some() => return Err(failed),
@@ -5549,7 +5582,8 @@ impl OnMain<'_> {
 /// pass, those the budget did not let finish, and the tests that passed, so that what a result cut at its end gives is
 /// what matters most: only tests are cut. Of the fast workflow it says each
 /// test the request named, and each job; of the full workflows, which name no test, only what did not pass: the tests
-/// that failed, and the jobs that did not pass. A run whose results could not be read says no test's result is known.
+/// that failed, and the jobs that did not pass. A run whose results could not be read says no test's result is known,
+/// unless it names no test; then its reason is said as it is.
 ///
 /// A test that failed and is red on the main of the project as well, which `on_main` gives, is said so beneath its line.
 /// A test that passed and took longer than `limit`, the limit the project declares for one test, is said so beside its
@@ -5680,7 +5714,12 @@ fn said_lines(
         let run = match &one.results {
             Ok(run) => run,
             Err(why) => {
-                unreadable.push(fill(&words.no_junit, &[("why", why)]));
+                // A run that names no test has no test results to be missing, so its read failure is said as it is.
+                let said_why = match role {
+                    Role::Fast if named.tests.is_empty() => why.clone(),
+                    _ => fill(&words.no_junit, &[("why", why)]),
+                };
+                unreadable.push(said_why);
                 continue;
             }
         };
@@ -5733,9 +5772,48 @@ fn said_lines(
         came.push(fill(&words.came_tests, &[("passed", &passed), ("total", &total)]));
     }
     if !checks.is_empty() {
-        let green = checks.iter().filter(|j| !red_job(j)).count().to_string();
+        let passed_checks = checks.iter().filter(|j| !red_job(j)).count();
+        let green = passed_checks.to_string();
         let all = checks.len().to_string();
         came.push(fill(&words.came_checks, &[("passed", &green), ("total", &all)]));
+        // A run that names no test, where a check passed, says what came of its JUnit files, as facts: none came, so no
+        // test was asked for and none came; some came, so the jobs that sent them are named, and the passed checks that
+        // sent none are said unknown, since the engine cannot tell whether they have test results. A run whose results
+        // could not be read is not said any of this: its reason is said by its own line.
+        let names_none = matches!(role, Role::Fast) && named.tests.is_empty();
+        let all_read = ran.iter().all(|one| one.results.is_ok());
+        let mut sent: Vec<&str> = Vec::new();
+        // default: a run whose results could not be read names no job here; `all_read` then keeps this sentence unsaid.
+        for read in ran.iter().filter_map(|one| one.results.as_ref().ok()) {
+            for job in &read.reported {
+                if !sent.contains(&job.as_str()) {
+                    sent.push(job.as_str());
+                }
+            }
+        }
+        if names_none && passed_checks > 0 && all_read {
+            if sent.is_empty() {
+                came.extend(words.came_no_results.clone());
+            } else {
+                came.extend(
+                    words
+                        .came_results
+                        .as_ref()
+                        .map(|text| fill(text, &[("jobs", &sent.join(", "))])),
+                );
+                let silent: Vec<&str> = (checks.iter())
+                    .filter(|j| !red_job(j) && !sent.contains(&j.name.as_str()))
+                    .map(|j| j.name.as_str())
+                    .collect();
+                came.extend(
+                    words
+                        .came_results_unknown
+                        .as_ref()
+                        .filter(|_| !silent.is_empty())
+                        .map(|text| fill(text, &[("checks", &silent.join(", "))])),
+                );
+            }
+        }
     }
     if matches!(role, Role::Fast) {
         if beside > 0 {
@@ -7175,6 +7253,7 @@ mod deadline {
             notes: None,
             beside_first: None,
             rerun: None,
+            names_no_test: false,
         }
     }
 

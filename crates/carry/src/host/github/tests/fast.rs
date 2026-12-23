@@ -988,6 +988,333 @@ async fn a_run_that_uploads_no_junit_is_said_so_and_a_log_that_cannot_be_read_is
     assert_eq!(hub.github().logs_asked(), [5]);
 }
 
+// A request that names only checks is not told that test results are missing: it asked for no test, so none is due. Its
+// run uploaded only the seconds of its lint, and what is said is the check's result.
+#[tokio::test]
+async fn a_request_that_names_only_checks_is_not_told_test_results_are_missing_when_only_seconds_came() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let files = vec![(
+        "lint/lint.seconds.csv".to_string(),
+        b"command,step,unit,seconds\nlint,clippy,,12.5\n".to_vec(),
+    )];
+    let lint = Check {
+        labels: vec!["self-hosted".to_string(), "github".to_string()],
+        ..job("lint", Outcome::Passed, 6)
+    };
+    let (said, _) = run_with(&hub, &head, vec![lint], files, &named(&[], &["lint"])).await;
+    assert!(
+        said.contains("1 of the 1 checks passed; no test named, no test result file."),
+        "{said}"
+    );
+    assert!(!said.contains("RUN-ARTIFACT-"), "{said}");
+    assert!(!said.contains("no JUnit file"), "{said}");
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+}
+
+// A request that names only checks, whose passed check left no artifact at all, is said its check's result and nothing
+// missing: a check that uploads nothing is normal where no test is asked for.
+#[tokio::test]
+async fn a_request_that_names_only_checks_is_said_its_check_passed_when_no_artifact_came() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(&head, vec![job("lint", Outcome::Passed, 1)], None);
+    let said = hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("said");
+    assert!(
+        said.contains("1 of the 1 checks passed; no test named, no test result file."),
+        "{said}"
+    );
+    assert!(!said.contains("RUN-ARTIFACT-"), "{said}");
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+}
+
+// A request that names only checks, whose failed check left no artifact, is said its check's result, not anything
+// missing.
+#[tokio::test]
+async fn a_request_that_names_only_checks_is_said_its_failed_check_when_no_artifact_came() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![job("lint", Outcome::Failed("failure".into()), 9)], None);
+    let said = hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("said");
+    assert!(said.contains("0 of the 1 checks passed"), "{said}");
+    assert!(!said.contains("no test named"), "{said}");
+    assert!(!said.contains("RUN-ARTIFACT-"), "{said}");
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+}
+
+// A request that names a test is still told that its run uploaded no JUnit results when the run uploaded only seconds.
+#[tokio::test]
+async fn a_request_that_names_a_test_is_still_told_no_junit_came_when_only_seconds_came() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let files = vec![(
+        "test/test.seconds.csv".to_string(),
+        b"command,step,unit,seconds\ntest,cargo,,12.5\n".to_vec(),
+    )];
+    let test = job("test", Outcome::Passed, 2);
+    let (said, _) = run_with(&hub, &head, vec![test], files, &named(&["tools::tests::a"], &[])).await;
+    assert!(
+        said.contains("The run uploaded no JUnit results the engine can read"),
+        "{said}"
+    );
+    assert!(!said.contains("no test named"), "{said}");
+}
+
+// A request that names only checks is told of a file of its artifact that is not JUnit, as one that names a test is.
+#[tokio::test]
+async fn a_request_that_names_only_checks_is_told_an_xml_file_that_is_not_junit() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let files = vec![(
+        "lint.xml".to_string(),
+        b"<report><testcase name=\"t\"/></report>".to_vec(),
+    )];
+    let (said, _) = run_with(
+        &hub,
+        &head,
+        vec![job("lint", Outcome::Passed, 6)],
+        files,
+        &named(&[], &["lint"]),
+    )
+    .await;
+    assert!(said.contains("lint.xml is not JUnit"), "{said}");
+    assert!(!said.contains("no test named"), "{said}");
+}
+
+// A request that names only checks is told when its seconds cannot be read, as a request that names a test is.
+#[tokio::test]
+async fn a_request_that_names_only_checks_is_told_when_its_seconds_cannot_be_read() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let files = vec![("lint/lint.seconds.csv".to_string(), b"not,the,header\n".to_vec())];
+    let (said, _) = run_with(
+        &hub,
+        &head,
+        vec![job("lint", Outcome::Passed, 6)],
+        files,
+        &named(&[], &["lint"]),
+    )
+    .await;
+    assert!(
+        said.contains("RUN-ARTIFACT-UNREADABLE test-results: lint/lint.seconds.csv"),
+        "{said}"
+    );
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+    assert!(!said.contains("no test named"), "{said}");
+}
+
+// A request that names only checks, whose results GitHub refuses to give for a cause no wait mends, is said so in the
+// words of that refusal, and not as a run that uploaded no JUnit. Fails where the refusal is said with the sentence.
+#[tokio::test]
+async fn a_request_that_names_only_checks_is_said_its_results_could_not_be_fetched() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(&head, vec![job("lint", Outcome::Passed, 6)], None);
+    hub.github().refuse_artifact(Some("HTTP 410: Gone"));
+    let said = hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("said");
+    assert!(
+        said.contains("RUN-ARTIFACT-NOT-FETCHED test-results: HTTP 410: Gone"),
+        "{said}"
+    );
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+    assert!(!said.contains("no test named"), "{said}");
+}
+
+// A request that names only checks, whose run the engine cut for its time, is said that it was cut, and not that its
+// test results are missing. Fails where the cut is said with the sentence.
+#[tokio::test]
+async fn a_request_that_names_only_checks_cut_for_its_time_is_said_so_and_not_that_results_are_missing() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.too_long = "1s".to_string();
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    let lint = Check {
+        runner: Some("runner-1".to_string()),
+        ..job("lint", Outcome::Broken("cancelled".to_string()), 9)
+    };
+    hub.github().fast(&head, vec![check("lint", Outcome::Pending)], None);
+    hub.github().cancels_into(vec![lint]);
+    hub.github().logged(9, &cancelled_log());
+    let asked = named(&[], &["lint"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
+    assert!(said.contains("the run did not complete within"), "{said}");
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+    assert!(!said.contains("no test named"), "{said}");
+}
+
+// A request that names only checks, where one passed check uploaded JUnit and another passed check sent no file, is said
+// that no test was named, which job sent the JUnit, and that the engine cannot tell whether the other check has test
+// results. Fails where the run is said nothing of its files, or where the other check is not said unknown.
+#[tokio::test]
+async fn a_request_that_names_only_checks_says_which_job_sent_junit_beside_a_passed_check_that_sent_none() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.checks = ["lint", "all-rust-tests"].map(String::from).to_vec();
+    });
+    let head = hub.committed().await;
+    let files = vec![(
+        "all-rust-tests/junit.xml".to_string(),
+        br#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a" time="0.12"/></testsuite></testsuites>"#
+            .to_vec(),
+    )];
+    let jobs = vec![
+        job("lint", Outcome::Passed, 6),
+        job("all-rust-tests", Outcome::Passed, 7),
+    ];
+    let (said, _) = run_with(&hub, &head, jobs, files, &named(&[], &["lint", "all-rust-tests"])).await;
+    assert!(
+        said.contains(
+            "2 of the 2 checks passed; no test named; test result files came from all-rust-tests; no result file came \
+             from lint, and the engine cannot tell whether they have test results."
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("no test named, no test result file"), "{said}");
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+}
+
+// A request that names only checks, where every passed check uploaded its JUnit file, is said which jobs sent them and
+// nothing unknown, since no passed check is without its file. Fails where a passed check is said unknown though all of
+// them came.
+#[tokio::test]
+async fn a_request_that_names_only_checks_says_which_job_sent_junit_where_every_passed_check_sent_one() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.checks = ["all-rust-tests"].map(String::from).to_vec();
+    });
+    let head = hub.committed().await;
+    let files = vec![(
+        "all-rust-tests/junit.xml".to_string(),
+        br#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a" time="0.12"/></testsuite></testsuites>"#
+            .to_vec(),
+    )];
+    let (said, _) = run_with(
+        &hub,
+        &head,
+        vec![job("all-rust-tests", Outcome::Passed, 7)],
+        files,
+        &named(&[], &["all-rust-tests"]),
+    )
+    .await;
+    assert!(
+        said.contains("1 of the 1 checks passed; no test named; test result files came from all-rust-tests."),
+        "{said}"
+    );
+    assert!(!said.contains("cannot tell"), "{said}");
+    assert!(!said.contains("no result file came"), "{said}");
+}
+
+// A request that names only checks, where one passed check sent its file, another passed check sent none, and a failed
+// check sent none, is said the passed check that sent none as unknown, and not the failed one. The failed check is one of
+// the checks that did not pass, so it is not among the 2 that passed in "2 of the 3 checks passed". Fails where the failed
+// check is named among those whose results are unknown.
+#[tokio::test]
+async fn a_request_that_names_only_checks_says_unknown_only_for_the_passed_check_that_sent_none() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.checks = ["lint", "all-rust-tests", "page"].map(String::from).to_vec();
+    });
+    let head = hub.committed().await;
+    let files = vec![(
+        "all-rust-tests/junit.xml".to_string(),
+        br#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a" time="0.12"/></testsuite></testsuites>"#
+            .to_vec(),
+    )];
+    let jobs = vec![
+        job("lint", Outcome::Passed, 6),
+        job("all-rust-tests", Outcome::Passed, 7),
+        job("page", Outcome::Failed("failure".into()), 9),
+    ];
+    let (said, _) = run_with(
+        &hub,
+        &head,
+        jobs,
+        files,
+        &named(&[], &["lint", "all-rust-tests", "page"]),
+    )
+    .await;
+    assert!(
+        said.contains(
+            "2 of the 3 checks passed; no test named; test result files came from all-rust-tests; no result file came \
+             from lint, and the engine cannot tell whether they have test results."
+        ),
+        "{said}"
+    );
+}
+
+// A request that names only checks, with one check passed and one failed and no artifact at all, is said that no test was
+// named and no test result file came, beside the count of the checks that passed.
+#[tokio::test]
+async fn a_request_that_names_only_checks_says_no_test_named_beside_a_passed_check_and_a_failed_one() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.checks = ["lint", "page"].map(String::from).to_vec();
+    });
+    let head = hub.committed().await;
+    let jobs = vec![
+        job("lint", Outcome::Passed, 1),
+        job("page", Outcome::Failed("failure".into()), 2),
+    ];
+    hub.github().fast(&head, jobs, None);
+    let said = hub
+        .named_check(&named(&[], &["lint", "page"]))
+        .await
+        .unwrap()
+        .expect("said");
+    assert!(
+        said.contains("1 of the 2 checks passed; no test named, no test result file."),
+        "{said}"
+    );
+}
+
+// A request that names only checks, where one check passed and another was cut short for its time, and the passed check
+// uploaded only its seconds, is said the cut and not that no test was named: the run did not finish, so it says its cut
+// alone. Fails where the sentence is said beside the cut.
+#[tokio::test]
+async fn a_request_that_names_only_checks_cut_short_beside_a_passed_check_is_not_said_no_test_named() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.too_long = "1s".to_string();
+        ci.fast.checks = ["lint", "page"].map(String::from).to_vec();
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    let files = vec![(
+        "lint/lint.seconds.csv".to_string(),
+        b"command,step,unit,seconds\nlint,clippy,,12.5\n".to_vec(),
+    )];
+    let lint = Check {
+        labels: vec!["self-hosted".to_string(), "github".to_string()],
+        ..job("lint", Outcome::Passed, 6)
+    };
+    let page = Check {
+        runner: Some("runner-1".to_string()),
+        ..job("page", Outcome::Broken("cancelled".to_string()), 9)
+    };
+    hub.github().fast(
+        &head,
+        vec![lint.clone(), check("page", Outcome::Pending)],
+        Some(("test-results", files)),
+    );
+    // A cancelled run lists each job as the cancel left it: the lint that passed before the cut, and the page it cut.
+    hub.github().cancels_into(vec![lint, page]);
+    hub.github().logged(9, &cancelled_log());
+    let asked = named(&[], &["lint", "page"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
+    // A check passed, so the sentence is one that would be said were the run read as a finished one.
+    assert!(said.contains("1 of the 2 checks passed"), "{said}");
+    assert!(!said.contains("no test named"), "{said}");
+    assert!(!said.contains("uploaded no JUnit results"), "{said}");
+    assert!(said.contains("the run did not complete within"), "{said}");
+}
+
 // The jobs come first, then what did not pass, then the tests that passed, each with its time: a result cut short loses
 // what passed first, which is what the agent least needs, and never the jobs. Where the names are few, nothing is left
 // out of it.
