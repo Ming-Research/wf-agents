@@ -438,11 +438,10 @@ impl Refresh {
             expected: declaration.expected().to_vec(),
             tests: crate::tests_only::paths(declaration).to_vec(),
         });
-        // The lock of the repository and the turns of the works' steps are the project's, and stay.
+        // The turns of the works' steps are the project's, and stay.
         let old = cells.locking.get();
         let made = Locking::of(declaration, beside, settings);
         cells.locking.set(Locking {
-            repository: old.repository.clone(),
             turns: old.turns.clone(),
             ..made
         });
@@ -522,7 +521,6 @@ impl Refresh {
         let old = cells.locking.get();
         let made = Locking::of(&declaration, &beside, settings);
         cells.locking.set(Locking {
-            repository: old.repository.clone(),
             turns: old.turns.clone(),
             ..made
         });
@@ -1232,10 +1230,6 @@ mod tests {
         assert_eq!(
             after.entries.last().map(|lock| lock.files.clone()),
             Some(vec!["extra/Cargo.lock".to_string()])
-        );
-        assert!(
-            Arc::ptr_eq(&after.repository, &locking.repository),
-            "the project's lock stays"
         );
         assert!(
             Arc::ptr_eq(&after.turns, &locking.turns),

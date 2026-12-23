@@ -32,8 +32,7 @@ use crate::process::{self, Ran};
 use crate::programs::Git;
 use crate::settings::{Project, Settings};
 
-/// What a project's request for the lock files runs, and with what: its commands, the variables they are given, and the
-/// lock of the repository the acts hold.
+/// What a project's request for the lock files runs, and with what: its commands and the variables they are given.
 #[derive(Clone, Debug)]
 pub struct Locking {
     /// The project's `[[lock]]` entries, in order.
@@ -43,8 +42,6 @@ pub struct Locking {
     pub given: Vec<(String, String)>,
     /// The names of the engine's variables the installation keeps for the agents (`agents.env`).
     pub named: Vec<String>,
-    /// The lock the acts hold while they work in the project's repository, held to make and to take away the checkout.
-    pub repository: Arc<Mutex<()>>,
     /// The turns of the works' steps: the steps of one work follow one another.
     pub turns: Arc<Turns>,
 }
@@ -109,7 +106,6 @@ impl Locking {
             entries: Vec::new(),
             given: Vec::new(),
             named: Vec::new(),
-            repository: Arc::new(Mutex::new(())),
             turns: Arc::default(),
         }
     }
@@ -117,7 +113,7 @@ impl Locking {
     /// What a project's declaration, the files beside the flows and the installation's settings give a request for the
     /// lock files to run: the declaration's `[[lock]]` entries, the variables its `[environment]` names and then those
     /// every agent's program has (`refused.toml`), and the names of the engine's variables the installation keeps for
-    /// the agents. It holds a lock of its own, which [`Locking::holding`] takes the place of.
+    /// the agents.
     pub fn of(declaration: &flow::agents::Declaration, beside: &flow::agents::Agents, settings: &Settings) -> Locking {
         Locking {
             entries: declaration.lock.clone(),
@@ -126,14 +122,8 @@ impl Locking {
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect(),
             named: settings.agents.env.clone(),
-            repository: Arc::new(Mutex::new(())),
             turns: Arc::default(),
         }
-    }
-
-    /// The same commands, making and taking away their checkout holding this lock of the repository.
-    pub fn holding(self, repository: Arc<Mutex<()>>) -> Locking {
-        Locking { repository, ..self }
     }
 }
 
@@ -152,6 +142,8 @@ pub(crate) enum Updated {
 /// tool, whether the asking cell may change the branch and the call that asks.
 pub(crate) struct Update<'a> {
     pub project: &'a Project,
+    /// The lock the acts hold while they work in the project's repository, held to make and to take away the checkout.
+    pub repository: &'a Mutex<()>,
     pub branch: &'a Branch<'a>,
     pub words: &'a LockWords,
     pub may_change: bool,
@@ -186,12 +178,12 @@ pub(crate) async fn update(
     let head = git::git(Git::Read, &dir, &["rev-parse", "HEAD"]).await?;
     let files = declared_files(&locking.entries);
     let checkout = {
-        let _held = locking.repository.lock().await;
+        let _held = request.repository.lock().await;
         git::check_out(request.project, place, git::checking(place), &head).await?
     };
     let ran = prepare(locking, request, &checkout, &files, stop).await;
     let taken = {
-        let _held = locking.repository.lock().await;
+        let _held = request.repository.lock().await;
         git::take_away_check(request.project, &checkout).await
     };
     let prepared = ran?;
@@ -473,6 +465,7 @@ mod tests {
         let words = lock_said();
         let update = Update {
             project: &repo.project,
+            repository: &Mutex::new(()),
             branch: &branch,
             words: &words,
             may_change,
@@ -497,6 +490,7 @@ mod tests {
         let words = lock_said();
         let update = Update {
             project: &repo.project,
+            repository: &Mutex::new(()),
             branch: &branch,
             words: &words,
             may_change: true,
@@ -523,6 +517,7 @@ mod tests {
             let words = lock_said();
             let update = Update {
                 project: &repo.project,
+                repository: &Mutex::new(()),
                 branch: &branch,
                 words: &words,
                 may_change: true,
@@ -959,6 +954,7 @@ mod tests {
         let words = lock_said();
         let update = Update {
             project: &repo.project,
+            repository: &Mutex::new(()),
             branch: &branch,
             words: &words,
             may_change: true,
@@ -1255,6 +1251,7 @@ mod tests {
         let branch = branch_of(&place);
         let update = Update {
             project: &repo.project,
+            repository: &Mutex::new(()),
             branch: &branch,
             words: &words,
             may_change: true,
@@ -1291,6 +1288,7 @@ mod tests {
             may_change: true,
             asking: Asking::Call(HaltId(1)),
             kept: &Work::default(),
+            repository: &Mutex::new(()),
         };
         let checkout = git::check_out(&again.project, &place, git::checking(&place), &before)
             .await

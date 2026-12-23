@@ -160,6 +160,21 @@ class Modules(unittest.TestCase):
                  "helpers::inner::inner_test", "moved_here::child::in_child"],
             )
 
+    def test_a_file_included_by_a_literal_path_is_read_as_part_of_the_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, {
+                "src/lib.rs": "mod tests {\n    include!(\"in/more.rs\");\n}\ninclude!(concat!(\"x\", \".rs\"));\n",
+                "src/in/more.rs": "#[test]\nfn included() {}\nmod below;\n",
+                "src/in/below.rs": "#[test]\nfn under_an_included_file() {}\n",
+            })
+            program = fr.Program("c", root, "lib", "c", root / "src/lib.rs")
+            reader = fr.Reader()
+            names = ["tests::included", "tests::below::under_an_included_file"]
+            for name in names:
+                self.assertTrue(reader.holds(program, name), name)
+            self.assertEqual(sorted(reader.every_test(program)), sorted(names))
+
 
 def workspace(root: Path):
     """A workspace of three members: `lower`, with tests in its library and in `tests/all`; `upper`, with the same and a
@@ -358,6 +373,17 @@ class Requests(unittest.TestCase):
             self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
             self.assertNotIn("in_the_binary", said)
 
+    def test_a_test_named_that_nextest_did_not_run_fails_the_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "w", Path(tmp) / "results"
+            workspace(root)
+            out = io.StringIO()
+            # A run that ran nothing, as nextest leaves a test `#[ignore]` marks.
+            with mock.patch.object(fr.Answer, "run_all", lambda self, wanted: None), contextlib.redirect_stdout(out):
+                code = fr.main(["--root", str(root), "--results", str(results), "tests::own"])
+            self.assertIn("tests::own: not run", out.getvalue())
+            self.assertEqual(code, 1)
+
     def test_a_name_to_run_beside_a_request_that_no_program_holds_stops_the_tool(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, results = Path(tmp) / "w", Path(tmp) / "results"
@@ -515,6 +541,27 @@ class NearNames(unittest.TestCase):
             # It is no test program's result: the engine reads the properties, and a test's outcome is read from the
             # files of programs only.
             self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
+
+class ListAgainst(unittest.TestCase):
+    def test_a_test_the_run_reported_that_the_reading_does_not_find_fails_the_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "w"
+            workspace(root)
+            junit = Path(tmp) / "junit.xml"
+
+            def compare(*cases):
+                junit.write_text("<testsuites>" + "".join(
+                    f'<testsuite name="{binary}"><testcase name="{name}"/></testsuite>' for binary, name in cases
+                ) + "</testsuites>")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    code = fr.main(["--root", str(root), "--list", "--against", str(junit)])
+                return code, out.getvalue()
+
+            self.assertEqual(compare(("upper", "tests::own"))[0], 0)
+            code, out = compare(("upper", "tests::own"), ("upper", "made_by_a_macro"))
+            self.assertEqual(code, 1)
+            self.assertIn("    upper made_by_a_macro", out)
 
 
 class Results(unittest.TestCase):

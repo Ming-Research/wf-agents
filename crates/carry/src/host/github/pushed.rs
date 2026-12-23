@@ -53,7 +53,7 @@ enum Ended {
 }
 
 /// What a job's log said of each step of the workflow, or why the log could not be read.
-type Printed = Result<Vec<(Option<String>, String)>, String>;
+pub(super) type Printed = Result<Vec<(Option<String>, String)>, String>;
 
 /// A run, followed to its end: its jobs, how it ended, and what each job's log said.
 struct Followed {
@@ -249,19 +249,10 @@ impl<A: Api> GitHub<A> {
         };
         let mut printed = Vec::new();
         for job in jobs.iter().filter(|job| ran(&job.outcome)) {
-            let log = tokio::select! {
+            let read = tokio::select! {
                 biased;
                 () = stop.told() => return Ok(None),
-                log = self.api.log(job.id) => log,
-            };
-            let read = match log {
-                Ok(text) => Ok(log::run_steps(&text, &job.steps)),
-                // GitHub's limit, its own fault or the network keeps the log from being read for now: the call is tried
-                // again.
-                Err(failed) => match crate::acts::failing::told(failed) {
-                    failed if failed.hindrance.is_some() => return Err(failed),
-                    failed => Err(failed.why),
-                },
+                read = self.printed_by(job) => read?,
             };
             printed.push((job.id, read));
         }
@@ -274,6 +265,20 @@ impl<A: Api> GitHub<A> {
             queued,
             printed,
         }))
+    }
+
+    /// What each step of the job's log printed; why where the log cannot be read, and an error where it cannot only for
+    /// now, so that the call is tried again.
+    pub(super) async fn printed_by(&self, job: &Check) -> Result<Printed, Failed> {
+        Ok(match self.api.log(job.id).await {
+            Ok(text) => Ok(log::run_steps(&text, &job.steps)),
+            // GitHub's limit, its own fault or the network keeps the log from being read for now: the call is tried
+            // again.
+            Err(failed) => match crate::acts::failing::told(failed) {
+                failed if failed.hindrance.is_some() => return Err(failed),
+                failed => Err(failed.why),
+            },
+        })
     }
 
     async fn original_run(&self, attempt: RunAt, stop: &Stop) -> Result<Option<Run>, Failed> {
@@ -472,8 +477,29 @@ fn missing_run(words: &PushedWords, pushing: &Pushing<'_>, workflow: &str, start
     )
 }
 
+/// What each step of a job's log printed, as `[pushed]` says it and as a failed test's output is, or why the log could
+/// not be read.
+pub(super) fn printed_said(words: &PushedWords, result: &ResultWords, printed: &Printed) -> Vec<String> {
+    let steps = match printed {
+        Ok(steps) => steps,
+        Err(why) => {
+            let why: Vec<&str> = why.split_whitespace().collect();
+            return vec![fill(&result.log_unreadable, &[("why", &why.join(" "))])];
+        }
+    };
+    let mut lines = Vec::new();
+    for (command, printed) in steps {
+        lines.push(match command {
+            Some(command) => fill(&words.printed, &[("command", command)]),
+            None => words.unassigned.clone(),
+        });
+        lines.push(output::said(&result.output, printed));
+    }
+    lines
+}
+
 /// Whether a job started: it has a log.
-fn ran(outcome: &Outcome) -> bool {
+pub(super) fn ran(outcome: &Outcome) -> bool {
     !matches!(outcome, Outcome::Queued | Outcome::Skipped)
 }
 
@@ -529,21 +555,8 @@ fn said(words: &PushedWords, result: &ResultWords, commit: &str, followed: &Foll
     for job in &followed.jobs {
         lines.push(job_line(result, job));
         lines.extend(steps_said(result, job));
-        match followed.printed.iter().find(|(id, _)| *id == job.id) {
-            Some((_, Ok(steps))) => {
-                for (command, printed) in steps {
-                    lines.push(match command {
-                        Some(command) => fill(&words.printed, &[("command", command)]),
-                        None => words.unassigned.clone(),
-                    });
-                    lines.push(output::said(&result.output, printed));
-                }
-            }
-            Some((_, Err(why))) => {
-                let why: Vec<&str> = why.split_whitespace().collect();
-                lines.push(fill(&result.log_unreadable, &[("why", &why.join(" "))]));
-            }
-            None => {}
+        if let Some((_, printed)) = followed.printed.iter().find(|(id, _)| *id == job.id) {
+            lines.extend(printed_said(words, result, printed));
         }
     }
     if matches!(followed.ended, Ended::Unended | Ended::OverLimit)

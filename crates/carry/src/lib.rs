@@ -407,12 +407,6 @@ fn parts<H: Host>(
         None => acts,
     };
     let watch = (acts.watch(WATCH), acts.line_watch(WATCH, clock));
-    // The commands of a request for the lock files are replaced as the declaration is read again; the lock of the
-    // repository the acts hold, which they take as they make a checkout, stays.
-    lock.set(tools::Locking {
-        repository: acts.repository(),
-        ..(*lock.get()).clone()
-    });
     let tools = Tools::new(
         host,
         project.clone(),

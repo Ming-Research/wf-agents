@@ -3476,7 +3476,7 @@ impl Service {
                         false => BTreeMap::new(),
                     }),
                     fast_usual: match name == driver::timed::RUN_TESTS {
-                        true => self.driver.fast_usual(work),
+                        true => self.driver.fast_usual(work, input),
                         false => Arc::default(),
                     },
                     queue_lines: match name == driver::timed::RUN_TESTS {

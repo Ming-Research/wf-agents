@@ -281,7 +281,7 @@ async fn the_tests_named_run_by_the_fast_workflow_and_each_is_said_with_its_resu
     assert!(
         said.starts_with(&format!(
             "The fast workflow ran on the commit {head} (https://github.example/actions/runs/1000): 1 of the 3 tests \
-             passed."
+             passed; failed jobs: test."
         )),
         "{said}"
     );
@@ -442,8 +442,11 @@ async fn a_result_counts_and_lists_the_tests_named_and_says_of_the_others_the_ru
         .await
         .unwrap()
         .expect("nothing stopped it");
-    // The test the request did not name is not counted, and is said where it did not pass, with what it said.
-    assert!(said.contains(": 1 of the 1 tests passed."), "{said}");
+    // The test the request did not name is not counted among those asked for, but the first line says that one failed.
+    assert!(
+        said.contains(": 1 of the 1 tests passed; tests you did not name that did not pass: 1."),
+        "{said}"
+    );
     assert_eq!(said.matches("tools::tests::a: passed in 0.12 s").count(), 1, "{said}");
     assert!(
         said.contains(
@@ -493,7 +496,10 @@ async fn a_test_the_request_did_not_name_that_the_budget_stopped_or_did_not_star
         !above.contains("The tests that did not pass:"),
         "none of them failed\n\n{said}"
     );
-    assert!(said.contains(": 1 of the 1 tests passed."), "{said}");
+    assert!(
+        said.contains(": 1 of the 1 tests passed; tests you did not name that did not pass: 2."),
+        "{said}"
+    );
 }
 
 #[tokio::test]
@@ -506,7 +512,10 @@ async fn a_name_is_the_name_its_results_give_and_no_part_of_it_names_a_test() {
         .await
         .unwrap()
         .expect("run");
-    assert!(said.contains("): 0 of the 3 tests passed."), "{said}");
+    assert!(
+        said.contains("): 0 of the 3 tests passed; tests you did not name that did not pass: 1."),
+        "{said}"
+    );
     assert_eq!(
         said.matches(": not run: no test in the run has this name").count(),
         3,
@@ -518,14 +527,22 @@ async fn a_name_is_the_name_its_results_give_and_no_part_of_it_names_a_test() {
 // step that failed it printed, read from its log, without the colours and the times GitHub's log holds, and
 // without the steps before it and the clean-up after it. Well under a second alone, a repository on disk and GitHub in
 // memory; the one test of a job's log on `run_tests`.
+//
+// Such a job is also said to have run main's workflow where GitHub's main changed it after the branch took main in, and
+// only then: a commit of the local main not pushed changes nothing of what runs. One more request and a few git commands.
 #[tokio::test]
 async fn a_check_named_runs_beside_the_tests_and_a_red_one_is_said_with_what_its_failed_step_printed() {
     let hub = Hub::new();
     let head = hub.committed().await;
-    let lint = job("lint", Outcome::Failed("failure".into()), 9);
-    hub.github().fast(&head, vec![lint], None);
-    hub.github().logged(9, &clippy_log());
-    let said = hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("run");
+    std::fs::create_dir_all(hub.repo.project.repo.join(".github/workflows")).expect("the directory is made");
+    commit(&hub.repo.project.repo, ".github/workflows/fast.yml", "name: local\n");
+    let ask = || async {
+        let lint = job("lint", Outcome::Failed("failure".into()), 9);
+        hub.github().fast(&head, vec![lint], None);
+        hub.github().logged(9, &clippy_log());
+        hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("run")
+    };
+    let said = ask().await;
     assert!(said.contains("): 0 of the 1 checks passed."), "{said}");
     let lint = format!(
         "The jobs:\n- lint: failed (failure) in 60 s https://github.example/checks/lint\n  What it said:\n```\n{CLIPPY_STEP}\n```"
@@ -541,6 +558,13 @@ async fn a_check_named_runs_beside_the_tests_and_a_red_one_is_said_with_what_its
         other => panic!("{other:?}"),
     };
     assert_eq!(asked, inputs(&head, "", Some("[\"lint\"]")));
+    let change = (1_900_000_000, ".github/workflows/fast.yml", Some("name: fast\n"));
+    history(&hub.github().bare, &[change]);
+    let said = ask().await;
+    assert!(
+        said.ends_with("merge main into your branch.") && said.contains("main has changed it since your branch"),
+        "{said}"
+    );
 }
 
 /// The log of a job whose one step printed far more than a result gives of it, an error in its middle: the step begins
@@ -825,7 +849,10 @@ async fn a_unit_not_built_is_said_beside_a_request_that_names_a_test_of_another_
         "{said}"
     );
     assert!(said.contains("- tools::tests::a: passed in 0.12 s"), "{said}");
-    assert!(said.contains(": 1 of the 1 tests passed."), "{said}");
+    assert!(
+        said.contains(": 1 of the 1 tests passed; tests you did not name that did not pass: 1; failed jobs: test."),
+        "{said}"
+    );
 }
 
 // Where a test the request names has no result and a unit was not built, the unit is said once, in that test's own line,
@@ -855,6 +882,67 @@ async fn a_unit_not_built_that_a_named_test_has_no_result_for_is_said_once() {
         1,
         "the unit is said once\n\n{said}"
     );
+}
+
+// A test nobody named that failed and the job that is no named check and failed are said in the first line, beside the
+// count of the tests asked for.
+#[tokio::test]
+async fn the_first_line_says_a_failed_job_and_a_failed_test_nobody_named() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let xml = r#"<testsuites><testsuite name="carry">
+  <testcase name="tools::tests::a" time="0.12"/>
+  <testcase name="tools::tests::b" time="0.4"><failure message="assertion failed">boom</failure></testcase>
+</testsuite></testsuites>"#;
+    let results = vec![("test.xml".to_string(), xml.as_bytes().to_vec())];
+    let jobs = vec![job("test", Outcome::Failed("failure".into()), 5)];
+    hub.github().fast(&head, jobs, Some(("test-results", results)));
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    let first = said.lines().next().unwrap_or_default();
+    assert!(
+        first.ends_with(": 1 of the 1 tests passed; tests you did not name that did not pass: 1; failed jobs: test."),
+        "{said}"
+    );
+}
+
+// A job of the run that a request asks the log of is given with its steps, how long each took and what they printed,
+// though it passed, and a name no job has is said so. Fails where a passed job's log is not read, its steps or their
+// times are left out, or an unknown name is passed over in silence.
+#[tokio::test]
+async fn the_log_of_a_job_of_the_run_is_given_where_asked_though_it_passed_and_a_name_no_job_has_is_said() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let mut lint = job("lint", Outcome::Passed, 9);
+    lint.steps = vec![Step {
+        name: "Run cargo fmt --all --check".to_string(),
+        outcome: Outcome::Passed,
+        took: Some(7),
+        reported_time: None,
+    }];
+    let jobs = vec![lint, job("test", Outcome::Passed, 5)];
+    let xml = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a" time="0.12"/></testsuite></testsuites>"#;
+    let results = vec![("test.xml".to_string(), xml.as_bytes().to_vec())];
+    hub.github().fast(&head, jobs, Some(("test-results", results)));
+    hub.github().logged(9, &clippy_log());
+    let asked = Named {
+        log: vec!["lint".to_string(), "nope".to_string()],
+        ..named(&["tools::tests::a"], &[])
+    };
+    let said = hub.named_check(&asked).await.unwrap().expect("run");
+    assert!(said.contains("could not compile `driver`"), "{said}");
+    assert!(
+        said.contains("\n  Its steps:\n    - Run cargo fmt --all --check: passed in 7 s\n"),
+        "{said}"
+    );
+    assert!(
+        said.contains("No job named nope ran in the fast run of this request."),
+        "{said}"
+    );
+    assert_eq!(hub.github().logs_asked(), [9], "only the log asked for is read");
 }
 
 #[tokio::test]
@@ -919,7 +1007,7 @@ async fn the_jobs_and_what_did_not_pass_are_said_before_the_tests_that_passed_ea
     assert!(
         said.starts_with(&format!(
             "The fast workflow ran on the commit {head} (https://github.example/actions/runs/1000): 1 of the 2 tests \
-             passed; 1 of the 1 checks passed."
+             passed; 1 of the 1 checks passed; failed jobs: test."
         )),
         "{said}"
     );
@@ -1274,8 +1362,10 @@ async fn tests_named_after_the_lock_files_run_on_the_commit_the_lock_step_made()
         .expect("the file of run_tests says what it tells of the lock files");
     let place = hub.place();
     let work = branch(&place);
+    let repository = Mutex::new(());
     let request = Update {
         project: &hub.repo.project,
+        repository: &repository,
         branch: &work,
         words: &words,
         may_change: true,
@@ -1808,7 +1898,7 @@ async fn a_request_reads_the_run_it_asked_for_where_another_asked_for_one_after_
     assert!(
         said.starts_with(&format!(
             "The fast workflow ran on the commit {head} (https://github.example/actions/runs/1000): 1 of the 1 tests \
-             passed."
+             passed; tests you did not name that did not pass: 1."
         )),
         "{said}"
     );
@@ -3151,7 +3241,10 @@ async fn the_tests_a_run_stopped_or_did_not_start_for_its_budget_are_said_apart_
         .await)
         .expect("answered")
         .expect("nothing stopped it");
-    assert!(result.contains("1 of the 3 tests passed."), "{result}");
+    assert!(
+        result.contains("1 of the 3 tests passed; failed jobs: test."),
+        "{result}"
+    );
     assert!(
         result.contains(
             "The tests the fast check's time did not let finish:\n\
@@ -4196,8 +4289,8 @@ async fn the_result_of_a_request_that_ran_past_the_projects_line_says_what_the_r
         &[("tools::tests::a", 3, 45_000.0), ("tools::tests::other", 2, 9_000.0)],
     );
     let said = told_of_time(past, &[], junit_green(), &asked).await;
-    let slow = "This request ran 60 s. This project's earlier fast requests rarely ran past 30 s; their median is 12 s.\n\
-                Earlier fast requests that asked for the tests you named:\n\
+    let slow = "This request ran 60 s. This project's earlier fast requests that named the same checks rarely ran past 30 s; their median is 12 s.\n\
+                Earlier fast requests of the same checks that asked for the tests you named:\n\
                 - tools::tests::a: 3 request(s) that asked for it ran a median of 45 s";
     assert_eq!(said, with_time_after_the_head(&ordinary, slow));
 }

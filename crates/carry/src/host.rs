@@ -834,6 +834,9 @@ pub struct Named {
     /// The file names of the workflows of the commit that the push of the call's branch starts and whose runs the agent
     /// asks to be told of, in the order named.
     pub workflows: Vec<String>,
+    /// The jobs of the request's fast run whose steps and printed text the agent asks to be given, passed or not, in the
+    /// order named. It asks for nothing to be run.
+    pub log: Vec<String>,
     /// The commit to run on, as git names one in the agent's worktree; none for the last commit of the work's branch.
     pub commit: Option<String>,
     /// The commit selected by the lock step of this call, kept apart from the revision the agent names.

@@ -653,6 +653,7 @@ async fn answer(
             if named.lock {
                 let update = lock::Update {
                     project,
+                    repository,
                     branch,
                     words: &told.said.lock,
                     may_change: call.may_change,
@@ -724,6 +725,8 @@ struct Request {
     measure: Vec<MeasureAsked>,
     #[serde(default)]
     workflows: Vec<String>,
+    #[serde(default)]
+    log: Vec<String>,
     #[serde(default)]
     commit: Option<String>,
     #[serde(default)]
@@ -812,6 +815,7 @@ fn asked(input: &str) -> Result<Named, String> {
         checks: once(request.checks),
         measure,
         workflows,
+        log: once(request.log),
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
         lock_commit: None,
         lock: request.lock,
@@ -2396,7 +2400,7 @@ pub(crate) mod tests {
 
     // Where the check is the project's command, nothing is pushed to start a workflow: a workflow named is refused and
     // the command is not run, and the local words, which say what the tool does there, name no workflow. Milliseconds
-    // alone; the one test of the local host's refusal of a workflow.
+    // alone; the one test of the local host's refusal of a workflow, and of a job's log, which it has none of either.
     #[tokio::test]
     async fn a_workflow_named_where_the_check_runs_the_tests_alone_is_refused_and_the_command_is_not_run() {
         let repo = Repo::new("echo all is well");
@@ -2418,12 +2422,26 @@ pub(crate) mod tests {
              workflow can be named."
         );
         assert!(!repo.place(WORK).dir.join("a.lock").exists());
+        let said = answered_with(&repo, RUN_TESTS, r#"{"log": ["test"]}"#, &[]).await;
+        assert_eq!(
+            said,
+            "Nothing was run: the check runs the project's tests alone, with no jobs on a host, so no job's log can be \
+             given."
+        );
         let text = include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../flow/agents/tools/run_tests.toml"
         ));
         let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
         assert!(!tool.words_local.expect("words for the local host").contains("workflow"));
+        // What a refused start of a workflow and a lock request during a merge say to do, in the words as they are given.
+        let run = tool.run.expect("words of a run");
+        assert!(
+            run.dispatch_refused
+                .contains("engine and the workflow on {main} do not match")
+        );
+        let lock = tool.lock.expect("words of the lock step");
+        assert!(lock.merging.contains("git checkout MERGE_HEAD -- <file>"));
     }
 
     #[tokio::test]

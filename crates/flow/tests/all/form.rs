@@ -421,8 +421,8 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
     }
 }
 
-// Each request can name tests, checks and workflow files as lists of strings, and give a commit and a boolean to
-// update the lock files. A measurement takes a name, text inputs and numeric resolutions. The form refuses any other
+// Each request can name tests, checks, workflow files and jobs whose log to give as lists of strings, and give a commit
+// and a boolean to update the lock files. A measurement takes a name, text inputs and numeric resolutions. The form refuses any other
 // field, including the former `publish` field.
 #[test]
 fn a_request_to_run_tests_names_tests_checks_workflows_measurements_a_commit_and_whether_to_lock_and_nothing_else() {
@@ -445,8 +445,8 @@ fn a_request_to_run_tests_names_tests_checks_workflows_measurements_a_commit_and
     assert_eq!(
         request["properties"],
         json!({
-            "tests": names, "checks": names, "workflows": names, "measure": measure, "commit": { "type": "string" },
-            "lock": { "type": "boolean" }
+            "tests": names, "checks": names, "workflows": names, "log": names, "measure": measure,
+            "commit": { "type": "string" }, "lock": { "type": "boolean" }
         }),
         "{request}"
     );

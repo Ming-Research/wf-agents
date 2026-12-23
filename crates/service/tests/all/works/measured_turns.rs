@@ -8,7 +8,7 @@ use store::{ItemChange, ItemNumber, NightlyRead, NightlyRun, NightlyState, Stora
 use tokio::sync::oneshot;
 use work::Time;
 
-use crate::works::{Called, Trial, add_home, new_item, trial_script_text};
+use crate::works::{Called, Trial, add_home, new_item, slots, trial_script_text};
 
 /// The trial's script, the build asking `run_tests` and then `version` where it asks the CI.
 pub(crate) fn script_asking_two_tools() -> Script {
@@ -22,6 +22,85 @@ pub(crate) fn text_asking_two_tools() -> String {
     assert!(text.contains(ci), "the trial's build asks the CI");
     let asks = r#"asks = [{ tool = "run_tests", input = "the tests" }, { tool = "version", input = "the block" }]"#;
     text.replace(ci, asks)
+}
+
+/// Settings that judge a test's time by the latest one merged check.
+fn judge_by_one_check(trial: &mut Trial) {
+    let settled = service::Settled {
+        policy: Some(driver::Policy {
+            samples: 1,
+            program: Some("claude".to_string()),
+            model_of: Box::new(|_, model| model.to_string()),
+            new_session_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("the model".to_string())),
+            changed: None,
+            warm: Default::default(),
+        }),
+        slots: slots(),
+        children: None,
+        root_level: None,
+        run_pages: Default::default(),
+        engine_project: Scripted::ENGINE_PROJECT.to_string(),
+        host: None,
+        levels: service::Levels::one("1", "the one level"),
+    };
+    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    trial.take(Message::Settings {
+        application: Box::new(service::Application {
+            text: "samples = 1".to_string(),
+            check: Box::new(|_| Ok(())),
+            commit: Box::new(move || settled),
+        }),
+        reply,
+    });
+    (answer.try_recv())
+        .expect("the loop answers at once")
+        .expect("the settings are put in force");
+}
+
+/// What a run of this workflow on this commit said: the test `passes` passing in this long, and, where `red`, the test
+/// `breaks` and the check `lint` the fast workflow runs by name failing.
+fn ci_run(source: work::Source, commit: &str, millis: u64, red: bool) -> engine::Event {
+    let test = |name: &str, passed: bool, millis: u64| work::timed::Test {
+        test: work::timed::NamedTest::of("unit", name),
+        passed,
+        millis: Some(millis),
+        over_line: false,
+        machine: None,
+    };
+    let mut tests = vec![test("passes", true, millis)];
+    if red {
+        tests.push(test("breaks", false, 1));
+    }
+    let lint = work::timed::Job {
+        name: "lint".to_string(),
+        millis: Some(10),
+        queued_millis: None,
+        passed: Some(false),
+        named_check: true,
+        machine: None,
+        runner: None,
+        created_at: None,
+        failed_step: None,
+    };
+    engine::Event::Timed {
+        reading: work::timed::Reading {
+            asking: "run/1/round/1".to_string(),
+            source,
+            commit: commit.to_string(),
+            workflow: "ci.yml".to_string(),
+            again: 0,
+            slice: 0,
+            measure: String::new(),
+            base: None,
+            steps: Vec::new(),
+            run: None,
+            picked: None,
+            jobs: if red { vec![lint] } else { Vec::new() },
+            tests,
+            measured_slice: None,
+        },
+    }
 }
 
 /// The turn the work's call took, as the loop is told it as it is taken.
@@ -72,9 +151,14 @@ impl Trial {
 // turns of its other calls, which the work kept, and not those of the other work, whose calls have the same numbers; and
 // a call of another tool, whose number has a turn too, is given none. Fails where the turns are not read for the call,
 // are read for the work's other calls or another work's, or are given to a call of another tool.
+// The second work's call is also given what the engine read of the project's CI by then: the line a test's time is
+// judged by, the medians of the tests in the fast runs, and the tests and checks red on main. Fails where the loop
+// leaves any of the four out of what it gives the tool, which no other test reads, since the tool's tests are given
+// them.
 #[tokio::test(start_paused = true)]
 async fn a_call_of_run_tests_is_given_the_turns_of_its_own_measurements_and_no_other_call_is_given_any() {
-    let mut trial = Trial::with_script_and_halts(script_asking_two_tools(), Scripted::halts());
+    let mut trial = Trial::with_main(script_asking_two_tools(), Scripted::halts());
+    judge_by_one_check(&mut trial);
     let (_, first) = trial.add("Greet the user", &[]);
     let (_, second) = trial.add("Greet the user again", &[]);
     for work in [first, second] {
@@ -86,10 +170,34 @@ async fn a_call_of_run_tests_is_given_the_turns_of_its_own_measurements_and_no_o
             });
         }
     }
-    for work in [first, second] {
-        trial.let_on(work);
+    trial.let_on(first);
+    trial.until_asked(&[first]).await;
+    trial.take(Message::Outside {
+        project: "trial".to_string(),
+        source: driver::MAIN.to_string(),
+        content: "Main is at m1.".to_string(),
+    });
+    for event in [
+        ci_run(work::Source::Fast, "m1", 40, true),
+        ci_run(work::Source::Full, "own", 30, false),
+        engine::Event::Merged {
+            checked: "own".to_string(),
+            commit: "m1".to_string(),
+        },
+    ] {
+        (trial.service)
+            .take(Message::Happened { work: first, event })
+            .expect("the loop takes it");
     }
-    trial.until_asked(&[first, second]).await;
+    trial.let_on(second);
+    trial.until_asked(&[second]).await;
+    let ci = &calls_of(&trial, second, "run_tests")[0].ci;
+    assert_eq!(ci.test_time, Some(30.0), "{ci:?}");
+    assert_eq!(ci.fast_medians.get("passes"), Some(&40.0), "{ci:?}");
+    let red: Vec<&str> = ci.red_on_main.iter().map(|red| red.name.as_str()).collect();
+    assert_eq!(red, ["breaks"], "{ci:?}");
+    let red: Vec<&str> = ci.red_checks_on_main.iter().map(|red| red.name.as_str()).collect();
+    assert_eq!(red, ["lint"], "{ci:?}");
     for work in [first, second] {
         let tests = calls_of(&trial, work, "run_tests");
         let [tests] = &tests[..] else {

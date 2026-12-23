@@ -6,7 +6,7 @@ project it runs in, so another Rust workspace arranged as that document says can
 
     fast_rust_tests.py --results DIR [--tests FILE] [--also FILE] [--others FILE] [--prepare COMMAND] [--json FILE]
                        [NAME ...]
-    fast_rust_tests.py --list
+    fast_rust_tests.py --list [--against FILE]
 
     --tests FILE          the names of the tests, one a line; `-` reads them from the standard input
     --results DIR         the directory the JUnit files are written to; it is made where missing and must hold no file
@@ -28,6 +28,8 @@ project it runs in, so another Rust workspace arranged as that document says can
                           total the table prints, each in single-thread seconds, and what was compiled
     --list                prints every test the sources hold, with the test program that holds it, and builds nothing;
                           `cargo nextest list` gives the same, so that the two can be compared
+    --against FILE        with --list: reads the JUnit a nextest run wrote and prints each test of it that the sources'
+                          reading does not find, exiting with 1 where there is one
 
 How a name is found (principle 8). A test is named as nextest names it, without its test program: the modules from the
 program's root file down, and the function, joined by `::`, such as `git::tests::a_file_is_added` for a test in a
@@ -37,8 +39,9 @@ library, or `histories::every_history_ends` for a test in `tests/all/histories.r
 `harness`. In each program it follows the name's modules from the root file, through `mod` blocks and `mod` declared
 in a file of its own (with `#[path]`), and looks for a function with a test attribute (`#[test]`, `#[tokio::test]`, or
 any attribute whose path ends in `test`) in the last module. It reads only the files on the way, and builds nothing.
-What it cannot see: a test made by a macro, a module declared by a macro, and a module or a test that a `#[cfg]` leaves
-out on this machine, which it takes as present. A program with `harness = false`, and examples and benches, are not
+A file that `include!` with a literal path brings into a module is read as part of it.
+What it cannot see: a test made by a macro, a module declared by a macro, a file included by a path a macro makes (as
+`concat!`), and a module or a test that a `#[cfg]` leaves out on this machine, which it takes as present. A program with `harness = false`, and examples and benches, are not
 read.
 
 A name of letters, digits, `_` and `::` that no program holds is said, and nothing is run or written for it: the
@@ -101,8 +104,9 @@ Why not Cargo and nextest alone: nextest finds a test by building and listing ev
 given, which principle 8 rules out, and Cargo's `--timings` gives each unit's wall-clock time, not its processor time,
 and does not part a link from its compile.
 
-It exits with 0 when every test that ran passed and every program needed was built, with 1 when a test failed or was
-stopped, a program did not build or a run left no JUnit file, and with 2 when it could not run, saying why. It needs
+It exits with 0 when every test asked for ran, every test that ran passed and every program needed was built, with 1
+when a test failed, was stopped or was not run (as one marked `#[ignore]`), a program did not build or a run left no
+JUnit file, and with 2 when it could not run, saying why. It needs
 Python 3.11 or later (`tomllib`), cargo and cargo-nextest.
 """
 
@@ -297,7 +301,7 @@ SCAN = re.compile(
     + r"""
     | (?P<punct>[{};])
     | (?P<attribute>\#\s*(?P<inner>!)?\s*\[)
-    | (?<![\w\#])(?P<word>mod|fn)\b
+    | (?<![\w\#])(?P<word>mod|fn|include)\b
     """,
     re.VERBOSE,
 )
@@ -308,6 +312,8 @@ BLOCK_PART = re.compile(r"/\*|\*/")
 IDENT = r"(?:r\#)?[^\W\d]\w*"
 MOD_ITEM = re.compile(rf"\s*({IDENT})\s*([;{{])")
 FN_NAME = re.compile(rf"\s*({IDENT})")
+# An `include!` of a file named by a literal path with no escape, as a module's items are written elsewhere.
+INCLUDE_ITEM = re.compile(r'\s*!\s*[(\[{]\s*"([^"\\]*)"\s*,?\s*[)\]}]')
 TEST_ATTRIBUTE = re.compile(r"(?:\w+\s*::\s*)*test\s*(?:\(.*)?", re.DOTALL)
 PATH_ATTRIBUTE = re.compile(r'path\s*=\s*"((?:[^"\\]|\\.)*)"', re.DOTALL)
 
@@ -315,13 +321,14 @@ PATH_ATTRIBUTE = re.compile(r'path\s*=\s*"((?:[^"\\]|\\.)*)"', re.DOTALL)
 class Module:
     """A module as its source shows it: the file it is written in, whether children declared in a file of their own
     are looked for beside that file (`mod_rs`, as for `lib.rs`, `main.rs`, `mod.rs` and a file named by `#[path]`),
-    the `mod` blocks from the file's top down to it, the test functions it holds, and its child modules by name, each a
-    `Module` written in a block or a `Declared` one."""
+    the `mod` blocks from the file's top down to it, the test functions it holds, its child modules by name, each a
+    `Module` written in a block or a `Declared` one, and the files `include!` brings into it."""
 
     def __init__(self, file: Path, mod_rs: bool, inline: tuple):
         self.file, self.mod_rs, self.inline = file, mod_rs, inline
         self.tests = []
         self.children = {}
+        self.includes = []
 
 
 class Declared:
@@ -409,6 +416,12 @@ def parse(text: str, file: Path, mod_rs: bool) -> Module:
                         stack.append(child)
                     pos = item.end()
                     attributes = []
+            elif match.group("word") == "include":
+                item = INCLUDE_ITEM.match(text, pos)
+                if item:
+                    module.includes.append(file.parent / item.group(1))
+                    pos = item.end()
+                    attributes = []
             else:
                 item = FN_NAME.match(text, pos)
                 if item:
@@ -447,6 +460,16 @@ class Reader:
                 self.parsed[key] = parse(text, file, mod_rs)
         return self.parsed[key]
 
+    def parts(self, module: Module, seen: frozenset = frozenset()) -> list:
+        """`module` and every file `include!` brings into it, each read once."""
+        parts = [module]
+        for file in module.includes:
+            if file not in seen and file.is_file():
+                read = self.module(file, True)
+                if read is not None:
+                    parts += self.parts(read, seen | {file})
+        return parts
+
     def children(self, module: Module, name: str) -> list:
         """The modules named `name` in `module`: each written in a block, and each declared one whose file exists."""
         found = []
@@ -467,20 +490,21 @@ class Reader:
         *path, function = name.split("::")
         modules = [m for m in [self.module(program.root, True)] if m is not None]
         for segment in path:
-            modules = [c for m in modules for c in self.children(m, segment)]
-        return any(function in m.tests for m in modules)
+            modules = [c for m in modules for p in self.parts(m) for c in self.children(p, segment)]
+        return any(function in p.tests for m in modules for p in self.parts(m))
 
     def every_test(self, program: Program) -> list:
         """Every test the sources of `program` hold, by its name."""
         found = []
 
         def walk(module, prefix, seen):
-            found.extend(prefix + t for t in module.tests)
-            for name in module.children:
-                for child in self.children(module, name):
-                    key = (child.file, child.inline)
-                    if key not in seen:
-                        walk(child, prefix + name.removeprefix("r#") + "::", seen | {key})
+            for part in self.parts(module):
+                found.extend(prefix + t for t in part.tests)
+                for name in part.children:
+                    for child in self.children(part, name):
+                        key = (child.file, child.inline)
+                        if key not in seen:
+                            walk(child, prefix + name.removeprefix("r#") + "::", seen | {key})
 
         top = self.module(program.root, True)
         if top is not None:
@@ -1235,7 +1259,9 @@ def answer(options, root: Path, names: list, results: Path, logs: Path, added: l
             elif unread:
                 said = f"not known: its JUnit file was not found ({', '.join(unread)})"
             else:
+                # A test the sources hold that nextest did not run, as one `#[ignore]` marks: it passed nothing.
                 said = "not run"
+                done.bad = True
         print(f"  {name}: {said}")
     print()
     records = session.records() if session else []
@@ -1258,12 +1284,25 @@ def answer(options, root: Path, names: list, results: Path, logs: Path, added: l
     return 1 if done.bad else 0
 
 
-def list_tests(root: Path) -> int:
+def list_tests(root: Path, against=None) -> int:
+    """Prints every test the sources hold with its program; with `against`, the JUnit of a nextest run, says instead the
+    tests of that run the sources' reading does not find, and exits with 1 where there are any."""
     reader = Reader()
-    for program in workspace_programs(root):
-        for name in reader.every_test(program):
-            print(f"{program.binary_id()} {name}")
-    return 0
+    held = {(program.binary_id(), name) for program in workspace_programs(root) for name in reader.every_test(program)}
+    if against is None:
+        for binary, name in sorted(held):
+            print(f"{binary} {name}")
+        return 0
+    try:
+        ran = [(suite.get("name"), case.get("name"))
+               for suite in ET.parse(against).getroot().iter("testsuite") for case in suite.iter("testcase")]
+    except (OSError, ET.ParseError) as why:
+        raise Failure(f"the results cannot be read from {against}: {why}")
+    missed = sorted(set(ran) - held)
+    print(f"nextest ran {len(ran)} tests; not found in the sources: {len(missed)}")
+    for binary, name in missed:
+        print(f"    {binary} {name}")
+    return 1 if missed else 0
 
 
 def main(argv=None) -> int:
@@ -1282,11 +1321,12 @@ def main(argv=None) -> int:
     parser.add_argument("--root", help="the workspace's root")
     parser.add_argument("--json", help="a file to write where the time went to")
     parser.add_argument("--list", action="store_true", help="print every test the sources hold")
+    parser.add_argument("--against", help="with --list: the JUnit of a nextest run, to say what the reading misses")
     options = parser.parse_args(argv)
     try:
         root = Path(options.root).resolve() if options.root else workspace_root(Path.cwd())
         if options.list:
-            return list_tests(root)
+            return list_tests(root, options.against)
         with tempfile.TemporaryDirectory(prefix="fast-rust-tests-") as logs:
             if options.test_stop is not None and options.test_stop < 1:
                 raise Failure(f"--test-stop is not a whole number of seconds above 0: {options.test_stop}")

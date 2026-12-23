@@ -1527,6 +1527,12 @@ impl<A: Api> GitHub<A> {
             };
             let checked = async {
                 let mut said = Vec::new();
+                if fast.is_none() {
+                    // Jobs are read from the fast run alone, and this request has none.
+                    let words = self.tool()?.result.as_ref();
+                    let words = words.ok_or("the words of run_tests have no [result]")?;
+                    said.extend(named.log.iter().map(|job| fill(&words.no_job, &[("job", job)])));
+                }
                 if fast.is_none() && measure.is_empty() {
                     return Ok(Some(said));
                 }

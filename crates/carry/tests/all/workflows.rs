@@ -1312,13 +1312,8 @@ fn the_stop_the_engine_gives_goes_into_a_copy_of_nextests_file_and_with_none_the
             "{file}: no input test_stop in {inputs:?}"
         );
     }
-    let ci: Vec<String> = workflow_scripts("ci.yml")
-        .into_iter()
-        .map(|(_, script)| script)
-        .filter(|script| script.contains("cargo nextest run"))
-        .collect();
-    assert_eq!(ci.len(), 1, "scripts of ci.yml that run the tests: {}", ci.len());
-    let script = ci[0].clone();
+    // The full workflow and the fast workflow's check of every Rust test run them by one action.
+    let script = rust_tests_script();
     let dir = tempfile::tempdir().unwrap();
     // The runner's temporary directory, which the runner makes before the job begins.
     let temp = dir.path().join("temp");
@@ -1832,6 +1827,36 @@ fn the_fast_workflow_runs_only_by_hand_and_has_no_check_a_merge_waits_for() {
     );
 }
 
+// The fast workflow's checks of every test run where the request names them and only then, each as a job of its name
+// that reports in a directory of its name, as the engine reads a job's results; the Rust tests run by the action the
+// full workflow runs them by, and each job first brings the actions a commit older than them does not hold.
+#[test]
+fn the_fast_workflows_checks_of_every_test_run_as_the_full_workflow_runs_them() {
+    let declaration: toml::Table = read(&root().join("wf-agents.toml")).parse().expect("a declaration");
+    let declared = declaration["ci"]["fast"]["checks"].as_array().expect("named checks");
+    let fast = workflow("fast.yml");
+    let jobs = block(&fast, "jobs");
+    for name in ["all-rust-tests", "all-page-tests"] {
+        assert!(declared.iter().any(|check| check.as_str() == Some(name)), "{name}");
+        let job = under(&jobs, name).join("\n");
+        assert!(
+            job.contains(&format!(
+                "if: ${{{{ contains(fromJSON(inputs.checks || '[]'), '{name}') }}}}"
+            )),
+            "{job}"
+        );
+        assert!(job.contains("ref: ${{ inputs.commit }}") && job.contains("WORKFLOW: ${{ github.workflow_sha }}"));
+        assert!(job.contains("nightly_groups.py skip --compare"), "{job}");
+        assert!(job.contains(&format!("name: test-results-{name}")) && job.contains(&format!("/{name}")));
+    }
+    let rust = under(&jobs, "all-rust-tests").join("\n");
+    assert!(rust.contains("uses: ./.github/actions/rust-tests"), "{rust}");
+    assert!(rust.contains(".github/actions/rust-tests/action.yml"), "{rust}");
+    let full = workflow("ci.yml");
+    let test = under(&block(&full, "jobs"), "test").join("\n");
+    assert!(test.contains("uses: ./.github/actions/rust-tests"), "{test}");
+}
+
 // A test is named to the fast workflow by the name its results give it, and the workflow runs it by that name as it
 // is: the Rust tests by the command that finds each name's test program in the sources and builds only those programs
 // (`ci/fast_rust_tests.py`, which has tests of its own), never by a build of every test program; a page test by the
@@ -1873,6 +1898,25 @@ fn script_of(file: &str, marker: &str) -> String {
         found.len(),
         1,
         "scripts of {file} that hold {marker:?}: {}",
+        found.len()
+    );
+    found.remove(0)
+}
+
+/// The script of the action that runs the Rust tests for the full workflow's job `test` and the fast workflow's
+/// check of every Rust test.
+fn rust_tests_script() -> String {
+    let action = root().join(".github/actions/rust-tests/action.yml");
+    let mut found: Vec<String> = scripts(&read(&action), "rust-tests/action.yml", false)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(|(_, script)| script)
+        .filter(|script| script.contains("cargo nextest run"))
+        .collect();
+    assert_eq!(
+        found.len(),
+        1,
+        "scripts of the action that run the tests: {}",
         found.len()
     );
     found.remove(0)
@@ -2522,16 +2566,11 @@ fn the_jobs_that_run_no_tests_say_a_step_that_failed_and_the_tree_job_always_has
 
 // The build of the tests of a job fails, and `target/` holds a `junit.xml` that an earlier run left (a cancelled run's,
 // which its `Name the results` did not move): the tests step takes it away as it begins, so that the results the job
-// names hold the error naming `Test` and nothing of the earlier run. The step of ci.yml that runs the tests is run
+// names hold the error naming `Test` and nothing of the earlier run. The step that runs the tests in ci.yml is run
 // with a `cargo` that builds nothing and exits 101, as a build that fails does. A few milliseconds under bash.
 #[test]
 fn a_build_of_the_tests_that_fails_leaves_no_results_of_an_earlier_run_to_be_uploaded() {
-    let tests: Vec<String> = workflow_scripts("ci.yml")
-        .into_iter()
-        .map(|(_, script)| script)
-        .filter(|script| script.contains("cargo nextest run"))
-        .collect();
-    assert_eq!(tests.len(), 1, "scripts of ci.yml that run the tests: {}", tests.len());
+    let tests = [rust_tests_script()];
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("target/nextest/ci")).unwrap();
     std::fs::write(
@@ -3453,7 +3492,7 @@ fn scope_leaves_out_the_groups_a_change_does_not_touch_and_none_in_the_nightly_r
 // one filterset given with `-E`, and gives nextest none where it says none.
 #[test]
 fn the_test_job_gives_nextest_the_filterset_scope_says_and_none_where_it_says_none() {
-    let step = script_of("ci.yml", "cargo nextest run");
+    let step = rust_tests_script();
     let dir = tempfile::tempdir().unwrap();
     let calls = dir.path().join("calls");
     let cargo = dir.path().join("cargo.sh");
@@ -3514,10 +3553,9 @@ fn the_jobs_that_run_tests_are_given_what_scope_outputs_for_the_groups() {
         );
     }
     let tests = under(&jobs, "test").join("\n");
-    assert!(
-        tests.contains("RUST_SKIP: ${{ needs.scope.outputs.rust_skip }}"),
-        "{tests}"
-    );
+    assert!(tests.contains("skip: ${{ needs.scope.outputs.rust_skip }}"), "{tests}");
+    let action = read(&root().join(".github/actions/rust-tests/action.yml"));
+    assert!(action.contains("RUST_SKIP: ${{ inputs.skip }}"), "{action}");
     let page = under(&jobs, "page-tests").join("\n");
     assert!(
         page.contains("WF_AGENTS_PAGE_SKIP: ${{ needs.scope.outputs.page_skip }}"),

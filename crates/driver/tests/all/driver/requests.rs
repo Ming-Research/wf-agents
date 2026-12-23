@@ -8,9 +8,11 @@
 //! time. Twenty earlier hours of one request of 10 s each draw the line 10 s for the seconds and the median run, and 1 for
 //! the number of requests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use driver::requests::{Request, State, by_name, hours, judge_arrival, judge_request, requests_of, states, usual};
+use driver::requests::{
+    AskedFor, Request, State, by_name, hours, judge_arrival, judge_request, requests_of, states, usual, usual_by_checks,
+};
 use store::{ObservationChange, Observations, Storage};
 use work::Ask;
 use work::timed::{Job, Reading, Test, asked_tests};
@@ -78,7 +80,7 @@ fn wide(n: u64, created: u64, millis: u64) -> Reading {
 fn requests(readings: &[Reading]) -> Vec<Request> {
     (readings.iter().enumerate())
         .map(|(n, reading)| {
-            Request::of(WorkNumber(n as u64 + 1), reading, Vec::new()).expect("the run has jobs with their times")
+            Request::of(WorkNumber(n as u64 + 1), reading, None).expect("the run has jobs with their times")
         })
         .collect()
 }
@@ -108,7 +110,7 @@ fn a_request_runs_from_its_first_job_started_to_its_last_job_ended_without_the_w
     lint.machine = None;
     let mut run = fast(1, 0, 0, &["b", "a"]);
     run.jobs = vec![lint, job("tests", 1_500, 500, 20_000)];
-    let request = Request::of(WorkNumber(3), &run, Vec::new()).expect("a request");
+    let request = Request::of(WorkNumber(3), &run, None).expect("a request");
     assert_eq!(request.work, WorkNumber(3));
     assert_eq!(request.asking, "call/1");
     assert_eq!(request.created, 1_000);
@@ -126,7 +128,11 @@ fn a_request_runs_from_its_first_job_started_to_its_last_job_ended_without_the_w
     );
     assert_eq!(request.names, ["a", "b"], "the results' names, once and in order");
     let asked = vec!["z".to_string(), "y".to_string(), "z".to_string()];
-    let request = Request::of(WorkNumber(3), &run, asked).expect("a request");
+    let asked = AskedFor {
+        tests: asked,
+        checks: Default::default(),
+    };
+    let request = Request::of(WorkNumber(3), &run, Some(asked)).expect("a request");
     assert_eq!(
         request.names,
         ["y", "z"],
@@ -134,17 +140,19 @@ fn a_request_runs_from_its_first_job_started_to_its_last_job_ended_without_the_w
     );
     run.jobs[1].queued_millis = None;
     run.jobs[0].created_at = None;
-    assert_eq!(Request::of(WorkNumber(3), &run, Vec::new()), None);
+    assert_eq!(Request::of(WorkNumber(3), &run, None), None);
 }
 
-// The tests a call asked for are the strings of the `tests` of its request; a request that is no such object names none.
-// Fails where `checks` or another key is read as a test, or a request that cannot be read names a test.
+// The tests a call asked for are the strings of the `tests` of its request, each as it is run, trimmed and no blank one;
+// a request that is no such object names none. Fails where `checks` or another key is read as a test, a name is taken as
+// written, or a request that cannot be read names a test.
 #[test]
 fn the_tests_a_request_of_run_tests_asks_for_are_those_of_its_tests() {
     assert_eq!(
         asked_tests(r#"{"tests":["a","b::c"],"checks":["lint"],"commit":"abc"}"#),
         ["a", "b::c"]
     );
+    assert_eq!(asked_tests(r#"{"tests":[" a ",""]}"#), ["a"]);
     assert_eq!(asked_tests("{}"), Vec::<String>::new());
     assert_eq!(asked_tests(r#"{"checks":["lint"]}"#), Vec::<String>::new());
     assert_eq!(asked_tests("not a request"), Vec::<String>::new());
@@ -228,13 +236,13 @@ fn a_request_is_past_the_line_of_the_projects_earlier_requests_by_its_run_time()
 fn what_the_requests_usually_take_is_their_line_and_median_and_what_the_tests_asked_for_took() {
     let mut readings = twenty_hours();
     readings.push(fast(20, 20 * HOUR, 50_000, &["big", "base"]));
-    let usual = usual(&requests(&readings));
+    let usual = usual(requests(&readings).iter());
     assert_eq!(usual.median, Some(10_000.0));
     assert_eq!(usual.names["base"], (21, 10_000.0));
     assert_eq!(usual.names["big"], (1, 50_000.0));
     assert_eq!(usual.line, Some(10_000.0));
     assert_eq!(
-        driver::requests::usual(&requests(&readings[..18])).line,
+        driver::requests::usual(requests(&readings[..18]).iter()).line,
         None,
         "eighteen requests draw none"
     );
@@ -510,15 +518,17 @@ fn the_tests_listed_are_bounded_and_the_rest_are_counted() {
 
 // The tests a call of `run_tests` asked for are the names of its request in the work's records: a run read under the
 // call's number names them even where its results name none, and a run no call asked for names those its results name.
-// Fails where the names of the results are taken in place of those the call asked for, or where a call's request is not
-// read.
+// The checks its request named are read with them, and a call that names those checks is given what such requests took,
+// apart from those that named none. Fails where the names of the results are taken in place of those the call asked
+// for, where a call's request is not read, or where requests of other checks are compared together.
 #[test]
 fn the_tests_a_call_asked_for_name_the_request_of_its_run() {
     let mut h = H::with(vec![timed()]);
     let (_, a) = h.add_let_on(new_item("A", &[], "timed"));
+    let input = r#"{"tests":["alpha","beta"],"checks":["all-rust-tests"]}"#;
     let ask = Ask::Tool {
         name: driver::timed::RUN_TESTS.to_string(),
-        input: r#"{"tests":["alpha","beta"],"checks":["lint"]}"#.to_string(),
+        input: input.to_string(),
     };
     h.returns(a, Came::asks(vec![ask]));
     let call = h
@@ -532,7 +542,7 @@ fn the_tests_a_call_asked_for_name_the_request_of_its_run() {
         .expect("the call")
         .halt;
     let named = fast(call.0, 5 * HOUR, 10_000, &[]);
-    let by_run = fast(call.0 + 100, 6 * HOUR, 10_000, &["from_results"]);
+    let by_run = fast(call.0 + 100, 6 * HOUR, 30_000, &["from_results"]);
     h.on(a, Event::Timed { reading: named });
     h.on(a, Event::Timed { reading: by_run });
     let kept = h.d().work(a).expect("the work").work;
@@ -540,6 +550,42 @@ fn the_tests_a_call_asked_for_name_the_request_of_its_run() {
     assert_eq!(all.len(), 2);
     assert_eq!(all[0].names, ["alpha", "beta"]);
     assert_eq!(all[1].names, ["from_results"]);
+    assert_eq!(all[0].checks, ["all-rust-tests".to_string()].into());
+    assert_eq!(all[1].checks, BTreeSet::new());
+    assert_eq!(h.d().fast_usual(a, input).median, Some(10_000.0));
+    assert_eq!(h.d().fast_usual(a, "{}").median, Some(30_000.0));
+}
+
+// `run_tests` takes each check a request names trimmed and once, and leaves a blank one out, so a request that names
+// ` lint ` ran the check `lint`: it is of the same checks as one that names it without the spaces, and a blank name is
+// no check. Fails where the checks of the call are read as written.
+#[test]
+fn the_checks_of_a_call_are_those_it_ran_each_trimmed_and_no_blank_one() {
+    let mut h = H::with(vec![timed()]);
+    let (_, a) = h.add_let_on(new_item("A", &[], "timed"));
+    let input = r#"{"checks":[" lint ","lint",""]}"#;
+    let ask = Ask::Tool {
+        name: driver::timed::RUN_TESTS.to_string(),
+        input: input.to_string(),
+    };
+    h.returns(a, Came::asks(vec![ask]));
+    let call = h
+        .d()
+        .work(a)
+        .expect("the work")
+        .work
+        .records
+        .halted
+        .last()
+        .expect("the call")
+        .halt;
+    let reading = fast(call.0, 5 * HOUR, 10_000, &[]);
+    h.on(a, Event::Timed { reading });
+    let kept = h.d().work(a).expect("the work").work;
+    let all = requests_of(std::iter::once((a, kept)));
+    assert_eq!(all[0].checks, ["lint".to_string()].into());
+    assert_eq!(h.d().fast_usual(a, r#"{"checks":["lint"]}"#).median, Some(10_000.0));
+    assert_eq!(h.d().fast_usual(a, input).median, Some(10_000.0));
 }
 
 /// The fast requests of one project the engine recorded between 4 and 7 December 2026, as the rows of
@@ -563,6 +609,7 @@ fn recorded() -> Vec<Request> {
                 took: seconds(2),
                 jobs: Vec::new(),
                 names: Vec::new(),
+                checks: Default::default(),
                 tests: Vec::new(),
             }
         })
@@ -664,4 +711,27 @@ fn the_recorded_requests_of_a_busy_project_say_the_evening_before_and_one_hour_t
         .collect();
     // 22:00 on 7 December 2026, UTC.
     assert_eq!(said, [1_796_680_800]);
+}
+
+// A request that ran a check of every test takes far longer than a named one, so it is compared only with those that ran
+// the same checks: one among the named ones leaves their line, their median and each test's figures as they were, is
+// judged by none of them, and counts no test as asked. Fails where the figures are taken over every request.
+#[test]
+fn a_request_of_every_test_is_compared_only_with_requests_of_the_same_checks() {
+    let named = requests(&twenty_hours());
+    let mut all = named.clone();
+    let run = fast(20, 20 * HOUR + 1_000, 600_000, &[]);
+    let asked = AskedFor {
+        tests: Vec::new(),
+        checks: ["all-rust-tests".to_string()].into(),
+    };
+    let whole = Request::of(WorkNumber(21), &run, Some(asked)).expect("a request");
+    all.push(whole.clone());
+    assert_eq!(whole.names, Vec::<String>::new());
+    let sets = usual_by_checks(&all);
+    assert_eq!(sets[&BTreeSet::new()], usual(named.iter()));
+    assert_eq!(sets[&whole.checks], usual([&whole].into_iter()));
+    let judged = judge_arrival(&all, &whole, MACHINE);
+    assert_eq!((judged.line, judged.median), (None, None));
+    assert_eq!(judged.in_hour, [&whole]);
 }

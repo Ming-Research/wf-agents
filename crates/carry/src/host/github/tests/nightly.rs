@@ -393,6 +393,25 @@ fn failed_jobs() -> Vec<Check> {
     ]
 }
 
+// GitHub lists a job of a workflow that another calls as `<calling job> / <job>`, while its results name it `<job>`: a
+// failed test of its own says why it failed, so its log is not read. Fails where the two names are taken for two jobs.
+#[tokio::test(start_paused = true)]
+async fn the_log_of_a_called_workflows_job_with_a_failed_test_of_its_own_is_not_read() {
+    let hub = Hub::new().with(declaring(&["nightly.yml"]));
+    hub.github().scheduled(
+        "nightly.yml",
+        "main",
+        nightly_run(2, "failure", 1),
+        vec![job("ci / test", Outcome::Failed("failure".into()), 11)],
+        Some(("test-results", junit())),
+    );
+    let (_running, mut readings) = watching(&hub);
+    let read = readings.recv().await.unwrap();
+    let found = read.found.as_ref().expect("why it failed was read");
+    assert_eq!(found.jobs[0].tail, None);
+    assert_eq!(hub.github().logs_asked(), Vec::<u64>::new());
+}
+
 // A run that failed is read once for why: the jobs that failed, the tests its JUnit says failed, and the end of what the
 // step printed that failed a job with no failed test of its own to say why; a job that passed, or that was cancelled,
 // is not among the failed. The same run is not read again at the next reading, and the next run that fails is.

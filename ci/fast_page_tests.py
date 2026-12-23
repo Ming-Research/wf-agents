@@ -19,8 +19,8 @@ project it runs in: it reads Vitest's own conventions, and Vitest's configuratio
                       default the nearest directory from the current one up that holds `node_modules/vitest`
     --list            prints every test the sources hold, with its file, the kind of its name and the name, and runs
                       nothing
-    --against FILE    with --list: reads Vitest's own list (`vitest list --json=FILE`) and says how each test of it is
-                      found in the sources, and which it does not find
+    --against FILE    with --list: reads the JUnit a Vitest run wrote (`--reporter=junit`) and says how each test of it
+                      is found in the sources, and which it does not find, exiting with 1 where it misses one
 
 How a name is found (principle 8). A test is named as Vitest names it: the titles of its describes, from the outermost,
 and its own title, joined by ` > `. The tool reads every test file, as Vitest's default `include` finds them (a file
@@ -48,7 +48,8 @@ the name as its value, then one `near` with a test's name as its value for each 
 whoever asked for the name. A name that has an `unfound` and no `near` after it is one the sources hold nothing close to.
 What the reading cannot see: a test whose call is in a file that is not a test file (a helper the test file
 imports), a call through another name than those above, and a project whose `include` names files outside Vitest's
-default pattern. `--list --against` shows what it misses.
+default pattern, or a type parameter list that does not begin `<T,` or `<T extends` in a `.tsx` file. A JSX element
+left open at the end of a file is a fault it says. `--list --against` shows what it misses.
 
 How the tests are run (principle 1). One run of Vitest, from `node_modules/vitest/vitest.mjs`, is given the files that
 hold the names, and selects by `--testNamePattern` the named tests and, for each named test, the tests of its file whose
@@ -94,8 +95,8 @@ the seconds of a step the file says ended well even where the job failed, and le
 Why not Vitest alone: `vitest list` loads every test file to list its tests, which principle 8 rules out, and Vitest
 says its time as wall-clock time.
 
-It exits with 0 when every test that ran passed and every file given to Vitest loaded, with 1 when a test failed or a
-file did not load, and with 2 when it could not run, saying why. It needs Python 3, Node, and the page's dependencies
+It exits with 0 when every test asked for ran, every test that ran passed and every file given to Vitest loaded, with 1
+when a test failed, one asked for was skipped or not run, or a file did not load, and with 2 when it could not run, saying why. It needs Python 3, Node, and the page's dependencies
 installed, with the browser a browser project uses.
 """
 
@@ -163,7 +164,13 @@ TEMPLATE_TEXT = re.compile(r"(?:[^`\\$]|\\[\s\S]|\$(?!\{))*")
 JSX_START = re.compile(r"[\w$\u0080-\uffff>]")
 JSX_NAME = re.compile(r"[\w$\u0080-\uffff][\w$\u0080-\uffff.:\-]*")
 JSX_TEXT = re.compile(r"[^<{]*")
-SPACE = re.compile(r"\s*")
+# A list of type parameters of a generic arrow function, which in a `.tsx` file begins as `<T,` or `<T extends`.
+TYPE_PARAMETERS = re.compile(r"<\s*(?:const\s+)?[\w$\u0080-\uffff]+\s*(?:,|extends(?![\w$-])(?!\s*=))")
+# A generic signature in a type, `<T>(`, as a function type or a call signature: nothing tells it from the start of an
+# element whose text begins with `(`, but that an element is closed: it is read as one only where `</T` follows.
+TYPE_SIGNATURE = re.compile(r"<\s*(?:const\s+)?([\w$\u0080-\uffff]+)\s*>\s*\(")
+# White space and comments, which may stand between the parts of a JSX tag.
+TRIVIA = re.compile(r"(?:\s+|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z))*")
 ESCAPE = re.compile(r"\\(u\{[0-9A-Fa-f]+\}|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|\r\n|[\s\S])")
 SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 
@@ -182,6 +189,12 @@ def cook(raw: str) -> str:
         return SIMPLE_ESCAPES.get(e, e)
 
     return ESCAPE.sub(one, raw)
+
+
+class Unclosed(Exception):
+    """A JSX element that reaches the end of its file unclosed, or that another element's closing tag closes: the reader
+    took something for JSX that is not, and would take every test after it for text. It holds where the element
+    begins."""
 
 
 class Token:
@@ -229,10 +242,22 @@ class Lexer:
                 pos, value_before = r.end(), True
                 if tokens is not None:
                     tokens.append(Token("value", "regex", start))
-            elif kind == "lt" and self.tsx and not value_before and JSX_START.match(text, pos):
-                pos, value_before = self.jsx(start), True
+            elif (kind == "lt" and self.tsx and not value_before and JSX_START.match(text, pos)
+                  and not TYPE_PARAMETERS.match(text, start)):
+                signature, end = TYPE_SIGNATURE.match(text, start), None
+                # A signature is not tried as an element with no closing tag to find: each try reads to the end of the
+                # file and the signatures within it are tried again, which doubles the time with each one.
+                if not signature or self.closed_after(signature[1], pos):
+                    try:
+                        end = self.jsx(start)
+                    except Unclosed:
+                        if not signature:
+                            raise
+                value_before = end is not None
+                if end is not None:
+                    pos = end
                 if tokens is not None:
-                    tokens.append(Token("value", "jsx", start))
+                    tokens.append(Token("value", "jsx", start) if end is not None else Token("op", "<", start))
             elif kind == "punct":
                 p = m.group(kind)
                 if p == "{":
@@ -262,33 +287,60 @@ class Lexer:
                 return end + 1, parts
             pos = self.code(end + 2, None, True)
 
+    def closed_after(self, name: str, pos: int) -> bool:
+        """Whether a closing tag of this name stands after `pos`."""
+        closing = r"<\s*/" + TRIVIA.pattern + re.escape(name) + r"(?![\w$\u0080-\uffff.:\-])"
+        return re.compile(closing).search(self.text, pos) is not None
+
+    def type_arguments(self, pos: int) -> int:
+        """Reads the type arguments of a tag's name from their `<`, and returns where they end."""
+        depth = 0
+        while True:
+            m = CODE.match(self.text, pos)
+            kind = m.lastgroup
+            if kind is None:
+                return len(self.text)
+            start, pos = m.start(kind), m.end()
+            if kind == "lt":
+                depth += 1
+            elif kind == "tick":
+                pos, _ = self.template(pos)
+            elif kind == "op":
+                for at, c in enumerate(m[kind], start):
+                    if c == ">":
+                        depth -= 1
+                        if depth == 0:
+                            return at + 1
+
     def jsx(self, pos: int) -> int:
         """Reads a JSX element from its `<`, and returns where it ends."""
-        text = self.text
-        pos = SPACE.match(text, pos + 1).end()
+        text, begins = self.text, pos
+        pos = TRIVIA.match(text, pos + 1).end()
         if text.startswith(">", pos):
-            return self.children(pos + 1)
+            return self.children(pos + 1, begins, "")
         name = JSX_NAME.match(text, pos)
         if not name:
             return pos
-        pos = name.end()
+        pos = TRIVIA.match(text, name.end()).end()
+        if text.startswith("<", pos):
+            pos = self.type_arguments(pos)
         while pos < len(text):
-            pos = SPACE.match(text, pos).end()
+            pos = TRIVIA.match(text, pos).end()
             if text.startswith("/>", pos):
                 return pos + 2
             c = text[pos : pos + 1]
             if c == ">":
-                return self.children(pos + 1)
+                return self.children(pos + 1, begins, name.group())
             if c == "{":
                 pos = self.code(pos + 1, None, True)
                 continue
             attribute = JSX_NAME.match(text, pos)
             if not attribute:
                 return pos + 1
-            pos = SPACE.match(text, attribute.end()).end()
+            pos = TRIVIA.match(text, attribute.end()).end()
             if not text.startswith("=", pos):
                 continue
-            pos = SPACE.match(text, pos + 1).end()
+            pos = TRIVIA.match(text, pos + 1).end()
             c = text[pos : pos + 1]
             if c in ("'", '"'):
                 close = text.find(c, pos + 1)
@@ -297,22 +349,28 @@ class Lexer:
                 pos = self.code(pos + 1, None, True)
             elif c == "<":
                 pos = self.jsx(pos)
-        return len(text)
+        raise Unclosed(begins)
 
-    def children(self, pos: int) -> int:
-        """Reads the children of a JSX element, up to and with its closing tag; returns where they end."""
+    def children(self, pos: int, begins: int, name: str) -> int:
+        """Reads the children of the JSX element of this name, up to and with its closing tag; returns where they
+        end."""
         text = self.text
         while True:
             pos = JSX_TEXT.match(text, pos).end()
             if pos >= len(text):
-                return len(text)
+                raise Unclosed(begins)
             if text[pos] == "{":
                 pos = self.code(pos + 1, None, True)
                 continue
-            after = SPACE.match(text, pos + 1).end()
+            after = TRIVIA.match(text, pos + 1).end()
             if text.startswith("/", after):
-                close = text.find(">", after)
-                return len(text) if close < 0 else close + 1
+                close = TRIVIA.match(text, after + 1).end()
+                closing = JSX_NAME.match(text, close)
+                if closing:
+                    close = TRIVIA.match(text, closing.end()).end()
+                if not text.startswith(">", close) or (closing[0] if closing else "") != name:
+                    raise Unclosed(begins)
+                return close + 1
             pos = self.jsx(pos)
 
 
@@ -570,7 +628,13 @@ def tests_of(text: str, file: str) -> list:
     tsx = file.endswith(("x", "X"))
     starts = [m.end() for m in re.finditer("\n", text)]
     found = []
-    for call in calls_of(text, tsx):
+    try:
+        calls = calls_of(text, tsx)
+    except Unclosed as why:
+        line = bisect.bisect_right(starts, why.args[0]) + 1
+        raise Failure(f"{file}:{line}: what begins here as a JSX element has no closing tag of its own, so the "
+                      "tests after it cannot be found")
+    for call in calls:
         pieces, kind = [], "written"
         for part in [*call.chain, call]:
             title, how = part.title()
@@ -1000,15 +1064,19 @@ def answer(root: Path, names: list, results: Path, logs: Path, added: list = (),
 
     found = outcomes(page) if files else {}
     print("\nWhat became of each name:")
+    # A test a file holds that did not run, skipped or not there as the run built its names, passed nothing.
+    missed = False
     for name in names + extra:
         if name in request.unheld:
             said = "no page test has it"
         elif name in found:
             said = ", ".join(f"{outcome} in {file}" for file, outcome in found[name])
+            missed = missed or any(outcome == "skipped" for _, outcome in found[name])
         elif any(f in unloaded for f in request.files[name]):
             said = f"not loaded ({', '.join(f for f in request.files[name] if f in unloaded)})"
         else:
             said = "no test of the files run has it"
+            missed = True
         print(f"  {name}: {said}")
     print()
     spent = account(records, vitest, own_seconds(), children_seconds(), finding)
@@ -1021,7 +1089,7 @@ def answer(root: Path, names: list, results: Path, logs: Path, added: list = (),
         (results / STATUS_FILE).write_text(status_csv(spent, not bad), encoding="utf-8")
     except OSError as why:
         raise Failure(f"the statuses of the steps cannot be written to {results / STATUS_FILE}: {why}")
-    return 1 if bad else 0
+    return 1 if bad or missed else 0
 
 
 def list_tests(root: Path, against) -> int:
@@ -1031,33 +1099,35 @@ def list_tests(root: Path, against) -> int:
             print(f"{t.file}:{t.line}\t{t.kind}\t{t.shown()}")
         return 0
     try:
-        listed = json.loads(Path(against).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as why:
-        raise Failure(f"Vitest's list cannot be read from {against}: {why}")
+        listed = [(suite.get("name"), case.get("name"))
+                  for suite in ET.parse(against).getroot().iter("testsuite") for case in suite.iter("testcase")]
+    except (OSError, ET.ParseError) as why:
+        raise Failure(f"the results cannot be read from {against}: {why}")
     by_file = {}
     for t in tests:
         by_file.setdefault(t.file, []).append(t)
     counts = {k: 0 for k in KINDS}
     missed = []
-    for entry in listed:
-        file = Path(entry["file"]).resolve().relative_to(root.resolve()).as_posix()
+    for file, name in listed:
         own = by_file.get(file, [])
-        written = [t for t in own if t.name == entry["name"]]
-        matched = written or [t for t in own if t.name is None and t.pattern.fullmatch(entry["name"])]
+        written = [t for t in own if t.name == name]
+        matched = written or [t for t in own if t.name is None and t.pattern.fullmatch(name)]
         if matched:
             counts[min((t.kind for t in matched), key=KINDS.index)] += 1
         else:
-            missed.append(f"{file}\t{entry['name']}")
-    listed_written = {(Path(e["file"]).resolve().relative_to(root.resolve()).as_posix(), e["name"]) for e in listed}
+            missed.append(f"{file}\t{name}")
+    ran = {file for file, _ in listed}
+    named = set(listed)
+    # A file the run left out, as a nightly group's, holds tests the run could not report, which are no extra.
     extra = [f"{t.file}:{t.line}\t{t.name}" for t in tests
-             if t.name is not None and (t.file, t.name) not in listed_written]
-    print(f"Vitest lists {len(listed)} tests. Found in the sources:")
+             if t.name is not None and t.file in ran and (t.file, t.name) not in named]
+    print(f"Vitest ran {len(listed)} tests. Found in the sources:")
     for kind in KINDS:
         print(f"  {kind:<12} {counts[kind]}")
     print(f"  not found    {len(missed)}")
     for line in missed:
         print(f"    {line}")
-    print(f"Names written in the sources that Vitest does not list: {len(extra)}")
+    print(f"Names written in the sources that the run does not report: {len(extra)}")
     for line in extra:
         print(f"    {line}")
     return 1 if missed else 0
@@ -1073,7 +1143,7 @@ def main(argv=None) -> int:
     parser.add_argument("--results", help="the directory the JUnit file is written to")
     parser.add_argument("--root", help="the directory Vitest runs in")
     parser.add_argument("--list", action="store_true", help="print every test the sources hold")
-    parser.add_argument("--against", help="with --list: Vitest's own list, as `vitest list --json` writes it")
+    parser.add_argument("--against", help="with --list: the JUnit of a Vitest run, to say what the reading misses")
     options = parser.parse_args(argv)
     try:
         root = Path(options.root).resolve() if options.root else vitest_root(Path.cwd())

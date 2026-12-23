@@ -222,7 +222,7 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
         "`agents.subagents.most` (3)",
         "`project.research` (research/)",
         "`owner.language` (Chinese)",
-        "Name checks among `lint`, `rust-workspace-lint`;",
+        "Name checks among `lint`, `rust-workspace-lint`, `all-rust-tests`, `all-page-tests`;",
     ] {
         assert!(engineer.contains(named), "{named}:\n{engineer}");
     }
@@ -257,7 +257,7 @@ fn the_words_of_run_tests_name_the_projects_naming_of_tests_with_one_short_phras
     let said = "Name each test exactly as its JUnit result names it; this project's naming is `project.test_names` (a \
                 Rust test as nextest names it, such as `tests::a_row`, with no test binary; a page test as vitest \
                 lists it, its describes and its title joined by ` > `; a binary, module, file or describe alone names \
-                none). Name checks among `lint`, `rust-workspace-lint`;";
+                none; no Python test can be named). Name checks among `lint`, `rust-workspace-lint`, `all-rust-tests`, `all-page-tests`;";
     for line in lines(&engineer()) {
         let prompt = of(&line);
         let flat = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -766,7 +766,7 @@ fn the_checks_an_agent_may_name_are_said_as_the_project_declares_its_fast_workfl
     };
     let fast = told(&whole);
     assert!(
-        fast.contains("Name checks among `lint`, `rust-workspace-lint`;"),
+        fast.contains("Name checks among `lint`, `rust-workspace-lint`, `all-rust-tests`, `all-page-tests`;"),
         "{fast}"
     );
     assert!(told(&declared(&["lint", "page"])).contains("Name checks among `lint`, `page`;"));

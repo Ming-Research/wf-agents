@@ -3,13 +3,15 @@
 //! `judged-by-own-history`): a fast request is the jobs of one run of the fast workflow.
 //!
 //! - A request's run time, from when its first job started to when its last ended, and how long it waited for a runner
-//!   before ([`Request`]). A request is judged by the line of the project's earlier requests ([`judge_request`]).
+//!   before ([`Request`]). A request is judged by the line of the project's earlier requests that named the same checks
+//!   ([`judge_request`]).
 //! - The seconds the project's fast jobs took of a machine in an hour, with how many requests that was and how long
 //!   they ran, judged by the project's earlier hours on that machine ([`states`]).
 //! - Which tests the requests asked for, and how long the requests that asked for each ran against those that did not
 //!   ([`by_name`]): a project's results may give no time of a test, but every request names the tests it asks for.
-//! - What the project's earlier requests usually take, which a call of `run_tests` is given so that the result says
-//!   where the request stands ([`FastUsual`]).
+//! - What the project's earlier requests that named the same checks usually take, which a call of `run_tests` is given
+//!   so that the result says where the request stands ([`FastUsual`]). A check of every test takes far longer than a
+//!   named one, so requests are compared only with those that ran the same checks.
 //! - What a machine held in its latest hour, by project and by source, each against its own earlier hours, which an
 //!   observation of a queue says as its cause ([`cause`]).
 //!
@@ -21,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::HaltId;
 use flow::agents::{ObservedWords, fill};
 use store::WorkNumber;
-use work::timed::{Reading, Source, asked_tests, each_run_once};
+use work::timed::{Reading, Source, asked_checks, asked_tests, each_run_once};
 use work::{Ask, Halt, Time, Work};
 
 use crate::history::median;
@@ -50,17 +52,26 @@ pub struct Request {
     pub took: u64,
     /// Each job with its time in milliseconds, the longest first.
     pub jobs: Vec<(String, u64)>,
-    /// The tests it asked for, each once, in the order of their names; those its results name where the call that asked
-    /// for it names none.
+    /// The tests it asked for, each once, in the order of their names; those its results name where no call asked for
+    /// it.
     pub names: Vec<String>,
+    /// The checks the call that asked for it named; none where no call asked for it.
+    pub checks: BTreeSet<String>,
     /// Each test its results name, with its time where they give one.
     pub tests: Vec<(String, Option<u64>)>,
 }
 
+/// What a call of `run_tests` that asked for a fast run named.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AskedFor {
+    pub tests: Vec<String>,
+    pub checks: BTreeSet<String>,
+}
+
 impl Request {
-    /// The request a reading of the fast workflow is, with the tests the call that asked for it named; none where no job
-    /// of it gave a start, a wait and a time.
-    pub fn of(work: WorkNumber, reading: &Reading, asked: Vec<String>) -> Option<Request> {
+    /// The request a reading of the fast workflow is, with what the call that asked for it named, where one did; none
+    /// where no job of it gave a start, a wait and a time.
+    pub fn of(work: WorkNumber, reading: &Reading, asked: Option<AskedFor>) -> Option<Request> {
         let timed: Vec<(&str, u64, u64, u64)> = (reading.jobs.iter())
             .filter_map(|job| Some((job.name.as_str(), job.created_at?, job.queued_millis?, job.millis?)))
             .collect();
@@ -76,9 +87,9 @@ impl Request {
             .map(|(name, _, _, millis)| (name.to_string(), *millis))
             .collect();
         jobs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let names: BTreeSet<&str> = match asked.is_empty() {
-            true => reading.tests.iter().map(|test| test.test.name).collect(),
-            false => asked.iter().map(String::as_str).collect(),
+        let names: BTreeSet<&str> = match &asked {
+            None => reading.tests.iter().map(|test| test.test.name).collect(),
+            Some(asked) => asked.tests.iter().map(String::as_str).collect(),
         };
         Some(Request {
             work,
@@ -90,6 +101,8 @@ impl Request {
             took,
             jobs,
             names: names.into_iter().map(str::to_string).collect(),
+            // default: a request no call asked for named no check.
+            checks: asked.map(|asked| asked.checks).unwrap_or_default(),
             tests: (reading.tests.iter())
                 .map(|test| (test.test.name.to_string(), test.millis))
                 .collect(),
@@ -97,17 +110,17 @@ impl Request {
     }
 }
 
-/// The tests the call a fast reading asked for named, as the work's records keep the call; none for a reading no call
+/// What the call that asked for a fast reading named, as the work's records keep the call; none for a reading no call
 /// of `run_tests` asked for, as a run of the check before a merge.
-pub fn asked_of(work: &Work, asking: &str) -> Vec<String> {
-    // default: an asking that is not `call/` and a number is no call's, so no call named tests for it and the request
-    // takes the tests its results name.
-    let Some(call) = (asking.strip_prefix("call/")).and_then(|call| call.parse::<u64>().ok()) else {
-        return Vec::new();
-    };
+pub fn asked_of(work: &Work, asking: &str) -> Option<AskedFor> {
+    // default: an asking that is not `call/` and a number is no call's, so no call named anything for the request.
+    let call = (asking.strip_prefix("call/")).and_then(|call| call.parse::<u64>().ok())?;
     match work.halts.get(&HaltId(call)) {
-        Some(Halt::Asked(Ask::Tool { input, .. })) => asked_tests(input),
-        _ => Vec::new(),
+        Some(Halt::Asked(Ask::Tool { input, .. })) => Some(AskedFor {
+            tests: asked_tests(input),
+            checks: asked_checks(input),
+        }),
+        _ => None,
     }
 }
 
@@ -146,9 +159,20 @@ pub struct FastUsual {
     pub names: BTreeMap<String, (usize, f64)>,
 }
 
+/// What the requests that named each set of checks usually take, by that set.
+pub fn usual_by_checks(requests: &[Request]) -> BTreeMap<BTreeSet<String>, FastUsual> {
+    let mut sets: BTreeMap<&BTreeSet<String>, Vec<&Request>> = BTreeMap::new();
+    for request in requests {
+        sets.entry(&request.checks).or_default().push(request);
+    }
+    (sets.into_iter())
+        .map(|(checks, requests)| (checks.clone(), usual(requests.into_iter())))
+        .collect()
+}
+
 /// What the requests usually take.
-pub fn usual(requests: &[Request]) -> FastUsual {
-    let history: Vec<(Time, f64)> = (requests.iter())
+pub fn usual<'a>(requests: impl Iterator<Item = &'a Request> + Clone) -> FastUsual {
+    let history: Vec<(Time, f64)> = (requests.clone())
         .map(|request| (Time(request.created), request.ran as f64))
         .collect();
     let ran: Vec<f64> = history.iter().map(|(_, ran)| *ran).collect();
@@ -271,26 +295,28 @@ pub fn states(hours: &[Hour], index: u64) -> Option<HourStates> {
 /// What the arrival of a request says of it against the project's requests that came before it.
 #[derive(Debug)]
 pub struct Arrival<'a> {
-    /// The line of the earlier requests' run times that the request ran past; none where it did not, or the history is
+    /// The line of the run times of the earlier requests that named the same checks that the request ran past; none where it did not, or the history is
     /// too young.
     pub line: Option<f64>,
-    /// The median of the earlier requests' run times; none where there is no earlier request.
+    /// The median of those requests' run times; none where there is no earlier request.
     pub median: Option<f64>,
     /// What the request's hour says of the project's jobs on its machine, where they took more of it than the line of
     /// the earlier hours draws; none otherwise.
     pub hour: Option<HourStates>,
-    /// The project's requests on the machine that began in the request's hour.
+    /// The project's requests on the machine that began in the request's hour and named the same checks.
     pub in_hour: Vec<&'a Request>,
 }
 
 /// What the arrival of the request says of it, `all` being the project's requests that have come, the request among
-/// them: its run time against the earlier requests', and its hour on `machine` against the earlier hours there. An hour
+/// them: its run time against that of the earlier requests that named the same checks, and its hour on `machine`
+/// against the earlier hours there. An hour
 /// is judged as it stands, so it can only be low, and a request that is long in an hour that is not is judged on its own.
 pub fn judge_arrival<'a>(all: &'a [Request], request: &Request, machine: &str) -> Arrival<'a> {
     let before = |other: &&Request| {
         (other.created, other.work, &other.asking) < (request.created, request.work, &request.asking)
     };
-    let earlier: Vec<&Request> = all.iter().filter(before).collect();
+    let same = |other: &&Request| other.checks == request.checks;
+    let earlier: Vec<&Request> = all.iter().filter(before).filter(same).collect();
     let ran: Vec<f64> = earlier.iter().map(|other| other.ran as f64).collect();
     let here: Vec<&Request> = all
         .iter()
@@ -304,6 +330,7 @@ pub fn judge_arrival<'a>(all: &'a [Request], request: &Request, machine: &str) -
         in_hour: (here.iter())
             .copied()
             .filter(|other| other.created / HOUR == index)
+            .filter(same)
             .collect(),
     }
 }

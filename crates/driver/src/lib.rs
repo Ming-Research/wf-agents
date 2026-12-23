@@ -1021,7 +1021,8 @@ type WorkedOut<T> = (usize, Arc<T>);
 /// The fast requests of a project as they were last worked out ([`Driver::fast_requests`]), with what they usually take.
 struct FastRequests {
     requests: Vec<requests::Request>,
-    usual: Arc<requests::FastUsual>,
+    /// What the requests that named each set of checks usually take.
+    usual: BTreeMap<BTreeSet<String>, Arc<requests::FastUsual>>,
     /// The median times of the project's tests ([`Driver::fast_medians`]), worked out when first asked.
     medians: std::sync::OnceLock<BTreeMap<String, f64>>,
 }
@@ -3330,7 +3331,9 @@ impl Driver {
             .map(|(number, held)| (*number, &held.work));
         let requests = requests::requests_of(works);
         let worked = Arc::new(FastRequests {
-            usual: Arc::new(requests::usual(&requests)),
+            usual: (requests::usual_by_checks(&requests).into_iter())
+                .map(|(checks, usual)| (checks, Arc::new(usual)))
+                .collect(),
             requests,
             medians: std::sync::OnceLock::new(),
         });
@@ -3338,13 +3341,17 @@ impl Driver {
         worked
     }
 
-    /// What the earlier fast requests of the work's project usually take, which a call of `run_tests` is given so that
-    /// its result says where the request stands; none of them where the work is not held.
-    pub fn fast_usual(&self, work: WorkNumber) -> Arc<requests::FastUsual> {
+    /// What the earlier fast requests of the work's project that named the same checks as `input`, the call's request of
+    /// `run_tests`, usually take, which the call is given so that its result says where the request stands; none of them
+    /// where the work is not held.
+    pub fn fast_usual(&self, work: WorkNumber, input: &str) -> Arc<requests::FastUsual> {
         let Some(held) = self.works.get(&work) else {
             return Arc::default();
         };
-        self.fast_requests(held.item.project.as_deref()).usual.clone()
+        let requests = self.fast_requests(held.item.project.as_deref());
+        let checks = work::timed::asked_checks(input);
+        // default: no earlier request named these checks, so nothing is usual for them.
+        requests.usual.get(&checks).cloned().unwrap_or_default()
     }
 
     /// For each machine the jobs of any work ran on, how long a wait for a runner may be, in milliseconds, before it is
@@ -11730,19 +11737,19 @@ mod tests {
         (driver.happened(now, work, reading(work, "call/1", work::Source::Fast))).expect("the reading is taken");
         let worked_out = || FAST_WORKED_OUT.with(|worked_out| worked_out.replace(0));
         worked_out();
-        let first = driver.fast_usual(work);
+        let first = driver.fast_usual(work, "{}");
         for _ in 0..5 {
-            assert_eq!(driver.fast_usual(work), first);
+            assert_eq!(driver.fast_usual(work, "{}"), first);
             assert_eq!(driver.queue_thresholds(), driver.queue_thresholds());
         }
         assert_eq!(worked_out(), 1, "worked out once for six asks, with no reading between");
         now.0 += 1_000;
         (driver.happened(now, work, reading(work, "call/2", work::Source::Fast))).expect("the reading is taken");
-        driver.fast_usual(work);
-        driver.fast_usual(work);
+        driver.fast_usual(work, "{}");
+        driver.fast_usual(work, "{}");
         assert_eq!(worked_out(), 1, "worked out once more for the reading that came");
         assert_eq!(
-            driver.fast_usual(WorkNumber(999)),
+            driver.fast_usual(WorkNumber(999), "{}"),
             std::sync::Arc::default(),
             "a work that is not held has nothing usual"
         );

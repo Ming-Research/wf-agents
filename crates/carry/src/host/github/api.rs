@@ -122,6 +122,14 @@ pub enum Outcome {
     Unknown(Option<String>),
 }
 
+impl Check {
+    /// Whether this is the job of the name a file of results or of seconds gives: GitHub lists a job of a workflow another
+    /// workflow calls as `<calling job> / <job>`, and such a job's files name it `<job>`.
+    pub fn is_job(&self, name: &str) -> bool {
+        self.name == name || self.name.rsplit_once(" / ").is_some_and(|(_, own)| own == name)
+    }
+}
+
 impl Outcome {
     /// Whether a runner took the check: it is under way, or it ran to a verdict. One skipped never ran, and one that
     /// ended without judging, as one cancelled, may have ended before any runner took it.

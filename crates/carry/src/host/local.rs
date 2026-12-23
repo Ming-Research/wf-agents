@@ -330,6 +330,9 @@ impl Host for Local {
         if !named.workflows.is_empty() {
             return Ok(Some(self.words()?.no_workflow.clone()));
         }
+        if !named.log.is_empty() {
+            return Ok(Some(self.words()?.no_log.clone()));
+        }
         Ok(None)
     }
 

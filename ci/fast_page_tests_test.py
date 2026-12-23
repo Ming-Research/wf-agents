@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -72,6 +73,23 @@ describe('the page\'s list', () => {
             ("written", "the page's list > after a comparison"),
             ("written", "the page's list > after all of that"),
         ])
+
+    # TSX as TypeScript reads it: a comment may stand between the attributes of an opening tag, and a tag name may take
+    # type arguments. Each element here closes, and stands inside another, whose closing tag must not be taken for its.
+    def test_a_comment_or_a_type_argument_in_a_nested_opening_tag_leaves_the_file_readable(self):
+        cases = {
+            "a line comment among the attributes": (
+                "const view = (\n  <div>\n    <Foo\n      // why\n      value={1}\n    >\n      text\n    </Foo>\n"
+                "  </div>\n);\n"
+            ),
+            "a block comment among the attributes": "const view = <div><b /* why */>text</b></div>;\n",
+            "type arguments of a tag": 'const view = <div><Select<string> value="a">text</Select></div>;\n',
+            "nested type arguments of a tag": "const view = <div><List<Map<string, () => void>>>text</List></div>;\n",
+            "a comment in a closing tag": "const view = <div><b>text</b /* why */></div>;\n",
+        }
+        for case, source in cases.items():
+            with self.subTest(case):
+                self.assertEqual(names(source + "it('after', () => {});\n"), [("written", "after")])
 
     def test_a_ts_file_has_no_jsx_and_its_generics_are_no_jsx(self):
         source = "const f = <T,>(x: T) => x;\nconst n = a<b ? 1 : 2;\nit('found', () => {});\n"
@@ -328,7 +346,7 @@ setTimeout(() => {
       if (FILES[file] === "broken")
         return `<testsuite name="${file}"><testcase classname="${file}" name="${file}"><failure message="no">no</failure></testcase></testsuite>`;
       const cases = FILES[file].map((name) => {
-        const run = pattern.test(name.split(" > ").join(" "));
+        const run = pattern.test(name.split(" > ").join(" ")) && !name.includes("skipme");
         return `<testcase classname="${file}" name="${name.replace(/>/g, "&gt;")}">${run ? "" : "<skipped/>"}</testcase>`;
       });
       return `<testsuite name="${file}">${cases.join("")}</testsuite>`;
@@ -380,7 +398,7 @@ class Request(unittest.TestCase):
             # Only the files that hold a name, and only the named tests and those before them in their files selected.
             self.assertEqual([a for a in args if not a.startswith("-")],
                              ["src/a.test.ts", "src/b.test.ts", "src/broken.test.ts"])
-            self.assertEqual(code, 1)  # a file did not load
+            self.assertEqual(code, 1)  # a file did not load, and a name had no test of the files run
             self.assertIn("  a > one: passed in src/a.test.ts", out)
             self.assertIn("  b > per light: passed in src/b.test.ts", out)
             self.assertIn("  b > per nothing: no test of the files run has it", out)
@@ -498,23 +516,59 @@ class Request(unittest.TestCase):
                                 "a > two"])
             self.assertEqual(code, 2)
 
-    def test_the_list_against_vitests_own_says_what_the_reading_misses(self):
+    def test_the_list_against_the_runs_junit_says_what_the_reading_misses(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "client"
             self.tree(root)
-            listed = Path(tmp) / "list.json"
-            listed.write_text(json.dumps([
-                {"name": "a > one", "file": str(root / "src/a.test.ts")},
-                {"name": r"a > first\nsecond", "file": str(root / "src/a.test.ts")},
-                {"name": "a > firstnsecond", "file": str(root / "src/a.test.ts")},
-                {"name": "b > per dark", "file": str(root / "src/b.test.ts")},
-                {"name": "made > elsewhere", "file": str(root / "src/a.test.ts")},
-            ]))
-            code, out = self.run_main(["--root", str(root), "--list", "--against", str(listed)])
+            ran = Path(tmp) / "page.xml"
+            suites = {
+                "src/a.test.ts": ["a > one", r"a > first\nsecond", "a > firstnsecond", "made > elsewhere"],
+                "src/b.test.ts": ["b > per dark"],
+            }
+            ran.write_text("<testsuites>%s</testsuites>" % "".join(
+                '<testsuite name="%s">%s</testsuite>' % (file, "".join(
+                    '<testcase name="%s"/>' % name.replace(">", "&gt;") for name in names))
+                for file, names in suites.items()))
+            code, out = self.run_main(["--root", str(root), "--list", "--against", str(ran)])
             self.assertEqual(code, 1)
             self.assertIn("  written      3\n  template     1\n", out)
             self.assertIn("  not found    1\n    src/a.test.ts\tmade > elsewhere", out)
-            self.assertIn("Names written in the sources that Vitest does not list: 3", out)
+            # The files the run did not report are no extra names.
+            self.assertIn("Names written in the sources that the run does not report: 1", out)
+
+    def test_a_generic_arrow_function_hides_no_test_and_an_element_left_open_is_a_fault(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "client"
+            write(root, {"src/g.test.tsx": "const wrap = <T extends object>(target: T) => target;\n"
+                                           "const one = <T,>(x: T) => x;\n"
+                                           "type F = <T>(x: T) => T;\n"
+                                           "interface A { <T>(x: T): T }\n"
+                                           "let f: <T>(x: T) => T;\n"
+                                           "const note = <p>(optional)</p>;\n"
+                                           "test('after', () => {});\n"})
+            code, out = self.run_main(["--root", str(root), "--list"])
+            self.assertEqual(code, 0)
+            self.assertIn("after", out)
+            # A later closing tag of another name ends no element begun at the type's `<T>`, which would take the test
+            # before it for text.
+            write(root, {"src/g.test.tsx": "type F = <T>(x: T) => T;\n"
+                                           "test('inside', () => {});\n"
+                                           "const s = '</b>';\n"
+                                           "test('after', () => {});\n"
+                                           "const t = '</T>';\n"})
+            code, out = self.run_main(["--root", str(root), "--list"])
+            self.assertEqual(code, 0)
+            self.assertIn("inside", out)
+            # With no `</T` there is no element to try: each try reads to the end of the file, and trying the
+            # signatures of one file within one another takes twice as long with each.
+            signature = "function f(x: { g: <T>(v: T) => T }) {}\n"
+            with mock.patch.object(fp.Lexer, "jsx", side_effect=AssertionError("a signature was tried as an element")):
+                self.assertEqual(names(signature * 3 + "test('after', () => {});\n"), [("written", "after")])
+            write(root, {"src/g.test.tsx": "const open = <div>;\ntest('after', () => {});\n"})
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(fp.main(["--root", str(root), "--list"]), 2)
+            self.assertIn("src/g.test.tsx:1", err.getvalue())
 
 
 class Place(unittest.TestCase):
@@ -568,6 +622,16 @@ class Place(unittest.TestCase):
         pattern = next(a for a in asked if a.startswith("--testNamePattern="))
         self.assertEqual(pattern, r"--testNamePattern=^(?:p third|p first|p row [\s\S]*|p built [\s\S]*)$")
         self.assertIn("Tests selected to run before the named ones, each in its place in its file: 3", out)
+
+    def test_a_named_test_that_the_run_skipped_or_did_not_have_fails_the_request(self):
+        skipped = "describe('s', () => { it.skip('skipme', () => {}); });\n"
+        code, out, _, _ = self.run_request(["s > skipme"], extra={"src/s.test.ts": skipped},
+                                           files={"src/s.test.ts": ["s > skipme"]})
+        self.assertIn("s > skipme: skipped", out)
+        self.assertEqual(code, 1)
+        code, out, _, _ = self.run_request(["p > third"], files={"src/p.test.ts": ["p > first"]})
+        self.assertIn("p > third: no test of the files run has it", out)
+        self.assertEqual(code, 1)
 
     def test_the_first_test_of_a_file_has_no_test_before_it(self):
         code, out, asked, happened = self.run_request(["p > first"])

@@ -74,7 +74,7 @@ Before each start of an isolated read, the installed program is run on a copy of
 - replaced: Accepting one fixed CLI version was on main; the architect changed it for the owner, because every upgrade of the CLI stopped isolated reading, and naming the new version would only last until the next.
 
 ### decision tests-run-where-the-host-checks
-`run_tests` runs named tests and says other failures, on the commit named, else the branch's last: on GitHub by the fast workflow on a branch of its own; locally by the check command on a checkout.
+`run_tests` runs named tests and checks, whole suites too, says other failures, gives named jobs' logs, on the named or last commit: on GitHub by the fast workflow; locally by the check command.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
 - rejected: an agent proposed that agents build and test on a machine of their own; the owner rejected it, because a run in CI and a local one differ in nothing essential, and tests run locally fight the owner for the processor.
 - rejected: an agent proposed running a work's named tests directly on the owner's build machine over SSH; the owner rejected it, because his computer is not always on the local network.
@@ -85,6 +85,8 @@ Before each start of an isolated read, the installed program is run on a copy of
 - replaced: Running the full workflows where nothing is named was on main; the owner changed it, because the full workflows are run once before the merge, and the passed tests were about 252 KB of one such result of 256 KB.
 - rejected: an agent proposed pushing the work's branch and opening its pull request where the commit run is the branch's head, and a branch of its own for any other; the owner rejected it, because each run would still start another full run on the pull request, and there would be two ways to push.
 - rejected: an agent proposed still running the full workflows where nothing is named and only leaving the passed tests out of the result; the owner rejected it, because every call would still be a full run on the owner's machine, against running the full workflows once before the merge.
+- rejected: an agent proposed that the engine work out which tests a change affects and run those; the architect rejected it for the owner, because the changes that broke were to flow words and fixtures, which nearly every test depends on, and the working out would be kept.
+- rejected: an agent proposed also reading the logs and artifacts of any run by its number; the architect rejected it for the owner, because every project's agents could then read any run of the repository, and how much of an artifact to give would need rules.
 
 ### decision no-cell-runs-the-tests
 No cell of a flow runs the tests a cell asks for: they stay a call within that cell's run.

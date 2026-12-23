@@ -356,6 +356,19 @@ jobs:
           # (client/vite.config.ts).
           WF_AGENTS_PAGE_SKIP: ${{ needs.scope.outputs.page_skip }}
         run: npm test -- --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/page tests.xml"
+      # The fast check finds a page test by reading the sources (ci/fast_page_tests.py): a test that ran and that it
+      # does not find could not be asked for by name. The workflow of main runs older commits too, and the finder of one
+      # that predates this step, which came with the shared step of the Rust tests, does not read what it is given here.
+      - name: Find every test that ran in the sources
+        id: finder
+        if: ${{ !cancelled() }}
+        run: |
+          came=$(git ls-tree --full-tree HEAD -- .github/actions/rust-tests/action.yml)
+          if [ -z "$came" ]; then
+            echo "Not run: the commit predates this check."
+          elif [ -f "$RUNNER_TEMP/page tests.xml" ]; then
+            python3 -I ../ci/fast_page_tests.py --root . --list --against "$RUNNER_TEMP/page tests.xml"
+          fi
       # The files of the page's tests that the nightly groups hold, one to a line, for the engine: every test of such a file
       # is a test of a group (see the step of the job `test` that lists the Rust tests of the groups).
       - name: List the page files of the nightly groups
@@ -376,6 +389,7 @@ jobs:
             ${{ steps.tools.outcome }} Install Node and the page packages
             ${{ steps.chromium.outcome }} Chromium for the page's browser tests
             ${{ steps.nightly.outcome }} List the page files of the nightly groups
+            ${{ steps.finder.outcome }} Find every test that ran in the sources
         run: |
           mkdir -p "$(dirname "$RESULTS")"
           failed=$(printf '%s\n' "$STEPS" | awk '$1 == "failure" { $1 = ""; print substr($0, 2); exit }')
@@ -449,13 +463,17 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
-      - name: Supply the setup action for a commit that predates it
-        if: hashFiles('.github/actions/hosted/action.yml') == ''
+      - name: Supply the actions for a commit that predates them
+        if: hashFiles('.github/actions/hosted/action.yml') == '' || hashFiles('.github/actions/rust-tests/action.yml') == ''
         env:
           WORKFLOW: ${{ github.workflow_sha }}
         run: |
           git fetch --depth=1 --no-tags origin "$WORKFLOW"
-          git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+          for action in hosted rust-tests; do
+            if [[ ! -f .github/actions/$action/action.yml ]]; then
+              git restore --source=FETCH_HEAD --worktree -- ":/.github/actions/$action"
+            fi
+          done
       - uses: ./.github/actions/hosted
         id: tools
         with:
@@ -465,22 +483,22 @@ jobs:
         run: python3 -I ci/fast_lint.py --page-for page
       - name: Test
         id: tests
-        env:
-          RUST_SKIP: ${{ needs.scope.outputs.rust_skip }}
-          TEST_STOP: ${{ inputs.test_stop }}
+        uses: ./.github/actions/rust-tests
+        with:
+          skip: ${{ needs.scope.outputs.rust_skip }}
+          test_stop: ${{ inputs.test_stop }}
+      # The fast check finds a test by reading the sources (ci/fast_rust_tests.py): a test that ran and that it does not
+      # find could not be asked for by name. A commit that predates this step is left out, as the job `page tests` says.
+      - name: Find every test that ran in the sources
+        id: finder
+        if: ${{ !cancelled() }}
         run: |
-          config=.config/nextest.toml
-          if [ -n "$TEST_STOP" ]; then
-            [[ $TEST_STOP =~ ^[1-9][0-9]*$ ]] || { echo "test_stop is not a whole number of seconds: $TEST_STOP"; exit 1; }
-            config="$RUNNER_TEMP/nextest.toml"
-            { printf '[profile.ci]\nslow-timeout = { period = "%ss", terminate-after = 1 }\n\n' "$TEST_STOP"
-              cat .config/nextest.toml; } > "$config"
+          came=$(git ls-tree --full-tree HEAD -- .github/actions/rust-tests/action.yml)
+          if [ -z "$came" ]; then
+            echo "Not run: the commit predates this check."
+          elif [ -f target/nextest/ci/junit.xml ]; then
+            python3 -I ci/fast_rust_tests.py --list --against target/nextest/ci/junit.xml
           fi
-          rm -f target/nextest/ci/junit.xml
-          skip=()
-          [ -z "$RUST_SKIP" ] || skip=(-E "$RUST_SKIP")
-          cargo nextest run --workspace --locked --cargo-profile ci --profile ci --config-file "$config" --no-fail-fast \
-            "${skip[@]}"
       # Every filterset of the groups of `.config/nightly.toml` matches a test, after the tests have run (the build is
       # kept): a test renamed leaves its group's filterset matching nothing, and the group's tests would then be run
       # before every merge, the group file saying otherwise, which is said here where the test was renamed. Each
@@ -531,6 +549,7 @@ jobs:
             ${{ steps.tools.outcome }} Prepare the page, Rust and nextest
             ${{ steps.page.outcome }} Build the page
             ${{ steps.groups.outcome }} Match each filterset of the nightly groups to a test
+            ${{ steps.finder.outcome }} Find every test that ran in the sources
         run: |
           junit=target/nextest/ci/junit.xml
           if [ "${TESTED%% *}" != skipped ] && [ -f "$junit" ]; then mv "$junit" "$RESULTS"; fi

@@ -604,7 +604,7 @@ fn machines_of(
         if machines.contains_key(&row.job) {
             continue;
         }
-        let job = jobs.iter().find(|job| job.name == row.job);
+        let job = jobs.iter().find(|job| job.is_job(&row.job));
         let said = (run.as_ref())
             .and_then(|run| run.cases.iter().find(|case| case.job == row.job))
             .and_then(|case| case.machine.as_ref());
@@ -1608,7 +1608,9 @@ impl<A: Api> GitHub<A> {
         };
         // A job of a failed run that was cancelled and left no results ran no one knows which tests: the run's list
         // would lack them.
-        let cut_short = |job: &Check| matches!(job.outcome, Outcome::Broken(_)) && !read.reported.contains(&job.name);
+        let cut_short = |job: &Check| {
+            matches!(job.outcome, Outcome::Broken(_)) && !read.reported.iter().any(|name| job.is_job(name))
+        };
         if !ended_well && jobs.iter().any(cut_short) {
             return Listing::Nothing;
         }
@@ -1624,7 +1626,7 @@ impl<A: Api> GitHub<A> {
                 },
                 millis: case.millis,
                 machine: machine_in(
-                    jobs.iter().find(|job| job.name == case.job),
+                    jobs.iter().find(|job| job.is_job(&case.job)),
                     case.machine.as_ref(),
                     &runners,
                 ),

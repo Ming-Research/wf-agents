@@ -3,11 +3,11 @@ name: fast
 # The project's fast workflow (`ci.fast` of wf-agents.toml): what an agent's `run_tests` waits for while the code is
 # being written, when it names tests or checks. It runs only when the engine asks, by hand, on the commit it gives, and
 # runs only what it is asked for and what the project lists to run beside it: it compiles and runs the tests named, and
-# runs the lint only when it is named, as while what the full CI's lint found is being fixed. What it runs beside the
+# runs the lint only when it is named, as while what the full CI's lint found is being fixed. Where the request names
+# `all-rust-tests` or `all-page-tests`, it runs every test of that kind as the full workflow does for the change. What it runs beside the
 # tests named are the tests the groups of `.config/nightly.toml` list under `requests`, the guards that read every
 # source: a Rust one where a Rust test is named, a page one where a page test is named, so that what a work breaks in
-# them is found while it is written and not at the check before a merge. Every other check, the whole set of tests
-# among them, is the full workflow's (ci.yml), which the check before a merge runs. It has no job named as a check the
+# them is found while it is written and not at the check before a merge. Every other check is the full workflow's (ci.yml), which the check before a merge runs. It has no job named as a check the
 # merge counts (`page`, `check`): a head that only this workflow has run is not one that may merge.
 #
 # A test is named by the name its JUnit result gives it: a Rust test by its name as nextest gives it, `tests::a_row`,
@@ -187,6 +187,109 @@ jobs:
         with:
           name: test-results-rust-workspace-lint
           path: ${{ runner.temp }}/workspace-lint-results
+          if-no-files-found: ignore
+
+  # Every Rust test, as the full workflow's job `test` runs them for this change, where the request names it: for a
+  # change many tests depend on.
+  all-rust-tests:
+    if: ${{ contains(fromJSON(inputs.checks || '[]'), 'all-rust-tests') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Supply the actions for a commit that predates them
+        if: hashFiles('.github/actions/hosted/action.yml') == '' || hashFiles('.github/actions/rust-tests/action.yml') == ''
+        env:
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          for action in hosted rust-tests; do
+            if [[ ! -f .github/actions/$action/action.yml ]]; then
+              git restore --source=FETCH_HEAD --worktree -- ":/.github/actions/$action"
+            fi
+          done
+      - uses: ./.github/actions/hosted
+        with:
+          role: test
+      - name: Say which groups of the nightly tests the change leaves out
+        id: groups
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ inputs.commit }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD" > "$RUNNER_TEMP/compare.json" || rm -f "$RUNNER_TEMP/compare.json"
+          python3 -I .config/nightly_groups.py skip --compare "$RUNNER_TEMP/compare.json" >> "$GITHUB_OUTPUT"
+      - name: Build the page
+        run: python3 -I ci/fast_lint.py --page-for page
+      - name: Test
+        uses: ./.github/actions/rust-tests
+        with:
+          skip: ${{ steps.groups.outputs.rust_skip }}
+          test_stop: ${{ inputs.test_stop }}
+      # The engine reads each job's results from a directory named by the job.
+      - name: Name the results
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/all-rust-results/all-rust-tests"
+          if [ -f target/nextest/ci/junit.xml ]; then
+            mv target/nextest/ci/junit.xml "$RUNNER_TEMP/all-rust-results/all-rust-tests/junit.xml"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-results-all-rust-tests
+          path: ${{ runner.temp }}/all-rust-results
+          if-no-files-found: ignore
+
+  # Every page test, as the full workflow's job `page tests` runs them for this change, where the request names it.
+  all-page-tests:
+    if: ${{ contains(fromJSON(inputs.checks || '[]'), 'all-page-tests') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Supply the setup action for a commit that predates it
+        if: hashFiles('.github/actions/hosted/action.yml') == ''
+        env:
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+      - uses: ./.github/actions/hosted
+        with:
+          role: page
+      - name: Say which groups of the nightly tests the change leaves out
+        id: groups
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ inputs.commit }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD" > "$RUNNER_TEMP/compare.json" || rm -f "$RUNNER_TEMP/compare.json"
+          python3 -I .config/nightly_groups.py skip --compare "$RUNNER_TEMP/compare.json" >> "$GITHUB_OUTPUT"
+      - name: Chromium for the page's browser tests
+        working-directory: client
+        run: npx --no-install playwright install --only-shell chromium
+      - name: Test the page
+        working-directory: client
+        env:
+          WF_AGENTS_PAGE_SKIP: ${{ steps.groups.outputs.page_skip }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/all-page-results/all-page-tests"
+          npm test -- --reporter=default --reporter=junit \
+            --outputFile.junit="$RUNNER_TEMP/all-page-results/all-page-tests/page.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: test-results-all-page-tests
+          path: ${{ runner.temp }}/all-page-results
           if-no-files-found: ignore
 
   test:

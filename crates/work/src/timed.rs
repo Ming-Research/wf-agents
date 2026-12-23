@@ -4,7 +4,7 @@
 //! read them, never as the words an agent was told.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -641,8 +641,9 @@ pub fn millis_of(seconds: &str) -> Result<Option<u64>, String> {
     }
 }
 
-/// The names a request of `run_tests` asks for, as the request the call kept says them: the strings of its `tests`. A
-/// request that is not a JSON object with a list of strings as `tests` names none: the call that asked it ran nothing.
+/// The names a request of `run_tests` asks for, as the request the call kept says them: the strings of its `tests`,
+/// each as it is run ([`as_run`]). A request that is not a JSON object with a list of strings as `tests` names none: the
+/// call that asked it ran nothing.
 pub fn asked_tests(input: &str) -> Vec<String> {
     #[derive(Deserialize)]
     struct Asked {
@@ -650,7 +651,23 @@ pub fn asked_tests(input: &str) -> Vec<String> {
         tests: Vec<String>,
     }
     // default: input that is no such request names no test, as a request the engine refused ran no test.
-    serde_json::from_str::<Asked>(input).map_or_else(|_| Vec::new(), |asked| asked.tests)
+    serde_json::from_str::<Asked>(input).map_or_else(|_| Vec::new(), |asked| as_run(asked.tests).collect())
+}
+
+/// The names of a list of a request as `run_tests` takes them: each trimmed, a blank one left out.
+fn as_run(names: Vec<String>) -> impl Iterator<Item = String> {
+    (names.into_iter().map(|name| name.trim().to_string())).filter(|name| !name.is_empty())
+}
+
+/// The checks an input of `run_tests` names, each once and as it is run ([`as_run`]).
+pub fn asked_checks(input: &str) -> BTreeSet<String> {
+    #[derive(Deserialize)]
+    struct Asked {
+        #[serde(default)]
+        checks: Vec<String>,
+    }
+    // default: input that is no such request names no check, as a request the engine refused ran none.
+    serde_json::from_str::<Asked>(input).map_or_else(|_| BTreeSet::new(), |asked| as_run(asked.checks).collect())
 }
 
 #[cfg(test)]

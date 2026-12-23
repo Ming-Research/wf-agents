@@ -3374,8 +3374,17 @@ pub struct ResultWords {
     pub came_tests: String,
     pub came_checks: String,
     pub came_join: String,
+    /// What the fast run came to beside what was asked for: `{failed}` tests nobody named that did not pass, and the
+    /// jobs `{jobs}` that are no named check and did not pass.
+    pub came_beside: String,
+    pub came_jobs: String,
     /// What the run came to where it came to none of them that was read.
     pub came_none: String,
+    /// Said of a fast run with a job that failed with no failed test, where `{main}` has changed its workflow since the
+    /// commit's branch took `{main}` in.
+    pub workflow_changed: String,
+    /// Said of a job a request asks the log of that no job of its fast run is named: `{job}` the name.
+    pub no_job: String,
     /// A run not ended in the time it may take, which the engine cancelled: `{limit}` that time, `{unended}` nothing, or
     /// `over_limit_unended` where GitHub had not ended the run by then either.
     pub over_limit: String,
@@ -3827,6 +3836,8 @@ pub struct LocalWords {
     pub no_measure: String,
     /// Workflows are named, and the command runs the tests alone, with no push to start a workflow: nothing was run.
     pub no_workflow: String,
+    /// Jobs' logs are named, and the command runs on no host that keeps jobs: nothing was run.
+    pub no_log: String,
 }
 
 /// What `run_tests` and the check before a merge say where the run they ask of the host cannot be had: whatever the kind

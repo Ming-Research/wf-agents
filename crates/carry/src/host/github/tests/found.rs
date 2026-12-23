@@ -3,7 +3,7 @@
 //! began where those do not reach back to it. Where GitHub's list cannot show whether the run was made, the call says
 //! so and asks for no other: a run not found is not a run not made.
 
-use super::super::api::WINDOW;
+use super::super::api::{Api, WINDOW};
 use super::super::fake::{CLOCK_START, Looked};
 use super::again::{asked_for, cut_off};
 use super::fast::{junit_green, named};
@@ -170,6 +170,20 @@ async fn a_run_that_the_runs_since_the_call_began_cannot_show_is_not_taken_for_o
     assert!(failed.hindrance.is_none(), "no wait mends it: {failed:?}");
     assert_eq!(hub.dispatched().len(), 1, "no other run was asked for");
     assert_eq!(hub.github().windows_read().len(), 1);
+    // The fake's list ends as GitHub's does: a window of exactly a thousand runs is not known to be all of them.
+    let complete = || async {
+        hub.github()
+            .runs_since("probe.yml", "main", 0)
+            .await
+            .expect("read")
+            .complete
+    };
+    for _ in 1..WINDOW {
+        hub.github().ran("probe.yml", "main", Vec::new());
+    }
+    assert!(complete().await, "one fewer than a thousand is all");
+    hub.github().ran("probe.yml", "main", Vec::new());
+    assert!(!complete().await);
 }
 
 // Where the runs made since are more than a thousand but the run asked for is among the thousand GitHub gives, it is

@@ -314,6 +314,36 @@ fn messages_flow() -> Compiled {
     FLOW.clone()
 }
 
+/// The trial flow whose build reads the head of main, which a red of main is told by, compiled once.
+fn main_flow() -> Compiled {
+    static FLOW: LazyLock<Compiled> = LazyLock::new(|| {
+        let mut source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
+        let build = source.cells.get_mut("build").expect("the trial flow has a build");
+        let kinds = "[kinds]\n";
+        assert!(build.contains(kinds), "the build says how it is given its data");
+        *build = format!(
+            "reads = [\"main\"]\n{}",
+            build.replace(kinds, "[kinds]\nmain = \"last_and_latest\"\n")
+        );
+        source.files.insert(
+            "blocks/main.toml".to_string(),
+            include_str!("../../../../../flow/data/main.toml").to_string(),
+        );
+        let has = flow::Has {
+            sources: BTreeSet::from([
+                driver::DEPENDENCIES.to_string(),
+                driver::RUNNING.to_string(),
+                driver::MAIN.to_string(),
+                flow::ANSWER.to_string(),
+            ]),
+            acts: BTreeSet::from(["merge".to_string()]),
+            ..Default::default()
+        };
+        flow::compile(&source, &has).expect("the flow that reads main compiles")
+    });
+    FLOW.clone()
+}
+
 /// The name of the flow of a project's root in the tests ([`keeper_flow`]).
 pub const KEEPER: &str = "keeper";
 
@@ -423,6 +453,8 @@ struct Forks {
     tree: Option<bool>,
     /// Set, the trial flow's build takes the owner's messages to its line ([`messages_flow`]).
     messages: bool,
+    /// Set, the trial flow's build reads the head of main ([`main_flow`]).
+    main: bool,
 }
 
 type RecoveryStarts = Arc<Mutex<Vec<(usize, Vec<store::Recovery>)>>>;
@@ -436,6 +468,17 @@ pub struct Called {
     /// The turns on a machine that measurements of the call took and no end was kept for.
     pub turns_without_end: Vec<store::TurnTaken>,
     pub measurement: Option<service::MeasurementWatch>,
+    /// What the engine read of the project's CI that the call was given.
+    pub ci: CiGiven,
+}
+
+/// What the loop gives a call of `run_tests` of what the engine read of the project's CI.
+#[derive(Clone, Debug)]
+pub struct CiGiven {
+    pub test_time: Option<f64>,
+    pub fast_medians: BTreeMap<String, f64>,
+    pub red_on_main: Vec<driver::red_main::RedTest>,
+    pub red_checks_on_main: Vec<driver::red_main::RedCheck>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -607,6 +650,18 @@ impl Trial {
             ..Forks::default()
         };
         Trial::opened_by(script, (None, None), halts, forks)
+    }
+
+    /// The loop as [`Trial::warm_scripted`] has it, the build reading the head of main: the driver then judges by the
+    /// settings put in force.
+    pub fn with_main(script: Script, halts: flow::agents::Halts) -> Trial {
+        let forks = Forks {
+            main: true,
+            ..Forks::default()
+        };
+        let mut trial = Trial::opened_by(script, (Some(Pings::default()), None), halts, forks);
+        trial.take_account(ACCOUNT);
+        trial
     }
 
     /// The loop as [`Trial::opened`] opens it, the result of a halt the engine ends itself being these words.
@@ -1134,9 +1189,10 @@ fn open(
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     // A project's root that keeps the items, where the loop has the tool it keeps them by.
-    let trial = match forks.messages {
-        true => messages_flow(),
-        false => forks.tree.map_or_else(trial_flow, tree_flow),
+    let trial = match (forks.messages, forks.main) {
+        (true, _) => messages_flow(),
+        (false, true) => main_flow(),
+        (false, false) => forks.tree.map_or_else(trial_flow, tree_flow),
     };
     let mut flows = vec![trial, repo_flows::home(), repo_flows::deliver()];
     if forks.acting.is_some() {
@@ -1538,6 +1594,12 @@ impl Tools for Recording {
             tool: call.name.clone(),
             turns_without_end: call.turns_without_end.clone(),
             measurement: call.measurement.clone(),
+            ci: CiGiven {
+                test_time: call.test_time,
+                fast_medians: (*call.fast_medians).clone(),
+                red_on_main: call.red_on_main.clone(),
+                red_checks_on_main: call.red_checks_on_main.clone(),
+            },
         });
         self.scripted.call(call, reply);
     }

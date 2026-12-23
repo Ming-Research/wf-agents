@@ -1407,7 +1407,8 @@ impl Api for Fake {
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch && d.run.created >= since / 1000 * 1000)
             .map(|d| d.run.clone())
             .collect();
-        let complete = made.len() <= WINDOW;
+        // Exactly the window is not known to be all, as the real host cannot tell it from more.
+        let complete = made.len() < WINDOW;
         Ok(Window {
             runs: made.into_iter().take(WINDOW).collect(),
             complete,

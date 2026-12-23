@@ -67,7 +67,7 @@ use super::lot::LotInput;
 use super::machines::{HoldOf, Idle, Placed, RunnerWatch, Why};
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
-use super::{GitHub, Given, log};
+use super::{GitHub, Given, log, pushed};
 use crate::comparing;
 use crate::git;
 use crate::held::Stop;
@@ -661,8 +661,8 @@ pub(super) fn unexplained<'a>(
     };
     let explained = move |job: &Check| {
         (read.as_ref()).is_ok_and(|run| {
-            (run.cases.iter()).any(|c| c.job == job.name && ended(c.outcome))
-                && !(run.unbuilt.iter()).any(|u| u.job == job.name)
+            (run.cases.iter()).any(|c| job.is_job(&c.job) && ended(c.outcome))
+                && !(run.unbuilt.iter()).any(|u| job.is_job(&u.job))
         })
     };
     (jobs.iter()).filter(move |&job| matches!(job.outcome, Outcome::Failed(_)) && !explained(job))
@@ -1163,7 +1163,7 @@ fn unexplained_red<'a>(one: &'a Ran, named: &[String], summing: &[String]) -> Ve
         (one.results.as_ref()).is_ok_and(|run| {
             run.cases
                 .iter()
-                .any(|c| c.job == job.name && c.outcome == results::Outcome::Failed)
+                .any(|c| job.is_job(&c.job) && c.outcome == results::Outcome::Failed)
         })
     };
     let explained = |job: &Check| {
@@ -1251,12 +1251,13 @@ fn failed_alone(ran: &[Ran], accounted: &[String], named: &[String]) -> Option<(
             .all(|j| matches!(j.outcome, Outcome::Failed(_)));
         // A job that did not pass and reported no failed test of its own failed for something else, unless the run
         // again reproduces it or it only sums up the others.
-        let own = (one.jobs.iter())
-            .filter(|j| red_job(j))
-            .all(|j| match run.reported.contains(&j.name) {
-                true => (run.cases.iter()).any(|c| c.job == j.name && c.outcome == results::Outcome::Failed),
-                false => accounted.contains(&j.name),
-            });
+        let own =
+            (one.jobs.iter())
+                .filter(|j| red_job(j))
+                .all(|j| match run.reported.iter().any(|name| j.is_job(name)) {
+                    true => (run.cases.iter()).any(|c| j.is_job(&c.job) && c.outcome == results::Outcome::Failed),
+                    false => accounted.contains(&j.name),
+                });
         if !run.unbuilt.is_empty() || !judged || !own {
             return None;
         }
@@ -1267,7 +1268,7 @@ fn failed_alone(ran: &[Ran], accounted: &[String], named: &[String]) -> Option<(
         }
         // A check is a job of the name of one the fast workflow runs by name, that failed with no test of its own.
         let own_failed =
-            |job: &Check| (run.cases.iter()).any(|c| c.job == job.name && c.outcome == results::Outcome::Failed);
+            |job: &Check| (run.cases.iter()).any(|c| job.is_job(&c.job) && c.outcome == results::Outcome::Failed);
         for job in (one.jobs.iter()).filter(|j| red_job(j) && named.contains(&j.name) && !own_failed(j)) {
             if !checks.contains(&job.name) {
                 checks.push(job.name.clone());
@@ -1344,7 +1345,7 @@ fn step_machine(
     declared: &str,
     reported: Result<String, String>,
 ) -> Result<String, String> {
-    let mut matching = jobs.iter().filter(|job| job.name == name);
+    let mut matching = jobs.iter().filter(|job| job.is_job(name));
     let Some(job) = matching.next() else {
         return Err("the run has no job of that name".to_string());
     };
@@ -1611,7 +1612,7 @@ fn reading(
                 passed: case.outcome == results::Outcome::Passed,
                 millis: case.millis,
                 machine: machine_of(
-                    ran.jobs.iter().find(|job| job.name == case.job),
+                    ran.jobs.iter().find(|job| job.is_job(&case.job)),
                     declared,
                     case.machine.as_ref(),
                 )
@@ -1664,7 +1665,7 @@ fn reading(
 /// it came to neither (cancelled, skipped, not ended), where the run has no job of the name and where it has more than one,
 /// which none of them is the one that reported a step.
 pub(super) fn job_passed(jobs: &[Check], name: &str) -> Option<bool> {
-    let mut named = jobs.iter().filter(|job| job.name == name);
+    let mut named = jobs.iter().filter(|job| job.is_job(name));
     let job = named.next()?;
     if named.next().is_some() {
         return None;
@@ -2782,11 +2783,29 @@ impl<A: Api> GitHub<A> {
         if let Some(first) = ran.first() {
             let checks = Self::fast_checks(request.given);
             let read = reading(first, Source::Fast, &fast.workflow, request, &checks, None);
-            if let Some(this) = driver::requests::Request::of(request.work, &read, named.tests.clone())
+            let asked = driver::requests::AskedFor {
+                tests: named.tests.clone(),
+                checks: named.checks.iter().cloned().collect(),
+            };
+            if let Some(this) = driver::requests::Request::of(request.work, &read, Some(asked))
                 && let Some(slow) = slow_said(words, stop, &this, &named.tests, &ran)
             {
                 lines.insert(1, slow);
             }
+        }
+        for name in &named.log {
+            let asked = tokio::select! {
+                biased;
+                () = stop.told() => return Ok(None),
+                asked = self.asked_log(words, &ran, name) => asked?,
+            };
+            lines.push(asked);
+        }
+        // A job that failed with nothing to say why may have failed on what the workflow of main passes the commit's
+        // scripts, which main may have changed since the branch took it in: git is asked only then.
+        let unsaid = (ran.iter()).any(|one| unexplained(&one.jobs, &one.results).next().is_some());
+        if unsaid && self.workflow_changed_since(request.commit, &fast.workflow).await {
+            lines.push(fill(&words.workflow_changed, &[("main", &self.project.main)]));
         }
         Ok(Some(lines.join("\n\n")))
     }
@@ -2810,6 +2829,48 @@ impl<A: Api> GitHub<A> {
             }
         }
         accounted
+    }
+
+    /// What a request asks of the job `name` of its run: the job's line, its steps with how long each took, and what
+    /// each step printed, passed or not; or that no job of the name ran.
+    async fn asked_log(&self, words: &ResultWords, ran: &[Ran], name: &str) -> Result<String, Failed> {
+        let jobs: Vec<&Check> = (ran.iter().flat_map(|one| &one.jobs))
+            .filter(|job| job.is_job(name))
+            .collect();
+        if jobs.is_empty() {
+            return Ok(fill(&words.no_job, &[("job", name)]));
+        }
+        let pushed = (self.tool()?.pushed.as_ref()).ok_or("the words of run_tests have no [pushed]")?;
+        let mut lines = Vec::new();
+        for job in jobs {
+            lines.push(job_line(words, job));
+            lines.extend(steps_said(words, job));
+            if pushed::ran(&job.outcome) {
+                let printed = self.printed_by(job).await?;
+                lines.extend(pushed::printed_said(pushed, words, &printed));
+            }
+        }
+        Ok(lines.join("\n"))
+    }
+
+    /// Whether main has changed the workflow's file since the newest commit of main `commit` holds, main as GitHub has
+    /// it now, whose workflow is the one that runs: it is fetched first, as the local main may be behind it or hold
+    /// commits not pushed. One start of git more than reading the kept main, only for a job that failed with nothing to
+    /// say why, where the kept main may be as old as the last merge. No where git cannot say, the line said on a yes
+    /// being advice.
+    async fn workflow_changed_since(&self, commit: &str, workflow: &str) -> bool {
+        // default: no advice is given where GitHub's main could not be fetched.
+        let Ok(main) = crate::Host::main(self).await else {
+            return false;
+        };
+        let range = format!("{commit}..{main}");
+        let file = format!(".github/workflows/{workflow}");
+        let args = ["log", "-1", "--format=%H", "--end-of-options", &range, "--", &file];
+        match git::said(Git::Read, &self.project.repo, &args).await {
+            Ok(said) => said.ok && !said.out.trim().is_empty(),
+            // default: no advice is given where git could not be asked.
+            Err(_) => false,
+        }
     }
 
     /// The jobs of the full workflow that only sum up the others, as the file of the workflow at `main` says
@@ -5550,6 +5611,8 @@ fn said_lines(
     let mut short: Vec<String> = Vec::new();
     let mut green: Vec<String> = Vec::new();
     let (mut total, mut passed) = (0, 0);
+    // The tests of the fast run nobody named that did not pass, which the head counts apart from those asked for.
+    let mut beside = 0;
     let mut unreadable: Vec<String> = Vec::new();
     for one in ran {
         let run = match &one.results {
@@ -5574,7 +5637,8 @@ fn said_lines(
                 }
                 // What the run reported besides, which the workflow ran beside the request, is not counted, and is said
                 // where it did not pass.
-                let (red, kept) = unnamed_lines(words, run, &rows, on_main, limit);
+                let (red, kept, failing) = unnamed_lines(words, run, &rows, on_main, limit);
+                beside += failing;
                 tests.extend(red);
                 short.extend(kept);
             }
@@ -5610,6 +5674,18 @@ fn said_lines(
         let green = checks.iter().filter(|j| !red_job(j)).count().to_string();
         let all = checks.len().to_string();
         came.push(fill(&words.came_checks, &[("passed", &green), ("total", &all)]));
+    }
+    if matches!(role, Role::Fast) {
+        if beside > 0 {
+            came.push(fill(&words.came_beside, &[("failed", &beside.to_string())]));
+        }
+        let other: Vec<&str> = (jobs.iter())
+            .filter(|j| red_job(j) && !named.checks.contains(&j.name))
+            .map(|j| j.name.as_str())
+            .collect();
+        if !other.is_empty() {
+            came.push(fill(&words.came_jobs, &[("jobs", &other.join(", "))]));
+        }
     }
     // Where nothing came to be counted, the head says so, not an empty ending.
     let came = if came.is_empty() {
@@ -6362,7 +6438,7 @@ fn unbuilt_line(words: &ResultWords, unit: &results::Unbuilt) -> String {
 /// What a run of the fast workflow reported that the request did not name, as the lines of what did not pass and of what
 /// the budget kept from passing or failing: each test of another name that failed, was stopped or was not started, and
 /// each unit the run could not build that no named test already says (a named test the run has no result for says every
-/// unit it did not build). A test that passed or was skipped is left out, and so is a test a name names, which
+/// unit it did not build), and how many tests of other names did not pass. A test that passed or was skipped is left out, and so is a test a name names, which
 /// `test_lines` says.
 fn unnamed_lines(
     words: &ResultWords,
@@ -6370,10 +6446,15 @@ fn unnamed_lines(
     rows: &[results::Row<'_>],
     on_main: Option<&OnMain<'_>>,
     limit: Option<u64>,
-) -> (Vec<String>, Vec<String>) {
+) -> (Vec<String>, Vec<String>, usize) {
     let named: BTreeSet<&str> = rows.iter().map(|row| row.named.trim()).collect();
     let (mut red, mut kept) = (Vec::new(), Vec::new());
+    let mut failing = 0;
     for case in run.cases.iter().filter(|case| !named.contains(case.test.name.as_str())) {
+        failing += usize::from(!matches!(
+            case.outcome,
+            results::Outcome::Passed | results::Outcome::Skipped
+        ));
         match case.outcome {
             results::Outcome::Passed | results::Outcome::Skipped => {}
             results::Outcome::Failed => red.extend(case_lines(
@@ -6390,7 +6471,7 @@ fn unnamed_lines(
     if !rows.iter().any(|row| row.became == Became::NotBuilt) {
         red.extend(run.unbuilt.iter().map(|unit| unbuilt_line(words, unit)));
     }
-    (red, kept)
+    (red, kept, failing)
 }
 
 /// What is said beneath the line of a name no test of the run has: the tests of the commit a runner says have the
@@ -6815,6 +6896,7 @@ mod machines {
                 job("test 1 of 3", &["self-hosted", "14900k"]),
                 job("elsewhere", &["self-hosted", "other"]),
                 job("tree", &["ubuntu-24.04"]),
+                job("ci / build", &["self-hosted", "14900k"]),
             ],
             steps: Vec::new(),
             step_machine_problems: BTreeMap::new(),
@@ -6827,6 +6909,7 @@ mod machines {
                     case("tree", "c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
                     case("tree", "d", None),
                     case("not a job of the run", "e", Some("a file of no job")),
+                    case("build", "f", None),
                 ],
                 ..results::Run::default()
             }),
@@ -6854,7 +6937,58 @@ mod machines {
                 ("c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
                 ("d", None),
                 ("e", Some("a file of no job")),
+                ("f", Some("14900k")),
             ]
+        );
+    }
+
+    // GitHub names a job of a called workflow `ci / test` and its results file `test`. Such a job with a failed test of
+    // its own is explained by it, fails the commit by that test alone, and is where its steps ran. Fails where any of the
+    // three compares the two names whole.
+    #[test]
+    fn a_job_of_a_called_workflow_is_matched_with_the_results_that_name_it_by_its_own_name() {
+        let called = Check {
+            outcome: Outcome::Failed("failure".to_string()),
+            ..job("ci / test", &["self-hosted", "14900k"])
+        };
+        let ran = Ran {
+            machine: "14900k".to_string(),
+            why: Why::Only,
+            run: Run {
+                id: 1,
+                title: "run".to_string(),
+                started: true,
+                completed: true,
+                conclusion: None,
+                url: "https://github.example/actions/runs/1".to_string(),
+                took: Some(90),
+                created: 0,
+                attempt: Some(1),
+            },
+            jobs: vec![called],
+            steps: Vec::new(),
+            step_machine_problems: BTreeMap::new(),
+            unmatched: Vec::new(),
+            cut: Cut::Never,
+            results: Ok(results::Run {
+                cases: vec![Case {
+                    outcome: results::Outcome::Failed,
+                    ..case("test", "a", None)
+                }],
+                reported: vec!["test".to_string()],
+                ..results::Run::default()
+            }),
+            ends: Vec::new(),
+            runner_check_problem: None,
+        };
+        assert_eq!(unexplained_red(&ran, &[], &[]), Vec::<&Check>::new());
+        assert_eq!(
+            step_machine("test", &ran.jobs, "14900k", Err("none reported".to_string())),
+            Ok("14900k".to_string())
+        );
+        assert_eq!(
+            failed_alone(&[ran], &[], &[]),
+            Some((vec!["a".to_string()], Vec::new()))
         );
     }
 }

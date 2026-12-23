@@ -23,7 +23,7 @@ path = "design/constitution.md"
 research = "research/"
 # How an agent names a test to `run_tests`, by the name the project's test runners give it: one phrase, which the
 # tool's words follow the setting's name with.
-test_names = "a Rust test as nextest names it, such as `tests::a_row`, with no test binary; a page test as vitest lists it, its describes and its title joined by ` > `; a binary, module, file or describe alone names none"
+test_names = "a Rust test as nextest names it, such as `tests::a_row`, with no test binary; a page test as vitest lists it, its describes and its title joined by ` > `; a binary, module, file or describe alone names none; no Python test can be named"
 
 # Where the project's tests are, as git pathspecs, which are all a line that changes only the tests (`tests_only` in its
 # file) may change; and the data its tests expect (`expected`), where a work that changes a file says why the new value is
@@ -63,7 +63,7 @@ workflow = "fast.yml"
 # Each job restores its build from the default branch on a fresh GitHub runner.
 runners = ["github"]
 # The workspace check has the same scope and name in the fast and full workflows.
-checks = ["lint", "rust-workspace-lint"]
+checks = ["lint", "rust-workspace-lint", "all-rust-tests", "all-page-tests"]
 # A run not complete by then is cancelled, and said as what it found. Its time waiting for a runner does not count, so
 # this fits a job of at most 20 minutes and the jobs before and after it.
 too_long = "25m"

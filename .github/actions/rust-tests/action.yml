@@ -1,0 +1,31 @@
+name: Run every Rust test
+description: >-
+  Runs the workspace's Rust tests with cargo-nextest as the full workflow does, writing nextest's JUnit at
+  `target/nextest/ci/junit.xml`, for the full workflow's job `test` and the fast workflow's `all-rust-tests`.
+inputs:
+  skip:
+    description: The filterset of the tests of the nightly groups the change leaves out; empty for none
+    default: ''
+  test_stop:
+    description: How long one test may run before it is stopped, in whole seconds; empty for no stop
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RUST_SKIP: ${{ inputs.skip }}
+        TEST_STOP: ${{ inputs.test_stop }}
+      run: |
+        config=.config/nextest.toml
+        if [ -n "$TEST_STOP" ]; then
+          [[ $TEST_STOP =~ ^[1-9][0-9]*$ ]] || { echo "test_stop is not a whole number of seconds: $TEST_STOP"; exit 1; }
+          config="$RUNNER_TEMP/nextest.toml"
+          { printf '[profile.ci]\nslow-timeout = { period = "%ss", terminate-after = 1 }\n\n' "$TEST_STOP"
+            cat .config/nextest.toml; } > "$config"
+        fi
+        rm -f target/nextest/ci/junit.xml
+        skip=()
+        [ -z "$RUST_SKIP" ] || skip=(-E "$RUST_SKIP")
+        cargo nextest run --workspace --locked --cargo-profile ci --profile ci --config-file "$config" --no-fail-fast \
+          "${skip[@]}"
