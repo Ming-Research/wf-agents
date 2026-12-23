@@ -817,6 +817,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             session,
             spent,
             failed,
+            on,
         } => {
             if !flow
                 .cells
@@ -833,6 +834,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 session,
                 spent,
                 failed,
+                on,
             });
             // Count a ping's compactions as a round's. Neither starts a session or runs a cell.
             for _ in 0..compactions {
@@ -1274,14 +1276,17 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             round,
             took,
             payer,
+            ref on,
         }
         | Event::ForkRead {
             run,
             round,
             took,
             payer,
+            ref on,
             ..
         } => {
+            let on = on.clone();
             // A round that began, at the place its run's entry says; a work that has ended has its fork's cost too.
             if round == 0 || round > began(work, run) {
                 return Err(Refused::NoSuchRound { run, round });
@@ -1298,10 +1303,17 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 took,
                 payer,
                 reading,
+                on,
             });
         }
         // No round of this work is checked: the fork is of a round of the work `of`, which checked it.
-        Event::ForkPaid { of, run, round, took } => {
+        Event::ForkPaid {
+            of,
+            run,
+            round,
+            took,
+            on,
+        } => {
             let at = work.tick();
             work.paid.push(ForkPaid {
                 at,
@@ -1309,6 +1321,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 run,
                 round,
                 took,
+                on,
             });
         }
         Event::Pulled { number, url } => {

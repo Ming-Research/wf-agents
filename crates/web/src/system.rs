@@ -34,6 +34,7 @@ pub(crate) mod charts;
 mod fixtures;
 mod part;
 mod span;
+pub mod usage;
 
 pub use part::Parts;
 

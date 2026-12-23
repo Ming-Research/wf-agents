@@ -112,7 +112,9 @@ wf-agents runs coding agents through a defined flow.
   `wf-agents change --why <sentence> <item>:<kind>[=<value>]...`, all or none, or one at a time with `set-title`,
   `set-level`, `add-dependency`, `remove-dependency`, `tag`, `untag`, `cancel` and `reopen`, each with `--why`.
   `wf-agents system` says how the system ran over the last days: what went past the lines of its history, and what is
-  under way against its own.
+  under way against its own. `wf-agents system usage` groups what rounds, keep-warm pings and forks took, by model
+  and account or by day, project, cell and kind, and `wf-agents system windows` sets it against each cycle of the
+  accounts' usage windows.
 - `client/`: the owner's page, which the `wf-agents` binary carries: build it with `npm ci` and `npm run build` in
   `client/` before building the Rust. `npm run build` leaves `dist/source.sha256`, the files it read and their hashes,
   and the Rust build refuses a page that is not made from the sources it finds. The program an installation runs is not

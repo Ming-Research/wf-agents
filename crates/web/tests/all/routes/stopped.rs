@@ -141,6 +141,14 @@ impl Storage for Failing {
         self.store.keep_retained_provider_limits(account, refusals)
     }
 
+    fn keep_account_readings(&mut self, readings: &[store::AccountReading]) -> Result<(), store::Fault> {
+        self.store.keep_account_readings(readings)
+    }
+
+    fn account_readings(&self, from: work::Time) -> Result<Vec<store::AccountReading>, store::Fault> {
+        self.store.account_readings(from)
+    }
+
     fn stops(&self) -> Result<Vec<store::StopRecord>, store::Fault> {
         self.store.stops()
     }

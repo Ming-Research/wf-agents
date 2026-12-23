@@ -3,6 +3,7 @@
 //! subject, so that a new test goes into the module of what it tests.
 
 mod account_ceilings;
+mod account_readings;
 mod actors;
 mod asked_at_finish;
 mod cache_written;
@@ -374,6 +375,7 @@ impl Driver {
                 uncached_tokens: 11 * n,
                 // Told by no round of a file made before this version: the work is read back from such files as written.
                 cache_written_tokens: None,
+                cache_written_long_tokens: None,
                 cached_tokens: 13 * n,
                 output_tokens: 17 * n,
             },

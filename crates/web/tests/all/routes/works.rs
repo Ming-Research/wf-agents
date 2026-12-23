@@ -61,6 +61,7 @@ async fn fork_posts_and_continuations_page_the_same_range_and_only_posts_can_for
                     instead: None,
                     usage: Vec::new(),
                     left: 0,
+                    on: None,
                 })
             })
         }

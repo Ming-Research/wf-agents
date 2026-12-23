@@ -24,7 +24,7 @@ use work::timed::{
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, ForkPaid, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck,
     LotChecked, LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried,
-    QueryOutcome, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
+    QueryOutcome, Ran, RanAs, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
 };
 use work::{HELD_RESULT_BYTES, Text, TextKey};
 
@@ -35,7 +35,8 @@ use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
 /// them: every table that keeps what a call took has these, so that a kind of token is added to them in one place.
 macro_rules! took_columns {
     () => {
-        "usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, unpriced, uncounted"
+        "usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, unpriced, uncounted, \
+         cache_written_long_tokens"
     };
 }
 
@@ -1122,8 +1123,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
         |row| {
             let spent = Spent {
                 took: took_at(row, 2)?,
-                context_tokens: row.get(9)?,
-                compactions: row.get(10)?,
+                context_tokens: row.get(10)?,
+                compactions: row.get(11)?,
             };
             Ok(((RunId(row.get(0)?), row.get(1)?), spent))
         },
@@ -1273,7 +1274,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
             concat!(
                 "SELECT at, line, session, ",
                 took_columns!(),
-                ", context_tokens, compactions, failed FROM pinged WHERE work = ?1 ORDER BY at"
+                ", context_tokens, compactions, failed, program, model, account FROM pinged WHERE work = ?1 ORDER BY at"
             ),
             End::at("pinged"),
         ),
@@ -1285,10 +1286,11 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
                 session: row.get(2)?,
                 spent: Spent {
                     took: took_at(row, 3)?,
-                    context_tokens: row.get(10)?,
-                    compactions: row.get(11)?,
+                    context_tokens: row.get(11)?,
+                    compactions: row.get(12)?,
                 },
-                failed: row.get(12)?,
+                failed: row.get(13)?,
+                on: ran_as_at(row, 14)?,
             })
         },
     )?
@@ -1366,7 +1368,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
             concat!(
                 "SELECT at, run, round, ",
                 took_columns!(),
-                ", reading, payer FROM forked WHERE work = ?1 ORDER BY at"
+                ", reading, payer, program, model, account FROM forked WHERE work = ?1 ORDER BY at"
             ),
             End::at("forked"),
         ),
@@ -1378,10 +1380,11 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
                     run: RunId(row.get(1)?),
                     round: row.get(2)?,
                     took: took_at(row, 3)?,
-                    payer: row.get(11)?,
+                    payer: row.get(12)?,
                     reading: None,
+                    on: ran_as_at(row, 13)?,
                 },
-                row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<String>>(11)?,
             ))
         },
     )? {
@@ -1395,7 +1398,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
             concat!(
                 "SELECT at, forked_work, run, round, ",
                 took_columns!(),
-                " FROM fork_paid WHERE work = ?1 ORDER BY at"
+                ", program, model, account FROM fork_paid WHERE work = ?1 ORDER BY at"
             ),
             End::at("fork_paid"),
         ),
@@ -1407,6 +1410,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
                 run: RunId(row.get(2)?),
                 round: row.get(3)?,
                 took: took_at(row, 4)?,
+                on: ran_as_at(row, 12)?,
             })
         },
     )?
@@ -2575,7 +2579,7 @@ pub(crate) fn save(
             concat!(
                 "INSERT INTO spent (work, run, round, ",
                 took_columns!(),
-                ", context_tokens, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+                ", context_tokens, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &run.0, &round]
@@ -2668,19 +2672,21 @@ pub(crate) fn save(
     }
     for p in pinged {
         let s = &p.spent;
+        let on = ran_as_params(&p.on);
         execute(
             db,
             concat!(
                 "INSERT INTO pinged (work, at, line, session, ",
                 took_columns!(),
-                ", context_tokens, compactions, failed) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+                ", context_tokens, compactions, failed, program, model, account) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &p.at.0, &p.line, &p.session]
                     .into_iter()
                     .chain(took_params(&s.took))
-                    .chain([&s.context_tokens as &dyn ToSql, &s.compactions, &p.failed]),
+                    .chain([&s.context_tokens as &dyn ToSql, &s.compactions, &p.failed])
+                    .chain(on.iter().map(|value| value.as_ref())),
             ),
         )?;
     }
@@ -2705,33 +2711,38 @@ pub(crate) fn save(
     }
     for f in forked {
         let reading = f.reading.as_ref().map(|reading| json("forked", reading)).transpose()?;
+        let on = ran_as_params(&f.on);
         execute(
             db,
             concat!(
                 "INSERT INTO forked (work, at, run, round, ",
                 took_columns!(),
-                ", reading, payer) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                ", reading, payer, program, model, account) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &f.at.0, &f.run.0, &f.round]
                     .into_iter()
                     .chain(took_params(&f.took))
-                    .chain([&reading as &dyn ToSql, &f.payer]),
+                    .chain([&reading as &dyn ToSql, &f.payer])
+                    .chain(on.iter().map(|value| value.as_ref())),
             ),
         )?;
     }
     for p in paid {
+        let on = ran_as_params(&p.on);
         execute(
             db,
             concat!(
                 "INSERT INTO fork_paid (work, at, forked_work, run, round, ",
                 took_columns!(),
-                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+                ", program, model, account) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &p.at.0, &p.of, &p.run.0, &p.round]
                     .into_iter()
-                    .chain(took_params(&p.took)),
+                    .chain(took_params(&p.took))
+                    .chain(on.iter().map(|value| value.as_ref())),
             ),
         )?;
     }
@@ -3088,12 +3099,13 @@ fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(),
     Ok(())
 }
 
-/// The [`Took`] in the seven columns of a row from this one on ([`took_columns`]).
+/// The [`Took`] in the eight columns of a row from this one on ([`took_columns`]).
 fn took_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Took> {
     Ok(Took {
         usd_micros: row.get(first)?,
         uncached_tokens: row.get(first + 1)?,
         cache_written_tokens: row.get(first + 2)?,
+        cache_written_long_tokens: row.get(first + 7)?,
         cached_tokens: row.get(first + 3)?,
         output_tokens: row.get(first + 4)?,
         unpriced: row.get(first + 5)?,
@@ -3101,8 +3113,30 @@ fn took_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Took> {
     })
 }
 
-/// What a [`Took`] gives for the seven columns of [`took_columns`], in their order.
-fn took_params(took: &Took) -> [&dyn ToSql; 7] {
+/// What a ping or a fork ran on, in the three columns `program`, `model` and `account` of a row from this one on; none
+/// where the row was kept before these were.
+fn ran_as_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Option<RanAs>> {
+    let (program, model): (Option<String>, Option<String>) = (row.get(first)?, row.get(first + 1)?);
+    let account = row.get(first + 2)?;
+    Ok(program.zip(model).map(|(program, model)| RanAs {
+        program,
+        model,
+        account,
+    }))
+}
+
+/// What a [`RanAs`] gives for the three columns [`ran_as_at`] reads.
+fn ran_as_params(on: &Option<RanAs>) -> [Box<dyn ToSql + '_>; 3] {
+    let on = on.as_ref();
+    [
+        Box::new(on.map(|on| &on.program)),
+        Box::new(on.map(|on| &on.model)),
+        Box::new(on.and_then(|on| on.account.as_ref())),
+    ]
+}
+
+/// What a [`Took`] gives for the eight columns of [`took_columns`], in their order.
+fn took_params(took: &Took) -> [&dyn ToSql; 8] {
     [
         &took.usd_micros,
         &took.uncached_tokens,
@@ -3111,6 +3145,7 @@ fn took_params(took: &Took) -> [&dyn ToSql; 7] {
         &took.output_tokens,
         &took.unpriced,
         &took.uncounted,
+        &took.cache_written_long_tokens,
     ]
 }
 

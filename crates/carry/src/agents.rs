@@ -134,7 +134,7 @@ use store::WorkNumber;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use work::{Fill, Measures, RanOn, Spent, Time, Took, Why, Work};
+use work::{Fill, Measures, RanAs, RanOn, Spent, Time, Took, Why, Work};
 
 use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
@@ -826,6 +826,7 @@ impl Rounds for Agents {
             service::ForkRecovery {
                 took: self.inner.fork_spent(&left).await,
                 reading: None,
+                on: self.inner.fork_ran_as(&left).await,
             }
         })
     }
@@ -842,7 +843,8 @@ impl Rounds for Agents {
         tokio::spawn(async move {
             let mut usage = Vec::new();
             let mut left_running = 0;
-            let pinged = inner.ping(&ping, &mut usage, &mut left_running).await;
+            let mut started = None;
+            let pinged = inner.ping(&ping, &mut usage, &mut left_running, &mut started).await;
             // Said before the ping's end, under the account the ping was handed out with.
             if let Some(account) = ping.account.as_ref() {
                 reply.usage_observed(account, usage);
@@ -851,8 +853,8 @@ impl Rounds for Agents {
                 reply.left_behind(left_running);
             }
             match pinged {
-                Ok(spent) => reply.ended(spent),
-                Err((why, spent)) => reply.failed(why, spent),
+                Ok(spent) => reply.ended(spent, started),
+                Err((why, spent)) => reply.failed(why, spent, started),
             }
         });
     }
@@ -1971,6 +1973,22 @@ impl Inner {
         took.unwrap_or(Took::NOTHING)
     }
 
+    /// What the last start of the fork ran on, as the file kept beside its stream says, over the starts [`Inner::fork_spent`]
+    /// counts; none where it says none.
+    async fn fork_ran_as(&self, left: &ForkLeft) -> Option<RanAs> {
+        let base = kept::base(&self.data, left.work, left.run, left.round);
+        let mut on = None;
+        for n in left.n.. {
+            if left.next_file.is_some_and(|end| n >= end)
+                || !base.with_extension(format!("fork.{n}.message.md")).exists()
+            {
+                break;
+            }
+            on = kept_ran_as(&base, n).await;
+        }
+        on
+    }
+
     /// Where what the round was told and returned are kept, without the extension.
     fn kept(&self, round: &Round) -> PathBuf {
         kept::base(&self.data, round.work, round.run, round.number)
@@ -2191,6 +2209,7 @@ impl Inner {
         ping: &Ping,
         usage: &mut Vec<(Time, driver::Said)>,
         left_running: &mut usize,
+        started: &mut Option<RanAs>,
     ) -> Result<Spent, (String, Spent)> {
         let failed = |why: String| (why, Spent::NOTHING);
         let of = self.of(&ping.item).map_err(failed)?;
@@ -2307,6 +2326,7 @@ impl Inner {
             lines.push(b'\n');
         };
         let mut never = crate::held::Stop::never();
+        *started = Some(ran_as(&on, account::named(ping.account.as_ref())));
         let ran = process::streamed(command, Some(message), None, &mut never, Some(got_enough), &mut each).await;
         calls_in(&mut stream, &mut lines, &mut unreadable);
         // default: the calls of this ping are taken away after it, and the next ping's `cleared` refuses a file that is
@@ -2393,6 +2413,36 @@ fn cache_read_at(origin: &driver::history::ForkOrigin, life: Option<u64>) -> Opt
         (Some(end), Some(next), Some(life)) if next.0.saturating_sub(end.0) <= life => Some(next.0),
         (end, _, _) => end.map(|time| time.0),
     }
+}
+
+/// What a ping or a fork started on the session of this round runs on, under the account of this name.
+fn ran_as(on: &RanOn, account: Option<&str>) -> RanAs {
+    RanAs {
+        program: on.program.clone(),
+        model: on.model.clone(),
+        account: account.map(str::to_string),
+    }
+}
+
+/// Keeps what a start of the fork of this number runs on beside its stream, so that what a fork the engine ended before
+/// recording it took can be told apart as other spend is. A file that cannot be written leaves that not known.
+async fn keep_ran_as(base: &Path, n: usize, on: &RanAs) {
+    let file = base.with_extension(format!("fork.{n}.on.json"));
+    // default: a name and two strings always serialize.
+    let text = serde_json::to_vec(on).unwrap_or_default();
+    if let Err(lost) = write_kept(&file, &text).await {
+        engine_log::say!("what the fork {n} runs on was not kept: {}", lost.why);
+    }
+}
+
+/// What [`keep_ran_as`] kept for the fork of this number; none where no file says it.
+async fn kept_ran_as(base: &Path, n: usize) -> Option<RanAs> {
+    let text = tokio::fs::read(base.with_extension(format!("fork.{n}.on.json")))
+        .await
+        // default: a file that is not there or cannot be read leaves what the fork ran on not known.
+        .ok()?;
+    // default: a file that does not parse leaves what the fork ran on not known.
+    serde_json::from_slice(&text).ok()
 }
 
 /// Why a session's command line cannot be made: no round of it ran, or what it began with was not kept, with why.
@@ -2910,11 +2960,12 @@ impl Inner {
                 }
                 Err(why) => Err(ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable).into()),
             };
-            asked = after_failed_fork(first, asked);
+            asked = after_failed_fork(*first, asked);
         }
         if let Some(stand_in) = stand_in.as_mut() {
             stand_in.take_away().await;
         }
+        let on = Some(ran_as(&made.on, account::named(account)));
         let Forking {
             answer,
             text,
@@ -2924,7 +2975,7 @@ impl Inner {
             kept,
             usage,
             left,
-        } = asked.map_err(|unforked| unforked.failed)?;
+        } = asked.map_err(|unforked| *unforked.failed)?;
         Ok(Forked {
             into: fork.into.clone(),
             answer,
@@ -2944,6 +2995,7 @@ impl Inner {
             instead,
             usage,
             left,
+            on,
         })
     }
 
@@ -2963,7 +3015,9 @@ impl Inner {
         prices: &mut Option<driver::prices::ForkPrices>,
     ) -> Result<Forking, Unforked> {
         if let Some(trial) = trial {
-            return self.run_tree_trial(fork, made, trial, credential, prices).await;
+            return self
+                .run_tree_trial(fork, made, trial, (credential, under), prices)
+                .await;
         }
         let using = self.using(&made.on.program)?;
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
@@ -3003,6 +3057,8 @@ impl Inner {
         write_kept(&at("message.md"), question.as_bytes())
             .await
             .map_err(KeptFailed::before_start(ForkFile::Question))?;
+        let on = ran_as(&made.on, under);
+        keep_ran_as(&base, n, &on).await;
         // The stream is kept as it comes, so that what a fork the engine ended on took is read from it.
         write_kept(&at("stream.jsonl"), b"")
             .await
@@ -3124,6 +3180,7 @@ impl Inner {
             diagnostic: Box::new(diagnostic(end, problem)),
             took,
             left,
+            on: Some(Box::new(on.clone())),
         };
         let (status, stderr, left) = match ran {
             Ok(Ran::Ended {
@@ -3143,7 +3200,7 @@ impl Inner {
                 };
                 return Err(Unforked {
                     limited: kind == Some(Failure::UsageLimit),
-                    failed: failed(why, ForkEnd::Stopped, kind.map(ForkProblem::Reported), took(&stream), 0),
+                    failed: failed(why, ForkEnd::Stopped, kind.map(ForkProblem::Reported), took(&stream), 0).into(),
                 });
             }
             Err(process::RunFailed {
@@ -3242,7 +3299,8 @@ impl Inner {
                     problem,
                     took(&stream),
                     left,
-                ),
+                )
+                .into(),
             });
         }
         let first = FirstCall {
@@ -3291,7 +3349,8 @@ impl Inner {
                             problem,
                             took,
                             left,
-                        ),
+                        )
+                        .into(),
                     });
                 }
                 // default: a spend that cannot be told from a stream that ended its messages is not known, never nothing.
@@ -3325,14 +3384,14 @@ fn fork_problem(reported: Failure) -> ForkProblem {
 
 /// Why a fork's program gave no answer, and whether it met the usage limit of the account it ran under.
 struct Unforked {
-    failed: ForkFailed,
+    failed: Box<ForkFailed>,
     limited: bool,
 }
 
 impl From<String> for Unforked {
     fn from(why: String) -> Self {
         Unforked {
-            failed: ForkFailed::from(why),
+            failed: Box::new(ForkFailed::from(why)),
             limited: false,
         }
     }
@@ -3340,7 +3399,10 @@ impl From<String> for Unforked {
 
 impl From<ForkFailed> for Unforked {
     fn from(failed: ForkFailed) -> Self {
-        Unforked { failed, limited: false }
+        Unforked {
+            failed: Box::new(failed),
+            limited: false,
+        }
     }
 }
 
@@ -3372,6 +3434,10 @@ fn after_failed_fork(first: ForkFailed, second: Result<Forking, Unforked>) -> Re
                 (a, b) => a.or(b),
             };
             second.failed.left += first.left;
+            // A retry that started no program leaves the first attempt's start as the last.
+            if second.failed.on.is_none() {
+                second.failed.on = first.on;
+            }
             Err(second)
         }
     }
@@ -3389,6 +3455,9 @@ fn plus(first: Took, second: Took) -> Took {
             (Some(a), Some(b)) => Some(a + b),
             _ => None,
         },
+        cache_written_long_tokens: (first.cache_written_long_tokens)
+            .zip(second.cache_written_long_tokens)
+            .map(|(a, b)| a + b),
         cached_tokens: first.cached_tokens + second.cached_tokens,
         output_tokens: first.output_tokens + second.output_tokens,
     }
@@ -7385,6 +7454,11 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(answer["outcome"]["observations"][0], "The task reads two ways.");
         assert_eq!(forked.read, Some(9000));
         assert_eq!(forked.took.usd_micros, 500_000);
+        let on = forked.on.as_ref().expect("what the fork ran on");
+        assert_eq!(
+            (on.program.as_str(), on.model.as_str(), on.account.as_deref()),
+            ("claude", "claude-sonnet-5-5", Some(forked.account.as_str()))
+        );
         // It was sent two messages, the first the same for every fork and the second its question, and it took the
         // tokens of both.
         let input = std::fs::read_to_string(data.join("input")).expect("what it was sent");
@@ -7512,6 +7586,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             session: 0,
             spent: spent(50_000, None),
             failed: None,
+            on: None,
         });
         let again = Fork {
             reads_only: true,
@@ -8012,11 +8087,17 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 uncounted: false,
                 uncached_tokens: 120,
                 cache_written_tokens: Some(0),
+                cache_written_long_tokens: Some(0),
                 cached_tokens: 18_100,
                 output_tokens: 30
             })
         );
         assert_eq!(failed.left, 1, "what the fork's program left is counted");
+        // What it ran on is said with it, and read from the files it kept where the engine ends before it is recorded.
+        let on = failed.on.as_deref().expect("what the fork ran on");
+        assert_eq!(on.program, "claude");
+        let left = fork_left_from(&fork, 1, Default::default());
+        assert_eq!(agents.inner.fork_ran_as(&left).await.as_ref(), Some(on));
     }
 
     #[test]
@@ -8027,6 +8108,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             uncounted: false,
             uncached_tokens: 12,
             cache_written_tokens: Some(5),
+            cache_written_long_tokens: None,
             cached_tokens: 8,
             output_tokens: 2,
         };
@@ -8039,7 +8121,13 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             })),
             took: Some(took),
             left: 2,
+            on: Some(Box::new(work::RanAs {
+                program: "claude".to_string(),
+                model: "m".to_string(),
+                account: Some("work".to_string()),
+            })),
         };
+        let first_on = first.on.clone();
         let first_attempt = first.diagnostic.attempt.clone();
         let second = ForkFailed::before_start("Cannot prepare the credential.", ForkPreparation::CredentialUnavailable);
         let second_attempt = second.diagnostic.attempt.clone();
@@ -8050,6 +8138,10 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(result.failed.diagnostic.attempt, second_attempt);
         assert_eq!(result.failed.took, Some(took));
         assert_eq!(result.failed.left, 2);
+        assert_eq!(
+            result.failed.on, first_on,
+            "the retry started no program, so the first's is the last"
+        );
     }
 
     // The program's error text is kept for the command line, while the tool receives the typed cause. One fork
@@ -8300,6 +8392,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             session: 1,
             spent,
             failed: None,
+            on: None,
         });
         let priced = agents.inner.fork_spent(&left(reports)).await;
         assert_eq!(
@@ -8381,6 +8474,11 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!((took.usd_micros, took.unpriced), (203_090, false));
         assert_eq!(forked.took, took);
         assert_eq!(forked.instead, Some(Instead::AtLimit("home".to_string())));
+        // What it ran on is the last start's, under the account in use, as recovery reads it too.
+        assert_ne!(forked.account, "home");
+        let on = forked.on.as_ref().expect("what the fork ran on");
+        assert_eq!(on.account.as_deref(), Some(forked.account.as_str()));
+        assert_eq!(agents.inner.fork_ran_as(&left).await.as_ref(), Some(on));
     }
 
     // A fork whose question's result holds no return and no words says why with the sentence of the words beside the
@@ -8469,6 +8567,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 session: 0,
                 spent: spent(10_000, None),
                 failed: None,
+                on: None,
             });
         }
         let moment = |from, at| work::Moment {
@@ -8943,6 +9042,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             took: Took::NOTHING,
             payer: None,
             reading: None,
+            on: None,
         });
         let previewed = agents
             .inner
@@ -9458,11 +9558,17 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         };
         let given = || std::fs::read_to_string(data.join("token")).ok();
         let mut usage = Vec::new();
+        let mut started = None;
         agents
             .inner
-            .ping(&ping(Some("work")), &mut usage, &mut 0)
+            .ping(&ping(Some("work")), &mut usage, &mut 0, &mut started)
             .await
             .expect("the ping ends");
+        let started = started.expect("what the ping ran on");
+        assert_eq!(
+            (started.program.as_str(), started.account.as_deref()),
+            ("claude", Some("work"))
+        );
         assert_eq!(given().as_deref(), Some("sk-ant-oat01-work"));
         let profile = std::fs::read_to_string(data.join("directory")).expect("its directory");
         assert_eq!(profile, data.join("profile").display().to_string());
@@ -9546,9 +9652,14 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(forked.left, 1, "what the fork's program left is counted");
         std::fs::remove_file(data.join("leave")).expect("taken away");
         std::fs::remove_file(data.join("token")).expect("taken away");
-        let (why, _) = (agents.inner.ping(&ping(None), &mut Vec::new(), &mut 0).await).expect_err("no account");
+        let (why, _) =
+            (agents.inner.ping(&ping(None), &mut Vec::new(), &mut 0, &mut None).await).expect_err("no account");
         assert_eq!(why, "No account is in use: choose one on the Settings view.");
-        let (why, _) = (agents.inner.ping(&ping(Some("gone")), &mut Vec::new(), &mut 0).await).expect_err("no token");
+        let (why, _) = (agents
+            .inner
+            .ping(&ping(Some("gone")), &mut Vec::new(), &mut 0, &mut None)
+            .await)
+            .expect_err("no token");
         assert!(
             why.starts_with("the token of the account gone could not be read: "),
             "{why}"
@@ -9583,7 +9694,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let _beside = other.lock().await;
         agents
             .inner
-            .ping(&ping("engineer"), &mut Vec::new(), &mut 0)
+            .ping(&ping("engineer"), &mut Vec::new(), &mut 0, &mut None)
             .await
             .expect("a ping beside another line's round");
         agents
@@ -9594,8 +9705,11 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         // A round of the engineer's own line is under way: both are refused, the fork naming the line.
         let own = agents.inner.lock(fork.work, "engineer");
         let _round = own.lock().await;
-        let (why, _) =
-            (agents.inner.ping(&ping("engineer"), &mut Vec::new(), &mut 0).await).expect_err("a ping beside its round");
+        let (why, _) = (agents
+            .inner
+            .ping(&ping("engineer"), &mut Vec::new(), &mut 0, &mut None)
+            .await)
+            .expect_err("a ping beside its round");
         assert!(why.contains("under way"), "{why}");
         let refused = agents.inner.fork(&fork).await.expect_err("a fork beside its round").why;
         assert!(refused.contains("line engineer"), "{refused}");
@@ -9683,6 +9797,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 usd_micros: 6_000_000,
                 ..Took::NOTHING
             },
+            on: None,
         });
         let round = Round {
             kept: Arc::new(kept),
@@ -9886,7 +10001,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 program: "claude".to_string(),
             }),
         };
-        let Err((why, spent)) = agents.inner.ping(&ping, &mut Vec::new(), &mut 0).await else {
+        let Err((why, spent)) = agents.inner.ping(&ping, &mut Vec::new(), &mut 0, &mut None).await else {
             panic!("the ping ends as if its calls were read");
         };
         assert!(why.starts_with(&calls.display().to_string()), "{why}");

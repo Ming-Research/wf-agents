@@ -215,6 +215,7 @@ fn what_a_try_measured_and_a_keep_warm_ping_load_back_as_they_were() {
             session,
             spent,
             failed,
+            on: None,
         });
     }
     // The round ends with tokens not all known, its cost told.

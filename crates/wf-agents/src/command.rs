@@ -843,13 +843,51 @@ pub(super) enum Command {
     /// Shows how the system ran over the last days: what its rounds took; the rounds whose cost or time, and the calls
     /// of tools whose time, went past the lines of their history, the latest first; and the rounds and calls under way,
     /// the oldest first, each against its own lines. At most so many of each are listed, and how many more there are
-    /// is said.
+    /// is said. `system usage` and `system windows` say what they took, grouped, and against the accounts' windows.
+    #[command(args_conflicts_with_subcommands = true)]
     System {
+        #[command(subcommand)]
+        of: Option<SystemOf>,
         /// How many days the span goes back from now.
         #[arg(long, default_value_t = 7)]
         days: u64,
         /// The most listed of each.
         #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[command(flatten)]
+        at: At,
+    },
+}
+
+/// What `system` says besides how the system ran.
+#[derive(Subcommand)]
+pub(crate) enum SystemOf {
+    /// What rounds, keep-warm pings and forks took over the last days, grouped: the dearest first, or the latest day
+    /// first where grouped by day. Days are in UTC.
+    Usage {
+        /// How many days the span goes back from now.
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+        /// What to group by, comma separated: day, account, program, model, project, cell, kind.
+        #[arg(long, default_value = "model,program")]
+        by: String,
+        /// The most groups listed.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Each cycle of each window of the accounts over the last days: when it began and ended, the most of it used, and
+    /// what was spent under its account in it.
+    Windows {
+        /// How many days the span goes back from now.
+        #[arg(long, default_value_t = 7)]
+        days: u64,
+        /// The one account to show, by its name.
+        #[arg(long)]
+        account: Option<String>,
+        /// The most cycles listed.
+        #[arg(long, default_value_t = 20)]
         limit: usize,
         #[command(flatten)]
         at: At,

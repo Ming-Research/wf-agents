@@ -7,7 +7,8 @@ use decide::{BlockId, CellId, End, HaltId, Heard, Hindrance, Obstacle, Outsider,
 use flow::{Compiled, Kind};
 
 use work::{
-    Ask, Fill, Given, Halt, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took, Why,
+    Ask, Fill, Given, Halt, Handed, Left, Measures, Question, RanAs, RanOn, Reading, Said, Short, Spent, Time, Took,
+    Why,
 };
 
 use crate::remark::NoRemark;
@@ -222,6 +223,7 @@ pub enum Event {
         session: u32,
         spent: Spent,
         failed: Option<String>,
+        on: Option<RanAs>,
     },
     /// A fork of the session the round of this number of the run ran in began, being the fork of this number of that
     /// round, before its program was started: kept with the work, so that what the fork takes is recorded once it ends,
@@ -241,6 +243,7 @@ pub enum Event {
         round: usize,
         took: Took,
         payer: Option<u64>,
+        on: Option<RanAs>,
     },
     ForkRead {
         run: RunId,
@@ -248,6 +251,7 @@ pub enum Event {
         took: Took,
         reading: Box<work::fork_tree::Reading>,
         payer: Option<u64>,
+        on: Option<RanAs>,
     },
     /// A fork this work asked of the round of this number of the run of the work `of` ended, having taken this: said to
     /// the work that pays as the fork's end is kept with the work forked.
@@ -256,6 +260,7 @@ pub enum Event {
         run: RunId,
         round: usize,
         took: Took,
+        on: Option<RanAs>,
     },
     /// The host of the work's repository found the work checked through the pull request of this number, at this
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.

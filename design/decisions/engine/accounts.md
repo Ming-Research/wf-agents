@@ -50,7 +50,7 @@ An account's usage is read from the program's stream and, for a Codex login, by 
 - rejected: an agent proposed reading a Codex account's usage windows from the program's session file; the owner rejected it, because its format is the program's own and undocumented, and checking it would take a trial under a test login that spends its quota.
 
 ### decision the-engine-looks-under-every-account-as-it-starts
-The engine looks under every account as it starts, and under each not heard of in five minutes as the Settings view opens, since it keeps what it heard of their usage in memory only.
+The engine looks under every account as it starts, and under each not heard of in five minutes as the Settings view opens, since a reading kept may be old and says nothing of the time it was stopped.
 - replaced: A look taken only as the Settings view opens was on main; the owner changed it, because a view left open while the engine started again asked for none, so an account no call was made under stayed not seen.
 
 ### decision no-forecast-of-an-accounts-usage-running-out

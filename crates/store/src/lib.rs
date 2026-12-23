@@ -59,6 +59,7 @@
 extern crate test_support;
 
 mod account_ceilings;
+mod account_readings;
 mod backups;
 pub mod before_migration;
 mod checkpoints;
@@ -104,6 +105,7 @@ use work::{Actor, LaunchId, Text, TextKey, Time, Work};
 
 use crate::texts::TextsAt;
 
+pub use account_readings::AccountReading;
 pub use backups::{Backups, Failure, Kept, Records};
 pub use checkpoints::Checkpoints;
 pub use declarations::{DeclarationReading, DeclarationRow};
@@ -889,6 +891,12 @@ pub trait Storage {
         account: CeilingAccountId,
         refusals: Option<&ProviderRefusals>,
     ) -> Result<(), Fault>;
+
+    /// Keeps these readings of windows of accounts, each only where it differs from the latest kept of its window.
+    fn keep_account_readings(&mut self, readings: &[AccountReading]) -> Result<(), Fault>;
+
+    /// The readings of windows of accounts taken from this time on, in the order of their times.
+    fn account_readings(&self, from: work::Time) -> Result<Vec<AccountReading>, Fault>;
 
     /// Every stop of the engine asked for, and every start after one, in the order they were kept; none in a store
     /// that never kept one.
@@ -1897,6 +1905,18 @@ impl Storage for Store {
         refusals: Option<&ProviderRefusals>,
     ) -> Result<(), Fault> {
         self.write(|db| account_ceilings::keep_retained(db, account, refusals))
+    }
+
+    fn keep_account_readings(&mut self, readings: &[AccountReading]) -> Result<(), Fault> {
+        self.write(|db| {
+            readings
+                .iter()
+                .try_for_each(|reading| account_readings::keep(db, reading))
+        })
+    }
+
+    fn account_readings(&self, from: work::Time) -> Result<Vec<AccountReading>, Fault> {
+        account_readings::read(&self.db, from)
     }
 
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {

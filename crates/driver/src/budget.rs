@@ -321,6 +321,7 @@ mod tests {
                 ..Spent::NOTHING
             },
             failed: None,
+            on: None,
         });
         assert_eq!(BUDGET.bar(&work), 1_600_000);
     }
@@ -343,6 +344,7 @@ mod tests {
                 usd_micros,
                 ..Took::NOTHING
             },
+            on: None,
         };
         work.forked.push(fork(20, 200_000));
         assert_eq!(BUDGET.bar(&work), 1_600_000);
@@ -358,6 +360,7 @@ mod tests {
             run: RunId(1),
             round: 1,
             took: fork(20, 200_000).took,
+            on: None,
         });
         assert_eq!(BUDGET.bar(&work), 1_800_000);
         work.forked.push(fork(30, 700_000));
@@ -401,6 +404,7 @@ mod tests {
                 ..Spent::NOTHING
             },
             failed: None,
+            on: None,
         });
         work.forked.push(Forked {
             payer: None,
@@ -412,6 +416,7 @@ mod tests {
                 usd_micros: 50_000,
                 ..Took::NOTHING
             },
+            on: None,
         });
         assert_eq!(
             spent(&work),

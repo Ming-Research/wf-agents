@@ -517,6 +517,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
         uncounted: false,
         uncached_tokens: 120,
         cache_written_tokens: Some(100),
+        cache_written_long_tokens: None,
         cached_tokens: 18_100,
         output_tokens: 30,
     };
@@ -525,6 +526,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
         run,
         round,
         took,
+        on: None,
     };
     let started = w.work.records.started.len();
     let moments = w.work.moments.len();
@@ -543,6 +545,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
             run: write,
             round: 1,
             took,
+            on: None,
         }]
     );
 

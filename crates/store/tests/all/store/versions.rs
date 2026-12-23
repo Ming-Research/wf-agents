@@ -328,6 +328,7 @@ fn a_fork_that_says_no_count_of_the_tokens_written_to_the_cache_reads_back_as_sa
         uncounted: cache_written_tokens.is_some(),
         uncached_tokens: 3,
         cache_written_tokens,
+        cache_written_long_tokens: None,
         cached_tokens: 5,
         output_tokens: 11,
     };
@@ -344,6 +345,7 @@ fn a_fork_that_says_no_count_of_the_tokens_written_to_the_cache_reads_back_as_sa
             run,
             round: 1,
             took,
+            on: None,
         });
     }
     store.save(number, &d.work).expect("the work is saved with its forks");
@@ -364,9 +366,17 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         usd_micros,
         uncached_tokens: 120,
         cache_written_tokens: Some(100),
+        cache_written_long_tokens: Some(40),
         cached_tokens: 18_100,
         output_tokens: 30,
         ..Took::NOTHING
+    };
+    let on = |account: Option<&str>| {
+        Some(work::RanAs {
+            program: "claude".to_string(),
+            model: "m".to_string(),
+            account: account.map(str::to_string),
+        })
     };
     d.on(Event::ForkBegan {
         payer: None,
@@ -380,6 +390,14 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         run,
         round: 1,
         took: took(400_000),
+        on: on(Some("work")),
+    });
+    d.on(Event::ForkPaid {
+        of: number.0,
+        run,
+        round: 1,
+        took: took(1_000),
+        on: on(None),
     });
     store.save(number, &d.work).expect("the work is saved with a fork");
     d.on(Event::Forked {
@@ -387,6 +405,17 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         run,
         round: 1,
         took: took(250_000),
+        on: None,
+    });
+    d.on(Event::Pinged {
+        line: "other".to_string(),
+        session: 0,
+        spent: Spent {
+            took: took(3_000),
+            ..Spent::NOTHING
+        },
+        failed: None,
+        on: on(Some("work")),
     });
     // A fork the work pays for reads back with its mark of tokens not all counted.
     d.on(Event::ForkPaid {
@@ -397,6 +426,7 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
             uncounted: true,
             ..took(100_000)
         },
+        on: None,
     });
     store
         .save(number, &d.work)
@@ -404,8 +434,8 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
     assert_eq!(d.work.forked.len(), 2);
     let loaded = db.open().load(number).expect("the work loads");
     assert_eq!(loaded.forked, d.work.forked);
-    assert_eq!(loaded.paid, d.work.paid);
-    assert!(loaded.paid[0].took.uncounted);
+    assert_eq!((&loaded.paid, &loaded.pinged), (&d.work.paid, &d.work.pinged));
+    assert!(loaded.paid[1].took.uncounted);
     assert_eq!(
         (loaded.forked[0].took.usd_micros, loaded.forked[1].took.usd_micros),
         (400_000, 250_000)
@@ -502,6 +532,7 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
             usd_micros: 400_000,
             ..Took::NOTHING
         },
+        on: None,
     });
     d.work
         .onto(Time(START + 60_000).into(), Some("b".to_string()), Reading::default());

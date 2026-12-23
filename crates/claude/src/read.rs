@@ -50,6 +50,8 @@ struct Counts {
     written: Option<u64>,
     /// Of `written`, what is kept an hour.
     written_long: Option<u64>,
+    /// Whether the usage says how much of what was written is kept an hour.
+    split_said: bool,
     read: Option<u64>,
     output: Option<u64>,
 }
@@ -68,6 +70,7 @@ impl Counts {
             input: usage["input_tokens"].as_u64(),
             written: cache("cache_creation_input_tokens"),
             written_long,
+            split_said: usage["cache_creation"]["ephemeral_1h_input_tokens"].is_u64(),
             read: cache("cache_read_input_tokens"),
             output: usage["output_tokens"].as_u64(),
         }
@@ -98,6 +101,7 @@ impl Counts {
             input: n(self.input),
             written_short: written - written_long,
             written_long,
+            split_unsaid: written > 0 && !self.split_said,
             read: n(self.read),
             output: n(self.output),
         }
@@ -182,12 +186,17 @@ fn reported(result: &Value, calls: &[Call], ended: bool, torn: bool) -> Reported
         .map(|prompt| prompt.fresh + prompt.read + prompt.written);
     // default: a count neither the result nor its calls give adds none, and `uncounted` says so.
     let or_sum = |given: Option<u64>, sum: u64| given.unwrap_or(sum);
+    let written = or_sum(given.written, sum.written);
+    let long = usage["cache_creation"]["ephemeral_1h_input_tokens"].as_u64();
     Reported {
         since: since_last(result),
         total: result["total_cost_usd"].as_f64().map(micros),
         usage: Usage {
             input: or_sum(given.input, sum.input),
-            written: or_sum(given.written, sum.written),
+            written,
+            // default: a result that says no lifetime reads as 0 kept long, and `split_unsaid` says it is not known.
+            written_long: long.unwrap_or(0).min(written),
+            split_unsaid: written > 0 && long.is_none(),
             read: or_sum(given.read, sum.read),
             output: or_sum(given.output, sum.output),
             thinking: usage["output_tokens_details"]["thinking_tokens"].as_u64(),

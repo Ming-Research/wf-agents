@@ -420,6 +420,15 @@ struct ForkScript {
     trial_answers_read: usize,
 }
 
+/// What the test's carrier says a ping or a fork ran on.
+pub fn ran() -> work::RanAs {
+    work::RanAs {
+        program: "claude".to_string(),
+        model: "opus".to_string(),
+        account: Some(ACCOUNT.to_string()),
+    }
+}
+
 /// What a fork the engine ended on took, as the carrier says where the loop asks it.
 pub fn what_a_left_fork_took() -> Took {
     Took {
@@ -618,13 +627,16 @@ impl Trial {
     pub fn ping_ends(&mut self) {
         let pings = self.pings.as_ref().expect("sessions kept warm");
         let (_, reply) = pings.lock().expect("the pings").remove(0);
-        reply.ended(Spent {
-            took: Took {
-                cached_tokens: 14_000,
-                ..Took::NOTHING
+        reply.ended(
+            Spent {
+                took: Took {
+                    cached_tokens: 14_000,
+                    ..Took::NOTHING
+                },
+                ..Spent::NOTHING
             },
-            ..Spent::NOTHING
-        });
+            Some(ran()),
+        );
     }
 
     /// Stops the process and starts it again on the same store: what was under way is lost with it, and the loop
@@ -1196,6 +1208,7 @@ impl Rounds for Warm {
                     })),
                     took: Some(what_a_cut_fork_took()),
                     left: 0,
+                    on: None,
                 });
             }
             let answer = forks.answers.lock().expect("the forks").pop_front();
@@ -1256,7 +1269,11 @@ impl Rounds for Warm {
                     })
             });
             let took = self.fork_left(left).await;
-            service::ForkRecovery { took, reading }
+            service::ForkRecovery {
+                took,
+                reading,
+                on: Some(ran()),
+            }
         })
     }
 

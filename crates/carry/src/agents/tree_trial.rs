@@ -148,7 +148,7 @@ impl Inner {
         fork: &Fork,
         made: &SessionLine,
         source: &Source,
-        credential: &Credential,
+        (credential, under): (&Credential, Option<&str>),
         prices: &mut Option<driver::prices::ForkPrices>,
     ) -> Result<Forking, Unforked> {
         let withdrawn = || ForkFailed::before_start("The isolated trial was given up.", ForkPreparation::GivenUp);
@@ -268,6 +268,8 @@ impl Inner {
             .map_err(KeptFailed::before_start(ForkFile::Question))?;
         }
         journal.save().await.map_err(unavailable)?;
+        let on = ran_as(&made.on, under);
+        keep_ran_as(&base, n, &on).await;
         write_kept(&stream_path, b"")
             .await
             .map_err(KeptFailed::before_start(ForkFile::Stream))?;
@@ -452,7 +454,9 @@ impl Inner {
                     diagnostic: Box::new(diagnostic),
                     took: Some(took),
                     left: 0,
-                },
+                    on: Some(Box::new(on)),
+                }
+                .into(),
             }),
         }
     }
@@ -511,6 +515,7 @@ impl Inner {
             return Some(service::ForkRecovery {
                 took: Took::not_known(),
                 reading: Some(recovered),
+                on: kept_ran_as(&base, left.n).await,
             });
         };
         let first = first.clone();
@@ -592,6 +597,7 @@ impl Inner {
             // default: No verifiable start means its cost is unknown.
             took: took.unwrap_or_else(Took::not_known),
             reading: Some(recovered),
+            on: kept_ran_as(&base, left.n).await,
         })
     }
 

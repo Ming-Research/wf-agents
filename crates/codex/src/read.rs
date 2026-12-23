@@ -33,6 +33,7 @@ pub fn tokens(usage: &Value) -> Tokens {
         input: n("input_tokens").saturating_sub(read + written),
         written_short: written,
         written_long: 0,
+        split_unsaid: written > 0,
         read,
         output: n("output_tokens"),
     }
@@ -306,6 +307,8 @@ impl Read {
         for call in calls {
             usage.input += call.tokens.input;
             usage.written += call.tokens.written_short + call.tokens.written_long;
+            usage.written_long += call.tokens.written_long;
+            usage.split_unsaid |= call.tokens.split_unsaid;
             usage.read += call.tokens.read;
             usage.output += call.tokens.output;
         }

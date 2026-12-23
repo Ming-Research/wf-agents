@@ -1788,6 +1788,7 @@ mod tests {
                     usd_micros: 500,
                     ..work::Took::NOTHING
                 },
+                on: None,
             });
         }
 
@@ -1802,6 +1803,7 @@ mod tests {
                     run: RunId(run),
                     round: 1,
                     took: work::Took::NOTHING,
+                    on: None,
                 }),
                 None => self.work.pinged.push(work::Pinged {
                     at,
@@ -1809,6 +1811,7 @@ mod tests {
                     session: 0,
                     spent: work::Spent::NOTHING,
                     failed: None,
+                    on: None,
                 }),
             }
         }

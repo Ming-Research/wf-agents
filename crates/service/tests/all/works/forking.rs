@@ -10,7 +10,7 @@ use store::{AccountAct, AccountKind, WorkNumber};
 use work::{Left, Time, Took};
 
 use crate::works::failing::{failing_as, flagged_in, flagged_script, unclassified_refusal_script};
-use crate::works::{ACCOUNT, Pings, START, Trial};
+use crate::works::{ACCOUNT, Pings, START, Trial, ran};
 
 /// How long after the start the usage limit the plan's round meets resets, in milliseconds.
 const RESETS_AFTER: u64 = 3_600_000;
@@ -136,6 +136,7 @@ pub(super) fn answered(took: Took) -> Forked {
         usage: Vec::new(),
         account_addition: None,
         left: 0,
+        on: None,
     }
 }
 
@@ -214,7 +215,10 @@ async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of
     trial.let_on(work);
     let run = trial.first_round_back(work).await;
     assert!(trial.work(work).forked.is_empty());
-    trial.will_answer(Ok(answered(took())));
+    trial.will_answer(Ok(Forked {
+        on: Some(ran()),
+        ..answered(took())
+    }));
     let asked = trial.fork(work, run, "Which words can be read two ways?").await;
     assert!(matches!(asked, Ok(Some(Ok(_)))), "{asked:?}");
     let event = trial.until_forked().await;
@@ -224,11 +228,13 @@ async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of
             payer: None,
             run,
             round: 1,
-            took: took()
+            took: took(),
+            on: Some(ran()),
         }
     );
     let kept = trial.work(work).forked;
     assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].on, Some(ran()));
     assert_eq!((kept[0].run, kept[0].round), (run, 1));
     assert_eq!(
         (
@@ -257,6 +263,7 @@ async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_w
         })),
         took: Some(took()),
         left: 2,
+        on: Some(Box::new(ran())),
     }));
     let asked = trial.fork(work, run, "Which words can be read two ways?").await;
     let Ok(Some(Err(said))) = asked else {
@@ -268,6 +275,7 @@ async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_w
     let kept = trial.work(work);
     assert_eq!(kept.forked.len(), 1);
     assert_eq!(kept.forked[0].took.usd_micros, 81_000);
+    assert_eq!(kept.forked[0].on, Some(ran()));
     // What its program left running is kept with the round it was asked of, before what it took.
     let left: Vec<_> = (kept.left_behind.iter()).map(|l| (l.of.clone(), l.processes)).collect();
     assert_eq!(left, [(Left::Fork { run, round: 1 }, 2)]);
@@ -302,7 +310,8 @@ async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_
             payer: None,
             run,
             round: 1,
-            took: next
+            took: next,
+            on: None,
         }
     );
     assert_eq!(trial.work(work).forked.len(), 1);
@@ -538,7 +547,8 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
             payer: None,
             run,
             round: 1,
-            took: super::what_a_cut_fork_took()
+            took: super::what_a_cut_fork_took(),
+            on: None,
         }
     );
     assert!(work::unended_forks(&trial.work(work)).is_empty());
@@ -582,6 +592,7 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
         super::what_a_left_fork_took().usd_micros
     );
     assert_eq!((kept.forked[0].run, kept.forked[0].round), (run, 1));
+    assert_eq!(kept.forked[0].on, Some(ran()), "what recovery read it ran on");
     let lefts: Vec<_> = (trial.forks.script.lock().expect("the forks").lefts.iter())
         .map(|l| (l.work, l.run, l.round, l.n))
         .collect();
@@ -639,6 +650,7 @@ async fn a_fork_recovers_the_prices_acknowledged_at_its_start() {
                 run,
                 round: 1,
                 took: Took::NOTHING,
+                on: None,
             },
         );
     };
@@ -659,6 +671,7 @@ async fn a_fork_recovers_the_prices_acknowledged_at_its_start() {
                     },
                     ..work::Spent::NOTHING
                 },
+                on: None,
             },
         );
     };
@@ -858,6 +871,7 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
             session: 0,
             spent: spent(read, 0, 100_000),
             failed: None,
+            on: None,
         });
     }
     for (at, round, n) in [(7, 1, 1), (17, 2, 2), (18, 1, 3)] {
@@ -1069,7 +1083,8 @@ async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known
             payer: None,
             run,
             round: 1,
-            took: Took::not_known()
+            took: Took::not_known(),
+            on: None,
         }
     );
     assert!(

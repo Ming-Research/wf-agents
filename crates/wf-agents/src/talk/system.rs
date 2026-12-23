@@ -4,11 +4,12 @@ use std::net::SocketAddr;
 
 use hyper::Method;
 use web::outside::{By, Cannot};
+use web::system::usage::Usage;
 use web::system::{Figure, Going, LISTED, LatestStanding, LeftOf, Past, Rest, System, UnderWay, WaitReason, WaitedFor};
 use web::works::{Against, Engine, EngineAct};
 
 use super::said::{call_past, cost_past, dollars, duration, given_by, spent, time_past, utc};
-use super::{clock, item_number, send, standing, work_number};
+use super::{clock, item_number, send, standing, usage, work_number};
 
 /// How the system ran over this many days.
 pub(super) async fn ask_system(address: SocketAddr, days: u64, limit: usize) -> Result<String, String> {
@@ -16,7 +17,31 @@ pub(super) async fn ask_system(address: SocketAddr, days: u64, limit: usize) -> 
     let path = format!("/api/v1/system?weeks={from}");
     let system: System = send(address, Method::GET, &path, None::<&()>).await?;
     let going: Vec<Going> = send(address, Method::GET, "/api/v1/system/under-way", None::<&()>).await?;
-    Ok(system_said(&system, &going, days, limit))
+    let mut said = system_said(&system, &going, days, limit);
+    said.push_str(&lists(address, days, limit).await?);
+    Ok(said)
+}
+
+/// What `system` lists after its own lines: the dearest models and the dearest accounts.
+async fn lists(address: SocketAddr, days: u64, limit: usize) -> Result<String, String> {
+    let mut said = String::new();
+    for by in ["model", "account"] {
+        let usage = usage::read(address, days, by, limit).await?;
+        said.push_str(&list_said(&usage, days, by, limit));
+    }
+    Ok(said)
+}
+
+/// The dearest groups by this key, on lines of their own after what is said before; nothing where there is none.
+fn list_said(usage: &Usage, days: u64, by: &str, limit: usize) -> String {
+    if usage.rows.is_empty() && usage.left_out == 0 {
+        return String::new();
+    }
+    let more = format!(
+        "wf-agents system usage --days {days} --by {by} --limit {}",
+        limit + usage.left_out
+    );
+    format!("\n{}", usage::rows_said(usage, format!("By {by}:"), more).join("\n"))
 }
 
 /// A day, in milliseconds.
@@ -1586,5 +1611,81 @@ mod tests {
             format!("{head}took 1m 40s, past the line of 25s that 2 calls of its tool give; {size}"),
             "{said}"
         );
+    }
+
+    // `system` lists spend by a key cut to the limit, with how many more there are and how to see them.
+    #[test]
+    fn a_list_of_spend_says_how_many_the_limit_left_out() {
+        use web::system::usage::{Stats, UsageRow};
+
+        let usage = Usage {
+            by: vec!["account".to_string()],
+            total: Stats::default(),
+            rows: vec![UsageRow {
+                key: vec![Some("work".to_string())],
+                stats: Stats {
+                    usd_micros: 1_500_000,
+                    ..Stats::default()
+                },
+            }],
+            left_out: 2,
+            empty_rounds: 0,
+        };
+        let said = list_said(&usage, 7, "account", 1);
+        for part in [
+            "\nBy account:\n",
+            "work: 0 rounds, pings and forks, $1.50",
+            "And 2 more: wf-agents system usage --days 7 --by account --limit 3",
+        ] {
+            assert!(said.contains(part), "{part:?} is not in:\n{said}");
+        }
+    }
+
+    // `system` asks for the spend by model and by account, each cut to the limit, and lists both.
+    #[tokio::test]
+    async fn system_lists_spend_by_model_and_by_account() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port is free");
+        let address = listener.local_addr().expect("the port is known");
+        let asked = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for by in ["model", "account"] {
+                let (mut stream, _) = listener.accept().expect("asked");
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                }
+                asked.push(String::from_utf8_lossy(&head).to_string());
+                let body = format!(
+                    "{{\"by\":[\"{by}\"],\"total\":{stats},\"rows\":[{{\"key\":[\"a {by}\"],{fields}}}],\
+                     \"left_out\":0,\"empty_rounds\":0}}",
+                    stats = serde_json::to_string(&web::system::usage::Stats::default()).expect("JSON"),
+                    fields = serde_json::to_string(&web::system::usage::Stats::default())
+                        .expect("JSON")
+                        .trim_matches(['{', '}']),
+                );
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                     connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).expect("answered");
+            }
+            asked
+        });
+        let said = lists(address, 7, 3).await.expect("listed");
+        for part in [
+            "By model:",
+            "a model: 0 rounds, pings and forks",
+            "By account:",
+            "a account: 0 rounds, pings and forks",
+        ] {
+            assert!(said.contains(part), "{part:?} is not in:\n{said}");
+        }
+        let asked = asked.join().expect("the server ran");
+        assert!(asked[0].contains("by=model&limit=3"), "{}", asked[0]);
+        assert!(asked[1].contains("by=account&limit=3"), "{}", asked[1]);
     }
 }

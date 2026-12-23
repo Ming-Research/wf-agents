@@ -778,9 +778,11 @@ impl Stream {
             ..Took::NOTHING
         };
         let mut written = 0;
+        let mut long = Some(0);
         let mut add = |usage: program::Usage| {
             took.uncached_tokens += usage.input + usage.written;
             written += usage.written;
+            long = long_of(long, &usage);
             took.cached_tokens += usage.read;
             took.output_tokens += usage.output;
         };
@@ -794,6 +796,9 @@ impl Stream {
             {
                 let calls = call_usage(calls);
                 usage.input = usage.input.max(calls.input);
+                if calls.written > usage.written {
+                    (usage.written_long, usage.split_unsaid) = (calls.written_long, calls.split_unsaid);
+                }
                 usage.written = usage.written.max(calls.written);
                 usage.read = usage.read.max(calls.read);
                 usage.output = usage.output.max(calls.output);
@@ -805,6 +810,7 @@ impl Stream {
             add(call_usage(calls));
         }
         took.cache_written_tokens = Some(written);
+        took.cache_written_long_tokens = long;
         Some(took)
     }
 
@@ -826,18 +832,23 @@ impl Stream {
                 unpriced: self.unpriced(),
                 uncounted: calls.iter().any(|call| call.unreadable),
                 cache_written_tokens: Some(0),
+                cache_written_long_tokens: Some(0),
                 ..Took::NOTHING
             },
             context_tokens: context,
             ..Spent::NOTHING
         };
         for call in calls {
+            if call.tokens.split_unsaid {
+                spent.took.cache_written_long_tokens = None;
+            }
             let tokens = cost::Tokens::from(call.tokens);
             spent.took.uncached_tokens += tokens.input;
             spent.took.cache_written_tokens = spent
                 .took
                 .cache_written_tokens
                 .map(|w| w + tokens.written_1h + tokens.written_5m);
+            spent.took.cache_written_long_tokens = spent.took.cache_written_long_tokens.map(|w| w + tokens.written_1h);
             spent.took.cached_tokens += tokens.read;
             spent.took.output_tokens += tokens.output;
         }
@@ -1006,6 +1017,8 @@ fn call_usage(calls: &[program::Call]) -> program::Usage {
         let tokens = call.tokens;
         usage.input += tokens.input;
         usage.written += tokens.written_short + tokens.written_long;
+        usage.written_long += tokens.written_long;
+        usage.split_unsaid |= tokens.split_unsaid;
         usage.read += tokens.read;
         usage.output += tokens.output;
     }
@@ -1047,6 +1060,13 @@ pub fn whole(program: &Arc<dyn Program>, stream: &[u8]) -> Stream {
     read
 }
 
+/// What is kept long of the written tokens of a sum, `sum` so far, with those of `usage` added: not known where any
+/// part's is not.
+fn long_of(sum: Option<u64>, usage: &program::Usage) -> Option<u64> {
+    sum.filter(|_| !usage.split_unsaid)
+        .map(|long| long + usage.written_long)
+}
+
 /// What a round took as its last result says, with the tokens of the messages answered before it, which its own result
 /// leaves out: the cost counts them, each result giving what it spent since the one before.
 fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64, unpriced: bool) -> Spent {
@@ -1059,6 +1079,7 @@ fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64, unp
             uncounted: result.uncounted || earlier.iter().any(|earlier| earlier.uncounted),
             uncached_tokens: usage.input + usage.written,
             cache_written_tokens: Some(usage.written),
+            cache_written_long_tokens: long_of(Some(0), usage),
             cached_tokens: usage.read,
             output_tokens: usage.output,
         },
@@ -1070,6 +1091,7 @@ fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64, unp
         let usage = &earlier.usage;
         spent.took.uncached_tokens += usage.input + usage.written;
         spent.took.cache_written_tokens = spent.took.cache_written_tokens.map(|w| w + usage.written);
+        spent.took.cache_written_long_tokens = long_of(spent.took.cache_written_long_tokens, usage);
         spent.took.cached_tokens += usage.read;
         spent.took.output_tokens += usage.output;
     }
@@ -1388,6 +1410,7 @@ mod tests {
                     uncounted: false,
                     uncached_tokens: 9094,
                     cache_written_tokens: Some(9090),
+                    cache_written_long_tokens: Some(9090),
                     cached_tokens: 63348,
                     output_tokens: 325
                 },
@@ -1943,6 +1966,24 @@ mod tests {
         assert_eq!(no.kind, NoReturnKind::MissingReturn);
     }
 
+    // How long the cache keeps what a result says was written is recorded where the result says it, and is not known,
+    // never taken as five minutes, where it does not.
+    #[test]
+    fn what_is_kept_an_hour_is_known_only_where_the_result_says_it() {
+        let result = |cache: &str| {
+            format!(
+                r#"{{"type":"result","is_error":false,"result":"x","total_cost_usd":0.1,"usage":{{"input_tokens":1,"cache_creation_input_tokens":10,{cache}"cache_read_input_tokens":0,"output_tokens":1}}}}"#
+            )
+        };
+        let long = |line: String| {
+            let no = read(line.as_bytes(), &program()).expect_err("no structured return");
+            no.spent.expect("what it took").took.cache_written_long_tokens
+        };
+        let said = r#""cache_creation":{"ephemeral_1h_input_tokens":4,"ephemeral_5m_input_tokens":6},"#;
+        assert_eq!(long(result(said)), Some(4));
+        assert_eq!(long(result("")), None);
+    }
+
     #[test]
     fn a_result_that_is_no_return_still_says_what_its_call_took() {
         let error = r#"{"type":"result","is_error":true,"result":"Out of structured output retries.","total_cost_usd":0.8,"model_usage_since_last_result":{"m":{"costUSD":0.3}},"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":20}}"#;
@@ -2010,6 +2051,7 @@ mod tests {
                     uncounted: false,
                     uncached_tokens: (2 + 100) + (4 + 10),
                     cache_written_tokens: Some(100 + 10),
+                    cache_written_long_tokens: None,
                     cached_tokens: 50 + 200,
                     output_tokens: 5 + 8
                 },

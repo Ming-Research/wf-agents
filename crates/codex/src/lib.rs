@@ -237,9 +237,9 @@ impl program::Program for Codex {
     }
 
     fn cache_ms(&self) -> Option<u64> {
-        // How long the service keeps a session in its cache is not measured: a gap of 6.3 minutes read none of it
-        // (#530, t3), against the half hour OpenAI's guide says. Taken as none, no wait is kept warm and no round is
-        // judged a miss of a cache that may have let it go.
+        // The records give no one lifetime of a session in the service's cache: past half an hour one model reads little of
+        // it and another all of it (research/usage-report-readings.md), against the half hour OpenAI's guide says. Taken
+        // as none, no wait is kept warm and no round is judged a miss of a cache that may have let it go.
         None
     }
 

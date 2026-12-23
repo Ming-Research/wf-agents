@@ -202,6 +202,13 @@ fn claude_program() -> AccountProgram {
         login_command: None,
         usage_by_token: true,
         usage_by_login: true,
+        pricing: service::Pricing {
+            written_short: 1.25,
+            written_long: 2.0,
+            output: Some(5.0),
+            read_most: 0.1,
+            reports_cost: true,
+        },
     }
 }
 
@@ -215,6 +222,13 @@ fn codex_program(login: &str) -> AccountProgram {
         login_command: Some(login.to_string()),
         usage_by_token: false,
         usage_by_login: true,
+        pricing: service::Pricing {
+            written_short: 1.25,
+            written_long: 2.0,
+            output: Some(5.0),
+            read_most: 0.1,
+            reports_cost: true,
+        },
     }
 }
 
@@ -980,7 +994,8 @@ fn settings_reads_the_latest_failure_for_the_accounts_limit() {
     assert_eq!(reads.failures, 1, "Settings reads the latest failure");
 }
 
-// The engine keeps what it heard of an account's usage in memory only, so as it starts it knows nothing of any account's.
+// The engine takes no kept reading of an account's usage for the present one, so as it starts it knows nothing of any
+// account's.
 // An account no call is made under, as one that is not in use and that no work is pinned to, had no usage on the page
 // until the owner opened the Settings view again: a view left open across the start asked for no look. As its loop
 // begins, the engine looks under every account with no look asked, so the page, read again with the view left open,

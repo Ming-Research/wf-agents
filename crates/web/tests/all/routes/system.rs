@@ -866,6 +866,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
             run,
             round: 1,
             took,
+            on: None,
         },
     );
     let now = work::Time(START + 600 * S);
@@ -927,6 +928,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
                 uncounted: true,
                 ..engine::Took::NOTHING
             },
+            on: None,
         },
     );
     let now = work::Time(START + 900 * S);
@@ -1018,6 +1020,7 @@ async fn the_charts_are_given_which_tokens_are_not_all_counted() {
             run,
             round: 1,
             took,
+            on: None,
         },
     );
     drop(driver);
@@ -1037,6 +1040,375 @@ async fn the_charts_are_given_which_tokens_are_not_all_counted() {
     charges.sort_unstable();
     assert_eq!(charges, [(0, 1), (1, 0), (1, 1)], "{page}");
     assert_eq!(column("agents", 8), [json!(true), json!(false)], "{page}");
+}
+
+// The usage by kind counts what the system view spent, each round and fork once: the fork a work asks of another
+// work's round is in the payer's alone. Plans of 1,000 and 2,000 millionths of a dollar, a fork of the first costing
+// 7,000 and one it asks of the second's round costing 5,000. The system view is the reference, over the whole and over
+// spans that begin among the records.
+#[test]
+fn the_usage_counts_each_round_and_fork_once_and_adds_up_to_the_span() {
+    const S: u64 = 1000;
+    let mut driver = usage_driver();
+    let first = planned(&mut driver, START, 10 * S, 1_000);
+    let other = planned(&mut driver, START + 100 * S, 10 * S, 2_000);
+    for (at, work, round_of, payer, usd) in [
+        (200, first, first, None, 7_000),
+        (300, other, other, Some(first.0), 5_000),
+    ] {
+        let run = driver.work(round_of).unwrap().work.records.rounds[0].run;
+        happened(
+            &mut driver,
+            START + at * S,
+            work,
+            engine::Event::Forked {
+                payer,
+                run,
+                round: 1,
+                took: engine::Took {
+                    usd_micros: usd,
+                    ..engine::Took::NOTHING
+                },
+                on: None,
+            },
+        );
+    }
+    let ping = engine::Event::Pinged {
+        line: "engineer".to_string(),
+        session: 0,
+        spent: work::Spent {
+            took: engine::Took {
+                usd_micros: 400,
+                ..engine::Took::NOTHING
+            },
+            ..work::Spent::NOTHING
+        },
+        failed: None,
+        on: None,
+    };
+    happened(&mut driver, START + 400 * S, first, ping);
+    let now = work::Time(START + 900 * S);
+    let all = web::system::System::of(&driver, now, &[]).unwrap();
+    let grouped = |by: &str| {
+        let asked = web::system::usage::UsageAsked {
+            from: 0,
+            by: by.to_string(),
+            limit: 9,
+        };
+        web::system::usage::of(&driver, now, &asked, &Default::default()).unwrap()
+    };
+    // However they are grouped, the rows count each of the five calls once and add up to what the span did.
+    for by in web::system::usage::KEYS {
+        let usage = grouped(by);
+        let count: usize = usage.rows.iter().map(|row| row.stats.count).sum();
+        let usd: u64 = usage.rows.iter().map(|row| row.stats.usd_micros).sum();
+        assert_eq!(
+            (count, usd, usage.total.usd_micros),
+            (5, all.spent.usd_micros, all.spent.usd_micros),
+            "{by}"
+        );
+    }
+    let usage = grouped("kind");
+    let of = |kind: &str| {
+        (usage.rows.iter())
+            .find(|row| row.key == [Some(kind.to_string())])
+            .map(|row| (row.stats.count, row.stats.usd_micros))
+    };
+    assert_eq!(
+        (of("round"), of("ping"), of("fork")),
+        (Some((2, 3_000)), Some((1, 400)), Some((2, 12_000)))
+    );
+    // Over a span that begins at, just before or just after each round's end, fork and ping, the usage adds up to
+    // what the system view spent over the same span.
+    let mut seen = std::collections::BTreeSet::new();
+    for at in [0, 10, 110, 200, 300, 400, 500] {
+        for from in [START + at * S - 1, START + at * S, START + at * S + 1] {
+            let all = web::system::System::of(&driver, now, &[from]).unwrap();
+            let asked = web::system::usage::UsageAsked {
+                from,
+                by: "kind".to_string(),
+                limit: 9,
+            };
+            let usage = web::system::usage::of(&driver, now, &asked, &Default::default()).unwrap();
+            assert_eq!(usage.total.usd_micros, all.spent.usd_micros, "from {from}");
+            seen.insert(usage.total.usd_micros);
+        }
+    }
+    // The boundaries told the spans apart, from all of it to none of it.
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [0, 400, 5_400, 12_400, 14_400, 15_400]
+    );
+}
+
+/// A driver over a new store in memory, so that the test waits on no disk, with the trial flow and the account in use.
+fn usage_driver() -> driver::Driver {
+    let store = Store::in_memory().unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        new_session_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some(opus().model)),
+        changed: None,
+        warm: Default::default(),
+    };
+    let (driver, _) = driver::Driver::open(
+        Box::new(crate::routes::with_account_in_use(store, "claude")),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        crate::routes::project_slots(10),
+        Some(policy),
+        work::Time(START),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    driver
+}
+
+// What the usage gives by each key, and what the windows and both routes give, from records whose every count of tokens
+// differs, so that a column taken for another or a key passed over changes a number. A round of a work of `trial` under
+// the account `in-use`, one of `other` under none, a round with no try and nothing spent; a ping of the first on the
+// account a day later, a fork of the first on another program, and a fork the first asks of the second's round, whose
+// spend is the first's: its project and the forked round's cell. Milliseconds.
+#[tokio::test(start_paused = true)]
+async fn the_usage_and_the_windows_give_each_groups_calls_and_tokens() {
+    use store::{AccountReading, Storage};
+    const S: u64 = 1000;
+    const WEEK: u64 = 7 * DAY;
+    let dir = crate::routes::look::in_memory_dir();
+    let path = dir.path().join("store.sqlite");
+    let mut store = crate::routes::with_account_in_use(Store::open(&path).unwrap(), "claude");
+    let read = |time: u64, resets: u64, used: f64| AccountReading {
+        account: "in-use".to_string(),
+        window: "weekly".to_string(),
+        time: work::Time(time),
+        utilization: Some(used),
+        resets: Some(work::Time(resets)),
+        length: Some(WEEK),
+        refused: false,
+    };
+    store
+        .keep_account_readings(&[
+            read(START, START + WEEK, 0.25),
+            read(START + WEEK + DAY, START + 2 * WEEK, 0.5),
+        ])
+        .unwrap();
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        new_session_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some(opus().model)),
+        changed: None,
+        warm: Default::default(),
+    };
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        crate::routes::project_slots(10),
+        Some(policy),
+        work::Time(START),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let under = work::RanOn {
+        account: Some("in-use".to_string()),
+        ..opus()
+    };
+    let first = planned_on(&mut driver, "trial", Some(under), START, 10 * S, 1_000);
+    let other = planned_in(&mut driver, "other", START + 100 * S, 10 * S, 2_000);
+    planned_on(&mut driver, "trial", None, START + 150 * S, 10 * S, 0);
+    let ran_as = |program: &str, model: &str, account: Option<&str>| {
+        Some(work::RanAs {
+            program: program.to_string(),
+            model: model.to_string(),
+            account: account.map(str::to_string),
+        })
+    };
+    let ping = engine::Event::Pinged {
+        line: "engineer".to_string(),
+        session: 0,
+        spent: work::Spent {
+            took: engine::Took {
+                usd_micros: 400,
+                uncached_tokens: 100,
+                cache_written_tokens: Some(60),
+                cache_written_long_tokens: Some(40),
+                cached_tokens: 1_000,
+                output_tokens: 7,
+                ..engine::Took::NOTHING
+            },
+            ..work::Spent::NOTHING
+        },
+        failed: None,
+        on: ran_as("claude", "opus", Some("in-use")),
+    };
+    let forked = |payer, run, took, on| engine::Event::Forked {
+        payer,
+        run,
+        round: 1,
+        took,
+        on,
+    };
+    let run = driver.work(first).unwrap().work.records.rounds[0].run;
+    let own = engine::Took {
+        usd_micros: 7_000,
+        uncached_tokens: 200,
+        cache_written_tokens: Some(30),
+        cached_tokens: 2_000,
+        output_tokens: 11,
+        ..engine::Took::NOTHING
+    };
+    happened(
+        &mut driver,
+        START + 200 * S,
+        first,
+        forked(None, run, own, ran_as("codex", "gpt", None)),
+    );
+    let run = driver.work(other).unwrap().work.records.rounds[0].run;
+    let paid = engine::Took {
+        usd_micros: 5_000,
+        unpriced: true,
+        uncached_tokens: 50,
+        cached_tokens: 500,
+        output_tokens: 5,
+        ..engine::Took::NOTHING
+    };
+    happened(
+        &mut driver,
+        START + 300 * S,
+        other,
+        forked(Some(first.0), run, paid, None),
+    );
+    happened(&mut driver, START + DAY + 400 * S, first, ping);
+    let now = work::Time(START + 2 * DAY);
+    let grouped = |by: &str| {
+        let asked = web::system::usage::UsageAsked {
+            from: 0,
+            by: by.to_string(),
+            limit: 9,
+        };
+        web::system::usage::of(&driver, now, &asked, &Default::default()).unwrap()
+    };
+
+    let usage = grouped("kind");
+    let total = &usage.total;
+    let spent = web::system::System::of(&driver, now, &[]).unwrap().spent;
+    assert_eq!(
+        (total.count, total.usd_micros, total.input_tokens),
+        (5, spent.usd_micros, spent.input_tokens)
+    );
+    assert_eq!(
+        (total.write_5m_tokens, total.write_1h_tokens, total.write_unknown_tokens),
+        (20, 40, 30)
+    );
+    assert_eq!(
+        total.write_5m_tokens + total.write_1h_tokens + total.write_unknown_tokens,
+        spent.cache_written_tokens
+    );
+    assert_eq!(
+        (total.unsplit_tokens, total.cached_tokens, total.output_tokens),
+        (spent.unsplit_tokens, spent.cached_tokens, spent.output_tokens)
+    );
+    assert_eq!(
+        (
+            total.input_tokens,
+            total.unsplit_tokens,
+            total.cached_tokens,
+            total.output_tokens
+        ),
+        (210, 50, 3_500, 23)
+    );
+    assert_eq!(
+        (total.unpriced, total.cost_without_tokens, usage.empty_rounds),
+        (1, 2, 1)
+    );
+
+    let rows = |by: &str| -> Vec<(Option<String>, usize, u64)> {
+        let mut rows: Vec<_> = (grouped(by).rows.into_iter())
+            .map(|row| (row.key[0].clone(), row.stats.count, row.stats.usd_micros))
+            .collect();
+        rows.sort();
+        rows
+    };
+    let some = |key: &str, count, usd| (Some(key.to_string()), count, usd);
+    assert_eq!(
+        rows("kind"),
+        [some("fork", 2, 12_000), some("ping", 1, 400), some("round", 2, 3_000)]
+    );
+    assert_eq!(rows("account"), [(None, 3, 14_000), some("in-use", 2, 1_400)]);
+    assert_eq!(
+        rows("program"),
+        [(None, 1, 5_000), some("claude", 3, 3_400), some("codex", 1, 7_000)]
+    );
+    assert_eq!(
+        rows("model"),
+        [(None, 1, 5_000), some("gpt", 1, 7_000), some("opus", 3, 3_400)]
+    );
+    assert_eq!(rows("project"), [some("other", 1, 2_000), some("trial", 4, 13_400)]);
+    // The paid fork is of the forked round's cell, and a ping of none.
+    assert_eq!(rows("cell"), [(None, 1, 400), some("trial/plan", 4, 15_000)]);
+    // By day the latest day comes first, whatever it cost.
+    let days: Vec<_> = (grouped("day").rows.iter())
+        .map(|row| (row.key[0].clone(), row.stats.count))
+        .collect();
+    assert_eq!(
+        days,
+        [(Some("2026-11-11".to_string()), 1), (Some("2026-11-10".to_string()), 4)]
+    );
+
+    drop(driver);
+    let running = crate::routes::running_on(Box::new(Store::open(&path).unwrap()), dir);
+    let usage = get_json(&running.router, "/api/v1/system/usage?from=0&by=kind&limit=1").await;
+    assert_eq!(usage["rows"].as_array().unwrap().len(), 1, "{usage}");
+    assert_eq!(
+        (&usage["rows"][0]["key"], &usage["left_out"], &usage["total"]["count"]),
+        (&json!(["fork"]), &json!(2), &json!(5)),
+        "the dearest alone, the total of every row: {usage}"
+    );
+    let (status, _, _) = crate::routes::ask(
+        &running.router,
+        axum::http::Method::GET,
+        "/api/v1/system/usage?from=0&by=colour&limit=1",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let windows = get_json(&running.router, "/api/v1/system/windows?from=0&account=in-use&limit=9").await;
+    let rows = windows["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{windows}");
+    // The latest first: the second week, in which nothing was called, then the first, with its round and its ping.
+    let of = |row: &Value| {
+        ["start", "rounds", "pings", "forks", "cached_tokens", "output_tokens"].map(|key| row[key].as_u64().unwrap())
+    };
+    assert_eq!(of(&rows[0]), [START + WEEK, 0, 0, 0, 0, 0], "{windows}");
+    assert_eq!(of(&rows[1]), [START, 1, 1, 0, 1_000, 7], "{windows}");
+    assert_eq!(rows[1]["highest"], json!(0.25), "{windows}");
+    let one = get_json(&running.router, "/api/v1/system/windows?from=0&limit=1").await;
+    assert_eq!(
+        (one["rows"].as_array().unwrap().len(), &one["left_out"]),
+        (1, &json!(1)),
+        "{one}"
+    );
+    let (status, _, body) = crate::routes::ask(
+        &running.router,
+        axum::http::Method::GET,
+        "/api/v1/system/windows?from=0&account=nobody&limit=9",
+    )
+    .await;
+    let body = String::from_utf8_lossy(&body);
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(body.contains("No account of the name"), "{body}");
 }
 
 // What the System view is given by project: what each work's rounds, keep-warm pings and forks of the span took, added
@@ -1092,6 +1464,7 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
             run,
             round: 1,
             took,
+            on: None,
         },
     );
     let now = work::Time(START + 600 * S);
@@ -1769,6 +2142,7 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
             run,
             round: 1,
             took,
+            on: None,
         },
     );
     assert_eq!(read(&driver, START + 500 * S), 1, "the work that forked alone");

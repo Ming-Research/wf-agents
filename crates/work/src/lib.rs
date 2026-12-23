@@ -41,7 +41,9 @@ pub use gave::{FORK, FORK_RUNS, Gave, RUN_TESTS, TEST_RUNS, VERSION};
 pub use keyed::Keyed;
 pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
-pub use measured::{BesideKind, ForkBegan, ForkPaid, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
+pub use measured::{
+    BesideKind, ForkBegan, ForkPaid, Forked, Measured, Measures, Pinged, RanAs, SpentBeside, unended_forks,
+};
 pub use observations::Observed;
 pub use queried::{Queried, QueryOutcome};
 pub use remark::Remark;
@@ -972,6 +974,10 @@ pub struct Took {
     /// written ones were kept apart: they are then among `uncached_tokens` and not told from the tokens sent fresh.
     #[serde(default)]
     pub cache_written_tokens: Option<u64>,
+    /// Of `cache_written_tokens`, those written to be kept an hour; the others are kept five minutes. None where how
+    /// long they are kept is not known: the program did not say, or what the call took was kept before this was.
+    #[serde(default)]
+    pub cache_written_long_tokens: Option<u64>,
     /// The tokens sent that were read from the cache.
     pub cached_tokens: u64,
     /// The tokens that came back.
@@ -986,6 +992,7 @@ impl Took {
         uncounted: false,
         uncached_tokens: 0,
         cache_written_tokens: None,
+        cache_written_long_tokens: None,
         cached_tokens: 0,
         output_tokens: 0,
     };
@@ -1452,6 +1459,7 @@ mod tests {
             uncounted: false,
             uncached_tokens: 1,
             cache_written_tokens: Some(1),
+            cache_written_long_tokens: None,
             cached_tokens: 2,
             output_tokens: 3,
         }
@@ -1478,6 +1486,7 @@ mod tests {
                 "usd_micros": 7,
                 "uncached_tokens": 1,
                 "cache_written_tokens": 1,
+                "cache_written_long_tokens": null,
                 "cached_tokens": 2,
                 "output_tokens": 3,
                 "context_tokens": 9,
@@ -1499,6 +1508,7 @@ mod tests {
             session: 0,
             spent: cost(usd),
             failed: None,
+            on: None,
         };
         let fork = |at, usd| Forked {
             payer: None,
@@ -1507,6 +1517,7 @@ mod tests {
             run: RunId(1),
             round: 1,
             took: took(usd),
+            on: None,
         };
         work.pinged = vec![ping(2, 10), ping(6, 30)].into();
         work.forked = vec![fork(4, 20), fork(8, 40)].into();
@@ -1547,6 +1558,7 @@ mod tests {
             run: RunId(1),
             round: 1,
             took: took(60),
+            on: None,
         });
         let read = |forks, paid| {
             (work.spent_beside_after(2, forks, paid).iter())
@@ -1645,9 +1657,11 @@ mod tests {
                 uncounted: false,
                 uncached_tokens: 1,
                 cache_written_tokens: Some(1),
+                cache_written_long_tokens: None,
                 cached_tokens: 1,
                 output_tokens: 1,
             },
+            on: None,
         };
         let open = |work: &Work| -> Vec<(u64, usize)> { unended_forks(work).iter().map(|f| (f.run.0, f.n)).collect() };
         assert_eq!(open(&work), Vec::<(u64, usize)>::new(), "no fork began");

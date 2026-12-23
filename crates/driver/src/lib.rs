@@ -3577,12 +3577,14 @@ impl Driver {
             round,
             took,
             payer,
+            on,
         }
         | Event::ForkRead {
             run,
             round,
             took,
             payer,
+            on,
             ..
         }) = event
         else {
@@ -3595,6 +3597,7 @@ impl Driver {
             run: *run,
             round: *round,
             took: *took,
+            on: on.clone(),
         };
         Some((payer, paid))
     }
@@ -4823,6 +4826,7 @@ impl Driver {
                 &request_windows,
             );
             self.usage.refresh_retained(account, now);
+            self.keep_readings(*at, account, said)?;
             accounts |= self.usage.heard(&self.accounts, *at, account, said.clone());
             let usage = self.usage.of(account).expect("the account's usage was observed");
             self.ceilings
@@ -4917,7 +4921,40 @@ impl Driver {
                 &[],
             );
         }
+        self.readings_kept(now, account, &said);
         self.usage.heard(&self.accounts, now, account, said)
+    }
+
+    /// Keeps what the account's windows stood at, where one changed, so that their cycles can be told after they end.
+    fn keep_readings(&mut self, at: Time, account: &str, said: &Said) -> Result<(), Fault> {
+        let readings: Vec<store::AccountReading> = (said.windows().iter())
+            .map(|window| store::AccountReading {
+                account: account.to_string(),
+                window: window.name.clone(),
+                time: at,
+                utilization: window.utilization,
+                resets: window.resets,
+                length: window.length,
+                refused: window.refused,
+            })
+            .collect();
+        if readings.is_empty() {
+            return Ok(());
+        }
+        self.store.keep_account_readings(&readings).map_err(Fault::Store)
+    }
+
+    /// [`Driver::keep_readings`] where no fault can be handed back: a store that cannot keep them stops the engine, as
+    /// any record it cannot keep does.
+    fn readings_kept(&mut self, at: Time, account: &str, said: &Said) {
+        if let Err(fault) = self.keep_readings(at, account, said) {
+            self.stop(fault, false);
+        }
+    }
+
+    /// The readings of windows of accounts kept from this time on.
+    pub fn account_readings(&self, from: Time) -> Result<Vec<store::AccountReading>, Fault> {
+        self.store.account_readings(from).map_err(Fault::Store)
     }
 
     /// The accounts a look is to be taken under, as the owner opens them, at the time the caller's clock gives, each
@@ -4944,6 +4981,10 @@ impl Driver {
     /// Takes what a read of the usage of this account by the program's own start found, at the time the caller's clock
     /// gives; gives whether what the pages show changed ([`usage::Usages::read`]).
     pub fn usage_read(&mut self, now: Time, account: &str, read: ProgramRead) -> bool {
+        // default: a read that was not made or failed has no usage to keep; `usage.read` takes its failure.
+        if let Some(Ok(said)) = &read {
+            self.readings_kept(now, account, said);
+        }
         self.usage.read(&self.accounts, now, account, read)
     }
 

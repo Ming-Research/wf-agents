@@ -3027,6 +3027,7 @@ pub(crate) mod tests {
             session: 0,
             spent: cost(20_000),
             failed: None,
+            on: None,
         });
         assert_eq!(totals(&work).0, 1_020_000.0);
         work.forked.push(work::Forked {
@@ -3039,6 +3040,7 @@ pub(crate) mod tests {
                 usd_micros: 300_000,
                 ..work::Took::NOTHING
             },
+            on: None,
         });
         assert_eq!(totals(&work).0, 1_320_000.0, "a fork counts in what the work spent");
     }
@@ -3061,6 +3063,7 @@ pub(crate) mod tests {
             run: decide::RunId(1),
             round: 1,
             took: took(300_000),
+            on: None,
         });
         let at = grown.next();
         grown.work.paid.push(work::ForkPaid {
@@ -3069,6 +3072,7 @@ pub(crate) mod tests {
             run: decide::RunId(1),
             round: 1,
             took: took(40_000),
+            on: None,
         });
         let line_of = |cell: &CellId| outline.cell(cell)?.line.clone();
         tally.catch_up(
@@ -3800,6 +3804,7 @@ pub(crate) mod tests {
                 session,
                 spent,
                 failed: None,
+                on: None,
             });
         }
 
@@ -3812,6 +3817,7 @@ pub(crate) mod tests {
                 session,
                 spent: spent_of(100, None),
                 failed: Some("the cache was not read".to_string()),
+                on: None,
             });
         }
 
@@ -3827,6 +3833,7 @@ pub(crate) mod tests {
                     usd_micros,
                     ..Took::NOTHING
                 },
+                on: None,
             });
         }
     }
@@ -5062,6 +5069,7 @@ pub(crate) mod tests {
             session: 0,
             spent: spent(report(64, 0, 16)),
             failed: Some("no result".to_string()),
+            on: None,
         });
         incremental.catch_up_outline(&outline, &grown.work, &named);
         let rebuilt = Tally::of_outline(&outline, &grown.work, &named);

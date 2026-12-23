@@ -100,6 +100,7 @@ fn an_open_fork_counts_even_with_the_scope_closed() {
         run,
         round,
         took: work::Took::NOTHING,
+        on: None,
     };
     h.on(work, end());
     assert_eq!(h.d().items_in_flight(), 0);

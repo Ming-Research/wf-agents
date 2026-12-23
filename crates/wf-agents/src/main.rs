@@ -50,7 +50,7 @@ use clap::{Args, Parser, Subcommand};
 use flow::{Fault, FaultKind, Has, Reminder, Source};
 use web::works::{Act, ChangeAsked, NewItem, SpokenTo};
 
-use crate::command::Command;
+use crate::command::{Command, SystemOf};
 use crate::talk::Asked;
 
 /// The port the engine serves the owner's pages on, on the loopback address, unless another is given.
@@ -676,7 +676,21 @@ fn main() -> ExitCode {
             };
             talk::ask(at.port, Asked::Act(work, act))
         }
-        Command::System { days, limit, at } => talk::ask(at.port, Asked::System { days, limit }),
+        Command::System {
+            of: None,
+            days,
+            limit,
+            at,
+        } => talk::ask(at.port, Asked::System { days, limit }),
+        Command::System { of: Some(of), .. } => match of {
+            SystemOf::Usage { days, by, limit, at } => talk::ask(at.port, Asked::Usage { days, by, limit }),
+            SystemOf::Windows {
+                days,
+                account,
+                limit,
+                at,
+            } => talk::ask(at.port, Asked::Windows { days, account, limit }),
+        },
     }
 }
 

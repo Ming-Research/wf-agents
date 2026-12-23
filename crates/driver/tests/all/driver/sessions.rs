@@ -2419,6 +2419,7 @@ fn pinged(spent: Spent, failed: Option<&str>) -> Event {
         session: 0,
         spent,
         failed: failed.map(str::to_string),
+        on: None,
     }
 }
 

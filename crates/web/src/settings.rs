@@ -27,7 +27,8 @@
 //! - `POST /api/v1/settings/accounts/look`: the owner opens the accounts: the engine looks under each whose usage it last
 //!   heard of long enough ago, off the loop, and answers at once with the names it looks under ([`Looking`]); the
 //!   accounts are said changed as each look ends (crate `driver`, module `usage`). The engine also looks under every
-//!   account as it starts, with no look asked, since it keeps what it heard of their usage in memory only.
+//!   account as it starts, with no look asked, since a reading kept may be old and says nothing of the time it was
+//!   stopped.
 //!
 //! The owner changes on the page each key the engine's table of them names (`carry_base::settings::page_keys`, handed in as
 //! [`Install::keys`], which the page holds no copy of): its shape and what the engine takes where the file leaves it

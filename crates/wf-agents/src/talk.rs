@@ -16,6 +16,7 @@ mod present;
 mod said;
 mod system;
 mod talks;
+mod usage;
 mod works;
 
 pub use items::{Listing, Written, changes, continues, new_item};
@@ -57,6 +58,19 @@ pub enum Asked {
     /// How the system ran over this many days until now, at most this many of each kind of thing listed.
     System {
         days: u64,
+        limit: usize,
+    },
+    /// What the last days' rounds, pings and forks took, grouped by these keys, at most this many groups.
+    Usage {
+        days: u64,
+        by: String,
+        limit: usize,
+    },
+    /// The cycles of the accounts' windows over the last days, at most this many, of this account alone where one is
+    /// named.
+    Windows {
+        days: u64,
+        account: Option<String>,
         limit: usize,
     },
     Act(u64, Act),
@@ -265,6 +279,10 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 works::ask_show(address, work, of, whole).await
             }
             Asked::System { days, limit } => system::ask_system(address, days, limit).await,
+            Asked::Usage { days, by, limit } => usage::ask_usage(address, days, &by, limit).await,
+            Asked::Windows { days, account, limit } => {
+                usage::ask_windows(address, days, account.as_deref(), limit).await
+            }
             Asked::Fork {
                 work,
                 run,

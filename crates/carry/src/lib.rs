@@ -278,6 +278,16 @@ fn account_programs(data: &Path, named: &[(Arc<dyn program::Program>, String)]) 
             login_command: account::Logins::new(data, program, command).map(|logins| logins.command()),
             usage_by_token: program.reports_usage(program::Sign::Token),
             usage_by_login: program.reports_usage(program::Sign::Login),
+            pricing: {
+                let shape = program.price_shape();
+                service::Pricing {
+                    written_short: shape.written_short,
+                    written_long: shape.written_long,
+                    output: shape.output,
+                    read_most: shape.read_most,
+                    reports_cost: program.reports_cost(),
+                }
+            },
         })
         .collect()
 }

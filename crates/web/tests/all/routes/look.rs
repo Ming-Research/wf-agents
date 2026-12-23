@@ -65,6 +65,13 @@ pub(super) fn account_programs() -> Vec<service::AccountProgram> {
         login_command: None,
         usage_by_token,
         usage_by_login,
+        pricing: service::Pricing {
+            written_short: 1.25,
+            written_long: 2.0,
+            output: Some(5.0),
+            read_most: 0.1,
+            reports_cost: true,
+        },
     };
     vec![program("claude", true, true), program("codex", false, true)]
 }

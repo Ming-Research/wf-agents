@@ -816,6 +816,7 @@ mod tests {
                 })),
                 took: None,
                 left: 0,
+                on: None,
             };
             let reply = result(&tool, "found", &Ok(Err(failed)));
             assert_eq!(
@@ -869,6 +870,7 @@ mod tests {
             usage: Vec::new(),
             account_addition: None,
             left: 0,
+            on: None,
         }
     }
 
@@ -879,6 +881,7 @@ mod tests {
             diagnostic: Box::new(ForkDiagnostic::started(progress(end, problem, None))),
             took: Some(spent()),
             left: 0,
+            on: None,
         }
     }
 
@@ -1023,6 +1026,7 @@ mod tests {
             usage: Vec::new(),
             account_addition: None,
             left: 0,
+            on: None,
         };
         let tool = tool();
         let answered = result(
@@ -1114,6 +1118,7 @@ mod tests {
             usage: Vec::new(),
             account_addition: None,
             left: 0,
+            on: None,
         };
         let tool = tool();
         let said = |forked: Forked| result(&tool, "found", &Ok(Ok(forked)));

@@ -82,6 +82,13 @@ impl Scripted {
                 login_command: None,
                 usage_by_token: true,
                 usage_by_login: true,
+                pricing: crate::Pricing {
+                    written_short: 1.25,
+                    written_long: 2.0,
+                    output: Some(5.0),
+                    read_most: 0.1,
+                    reports_cost: true,
+                },
             }]),
             halts: Scripted::halts(),
             fork_tool: None,

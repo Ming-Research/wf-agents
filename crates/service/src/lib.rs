@@ -34,8 +34,9 @@
 //! been checked by the check of the outside and kept by what keeps the tokens ([`Tokens`]), and its token let go of
 //! once it is removed; a round, a ping and a check of the outside are each given the account in use as they are handed
 //! out, none where none is, which no agent's call runs under (decision no-default-credential). What the agents' service
-//! says of an account's usage, a carrier says under the account its call was handed out with, and the driver keeps it
-//! in memory only, so a start knows none of it. As the loop begins, a look is taken under every account, and as the
+//! says of an account's usage, a carrier says under the account its call was handed out with, and the driver takes it as
+//! the current usage in memory only, so a start knows none of it; the store keeps the changes of the windows as
+//! history. As the loop begins, a look is taken under every account, and as the
 //! owner opens the accounts, under each whose usage was last heard of long enough ago, with the check of the outside,
 //! off the loop (crate `driver`, module `usage`). How many rounds of agents of each project's works go on at once is
 //! what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the settings put in force
@@ -91,10 +92,10 @@ pub use carriers::{
     FileChanged, Fork, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation,
     ForkPreview, ForkProblem, ForkProgress, ForkRecovery, ForkResultFile, ForkTeller, ForkTreeTrial, Forked, Heard,
     HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasurementStatus, MeasurementWatch, Network, OfWork,
-    OpenPull, Outside, Ping, PingReply, PreviewCache, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid,
-    PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal, Release, ReleaseReply,
-    Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try,
-    Views, YEAR_MS,
+    OpenPull, Outside, Ping, PingReply, PreviewCache, Pricing, Pull, PullClosed, PullClosedSaid, PullMerged,
+    PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal, Release,
+    ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall,
+    Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::record_fault_words;
@@ -1338,7 +1339,7 @@ impl Service {
             self.fail_launch(fault.to_string());
             return Err(fault);
         }
-        // What the engine hears of the accounts' usage is kept in memory only (crate `driver`, module `usage`), so it
+        // The accounts' current usage is kept in memory only (crate `driver`, module `usage`), so the engine
         // knows nothing of any account's as it starts. It looks under every account at once, as the owner's opening of
         // the accounts does: the owner's page, the architect's `look` and the commands then have the usage of each, and
         // whether it can run, a look's time after the start, whether or not a call is made under it.
@@ -1403,7 +1404,7 @@ impl Service {
                 reading: fork.start.reading,
             };
             let payer = fork.start.payer;
-            let ForkRecovery { took, reading } = self.carriers.agents.recover_fork(left).await;
+            let ForkRecovery { took, reading, on } = self.carriers.agents.recover_fork(left).await;
             let now = self.now()?;
             let not_kept = || Fault::ForkEndNotKept {
                 work: number,
@@ -1412,7 +1413,7 @@ impl Service {
                 n,
             };
             let first_new = self.driver.work(number).ok_or_else(not_kept)?.work.forked.len();
-            let event = fork_end(run, round, took, reading.clone(), payer);
+            let event = fork_end(run, round, took, reading.clone(), payer, on);
             let given = match self.driver.happened(now, number, event.clone()) {
                 given @ (Ok(_) | Err(Failed::Refused { .. })) => given,
                 Err(failed) => return Err(answer(number, failed)),
@@ -3879,6 +3880,7 @@ impl Service {
                                     diagnostic: Box::new(diagnostic),
                                     took: Some(previous.took),
                                     left: 0,
+                                    on: None,
                                 });
                             }
                             return TrialNext::Refused(ForkFailed::before_start(
@@ -5246,9 +5248,19 @@ fn fork_events(
     (began, beginning): (bool, Option<&work::fork_tree::Reading>),
     payer: Option<u64>,
 ) -> Vec<Event> {
-    let (took, left, reading) = match asked {
-        Ok(forked) => (Some(forked.took), forked.left, &forked.diagnostic.reading),
-        Err(failed) => (failed.took, failed.left, &failed.diagnostic.reading),
+    let (took, left, reading, on) = match asked {
+        Ok(forked) => (
+            Some(forked.took),
+            forked.left,
+            &forked.diagnostic.reading,
+            forked.on.clone(),
+        ),
+        Err(failed) => (
+            failed.took,
+            failed.left,
+            &failed.diagnostic.reading,
+            failed.on.clone().map(|on| *on),
+        ),
     };
     let left = (left > 0).then_some(Event::LeftBehind {
         of: work::Left::Fork { run, round },
@@ -5257,7 +5269,7 @@ fn fork_events(
     // A fork whose beginning was recorded is ended by an entry of what it took: nothing, where it made no call.
     let took = took.or(began.then_some(work::Took::NOTHING));
     let reading = reading.as_ref().or(beginning);
-    let took = took.map(|took| fork_end(run, round, took, reading.cloned(), payer));
+    let took = took.map(|took| fork_end(run, round, took, reading.cloned(), payer, on));
     left.into_iter().chain(took).collect()
 }
 
@@ -5267,6 +5279,7 @@ fn fork_end(
     took: work::Took,
     reading: Option<work::fork_tree::Reading>,
     payer: Option<u64>,
+    on: Option<work::RanAs>,
 ) -> Event {
     match reading {
         Some(reading) => Event::ForkRead {
@@ -5275,12 +5288,14 @@ fn fork_end(
             took,
             reading: Box::new(reading),
             payer,
+            on,
         },
         None => Event::Forked {
             run,
             round,
             took,
             payer,
+            on,
         },
     }
 }
@@ -5393,7 +5408,7 @@ async fn run_fork(
                     }
                     reading
                 });
-                let ended = fork_end(run, round, took, reading, teller_after.payer());
+                let ended = fork_end(run, round, took, reading, teller_after.payer(), None);
                 if let Err(why) = keep_fork_event(&to, work, ended).await {
                     return Ok(Err(fork_end_not_saved(why)));
                 }
@@ -5418,6 +5433,7 @@ fn fork_end_not_saved(why: String) -> ForkFailed {
         })),
         took: None,
         left: 0,
+        on: None,
     }
 }
 
@@ -5747,12 +5763,14 @@ mod tests {
             usage: Vec::new(),
             account_addition: None,
             left,
+            on: None,
         };
         let took = Event::Forked {
             run: RunId(7),
             round: 1,
             took: cost,
             payer: None,
+            on: None,
         };
         let left = |processes| Event::LeftBehind {
             of: work::Left::Fork {
@@ -5778,6 +5796,7 @@ mod tests {
             })),
             took: Some(cost),
             left,
+            on: None,
         };
         assert_eq!(
             fork_events(RunId(7), 1, &Err(failed(0)), (false, None), None),
@@ -5795,6 +5814,7 @@ mod tests {
             round: 1,
             took: work::Took::NOTHING,
             payer: None,
+            on: None,
         };
         assert_eq!(fork_events(RunId(7), 1, &Err(refused), (true, None), None), [nothing]);
         // One that took something is ended by that, begun or not.
@@ -5960,7 +5980,7 @@ mod tests {
             "fork":1,"into":"found","form_digest":"form","starts":[]
         }))
         .unwrap();
-        let event = fork_end(RunId(2), 1, work::Took::NOTHING, Some(reading), None);
+        let event = fork_end(RunId(2), 1, work::Took::NOTHING, Some(reading), None, None);
         let task = tokio::spawn(async move { keep_fork_event(&to, WorkNumber(3), event).await });
         let Some(Message::HappenedAndKept { kept, .. }) = inbox.recv().await else {
             panic!("the task must request confirmation of the isolated end");

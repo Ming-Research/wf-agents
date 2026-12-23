@@ -78,6 +78,17 @@ pub struct Measures {
     pub priced: bool,
 }
 
+/// What a call made beside the rounds, a ping or a fork, was started on, by which what it took is told apart; a round's
+/// is in its `ran` entries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RanAs {
+    /// The agents' program, by the name the engine's binary registers it under.
+    pub program: String,
+    pub model: String,
+    /// The account, by the name the owner gave it; none where none was in use.
+    pub account: Option<String>,
+}
+
 /// A keep-warm ping of a line's session, which only keeps the session's prompt cache from letting it go while the line
 /// waits, at a place of its own in the order of what happened to the work; its time is the time of that place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +102,9 @@ pub struct Pinged {
     pub spent: Spent,
     /// Why it failed, where it did: the session's cache was not read, and a ping is tried again a while after.
     pub failed: Option<String>,
+    /// What it was started on; none where it was kept before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<RanAs>,
 }
 
 /// A fork of a round's session asked a question, at a place of its own in the order of what happened to the work: the
@@ -112,6 +126,9 @@ pub struct Forked {
     pub payer: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<Box<crate::fork_tree::Reading>>,
+    /// What its last start was on; none where that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<RanAs>,
 }
 
 /// What a fork this work asked of a round of another work took, at its place in the order of what happened to this
@@ -126,6 +143,9 @@ pub struct ForkPaid {
     pub run: RunId,
     pub round: usize,
     pub took: Took,
+    /// What the fork was started on, as [`Forked::on`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<RanAs>,
 }
 
 /// A fork of a round's session that began, at a place of its own in the order of what happened to the work, before its

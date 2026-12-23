@@ -571,3 +571,37 @@ fn two_at_the_limit() -> (H, WorkNumber, WorkNumber) {
     fails(&mut h, plain_work, Failure::UsageLimit, Some(resets));
     (h, plain_work, pinned_work)
 }
+
+// A window's reading is kept where it changes and not where it says the same again, after the driver is opened again as
+// before: the history of a window is its changes. Fails where the same reading is kept twice, or a change is lost.
+#[test]
+fn a_changed_reading_of_a_window_is_kept_once_across_a_restart() {
+    let mut h = H::new();
+    h.add_account("home");
+    let at = h.now();
+    let window = |used: f64| Window {
+        name: "seven_day".to_string(),
+        utilization: Some(used),
+        resets: Some(Time(at.0 + HOUR)),
+        allowed: true,
+        refused: false,
+        length: Some(7 * 24 * HOUR),
+        lapses: true,
+    };
+    let heard = |h: &mut H, after: u64, used: f64| {
+        h.dm()
+            .heard_usage(Time(at.0 + after), "home", Said::Windows(vec![window(used)]));
+    };
+    heard(&mut h, 0, 0.5);
+    heard(&mut h, 1_000, 0.5);
+    heard(&mut h, 2_000, 0.6);
+    h.reopen();
+    heard(&mut h, 3_000, 0.6);
+    let kept = h.d().account_readings(Time(0)).expect("the readings are read");
+    assert_eq!(
+        kept.iter()
+            .map(|r| (r.time.0 - at.0, r.utilization))
+            .collect::<Vec<_>>(),
+        [(0, Some(0.5)), (2_000, Some(0.6))]
+    );
+}

@@ -439,6 +439,7 @@ impl Reader for Read {
             for call in spent {
                 usage.input += call.tokens.input;
                 usage.written += call.tokens.written_long;
+                usage.written_long += call.tokens.written_long;
                 usage.read += call.tokens.read;
                 usage.output += call.tokens.output;
                 usage.context = Some(call.tokens.prompt());

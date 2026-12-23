@@ -268,6 +268,7 @@ async fn forks_cut_off_with_the_engine_are_paid_by_the_works_that_asked_them() {
         let paid = trial.work(asker).paid;
         assert_eq!(paid.len(), 1, "{asker}");
         assert_eq!(paid[0].of, first.0);
+        assert_eq!(paid[0].on, Some(crate::works::ran()), "the payer keeps what it ran on");
     }
 }
 
@@ -617,6 +618,7 @@ fn keep_isolated_answer(trial: &mut Trial, reading: work::fork_tree::Reading) {
             round: reading.round,
             took: took(),
             reading: Box::new(reading),
+            on: None,
         },
     });
 }
@@ -988,6 +990,7 @@ async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_
         })),
         took: Some(took()),
         left: 0,
+        on: None,
     };
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, result, asked) = asked_once(&mut trial, vec![Err(refused)]).await;

@@ -201,6 +201,7 @@ pub trait Rounds: Send + Sync {
             ForkRecovery {
                 took: self.fork_left(left).await,
                 reading,
+                on: None,
             }
         })
     }
@@ -221,7 +222,11 @@ pub trait Rounds: Send + Sync {
     /// the reply says once what it took, or why it failed. Rounds carried out in no session are given none; by default
     /// a ping fails, saying so.
     fn ping(&self, _ping: Ping, reply: PingReply) {
-        reply.failed("these rounds are carried out in no session".to_string(), Spent::NOTHING);
+        reply.failed(
+            "these rounds are carried out in no session".to_string(),
+            Spent::NOTHING,
+            None,
+        );
     }
 
     /// Lets go of what the rounds of this kind made for the work outside the engine, the work having ended and nothing
@@ -301,6 +306,8 @@ pub struct ForkTreeTrial {
 pub struct ForkRecovery {
     pub took: Took,
     pub reading: Option<work::fork_tree::Reading>,
+    /// What the fork's last start was on, as the files it kept say; none where they do not.
+    pub on: Option<work::RanAs>,
 }
 
 /// A tool result whose text the requested round may need to read again.
@@ -483,6 +490,8 @@ pub struct ForkFailed {
     pub diagnostic: Box<ForkDiagnostic>,
     pub took: Option<Took>,
     pub left: usize,
+    /// What its program's last start was on; none where no program ran. Boxed to keep a failure small to hand back.
+    pub on: Option<Box<work::RanAs>>,
 }
 
 impl ForkFailed {
@@ -496,6 +505,7 @@ impl ForkFailed {
             }),
             took: None,
             left: 0,
+            on: None,
         }
     }
 }
@@ -697,6 +707,8 @@ pub struct Forked {
     pub text: String,
     pub diagnostic: ForkDiagnostic,
     pub took: Took,
+    /// What its program's last start was on.
+    pub on: Option<work::RanAs>,
     /// What the fork's first call read from the cache, and its whole prompt, in tokens, where the stream tells a call.
     pub read: Option<u64>,
     pub first_context: Option<u64>,
@@ -735,7 +747,7 @@ pub(crate) fn send_usage(
 /// one: how a token is got, how long it lasts, how a login is made, and whether the program says an account's usage. One
 /// for each program the settings give a table of, so that an account may be added for any of them whichever the engine
 /// runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AccountProgram {
     /// The program's name.
     pub name: String,
@@ -750,6 +762,22 @@ pub struct AccountProgram {
     pub usage_by_token: bool,
     /// Whether the program says the usage of an account added with a login directory, in windows.
     pub usage_by_login: bool,
+    /// How the service it calls prices its models' tokens.
+    pub pricing: Pricing,
+}
+
+/// How the service a program calls prices a model's tokens, each as a number of tokens sent fresh
+/// (`program::PriceShape`), and whether the program says what its rounds cost.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pricing {
+    /// A write to the cache kept five minutes, and one kept an hour.
+    pub written_short: f64,
+    pub written_long: f64,
+    /// A token that comes back, where that is the same share on every model.
+    pub output: Option<f64>,
+    /// The most a token read from the cache costs on any model.
+    pub read_most: f64,
+    pub reports_cost: bool,
 }
 
 /// A keep-warm ping of the session of this number of a line of the work.
@@ -791,14 +819,14 @@ impl PingReply {
         }
     }
 
-    /// The ping ended, having taken this.
-    pub fn ended(self, spent: Spent) {
-        self.send(spent, None);
+    /// The ping ended, having taken this, started on `on`; none where no program was started.
+    pub fn ended(self, spent: Spent, on: Option<work::RanAs>) {
+        self.send(spent, None, on);
     }
 
-    /// The ping failed, for this reason, having taken this.
-    pub fn failed(self, why: String, spent: Spent) {
-        self.send(spent, Some(why));
+    /// The ping failed, for this reason, having taken this, started on `on`; none where no program was started.
+    pub fn failed(self, why: String, spent: Spent, on: Option<work::RanAs>) {
+        self.send(spent, Some(why), on);
     }
 
     pub fn usage_observed(&self, account: &Account, observations: Vec<(Time, Said)>) {
@@ -817,12 +845,13 @@ impl PingReply {
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
-    fn send(self, spent: Spent, failed: Option<String>) {
+    fn send(self, spent: Spent, failed: Option<String>, on: Option<work::RanAs>) {
         let event = Event::Pinged {
             line: self.line,
             session: self.session,
             spent,
             failed,
+            on,
         };
         // default: where the loop has ended, the process is stopping: a ping still due is given again when it starts
         // again.

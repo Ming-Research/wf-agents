@@ -689,6 +689,24 @@ CREATE TABLE account_usage_ceiling_edits (
     percent REAL CHECK (percent >= 0 AND percent <= 100)
 ) STRICT;
 
+-- A window of an account's usage as a program said it, kept where its utilization, the time it resets, its length or
+-- whether it refused calls differs from the row before of the account and the window, so that how the window stood over
+-- time is known. A row says what was true when it was read and is never taken as what holds now. `utilization` is from
+-- 0 to 1, `resets` and `time` are in milliseconds since 1970 and `length` is the length of a cycle in milliseconds;
+-- each is NULL where the program did not say it.
+CREATE TABLE account_readings (
+    n INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES accounts (n),
+    window TEXT NOT NULL CHECK (window <> ''),
+    time INTEGER NOT NULL,
+    utilization REAL,
+    resets INTEGER,
+    length INTEGER,
+    refused INTEGER NOT NULL
+) STRICT;
+CREATE INDEX account_readings_of_a_window ON account_readings (account, window, n);
+CREATE INDEX account_readings_by_time ON account_readings (time);
+
 -- The active edit and last valid reading of each configured window, including its established deadline.
 -- Hidden from agents.
 CREATE TABLE account_usage_ceilings (
@@ -1033,6 +1051,8 @@ CREATE TABLE spent (
     context_tokens INTEGER,
     compactions INTEGER NOT NULL DEFAULT 0,
     uncounted INTEGER NOT NULL DEFAULT 0,
+    -- Of `cache_written_tokens`, those written to be kept an hour; NULL where how long they are kept is not known.
+    cache_written_long_tokens INTEGER,
     PRIMARY KEY (work, run, round),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -1155,6 +1175,11 @@ CREATE TABLE pinged (
     compactions INTEGER NOT NULL,
     failed TEXT, -- Hidden from agents.
     uncounted INTEGER NOT NULL DEFAULT 0,
+    -- Of `cache_written_tokens`, those written to be kept an hour; NULL where how long they are kept is not known.
+    cache_written_long_tokens INTEGER,
+    program TEXT, -- The agents' program it was started as; NULL where it was kept before this was kept.
+    model TEXT, -- The model it was started on; NULL as `program` is.
+    account TEXT, -- The account it was started under, by the name the owner gave it; NULL where none was in use too.
     PRIMARY KEY (work, at)
 );
 
@@ -1194,6 +1219,11 @@ CREATE TABLE forked (
     -- with a payer is no part of what this work spent.
     payer INTEGER REFERENCES works (number),
     uncounted INTEGER NOT NULL DEFAULT 0,
+    -- Of `cache_written_tokens`, those written to be kept an hour; NULL where how long they are kept is not known.
+    cache_written_long_tokens INTEGER,
+    program TEXT, -- The agents' program it was started as; NULL where it was kept before this was kept.
+    model TEXT, -- The model it was started on; NULL as `program` is.
+    account TEXT, -- The account it was started under, by the name the owner gave it; NULL where none was in use too.
     PRIMARY KEY (work, at)
 );
 
@@ -1213,6 +1243,11 @@ CREATE TABLE fork_paid (
     cached_tokens INTEGER NOT NULL,
     output_tokens INTEGER NOT NULL,
     uncounted INTEGER NOT NULL DEFAULT 0,
+    -- Of `cache_written_tokens`, those written to be kept an hour; NULL where how long they are kept is not known.
+    cache_written_long_tokens INTEGER,
+    program TEXT, -- The agents' program it was started as; NULL where it was kept before this was kept.
+    model TEXT, -- The model it was started on; NULL as `program` is.
+    account TEXT, -- The account it was started under, by the name the owner gave it; NULL where none was in use too.
     PRIMARY KEY (work, at)
 );
 

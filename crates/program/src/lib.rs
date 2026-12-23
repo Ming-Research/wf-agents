@@ -311,6 +311,9 @@ pub struct Tokens {
     pub written_short: u64,
     /// Written to the cache to be kept long (an hour).
     pub written_long: u64,
+    /// Whether the program wrote to the cache and did not say how long what it wrote is kept: it is then all counted in
+    /// `written_short`, as it is priced, and how much of it is kept long is not known.
+    pub split_unsaid: bool,
     /// Read from the cache.
     pub read: u64,
     /// That came back.
@@ -374,6 +377,10 @@ pub struct Usage {
     pub input: u64,
     /// Written to the cache.
     pub written: u64,
+    /// Of `written`, what is kept long (an hour), where the program says.
+    pub written_long: u64,
+    /// Whether some of `written` is of no said lifetime ([`Tokens::split_unsaid`]).
+    pub split_unsaid: bool,
     /// Read from the cache.
     pub read: u64,
     /// That came back.

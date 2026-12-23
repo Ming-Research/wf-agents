@@ -129,6 +129,16 @@ pub fn router_over_live(
     let parts = std::sync::Arc::new(std::sync::Mutex::new(crate::system::Parts::default()));
     // What works spent is read from the same parts the system view keeps, so a tab that reads both brings them up once.
     let spent_from = parts.clone();
+    let usage_from = parts.clone();
+    let windows_from = parts.clone();
+    let usage_of_span =
+        move |handle: State<Handle>, asked: Result<Query<crate::system::usage::UsageAsked>, QueryRejection>| {
+            crate::system::usage::usage(handle, usage_from.clone(), asked)
+        };
+    let windows = move |handle: State<Handle>,
+                        asked: Result<Query<crate::system::usage::WindowsAsked>, QueryRejection>| {
+        crate::system::usage::windows_route(handle, windows_from.clone(), asked)
+    };
     let chart_parts = parts.clone();
     let charts = move |handle: State<Handle>,
                        query: Result<Query<crate::system::charts::Window>, QueryRejection>,
@@ -196,6 +206,8 @@ pub fn router_over_live(
         .route("/api/v1/system/charts", get(charts))
         .route("/api/v1/system/under-way", get(crate::system::under_way))
         .route("/api/v1/system/works-spent", get(works_spent))
+        .route("/api/v1/system/usage", get(usage_of_span))
+        .route("/api/v1/system/windows", get(windows))
         .route("/api/v1/engine", get(engine))
         .route(
             "/api/v1/engine/acts",

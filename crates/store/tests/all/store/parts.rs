@@ -379,6 +379,7 @@ fn every_list() -> Work {
         session: 1,
         spent: Spent::NOTHING,
         failed: None,
+        on: None,
     });
     let place = at(&w);
     w.fork_began.push(work::ForkBegan {
@@ -397,6 +398,7 @@ fn every_list() -> Work {
         run,
         round: 1,
         took: Took::NOTHING,
+        on: None,
     });
     let place = at(&w);
     w.paid.push(work::ForkPaid {
@@ -408,6 +410,7 @@ fn every_list() -> Work {
             uncounted: true,
             ..Took::NOTHING
         },
+        on: None,
     });
     let place = at(&w);
     w.began_on.push(work::BeganOn {

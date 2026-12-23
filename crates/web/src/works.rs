@@ -7749,6 +7749,7 @@ pub(crate) mod tests {
             session: 0,
             spent: took(500),
             failed: None,
+            on: None,
         });
         work.forked.push(work::Forked {
             payer: None,
@@ -7757,6 +7758,7 @@ pub(crate) mod tests {
             run,
             round: 1,
             took: took(300).took,
+            on: None,
         });
         (flow, work)
     }
@@ -11501,6 +11503,7 @@ pub(crate) mod tests {
                 ..work::Spent::NOTHING
             },
             failed: None,
+            on: None,
         });
         work.forked.push(work::Forked {
             payer: None,
@@ -11514,9 +11517,11 @@ pub(crate) mod tests {
                 uncounted: false,
                 uncached_tokens: 120,
                 cache_written_tokens: Some(100),
+                cache_written_long_tokens: None,
                 cached_tokens: 18_100,
                 output_tokens: 30,
             },
+            on: None,
         });
         let each =
             |usd_micros, (input_tokens, cache_written_tokens, unsplit_tokens), cached_tokens, output_tokens| Spent {
@@ -13655,6 +13660,7 @@ pub(crate) mod tests {
             usage: Vec::new(),
             account_addition: None,
             left: 0,
+            on: None,
         };
         let before = decide::entries_read();
         let page = ForkPage::of(

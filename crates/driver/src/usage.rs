@@ -7,7 +7,7 @@
 //!
 //! A look is the check's short request under an account, with the program's own read of its usage where the program has
 //! one, taken under each account whose usage was last heard of more than [`LOOK_AFTER_MS`] before, or never: as the
-//! engine starts, which is under every account, since what is kept here does not outlive the process; and when the
+//! engine starts, which is under every account, since what is kept here is not read back from the store; and when the
 //! owner opens the accounts. The looks are taken all at once, none twice at a time, with none in use as well, that
 //! being when the owner chooses one. Each look that ends says whether it failed, and why.
 //! Where the program says nothing of the usage in its stream, as Codex's does not, its own read is also made alone, with
@@ -19,7 +19,8 @@
 //! same usage does not make every page read the accounts again, and the time they show is never older than that.
 //!
 //! Provider access is tracked by window and observation time. A configured window's current reading carries its
-//! access across a restart. Other usage is kept in memory, as where a round stands is ([`crate::along`]).
+//! access across a restart. Other usage is current only in memory, as where a round stands is ([`crate::along`]); the
+//! store keeps each window's readings as they change, which are its history and never taken as how it stands now.
 //! A reported refusal can hold dispatch while the account has an owner's ceiling. A refusal already holding dispatch
 //! stays in force after the last ceiling is cleared, until it expires or the provider confirms recovery. For an
 //! account that has never had a ceiling, reports update its usage, and round waits govern dispatch. The engine ranks

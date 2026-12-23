@@ -18,6 +18,7 @@ mod settings_account;
 mod settings_across;
 mod settings_faults;
 mod situations;
+mod system_usage;
 
 /// A directory and everything in it, copied to `to`.
 fn copy_all(from: &std::path::Path, to: &std::path::Path) {

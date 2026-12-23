@@ -33,6 +33,11 @@ async fn a_work_cancelled_while_its_session_is_pinged_lets_go_of_what_it_holds_o
         "the ping's end"
     );
     assert_eq!(
+        trial.work(work).pinged[0].on,
+        Some(crate::works::ran()),
+        "what the ping ran on is kept with it"
+    );
+    assert_eq!(
         trial.step().await,
         Some(Event::Released),
         "what the work held is let go"

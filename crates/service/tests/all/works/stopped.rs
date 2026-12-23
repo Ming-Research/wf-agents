@@ -200,6 +200,14 @@ impl Storage for Failing {
         self.store.keep_retained_provider_limits(account, refusals)
     }
 
+    fn keep_account_readings(&mut self, readings: &[store::AccountReading]) -> Result<(), store::Fault> {
+        self.store.keep_account_readings(readings)
+    }
+
+    fn account_readings(&self, from: work::Time) -> Result<Vec<store::AccountReading>, store::Fault> {
+        self.store.account_readings(from)
+    }
+
     fn stops(&self) -> Result<Vec<store::StopRecord>, store::Fault> {
         self.store.stops()
     }
@@ -1582,6 +1590,7 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
         run,
         round: 1,
         took: Took::NOTHING,
+        on: None,
     };
     service
         .take(Message::Happened { work, event: ends })
@@ -1645,6 +1654,7 @@ fn end_isolated_fork(reading: &work::fork_tree::Reading, took: Took) -> (Message
                 round: reading.round,
                 took,
                 reading: Box::new(reading.clone()),
+                on: None,
             },
             kept,
         },

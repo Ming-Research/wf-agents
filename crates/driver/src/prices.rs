@@ -80,6 +80,16 @@ pub type ModelOf<'a> = &'a dyn Fn(&str, &str) -> String;
 /// programs may name a model alike, and each is priced from its own reports.
 pub type Priced = (String, String);
 
+/// What a token sent fresh costs, in millionths of a dollar, as these reports of one model tell it, in the program's
+/// shape; none where they cannot tell it ([`Reports::prices`]).
+pub fn fit_input<'a>(took: impl IntoIterator<Item = &'a Took>, shape: &Shape) -> Option<f64> {
+    let mut reports = Reports::default();
+    for took in took {
+        reports.add_took(took, shape);
+    }
+    reports.prices().map(|prices| prices.input)
+}
+
 /// What a fork of a session that holds `held` tokens may cost, in millionths of a dollar, where the program sends
 /// `messages` messages: the lowest reads the whole session from the cache each time, the highest writes it there anew
 /// first. What the fork writes back is left out, being small beside what it reads.
