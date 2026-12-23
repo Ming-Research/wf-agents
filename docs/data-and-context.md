@@ -346,10 +346,12 @@ new session lacks it.
 32. A question the work waits for holds the work at the cell whose question it is, while the cell applies and no
     answer stands to the question as last asked: no later cell runs, and the cell is entered meanwhile only for the
     owner's words or answer (35), for the results of calls a round of it asked for, and for what has come to it from
-    before it or from outside the work after the latest version of that block a run of it was told, since a question
-    asked on what the cell was given may be answered or undone by what came after: the cell runs for that as for any
-    input, is given the question and the results it is owed, where all are in, and withdraws or asks it again. What the
-    cell was told when it asked and did not deal with, what only a later cell wrote, a judge's opinion of what the cell
+    before it or from outside the work after the latest version of that block a run of it was told, or as a message
+    from another agent to its line, since a question asked on what the cell was given may be answered or undone by what
+    came after: the cell runs for that as for any input, is given the question, what it left undealt and the results it
+    is owed, where all are in, and withdraws or asks it again. A message counts as having come after even where no run
+    of the cell was told one before, but only one the next round would be given: one beyond what a round is given, or
+    withheld by its exchange's limit, enters nothing until those before it are dealt with. What the cell was told when it asked and did not deal with, what only a later cell wrote, a judge's opinion of what the cell
     wrote, and anything while no run of the cell was told the block (a question the engine asked of it ahead of its
     first run, with another cell's round, stands on no input of the cell's) do not enter it. While the cell is skipped
     it does not run to take the answer, so its question holds nothing: it stays, can be answered ahead, and says why its
@@ -421,7 +423,10 @@ new session lacks it.
       return that names them while one its run consumes has no reply of the line's is sent back.
     - A round that only messages to its line ran is held to no block its cell hands in every time, and is told to hand
       one in only where a message shows it must change; a judge that hands in a verdict there judges again, and its
-      verdict is taken as any is. A round also run by any other input keeps every obligation.
+      verdict is taken as any is. A round also run by any other input keeps every obligation. Its return is sent back
+      all the same where it leaves no question waiting and the work could not go on without a block the cell may write,
+      as where it asks again, as not waited for, a question asked before that block was written. The engine judges
+      this with every question not waited for taken as answered by its recommendation.
     - While the work is held back, by the engine's own pause, the item's hold or the running scope, a cell that has run
       is run for the owner's message to it, only to reply: its return is taken once the line has replied, one that
       writes anything is sent back, and a message that only asks is dealt with there. A message that asks for a change
@@ -445,7 +450,8 @@ new session lacks it.
       the owner's answer to a question. A message that did not reach the round before it ended is still new to the
       line, and runs it again.
     - While the cell spoken to has no round under way and waits, for the results of calls or for the answer to a
-      question, the engine enters it for the owner's message or answer, and it goes on waiting.
+      question, the engine enters it for the owner's message or answer, and it goes on waiting. A cell waiting for an
+      answer is entered for another agent's message too (32); one waiting for the results of calls is not.
     - While a round of an agent's cell later in the flow is under way, that round is told, once for each version and in
       the same way, to stop where it is and hand in what it has now, and goes on to hand it in: it is held to no block
       its cell must write and may deal with nothing, its return being otherwise judged as any is. The cell the owner's

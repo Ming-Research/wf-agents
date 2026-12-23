@@ -84,6 +84,11 @@ fn asking_with(asks_in: &str) -> Compiled {
 /// The flow of [`asking_with`], whose research, where `skippable` holds, runs only while the owner's choice `deep`,
 /// which stands at yes before it is written, is yes.
 fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
+    asking_hearing(asks_in, skippable, false)
+}
+
+/// The flow of [`asking_of`], whose research, where `hears` holds, also takes the messages of other agents to its line.
+fn asking_hearing(asks_in: &str, skippable: bool, hears: bool) -> Compiled {
     let flow = format!(
         r#"
         name = "asking"
@@ -119,6 +124,15 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
     );
     if skippable {
         research = research.replacen("[kinds]", "when = { deep = \"yes\" }\n[kinds]", 1);
+    }
+    if hears {
+        files.insert(
+            "../data/of_a_line/agent_messages.toml".to_string(),
+            include_str!("../../../../../flow/data/of_a_line/agent_messages.toml").to_string(),
+        );
+        research = research
+            .replacen("watches = [", "watches = [\"main_agent_messages\", ", 1)
+            .replacen("[kinds]\n", "[kinds]\nmain_agent_messages = { new_entries = 3 }\n", 1);
     }
     let implement = asking_cell("Implement", "Build the plan.", &["plan"], &["code"], "implement");
     let merge = r#"
@@ -1463,4 +1477,124 @@ fn what_is_new_to_a_skipped_check_does_not_answer_what_it_found() {
     let new = decide::new_to(&w.flow.flow, &w.work.records, &"check".into());
     assert_eq!(new, Vec::<BlockId>::new());
     assert_eq!(w.returns(fixing, nothing()), sent_back_unanswered(fixing));
+}
+
+/// The research of a flow that hears other agents, held by the question it asked before it handed in any plan, and
+/// entered for the architect's message: the work and that run.
+fn entered_by_a_message_before_the_plan() -> (W, RunId) {
+    let mut w = W {
+        flow: asking_hearing(r#"engine_asks_in = "implement""#, false, true),
+        work: Work::default(),
+        clock: START,
+    };
+    let (effects, _) = w.person_writes("request");
+    let (run, ..) = round(&effects);
+    let mut came = hands_in(&[]);
+    came.said.questions = vec![asked("which", true)];
+    assert_eq!(w.returns(run, came), []);
+    let effects = w.on(Event::Talked {
+        who: work::talk::Who::Architect,
+        to: work::talk::Who::Line("main".into()),
+        after: 0,
+        text: "Go on without the answer.".to_string(),
+    });
+    let (run, cell, ..) = round(&effects);
+    assert_eq!(cell, "research");
+    (w, run)
+}
+
+// Decision a-question-says-whether-its-cell-waits: a message to the line enters the cell its question holds, and a
+// return that asks the question again as not waited for while it hands in no plan is sent back naming the plan, since
+// nothing else would run the cell and the work could not go on. Fails where the message enters no cell, or where such a
+// return is taken.
+#[test]
+fn a_return_that_ends_the_wait_and_leaves_no_plan_is_sent_back_naming_the_plan() {
+    let (mut w, run) = entered_by_a_message_before_the_plan();
+    let mut came = hands_in(&[]);
+    came.said.questions = vec![asked("which", false)];
+    assert_eq!(
+        round(&w.returns(run, came)),
+        (
+            run,
+            "research".to_string(),
+            2,
+            Given::SentBack(vec![Unmet::WouldStall {
+                blocks: vec!["plan".into()]
+            }])
+        )
+    );
+    let effects = w.returns(run, plans(Vec::new()));
+    assert_eq!(round(&effects).1, "implement");
+}
+
+// The same where the return withdraws the question, which then holds nothing either. Fails where the check of a stall
+// reads the withdrawn question as still waiting and takes the return.
+#[test]
+fn a_return_that_withdraws_the_question_and_leaves_no_plan_is_sent_back_naming_the_plan() {
+    let (mut w, run) = entered_by_a_message_before_the_plan();
+    let mut came = hands_in(&[]);
+    came.said.questions = vec![Question::Withdrawn {
+        name: "which".to_string(),
+        why: "The message settles it.".to_string(),
+    }];
+    let (_, _, _, given) = round(&w.returns(run, came));
+    assert_eq!(
+        given,
+        Given::SentBack(vec![Unmet::WouldStall {
+            blocks: vec!["plan".into()]
+        }])
+    );
+}
+
+// Decision a-question-says-whether-its-cell-waits: a return that leaves the question waiting hands in no plan and is
+// taken, the work waiting for the answer again. Fails where it is sent back, or where the message is left to run the
+// cell again.
+#[test]
+fn a_message_that_leaves_the_question_waiting_needs_no_plan() {
+    let (mut w, run) = entered_by_a_message_before_the_plan();
+    assert_eq!(w.returns(run, hands_in(&[])), []);
+    let waits = Waited::Answer {
+        question: "which".to_string(),
+    };
+    assert_eq!(
+        w.decision(),
+        decide::Decision::Wait {
+            at: "research".into(),
+            on: vec![waits]
+        }
+    );
+}
+
+// Decision every-way-round-has-a-limit: a message of an exchange at its limit is withheld from the line, so it releases
+// no question: the cell still waits for the answer, and the exchange waits to be let on. Fails where the withheld
+// message ends the wait for the answer.
+#[test]
+fn a_message_withheld_at_its_exchanges_limit_leaves_the_question_holding() {
+    let (mut w, mut run) = entered_by_a_message_before_the_plan();
+    let says = |w: &mut W| {
+        w.on(Event::Talked {
+            who: work::talk::Who::Architect,
+            to: work::talk::Who::Line("main".into()),
+            after: 0,
+            text: "Go on.".to_string(),
+        })
+    };
+    for _ in 0..2 {
+        assert_eq!(w.returns(run, hands_in(&[])), []);
+        run = round(&says(&mut w)).0;
+    }
+    assert_eq!(w.returns(run, hands_in(&[])), []);
+    assert_eq!(says(&mut w), []);
+    let decision = w.decision();
+    let decide::Decision::Wait { on, .. } = &decision else {
+        panic!("the work does not wait: {decision:?}")
+    };
+    let answer = Waited::Answer {
+        question: "which".to_string(),
+    };
+    assert!(on.contains(&answer), "{on:?}");
+    assert!(
+        on.iter().any(|w| matches!(w, Waited::Exchange { runs: 3, .. })),
+        "{on:?}"
+    );
 }

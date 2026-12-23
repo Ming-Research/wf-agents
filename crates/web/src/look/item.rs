@@ -512,6 +512,10 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
                 Some(question) => &question.ask,
                 None => &message.text,
             };
+            let words = match work::talk::withdrawn(kept.work, message.n) {
+                Some(reason) => said.text("withdrawn", &[("text", words.trim_end()), ("reason", reason)]),
+                None => words.to_string(),
+            };
             let text = said.text(
                 "message",
                 &[

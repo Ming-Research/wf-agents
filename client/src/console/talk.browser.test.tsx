@@ -413,6 +413,112 @@ describe('an item question in the architect’s talk', () => {
     expect(sent).toEqual([{ kind: 'answerItemQuestion', message: 2, version: 1, option: 2 }]);
   });
 
+  // The architect may withdraw its question while the owner reads it: the card stays where it is, says so with the
+  // reason, and nothing of it can be pressed, so no answer is sent to a question that no longer stands. Fails where
+  // the window keeps the options pressable, drops the card, or does not read the question again when its wait goes.
+  it('keeps a withdrawn question in place, unpickable, with the reason, and sends nothing of it', async () => {
+    const ask = 'Should the item start?';
+    const reason = 'Your answer to the other question settled this.';
+    const options = [
+      { does: 'Unhold', follows: 'The item starts.' },
+      { does: 'Cancel', follows: 'The item ends.' },
+    ];
+    const sent: Act[] = [];
+    let withdrawn: string | undefined = undefined;
+    const shown = long(30);
+    const wait = { key: 'item-question-2', why: ask, ends: { kind: 'itemAnswer' as const, message: 2 } };
+    const { host, show } = draw(30, [], false, ['architect'], undefined, {
+      messages: () => shown.map((m) => m.n === 2 ? {
+        ...m, text: '',
+        question: { version: 1, ask, options, recommends: 1, why: 'Its research is done.', answer: null, withdrawn },
+      } : m),
+      waits: [wait],
+      wait: wait.key,
+      act: (_, action) => { sent.push(action); },
+      say: () => { throw new Error('no message was sent'); },
+    });
+    const card = () => message(host, 2)?.querySelector<HTMLElement>('fieldset');
+    const radios = () => [...(card()?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    await expect.poll(() => card()?.textContent ?? '', { interval: 10 }).toContain(ask);
+    radios()[0]?.click();
+    await expect.poll(() => radios()[0]?.getAttribute('aria-checked'), { interval: 10 }).toBe('true');
+    expect(card()?.textContent).not.toContain(TALK_WORDS.withdrawn);
+    withdrawn = reason;
+    show(30, [], 10);
+    await expect.poll(() => card()?.textContent ?? '', { interval: 10 }).toContain(TALK_WORDS.withdrawn);
+    expect(card()?.textContent).toContain(reason);
+    expect(card()?.textContent).toContain(ask);
+    expect(radios()).toHaveLength(options.length);
+    expect(radios().every((b) => b.disabled && b.getAttribute('aria-checked') === 'false')).toBe(true);
+    expect([...(card()?.querySelectorAll('button') ?? [])].some((b) => b.textContent?.startsWith('Send ('))).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  // The talk and the work's waits reach the window on their own reads, so a question can be drawn before the wait for
+  // it is: the window then reads it once more and finds it standing. Its withdrawal later must still be read. Fails
+  // where that first read keeps the window from reading the question again when the wait goes.
+  it('shows the withdrawal of a question it drew before the wait for it', async () => {
+    const ask = 'Should the item start?';
+    const reason = 'Your answer to the other question settled this.';
+    const options = [
+      { does: 'Unhold', follows: 'The item starts.' },
+      { does: 'Cancel', follows: 'The item ends.' },
+    ];
+    let withdrawn: string | undefined = undefined;
+    let readAlone = 0;
+    const shown = long(30);
+    const wait = { key: 'item-question-29', why: ask, ends: { kind: 'itemAnswer' as const, message: 29 } };
+    const { host, show } = draw(30, [], false, ['architect'], undefined, {
+      messages: () => shown.map((m) => m.n === 29 ? {
+        ...m, text: '',
+        question: { version: 1, ask, options, recommends: 1, why: 'Its research is done.', answer: null, withdrawn },
+      } : m),
+      waits: [],
+      wait: wait.key,
+      read: (asked) => { if (asked?.count === 1) readAlone += 1; },
+      act: () => { throw new Error('nothing is answered'); },
+      say: () => { throw new Error('no message was sent'); },
+    });
+    const card = () => message(host, 29)?.querySelector<HTMLElement>('fieldset');
+    const radios = () => [...(card()?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    await expect.poll(() => readAlone, { interval: 10 }).toBe(1);
+    show(30, [wait], 10);
+    await expect.poll(() => radios()[0]?.disabled, { interval: 10 }).toBe(false);
+    withdrawn = reason;
+    show(30, [], 11);
+    await expect.poll(() => card()?.textContent ?? '', { interval: 10 }).toContain(TALK_WORDS.withdrawn);
+    expect(card()?.textContent).toContain(reason);
+  });
+
+  // A window opened after the withdrawal has no wait for the question and no earlier pick: it shows the same card,
+  // with the reason and nothing to press. Fails where a question first read as withdrawn is drawn as standing.
+  it('shows a question already withdrawn with its reason and no option to pick', async () => {
+    const ask = 'Should the item start?';
+    const reason = 'Your answer to the other question settled this.';
+    const options = [
+      { does: 'Unhold', follows: 'The item starts.' },
+      { does: 'Cancel', follows: 'The item ends.' },
+    ];
+    const shown = long(30);
+    const { host } = draw(30, [], false, ['architect'], undefined, {
+      messages: () => shown.map((m) => m.n === 29 ? {
+        ...m, text: '',
+        question: { version: 1, ask, options, recommends: 1, why: 'Its research is done.', answer: null, withdrawn: reason },
+      } : m),
+      waits: [],
+      wait: 'item-question-29',
+      act: () => { throw new Error('nothing can be answered'); },
+      say: () => { throw new Error('no message was sent'); },
+    });
+    const card = () => message(host, 29)?.querySelector<HTMLElement>('fieldset');
+    await expect.poll(() => card()?.textContent ?? '', { interval: 10 }).toContain(ask);
+    expect(card()?.textContent).toContain(TALK_WORDS.withdrawn);
+    expect(card()?.textContent).toContain(reason);
+    const radios = [...(card()?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    expect(radios).toHaveLength(options.length);
+    expect(radios.every((b) => b.disabled && b.getAttribute('aria-checked') === 'false')).toBe(true);
+  });
+
   it('keeps the read position across two replies from an old question', async () => {
     const ask = 'Which case should we study?';
     const shown = long(30);

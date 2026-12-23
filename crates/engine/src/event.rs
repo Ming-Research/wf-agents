@@ -93,6 +93,11 @@ pub enum Event {
     /// The owner chooses an option of this exact question version: the work keeps the choice, and is cancelled where
     /// the option does that ([`work::talk::ChoiceAction::Cancel`]); what it does to the item's hold the driver does.
     AnsweredInTalk { message: u64, version: u64, option: u64 },
+    /// The architect takes back the question asked in this message of the item's talk, for this reason, while the owner
+    /// has not chosen: the question is kept and counts for nothing, and no option of it can be chosen. It is refused of
+    /// a message that asks nothing ([`Refused::NoSuchQuestion`]), of a question answered ([`Refused::AlreadyAnswered`])
+    /// or withdrawn already ([`Refused::NotTheLatest`]), and with no reason ([`Refused::SaysNothing`]).
+    WithdrewInTalk { message: u64, reason: String },
     /// The work was let on again. Where no pause holds it, it is refused ([`Refused::NotPaused`]); so is a work that has
     /// ended, but where letting go of what it holds failed and waits for the owner, which this lets go of again
     /// ([`Refused::HasEnded`]).

@@ -446,7 +446,14 @@ impl<'a> Reading<'a> {
         let released = held
             && reasons.iter().any(|r| match r {
                 Reason::Changed { block, .. } if !flow.interrupts(block) => {
-                    let (Some(i), Some(told)) = (flow.place(&cell.id), seen(block)) else {
+                    let Some(i) = flow.place(&cell.id) else {
+                        return false;
+                    };
+                    // A line's queue releases only by a message a run would now be told of.
+                    if flow.receivers(block).is_some() {
+                        return self.starts_from(cell, block, place).map(|v| v.at) > seen(block);
+                    }
+                    let Some(told) = seen(block) else {
                         return false;
                     };
                     (self.new_to(&cell.id, block, place).into_iter()).any(|v| {

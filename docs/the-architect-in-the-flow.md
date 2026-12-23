@@ -154,7 +154,9 @@ What concerns an item it writes in that item's talk, to the owner or to a line o
 for choices that belong in an item's talk. The choice appears once among the owner's waits and the owner answers it in
 that talk. The answer gives K1 the question, the option chosen and what follows even after the question has moved off
 the latest page of the talk. Choosing a direction leaves the work as it stands. A change of policy still goes through
-P1.
+P1. While the owner has not chosen, K1 may withdraw its own question (`withdraw_question`), as when something else
+settled it, with a reason: the question leaves the owner's waits, stays in the talk with the reason, and takes no
+choice.
 
 A start question asks of an item on hold whether it starts. Unhold takes the hold off, Keep on hold ends the request and
 leaves the hold, and Cancel ends the item. The selection, its effect and the entry sent to K1 are kept together.

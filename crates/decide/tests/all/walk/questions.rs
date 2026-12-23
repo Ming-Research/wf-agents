@@ -1,6 +1,8 @@
 //! A question a cell waits for holds the work at the cell (design document `data-and-context`, 33, 36): the cell is
 //! entered for nothing and no later cell runs while it stands with no answer to its latest version.
 
+use std::num::NonZeroU32;
+
 use reading::{Reading, Reason};
 
 use super::*;
@@ -48,6 +50,202 @@ fn a_cell_held_by_its_question_is_entered_for_what_is_new_to_it_from_before_it_a
     w.finish("research", &[]);
     // The cell neither withdrew the question nor asked it again: it stands, and holds the work as before.
     assert_eq!(w.decide(), waits_for("research", "which"));
+}
+
+/// The research of [`asked`], also taking the messages of other agents to its line, given as a queue as every flow
+/// that compiles declares it.
+fn hearing_research() -> Cell {
+    let mut research = cell("research", &["brief", "research answered", "messages"], &["plan"]);
+    research.told_at_most = [("messages".into(), NonZeroU32::new(20).expect("twenty"))].into();
+    research
+}
+
+#[test]
+fn a_cell_held_by_its_question_is_entered_for_another_agents_message_to_its_line_and_stays_held() {
+    let mut w = World::with_gate(vec![hearing_research(), cell("implement", &["plan"], &["code"])]);
+    w.answering("research answered");
+    w.written_outside("messages", "conversation");
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    w.questions("research", "which", true);
+    w.architect_says("messages");
+    assert_eq!(
+        reasons(&w.decide()),
+        ("research".to_string(), vec![("messages".to_string(), false)])
+    );
+    w.start("research");
+    w.finish("research", &[]);
+    // The run left the question as it was: it holds the work again.
+    assert_eq!(w.decide(), waits_for("research", "which"));
+}
+
+/// The research and implementation of [`asked`], the research also taking the messages of other agents to its line, its
+/// one run having dealt with these, and asked `which`, waiting for it.
+fn asked_hearing(dealt_with: &[&str]) -> World {
+    let mut w = World::with_gate(vec![hearing_research(), cell("implement", &["plan"], &["code"])]);
+    w.answering("research answered");
+    w.written_outside("messages", "conversation");
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.person_writes("brief");
+    w.start("research");
+    w.finish_dealing("research", dealt_with, &[("plan", Matters)]);
+    w.questions("research", "which", true);
+    w
+}
+
+#[test]
+fn a_message_runs_the_held_cell_with_what_it_left_undealt_and_left_undealt_itself_does_not_run_it_again() {
+    let mut w = asked_hearing(&[]);
+    w.architect_says("messages");
+    assert_eq!(
+        reasons(&w.decide()),
+        (
+            "research".to_string(),
+            vec![("brief".to_string(), false), ("messages".to_string(), false)]
+        )
+    );
+    w.start("research");
+    w.finish_dealing("research", &[], &[]);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+}
+
+// A round is given only so many messages of a line's queue. One waiting behind them is told to no round, so it enters no
+// held cell while the first is left undealt; once that is dealt with, the next enters it. Fails where the message a run
+// was not told releases the question again and again.
+#[test]
+fn a_message_behind_what_a_round_is_given_runs_no_held_cell() {
+    let mut w = asked_hearing(&["brief"]);
+    w.told_at_most("research", "messages", 1);
+    w.architect_says("messages");
+    w.architect_says("messages");
+    w.start("research");
+    w.finish_dealing("research", &[], &[]);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+
+    let mut w = asked_hearing(&["brief"]);
+    w.told_at_most("research", "messages", 1);
+    w.architect_says("messages");
+    w.architect_says("messages");
+    w.start("research");
+    w.finish_dealing("research", &["messages"], &[]);
+    assert_eq!(reasons(&w.decide()).0, "research");
+}
+
+// A message withheld because its exchange is at the limit is told to no round, wherever it stands in the queue: behind a
+// message left undealt it releases nothing. Fails where it enters the held cell again for the same first message.
+#[test]
+fn a_withheld_message_behind_an_undealt_one_runs_no_held_cell() {
+    let mut research = hearing_research();
+    research.limit = 2;
+    let mut w = World::with_gate(vec![research, cell("implement", &["plan"], &["code"])]);
+    w.answering("research answered");
+    w.written_outside("messages", "conversation");
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.person_writes("brief");
+    // The line reaches the cell by its first run; the two rounds after it use up what the other line may deliver.
+    w.run("research", &[("plan", Matters)]);
+    for _ in 0..2 {
+        w.agent_says("messages", "other");
+        w.start("research");
+        w.finish_dealing("research", &["messages"], &[]);
+    }
+    w.questions("research", "which", true);
+    let given = w.architect_says("messages");
+    let withheld = w.agent_says("messages", "other");
+    let at_limit =
+        |w: &World, at| decide::exchange_at_limit(&w.flow, &w.records, &"research".into(), &"messages".into(), at);
+    assert!(at_limit(&w, withheld) && !at_limit(&w, given));
+    assert_eq!(reasons(&w.decide()).0, "research");
+    w.start("research");
+    let told = w.records.started.iter().last().expect("the run").basis[&BlockId::from("messages")];
+    assert_eq!(told, Some(given));
+    w.finish_dealing("research", &[], &[]);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+}
+
+/// Whether the walk enters the research, the independent reading giving the same reasons, and none where it waits.
+fn entered_by_walk_and_reading(w: &mut World) -> bool {
+    let place = w.tick();
+    let (enters, because) = match w.decide() {
+        Decision::Run { cell, because, .. } if cell.as_str() == "research" => (true, because),
+        Decision::Wait { .. } => (false, Vec::new()),
+        other => panic!("neither runs the research nor waits: {other:?}"),
+    };
+    let research = (w.flow.cells().iter())
+        .find(|c| c.id.as_str() == "research")
+        .expect("a cell of the flow");
+    let read = Reading::new(&w.flow, &w.records).entering(&w.flow, research, place);
+    assert_eq!(read, differential::as_reasons(&because));
+    enters
+}
+
+// The independent reading, on histories with messages to the line, which the random ones have none of: the first message
+// enters the held cell, one left undealt does not again, and one behind what a round is given does not either. Fails
+// where the two disagree on any of the three. The exchange's limit is not the reading's to model.
+#[test]
+fn the_walk_and_the_independent_reading_agree_on_what_a_message_enters_a_held_cell_for() {
+    let mut w = asked_hearing(&["brief"]);
+    w.architect_says("messages");
+    assert!(entered_by_walk_and_reading(&mut w), "the first message");
+    w.start("research");
+    w.finish_dealing("research", &[], &[]);
+    assert!(!entered_by_walk_and_reading(&mut w), "left undealt");
+
+    let mut w = asked_hearing(&["brief"]);
+    w.told_at_most("research", "messages", 1);
+    w.architect_says("messages");
+    w.architect_says("messages");
+    assert!(entered_by_walk_and_reading(&mut w), "the first of two");
+    w.start("research");
+    w.finish_dealing("research", &[], &[]);
+    assert!(!entered_by_walk_and_reading(&mut w), "the second is behind the first");
+}
+
+#[test]
+fn a_held_cell_that_asks_again_without_waiting_lets_the_work_go_on() {
+    let mut w = asked_hearing(&["brief"]);
+    w.architect_says("messages");
+    w.run("research", &[]);
+    assert_eq!(w.decide(), waits_for("research", "which"));
+    w.questions("research", "which", false);
+    assert_eq!(reasons(&w.decide()).0, "implement");
+}
+
+#[test]
+fn a_message_runs_no_held_cell_while_the_work_is_paused_or_waits_for_a_call() {
+    let mut w = asked_hearing(&["brief"]);
+    w.pause();
+    w.architect_says("messages");
+    assert_eq!(w.decide(), waits_for("research", "which"));
+    w.resume();
+    assert_eq!(reasons(&w.decide()).0, "research");
+    w.start("research");
+    w.asks("research", None);
+    w.architect_says("messages");
+    let on = match w.decide() {
+        Decision::Wait { on, .. } => on,
+        other => panic!("the held cell does not wait: {other:?}"),
+    };
+    assert!(on.iter().any(|waited| matches!(waited, Waited::Halt { .. })), "{on:?}");
+}
+
+#[test]
+fn a_message_runs_no_held_cell_while_the_item_is_on_hold_or_out_of_scope() {
+    for standing in ["on_hold", "out"] {
+        let mut w = asked_hearing(&["brief"]);
+        w.holding_rounds("running", "running");
+        w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+        w.outside_sets("running", standing);
+        w.architect_says("messages");
+        assert_eq!(
+            w.decide(),
+            Decision::Stopped {
+                cell: "research".into(),
+                value: standing.to_string()
+            }
+        );
+    }
 }
 
 #[test]

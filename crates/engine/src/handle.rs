@@ -150,8 +150,9 @@ pub fn handle_with_inputs(
         let rules = return_rules(flow, work, run);
         let answers = answers(flow, work, run);
         let log = log(flow, work, run, &told)?;
-        let stuck =
-            |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+        let stuck = |dealt_with: &[BlockId], writes: &[Write], asks: &[run::Asking]| {
+            stuck_blocks(flow, work, &choices, run, dealt_with, writes, asks)
+        };
         let asked = |name: &str| decide::questions::asked_of_run(&work.records, run, name);
         if let Some(requires) = requires(
             flow,
@@ -448,6 +449,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Talked { .. }
         | Event::AskedInTalk { .. }
         | Event::AnsweredInTalk { .. }
+        | Event::WithdrewInTalk { .. }
         | Event::Resumed
         | Event::Done { .. }
         | Event::Brought { .. }
@@ -889,6 +891,34 @@ fn ask_in_talk(work: &mut Work, mut question: work::talk::ItemQuestion) -> Resul
     Ok(())
 }
 
+/// Takes back an item question the owner has not chosen an option of, for the architect's reason
+/// ([`Event::WithdrewInTalk`]).
+fn withdraw_in_talk(work: &mut Work, message: u64, reason: String) -> Result<(), Refused> {
+    let Some(question) = work::talk::question(work, message) else {
+        return Err(Refused::NoSuchQuestion(message.to_string()));
+    };
+    let version = question.version;
+    if let Some(answer) = work::talk::answer(work, message, version) {
+        return Err(Refused::AlreadyAnswered {
+            question: message.to_string(),
+            option: answer.option,
+        });
+    }
+    if work::talk::withdrawn(work, message).is_some() {
+        return Err(Refused::NotTheLatest {
+            question: message.to_string(),
+            version,
+            latest: None,
+        });
+    }
+    if reason.trim().is_empty() {
+        return Err(Refused::SaysNothing);
+    }
+    let at = work.tick();
+    work::talk::keep_withdrawal(work, work::talk::ItemWithdrawal { at, message, reason });
+    Ok(())
+}
+
 fn lift_pause(work: &mut Work) {
     let at = work.tick();
     work.records.push_pauses(Pause {
@@ -1044,6 +1074,13 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let Some(question) = work::talk::question(work, message) else {
                 return Err(Refused::NoSuchQuestion(message.to_string()));
             };
+            if work::talk::withdrawn(work, message).is_some() {
+                return Err(Refused::NotTheLatest {
+                    question: message.to_string(),
+                    version,
+                    latest: None,
+                });
+            }
             if question.version != version {
                 return Err(Refused::NotTheLatest {
                     question: message.to_string(),
@@ -1082,6 +1119,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 );
             }
         }
+        Event::WithdrewInTalk { message, reason } => withdraw_in_talk(work, message, reason)?,
         Event::Resumed => {
             // A work that has ended is let on only to try again to let go of what it holds: what ended it is said
             // first, as it tells the owner how the work could run again, paused or not.
@@ -1641,7 +1679,9 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let (Some(started), Some(told)) = (started, told(&flow.flow, &work.records, run)) else {
         return Err(Refused::RunLacks { run, what: "its start" });
     };
-    let stuck = |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
+    let stuck = |dealt_with: &[BlockId], writes: &[Write], asks: &[run::Asking]| {
+        stuck_blocks(flow, work, &choices, run, dealt_with, writes, asks)
+    };
     let asked = |name: &str| decide::questions::asked_of_run(&work.records, run, name);
     let Some(requires) = requires(
         flow,
@@ -2133,13 +2173,20 @@ pub(crate) fn stuck_blocks(
     run: RunId,
     dealt_with: &[BlockId],
     writes: &[Write],
+    questions: &[run::Asking],
 ) -> Vec<BlockId> {
     let agent = (work.records.started_of(run))
         .and_then(|s| flow.flow.place(&s.cell))
         .and_then(|place| flow.cells.get(place))
         .is_some_and(|spec| spec.kind == Kind::Agent);
     match agent {
-        true => decide::stuck_blocks(&flow.flow, &work.records, run, dealt_with, writes, choices),
+        true => {
+            let answered = (flow.blocks.iter())
+                .find(|(_, b)| b.writers.outside.as_deref() == Some(asked::ASKED))
+                .map(|(block, _)| (block, asked::ANSWERED));
+            let taken = decide::AsTaken { questions, answered };
+            decide::stuck_blocks(&flow.flow, &work.records, run, dealt_with, writes, taken, choices)
+        }
         false => Vec::new(),
     }
 }

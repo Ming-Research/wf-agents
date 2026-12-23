@@ -400,6 +400,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::Talked { .. } => "Talked",
         Event::AskedInTalk { .. } => "AskedInTalk",
         Event::AnsweredInTalk { .. } => "AnsweredInTalk",
+        Event::WithdrewInTalk { .. } => "WithdrewInTalk",
         Event::Resumed => "Resumed",
         Event::Cancelled { .. } => "Cancelled",
         Event::MergedOutside { .. } => "MergedOutside",

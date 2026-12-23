@@ -245,6 +245,7 @@ remark = "  Remark of {at}: {text}"
 # how many and `{ask}` the view that gives them.
 talk = "Talk, {count} messages:"
 message = "- {n}. {by} at {at}, having read to {after}: {from} to {to}: {text}"
+withdrawn = "{text} (withdrawn: {reason})"
 earlier = "({count} earlier not given: ask `{ask}`.)"
 # The course: `{count}` its entries, of which a view gives a page: of those before the time a view asks with `before`,
 # or of all, the latest, as many as `course` of the bounds says, and every other of the oldest one's time; with

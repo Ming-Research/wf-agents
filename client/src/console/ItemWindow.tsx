@@ -694,7 +694,7 @@ function ItemView({
       const updated = page.messages.find((m) => m.n === message);
       if (updated?.question?.version !== version) throw new Error(TALK_WORDS.questionMissing);
       setTalkFailed((was) => was?.question === key ? null : was);
-      if (updated.question.answer === null) return;
+      if (updated.question.answer === null && updated.question.withdrawn === undefined) return;
       setTalk((was) => was?.item !== item.number ? was : {
         ...was,
         messages: was.messages.map((m) =>
@@ -713,10 +713,15 @@ function ItemView({
     const waiting = new Set(waitsOf(work).flatMap((w) => w.ends.kind === 'itemAnswer' ? [w.ends.message] : []));
     // default: a talk that has not been read yet has no displayed questions to refresh.
     for (const m of talkHere?.messages ?? []) {
-      if (m.question?.answer !== null) continue;
+      if (m.question?.answer !== null || m.question.withdrawn !== undefined) continue;
       const key = `${m.n}/${m.question.version}`;
       current.add(key);
-      if (waiting.has(m.n)) continue;
+      // A question that waits is read anew when its wait goes, whatever an earlier read of it found: the talk and the
+      // waits arrive on reads of their own, so it can have been read before its wait was there.
+      if (waiting.has(m.n)) {
+        answerReads.current.delete(key);
+        continue;
+      }
       const request = answerReads.current.get(key);
       if (request === undefined || (request.failed && latestPlace > request.at)) {
         // default: a message with no place is a talk message, whose number orders it as a place does.
@@ -1437,7 +1442,7 @@ function ItemView({
   const [itemPicks, setItemPicks] = useState<Record<string, number | null>>({});
   const itemPickKey = (message: number, version: number) => `${message}/${version}`;
   const itemToAnswer = talkShown.flatMap((m) =>
-    m.question !== undefined && m.question.answer === null && itemWaits.has(m.n)
+    m.question !== undefined && m.question.answer === null && m.question.withdrawn === undefined && itemWaits.has(m.n)
       // default: a question with no pick yet has none chosen.
       ? [{ message: m.n, version: m.question.version, chosen: itemPicks[itemPickKey(m.n, m.question.version)] ?? null }]
       : [],
@@ -2639,7 +2644,7 @@ function millisecondsOf(value: string): number {
 /// which takes it to Agents, answered or not; under its options, how many messages are about it, which brings the first
 /// into view. A question the engine's list names holds the work, at its cell or at the merge: on the
 /// red tint, framed in red, the look of every stop.
-function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, ownerWait, reason }: {
+function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, ownerWait, reason, withdrawn }: {
   p: Choice;
   /// The cell it belongs to and the line that cell is on; none of a choice of the plan, which belongs to no cell.
   by?: { cell: string; line: string | null };
@@ -2655,6 +2660,8 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
   /// carries its own.
   ownerWait?: string;
   reason?: string;
+  /// Why the architect withdrew its question, which then can no longer be answered; none where it stands.
+  withdrawn?: string;
 }) {
   // A question the owner has answered opens folded, down to the first lines of what it asks; every other card, a stop
   // and a question that waits among them, opens whole. Answering one here leaves it open: what was just done stays in
@@ -2728,6 +2735,14 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
         ))}
       {open && p.answer !== undefined && (p.answer.why !== null || architectAnswered(p.answer.actor)) ? (
         <AnswerReason answer={p.answer} />
+      ) : null}
+      {open && withdrawn !== undefined ? (
+        <div className="cw-remark">
+          <div className="status-line">
+            <span className="status-word">{TALK_WORDS.withdrawn}</span>
+          </div>
+          <Markdown text={withdrawn} />
+        </div>
       ) : null}
       {open && p.reservation !== undefined ? <Remark remark={p.reservation} asks={p.asks} /> : null}
       {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
@@ -3153,7 +3168,8 @@ function Talk({ work, roles, reply, pointers, section, shut, onTurn, messages, c
 }
 
 /// A question the architect asked in the item's talk, answered as a cell's question is: a press on an option picks it,
-/// and the window's Send sends it with every other question picked. One that no wait names can no longer be answered.
+/// and the window's Send sends it with every other question picked. One that no wait names can no longer be answered,
+/// and one the architect withdrew stays in place, its options not to be pressed, and says so with the reason.
 function ItemQuestionCard({ question, wait, chosen, pick, discuss }: {
   question: NonNullable<TalkMessage['question']>;
   wait?: string;
@@ -3163,21 +3179,25 @@ function ItemQuestionCard({ question, wait, chosen, pick, discuss }: {
   discuss: () => void;
 }) {
   const confirmed = question.answer !== null;
+  const withdrawn = question.withdrawn !== undefined;
   const choice: Choice = {
     kind: 'choice',
     question: question.ask,
     options: question.options.map(({ does, follows }) => ({ label: does, detail: follows })),
     recommended: question.recommends - 1,
-    chosen: question.answer === null ? chosen : question.answer - 1,
+    // default: a withdrawn question has no option chosen, whatever was picked before it was withdrawn.
+    chosen: withdrawn ? null : question.answer === null ? chosen : question.answer - 1,
     confirmed,
-    holds: !confirmed && wait !== undefined,
+    holds: !confirmed && !withdrawn && wait !== undefined,
   };
+  const open = !confirmed && !withdrawn;
   return (
     <ChoiceBox
       p={choice}
-      ownerWait={confirmed ? undefined : wait}
+      ownerWait={open ? wait : undefined}
       reason={question.why}
-      pick={confirmed || wait === undefined ? undefined : pick}
+      withdrawn={question.withdrawn}
+      pick={!open || wait === undefined ? undefined : pick}
       discuss={discuss}
       discussTitle={QUOTE_WORDS.intoTalk}
       messages={[]}

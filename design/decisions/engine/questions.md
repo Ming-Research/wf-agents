@@ -39,6 +39,7 @@ A question says whether its cell waits: one that waits holds the work until answ
 - replaced: A confidence from one to five on each question, with four and five letting the work go on, was on main; the owner changed it, because four and five came down to stop or not anyway, and the agent can say itself whether to stop.
 - rejected: the owner proposed that a cell that cannot go on say so separately, as a message with a blocking mark or through its output, answered by words that let it go on; the owner rejected it, because a question that stands alone and waits says the same, so no other kind is set up.
 - rejected: an agent proposed a field on the question for why it waits, `why` and then `because`; the owner rejected it, because nobody reads it on its own: the reason goes into what the question asks.
+- replaced: Another agent's message to a line waiting until the question was answered was on main; the architect changed it for the owner, because a message asking to make the question not waited for then reached no round.
 
 ### decision a-question-is-written-under-its-name
 A cell names each question it asks: written again under that name, it is asked again; given by its name with a reason, it is withdrawn unless the owner answered it; one it does not write stands.
@@ -70,3 +71,7 @@ An answer on a protected file's change holds while that change, applied to main'
 ### decision a-refused-protected-change-is-acted-on-not-asked-again
 A refused protected change left as it was is not asked about as a round ends: the cell the answer runs is sent back until it takes it back, changes it or gives a new reason.
 - replaced: Asking again as each later round ended was on main; the architect changed it for the owner, because the same question brought nothing new to judge.
+
+### decision the-architect-withdraws-its-own-item-question
+The architect withdraws an item question it asked, with a reason, while the owner has not answered; it stays in the talk with the reason and counts for nothing.
+- replaced: An item question ending only by the owner's choice, the architect able only to say in the talk that none is needed, was on main; the architect changed it for the owner, because a settled question stayed among what waits on the owner.

@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use decide::run::Stuck;
+use decide::run::{Asking, Stuck};
 
 use super::*;
 
@@ -15,7 +15,7 @@ type Asks = Vec<(Vec<BlockId>, Vec<Write>)>;
 /// would finish dealing with and writing; and what it was asked, each time.
 fn step_asking(rounds: Vec<Round>, spec: &Spec, blocks: &[&str]) -> (Step, Asks) {
     let asked = RefCell::new(Vec::new());
-    let stuck = |dealt_with: &[BlockId], writes: &[Write]| -> Vec<BlockId> {
+    let stuck = |dealt_with: &[BlockId], writes: &[Write], _: &[Asking]| -> Vec<BlockId> {
         asked.borrow_mut().push((dealt_with.to_vec(), writes.to_vec()));
         blocks.iter().map(|&b| b.into()).collect()
     };
@@ -34,7 +34,7 @@ fn step_asking(rounds: Vec<Round>, spec: &Spec, blocks: &[&str]) -> (Step, Asks)
 
 /// What the run does next on these rounds, the walk saying the work is stuck unless the run writes this block.
 fn step_unless_written(rounds: Vec<Round>, spec: &Spec, block: &str) -> Step {
-    let stuck = |_: &[BlockId], writes: &[Write]| -> Vec<BlockId> {
+    let stuck = |_: &[BlockId], writes: &[Write], _: &[Asking]| -> Vec<BlockId> {
         match writes.iter().any(|w| w.block.as_str() == block) {
             true => Vec::new(),
             false => vec![block.into()],
@@ -143,6 +143,7 @@ fn a_return_not_held_to_what_its_cell_must_hand_in_is_not_asked_whether_it_would
     for told in [
         Told {
             waits: true,
+            owes: true,
             ..spec().told
         },
         Told {

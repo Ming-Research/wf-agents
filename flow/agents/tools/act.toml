@@ -52,6 +52,8 @@ words = '''
     Options record the decision by default. To let the owner decide whether an item on hold starts, set each option's
     `action` to `unhold`, `keep_on_hold` or `cancel` where it should do that on selection. State the consequence in
     the option.
+  - `{"withdraw_question": "#n", "message": n, "reason": "..."}`: withdraws your question in that message while the
+    owner has not answered it, as when something else settled it. The owner is shown the reason.
   - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB. With
     `"tell": "overseer"`, your words to the overseer.
   - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
@@ -229,6 +231,8 @@ answer = { type = "string" }
 talk = { type = "string" }
 to = { type = "string" }
 ask_item = { type = "string" }
+withdraw_question = { type = "string" }
+message = { type = "integer" }
 tell = { type = "string" }
 observe = { type = "string" }
 observations = { type = "array", items = { type = "string" } }

@@ -37,7 +37,7 @@ pub fn observation_number(text: &str) -> Option<u64> {
 }
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 20] = [
+pub const ACTS: [(&str, &[&str]); 21] = [
     ("add", &["as", "level", "flow", "under", "write", "tags", "continues"]),
     (
         "change",
@@ -70,6 +70,7 @@ pub const ACTS: [(&str, &[&str]); 20] = [
     ("answer", &["question", "version", "option"]),
     ("talk", &["to", "after", "text", "wait"]),
     ("ask_item", &["choice"]),
+    ("withdraw_question", &["message", "reason"]),
     ("tell", &["text"]),
     ("observe", &["text", "tags", "engine"]),
     ("observations", &["take_into", "delete"]),
@@ -248,7 +249,10 @@ impl Reader<'_> {
     fn act(&self) -> (&'static str, Result<Vec<BatchAct>, Vec<String>>) {
         let named: Vec<&'static str> = (ACTS.iter())
             .filter(|(name, _)| self.act.contains_key(*name))
-            .filter(|(name, _)| !matches!(*name, "new_session" | "ask_item") || self.acting.tool.act_property(name))
+            .filter(|(name, _)| {
+                !matches!(*name, "new_session" | "ask_item" | "withdraw_question")
+                    || self.acting.tool.act_property(name)
+            })
             .map(|(name, _)| *name)
             .collect();
         let name = match named.as_slice() {
@@ -567,6 +571,14 @@ impl Reader<'_> {
                         }
                     }
                     Err(error) => faults.push(self.said("bad_item_choice", &[("why", &error.to_string())])),
+                }
+            }
+            "withdraw_question" => {
+                let item = self.item(name, faults);
+                let message = self.number(name, "message", true, faults);
+                let reason = self.required_words(name, "reason", faults);
+                if let (Some(item), Some(message), Some(reason)) = (item, message, reason) {
+                    acts.push(BatchAct::WithdrawItemQuestion { item, message, reason });
                 }
             }
             "tell" => {

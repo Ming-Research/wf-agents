@@ -222,6 +222,55 @@ fn named(view: &str) -> String {
     serde_json::from_str::<Value>(view).unwrap().to_string()
 }
 
+// A question the architect took back is read with that and the reason, not as one the owner still owes an answer.
+// Fails where the talk gives the question alone.
+#[test]
+fn an_items_talk_says_a_withdrawn_question_with_its_reason() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (a, work) = add(
+        &mut driver,
+        ("Write the greeting", "trial", "Greet the user."),
+        &[trial],
+        &[],
+    );
+    let architect = work::Acted::by(work::Actor::Architect {
+        project: "trial".to_string(),
+        work: 1,
+        run: decide::RunId(2),
+        call: decide::HaltId(3),
+    });
+    let question = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "ask": "Which greeting?",
+        "options": [
+            {"does": "Say hello", "follows": "Short."},
+            {"does": "Say good morning", "follows": "Longer."}
+        ],
+        "recommends": 1,
+        "why": "Short reads well."
+    }))
+    .expect("the question reads");
+    let events = [
+        engine::Event::AskedInTalk { question },
+        engine::Event::WithdrewInTalk {
+            message: 1,
+            reason: "Another answer settled it.".to_string(),
+        },
+    ];
+    for (n, event) in (1..).zip(events) {
+        driver
+            .happened_by(work::Time(START + n * S), work, Some(&architect), event)
+            .unwrap();
+    }
+    let input = format!(r#"[{{"item": {}, "part": "talk"}}]"#, a.0);
+    let result = look(&driver, &looking(|_| {}), START + 100 * S, "trial", &input);
+    assert!(
+        result.contains("Which greeting? (withdrawn: Another answer settled it.)"),
+        "{result}"
+    );
+}
+
 // The view of an item gives its parts in the design's order, each worked out as the page works it out: the head, what
 // it does now, its talk numbered, the card's request, its other blocks with who wrote them, what depends on it, marking
 // another project's item, its open questions, none here, its course, its pull request, none, and its runs; and its

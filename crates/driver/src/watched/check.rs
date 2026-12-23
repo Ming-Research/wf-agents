@@ -328,6 +328,7 @@ fn cleared(kept: Kept<'_>, key: &WaitKey) -> Result<bool, UncheckedWait> {
                 return Err(UncheckedWait::NoEvidence);
             };
             work::talk::answer(kept.work, *message, question.version).is_some()
+                || work::talk::withdrawn(kept.work, *message).is_some()
         }
         WaitKey::Write(block, previous) => {
             let next = records.next_block_version(block, *previous);

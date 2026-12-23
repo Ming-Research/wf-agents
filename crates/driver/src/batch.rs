@@ -214,6 +214,13 @@ pub enum BatchAct {
         item: Named,
         question: work::talk::ItemQuestion,
     },
+    /// Takes back the question the architect asked in the message of this number of the item's talk, for this reason,
+    /// while the owner has not chosen.
+    WithdrawItemQuestion {
+        item: Named,
+        message: u64,
+        reason: String,
+    },
     /// Tells these words to the architect of a project, as an entry of what other projects' architects said to it, in
     /// each work of that project that keeps that record, its root's; or to the overseer, as a request the store keeps.
     Tell {
@@ -1624,6 +1631,11 @@ impl OnCopies<'_> {
                     }
                 }
                 self.happened(at, item, Event::AskedInTalk { question }, &acted, copies)
+            }
+            BatchAct::WithdrawItemQuestion { item, message, reason } => {
+                let item = self.named(copies, adds, item)?;
+                self.own(copies, item)?;
+                self.happened(at, item, Event::WithdrewInTalk { message, reason }, &acted, copies)
             }
             BatchAct::Tell {
                 to: Hearer::Architect(project),

@@ -16,6 +16,7 @@ unavailable = "The item or the requested role is unavailable to this caller. Che
 sent = "Sent message {message} to {to}."
 page = "Conversation of {item}. Available recipients: {roles}.\n{messages}"
 message = "Message {number} from {from} to {to}:\n{text}"
+withdrawn = "{text}\nWithdrawn: {reason}"
 earlier = "Earlier words of {cell} at {place}, from {from} to {to}:\n{text}"
 more = "To read earlier messages ask with before {before}."
 

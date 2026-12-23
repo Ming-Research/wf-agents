@@ -14,10 +14,10 @@ use driver::batch::{
 };
 use driver::entries::ARCHITECTS;
 use driver::{Asked, NewItem};
-use engine::{Ask, Question, Way};
+use engine::{Ask, Question, Refused, Way};
 use flow::{Compiled, Source, compile};
 use store::{BatchOutcome, ItemChange, NewObservation, ObservationChange, Observations, PullClose, Selection, Storage};
-use work::{Actor, Work};
+use work::{Acted, Actor, Work};
 
 use super::entries::entries;
 
@@ -1164,6 +1164,131 @@ fn a_start_question_is_refused_before_a_hold_and_after_a_lift_of_the_same_batch(
     assert_eq!(refusals(&result), [out(1, OutOfReach::NotOnHold(item))]);
     assert!(h.d().work(work).unwrap().item.hold.is_some());
     assert!(h.d().work(work).unwrap().work.talked.is_empty());
+}
+
+// The architect withdraws its item question, while the owner has not chosen, with a reason: it leaves the owner's
+// waits with the reason kept, and no option of it can be chosen. A message that asks nothing, a reason of no words,
+// a question withdrawn already and one answered are refused. Fails where the question still waits for the owner, where
+// a late choice is taken, or where one of those is taken.
+#[test]
+fn the_architect_withdraws_an_item_question_the_owner_has_not_answered() {
+    let mut h = harness();
+    let (home, keeping) = root(&mut h);
+    let (item, work) = under(&mut h, "Study the first case", home);
+    let ask = || BatchAct::AskItem {
+        item: Named::Item(item),
+        question: start_choice(),
+    };
+    h.change(
+        item,
+        ItemChange::Hold(Some("The owner decides whether it starts.".to_string())),
+    );
+    let call = asks(&mut h, keeping);
+    assert!(h.act_batch(keeping, call, "Ask.", vec![ask(), ask()]).made());
+    let asks_owner = |h: &H, message| {
+        (owner_waits(h, work).iter())
+            .any(|wait| matches!(wait.ends, driver::owner::Ends::ItemAnswer { message: m, .. } if m == message))
+    };
+    assert!(asks_owner(&h, 1) && asks_owner(&h, 2));
+
+    let withdraw = |message, reason: &str| BatchAct::WithdrawItemQuestion {
+        item: Named::Item(item),
+        message,
+        reason: reason.to_string(),
+    };
+    let refused = |h: &mut H, act| {
+        let call = asks(h, keeping);
+        let result = h.act_batch(keeping, call, "Withdraw.", vec![act]);
+        match result.refused.as_slice() {
+            [one] => match &one.why {
+                BatchRefused::Failed(Failed::Refused { refused, .. }) => refused.clone(),
+                other => panic!("refused otherwise: {other:?}"),
+            },
+            other => panic!("expected one refusal: {other:?}"),
+        }
+    };
+    assert_eq!(
+        refused(&mut h, withdraw(9, "Settled.")),
+        Refused::NoSuchQuestion("9".to_string())
+    );
+    assert_eq!(refused(&mut h, withdraw(1, " ")), Refused::SaysNothing);
+
+    let call = asks(&mut h, keeping);
+    let result = h.act_batch(
+        keeping,
+        call,
+        "Withdraw.",
+        vec![withdraw(1, "The other question settles it.")],
+    );
+    assert!(result.made(), "{:?}", refusals(&result));
+    assert!(!asks_owner(&h, 1) && asks_owner(&h, 2));
+    let withdrawn = Refused::NotTheLatest {
+        question: "1".to_string(),
+        version: 1,
+        latest: None,
+    };
+    assert_eq!(refused(&mut h, withdraw(1, "Again.")), withdrawn);
+    let late = Event::AnsweredInTalk {
+        message: 1,
+        version: 1,
+        option: 1,
+    };
+    let now = Time(h.clock);
+    match h.dm().happened_by(now, work, Some(&Acted::by(Actor::Owner)), late) {
+        Err(Failed::Refused { refused, .. }) => assert_eq!(refused, withdrawn),
+        other => panic!("the late choice is not refused: {other:?}"),
+    }
+    assert!(h.d().work(work).unwrap().item.hold.is_some());
+
+    h.on(
+        work,
+        Event::AnsweredInTalk {
+            message: 2,
+            version: 1,
+            option: 2,
+        },
+    );
+    assert_eq!(
+        refused(&mut h, withdraw(2, "Settled.")),
+        Refused::AlreadyAnswered {
+            question: "2".to_string(),
+            option: 2,
+        }
+    );
+
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(
+        work::talk::withdrawn(kept.work, 1),
+        Some("The other question settles it.")
+    );
+    assert!(work::talk::pending(kept.work).next().is_none());
+
+    // A message that only says something asks nothing, though the talk holds it.
+    h.on(
+        work,
+        Event::Talked {
+            who: work::talk::Who::Architect,
+            to: work::talk::Who::Owner,
+            after: 0,
+            text: "Both are settled.".to_string(),
+        },
+    );
+    assert_eq!(
+        refused(&mut h, withdraw(3, "Settled.")),
+        Refused::NoSuchQuestion("3".to_string())
+    );
+
+    // The architect takes back questions of its own project's items alone.
+    let theirs = root_of_two(&mut h);
+    let other = h.d().work(theirs).expect("the other root").head.item;
+    let call = asks(&mut h, keeping);
+    let of_other = BatchAct::WithdrawItemQuestion {
+        item: Named::Item(other),
+        message: 1,
+        reason: "Settled.".to_string(),
+    };
+    let result = h.act_batch(keeping, call, "Withdraw.", vec![of_other]);
+    assert_eq!(refusals(&result), [out(0, OutOfReach::OtherProject(other))]);
 }
 
 pub(super) fn start_choice() -> work::talk::ItemQuestion {

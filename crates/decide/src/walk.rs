@@ -53,7 +53,7 @@
 //! decision, as the rule says.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestName};
 use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
@@ -63,7 +63,7 @@ use crate::records::{
     cancelled_of, merge_landed_of, merged_outside_of,
 };
 use crate::room::{Room, Stay, TurnWait, stays_before};
-use crate::run::{Asked, Hold, Standing, Told};
+use crate::run::{Asked, Asking, Hold, Standing, Told};
 use crate::shared::Part;
 
 /// What a work does next, with the reason as data (principle decide-purely).
@@ -644,6 +644,16 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     walk.stalled_at_the_end()
 }
 
+/// How [`stuck_blocks`] reads the work's questions, as they will stand once the return under check is taken.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AsTaken<'a> {
+    /// The questions the return writes: one asked as not waited for, or withdrawn, holds nothing.
+    pub questions: &'a [Asking],
+    /// The block of the questions' standing, with the value it says once every question has its answer, which it is
+    /// read as saying; none where the flow has no such block.
+    pub answered: Option<(&'a BlockId, &'a str)>,
+}
+
 /// The blocks of the run's cell that would let the work go on, where it could not go on with the run finished as it is
 /// given: it deals with these blocks and writes these. The walk is taken on the records with that finish added, and where
 /// it leaves the work waiting for what cells write (`leaves_to_cells`), each block the cell may write that is none of the
@@ -656,14 +666,25 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
 /// are needed.
 /// None where the work is not held so, or where no block of the cell would let it go on: that stall is the flow's,
 /// which a return of this cell cannot mend. `choices` are the blocks that are choices with their values.
+///
+/// The walk reads the work as no question not waited for stands in its way, as it does at a cell's first asking, before
+/// that asking is recorded ([`AsTaken`]). A question not waited for lets the work go on by its recommendation, so what
+/// waits on such a question alone is no way for the work to go on.
 pub fn stuck_blocks(
     flow: &Flow,
     records: &Records,
     run: RunId,
     dealt_with: &[BlockId],
     writes: &[Write],
+    taken: AsTaken<'_>,
     choices: &BTreeMap<BlockId, Vec<String>>,
 ) -> Vec<BlockId> {
+    // A question the return asks as not waited for, or withdraws, holds nothing once the return is taken.
+    let AsTaken { questions, answered } = taken;
+    let unheld: BTreeSet<String> = (questions.iter())
+        .filter(|q| q.withdrawn || !q.waits)
+        .map(|q| q.name.clone())
+        .collect();
     records.with_index(|index, checked, _| {
         let ix = Indexed::new(records, index);
         let Some(cell) = (ix.run(run))
@@ -715,14 +736,21 @@ pub fn stuck_blocks(
                 empty: false,
             }));
             let supposing = Indexed::supposing(records, index, &finish).expect("the run started");
-            let decision = decide_on(&Walk::new(flow, supposing), Room::FREE);
+            let decision = decide_on(
+                &Walk::new(flow, supposing).supposing_taken(&unheld, answered),
+                Room::FREE,
+            );
             #[cfg(debug_assertions)]
             {
                 crate::index::uncounted(|| {
                     let mut with = records.clone();
                     with.push_finished(finish.clone());
+                    let again = with.with_index(|index, _, _| {
+                        let walk = Walk::new(flow, Indexed::new(&with, index)).supposing_taken(&unheld, answered);
+                        decide_on(&walk, Room::FREE)
+                    });
                     assert!(
-                        decision == decide_in(flow, &with, Room::FREE),
+                        decision == again,
                         "the walk with a finish supposed differs from the walk on the records with the finish added"
                     );
                 });
@@ -997,9 +1025,9 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
         .collect();
     // And one entered while a question of its cell waited for its answer (36): as the work stood when the run began,
     // which is what its round was entered for, whatever is answered while it runs.
-    let waits = flow
-        .place(&r.started.cell)
-        .is_some_and(|i| walk.owed(i).0.iter().any(|c| !given.contains(c)) || !began.held(i).is_empty());
+    let place = flow.place(&r.started.cell);
+    let owes = place.is_some_and(|i| walk.owed(i).0.iter().any(|c| !given.contains(c)));
+    let waits = owes || place.is_some_and(|i| !began.held(i).is_empty());
     // The round was given, after it began, a version of a block the owner writes to turn to a cell, which does not run
     // its own cell: it was told to hand in what it has now.
     let began_at = ix.last_round(run);
@@ -1056,6 +1084,7 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
         woken_to_judge,
         outputs,
         waits,
+        owes,
         hurried,
         questions,
     }
@@ -1737,6 +1766,12 @@ impl<'a> Meanings<'a> {
 pub(crate) struct Walk<'a> {
     flow: &'a Flow,
     pub(crate) meanings: Meanings<'a>,
+    /// Questions read as holding no cell, by name: those a return under check asks again as not waited for, or
+    /// withdraws, which are recorded only once it is taken ([`stuck_blocks`]). None otherwise.
+    unheld: BTreeSet<String>,
+    /// A block read as saying this value where it was written, as the check of a return supposes the block of the
+    /// questions' standing ([`stuck_blocks`]). None otherwise.
+    supposed: Option<(BlockId, String)>,
 }
 
 impl<'a> Walk<'a> {
@@ -1744,7 +1779,15 @@ impl<'a> Walk<'a> {
         Self {
             flow,
             meanings: Meanings::new(ix, Some(flow)),
+            unheld: BTreeSet::new(),
+            supposed: None,
         }
+    }
+
+    fn supposing_taken(mut self, unheld: &BTreeSet<String>, answered: Option<(&BlockId, &str)>) -> Self {
+        self.unheld.clone_from(unheld);
+        self.supposed = answered.map(|(block, value)| (block.clone(), value.to_string()));
+        self
     }
 
     /// The records, as the walk reads them.
@@ -1792,6 +1835,7 @@ impl<'a> Walk<'a> {
         }
         let cell = &self.flow.cells()[i].id;
         (self.ix().held(cell).into_iter())
+            .filter(|q| !self.unheld.contains(&q.name))
             .map(|q| Waited::Answer {
                 question: q.name.clone(),
             })
@@ -1859,9 +1903,10 @@ impl<'a> Walk<'a> {
 
     /// The block's value now: its current version's, or, where it was never written, its default.
     fn value_now(&self, block: &BlockId) -> Option<&str> {
-        match self.current(block) {
-            Some(v) => v.value,
-            None => self.flow.default_of(block),
+        match (self.current(block), &self.supposed) {
+            (Some(_), Some((supposed, value))) if supposed == block => Some(value),
+            (Some(v), _) => v.value,
+            (None, _) => self.flow.default_of(block),
         }
     }
 
@@ -1993,11 +2038,9 @@ impl<'a> Walk<'a> {
         if receiving != Some(cell) {
             return false;
         }
-        // Only the owner can turn to a paused cell or one waiting for an answer or a call.
-        self.flow.is_words(block)
-            || (!self.paused()
-                && self.ix().held(cell).is_empty()
-                && self.ix().owed(cell).iter().all(|c| self.ix().done(c.halt)))
+        // Only the owner can turn to a paused cell or one waiting for a call. A cell waiting for an answer takes a
+        // message as it takes other new input (decision a-question-says-whether-its-cell-waits).
+        self.flow.is_words(block) || (!self.paused() && self.ix().owed(cell).iter().all(|c| self.ix().done(c.halt)))
     }
 
     /// The version of the block the cell last worked from: the latest of the one it consumed, one a run of it wrote,
@@ -2576,11 +2619,16 @@ impl<'a> Walk<'a> {
         // which are in. What the cell was told and did not deal with when it asked, what only a later cell wrote, and
         // the results of calls still to come, are left as they were; so is a cell no run of which was told anything,
         // as one the engine asked a question of ahead of its first run, which the question stands on no input of the
-        // cell's to make stale.
+        // cell's to make stale. A message to the cell's line has always come after it, whatever the cell was told: it
+        // was sent to the line, not found on what the cell was given. But only a message a round would now be given
+        // releases ([`Walk::receives_past`]).
         let released = !held.is_empty()
             && (because.iter()).any(|cause| {
                 matches!(cause, Cause::Changed { block, .. }
-                    if self.flow.receivers(block).is_none() && !self.flow.interrupts(block) && self.came_after(i, block, seen(block)))
+                if !self.flow.interrupts(block) && match self.flow.receivers(block) {
+                    Some(_) => self.receives_past(i, block, seen(block)),
+                    None => self.came_after(i, block, seen(block)),
+                })
             });
         if !open.is_empty() || (!held.is_empty() && !released) {
             let results = open.is_empty() && !calls.is_empty();
@@ -2623,6 +2671,19 @@ impl<'a> Walk<'a> {
         };
         let (_, new) = self.new_versions(&self.flow.cells()[i].id, block);
         new.take_while(|v| v.at > told).any(|v| !self.later(&v, i))
+    }
+
+    /// Whether a run of the cell at this place would be told of a message of the line's queue later than `told`, the
+    /// latest a run of it was. A message beyond what one round is given, or withheld because its exchange is at the
+    /// limit, is given to no round until those before it are dealt with: a run entered for it would be told only what
+    /// the last one was.
+    fn receives_past(&self, i: usize, block: &BlockId, told: Option<Seq>) -> bool {
+        let cell = &self.flow.cells()[i];
+        let Some(versions) = self.ix().block(block) else {
+            return false;
+        };
+        let (end, wait) = self.prefix(cell, block, versions);
+        wait.is_none() && end > 0 && Some(self.ix().raw(versions, end - 1).at) > told
     }
 
     /// The calls the cell at this place is owed the results of, in the order they were made, and those of them that

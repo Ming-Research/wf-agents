@@ -199,7 +199,11 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
         ));
     }
     for message in shown {
-        let answered = if message.answered { "answered" } else { "unanswered" };
+        let answered = match message.question.as_ref().and_then(|q| q.withdrawn.as_deref()) {
+            Some(why) => format!("withdrawn ({why})"),
+            None if message.answered => "answered".to_string(),
+            None => "unanswered".to_string(),
+        };
         lines.push(format!(
             "Message {}, {}, {} to {}, {}, read up to {}, {answered}:",
             message.n,
@@ -325,6 +329,29 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    // A question the architect withdrew is said as withdrawn, with the reason, not as one that waits. Fails where it is
+    // said as unanswered.
+    #[test]
+    fn talk_says_a_withdrawn_question_with_its_reason() {
+        let mut page = talk_of(2);
+        let question = work::talk::ItemQuestion {
+            version: 1,
+            ask: "Which case?".to_string(),
+            options: Vec::new(),
+            recommends: 1,
+            why: "Start small.".to_string(),
+            pause: None,
+        };
+        page.messages[1].question = Some(web::talks::TalkQuestion {
+            asked: question,
+            answer: None,
+            withdrawn: Some("Settled elsewhere.".to_string()),
+        });
+        let said = talk_said(&page, None, 20, false);
+        assert!(said.contains("read up to 1, withdrawn (Settled elsewhere.):"), "{said}");
+        assert!(!said.contains("unanswered"), "{said}");
     }
 
     #[test]

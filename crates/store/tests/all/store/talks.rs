@@ -128,6 +128,59 @@ fn an_item_question_is_kept_at_its_original_talk_position() {
     assert!(answered.messages[0].answered);
 }
 
+// A withdrawal of an item question is kept: a reload has it, and the talk's page gives the question with its reason
+// and no option chosen. Fails where the reason is lost at a reload, or the page shows the question as standing.
+#[test]
+fn a_withdrawn_item_question_is_kept_with_its_reason() {
+    let mut t = Talking::new();
+    let number = WorkNumber(1);
+    let mut work = t.store.load(number).expect("the work loads");
+    let at = work.tick();
+    let message = serde_json::from_value(json!({
+        "at": at, "n": 1, "who": "Architect", "to": "Owner", "after": 0, "text": "", "question": {
+            "version": 1,
+            "ask": "Which part should the follow-up cover?",
+            "options": [
+                {"does": "Cover one case", "follows": "The study can stay small."},
+                {"does": "Cover both cases", "follows": "The study covers more."}
+            ],
+            "recommends": 1,
+            "why": "One case remains open."
+        }
+    }))
+    .expect("the question record reads");
+    work::talk::keep_message(&mut work, message);
+    let moment = |from, time| work::Moment {
+        from,
+        at: Time(time),
+        launch: None,
+        applied: None,
+    };
+    work.moments.push(moment(at, 10));
+    let at = work.tick();
+    work::talk::keep_withdrawal(
+        &mut work,
+        work::talk::ItemWithdrawal {
+            at,
+            message: 1,
+            reason: "Another choice settled it.".to_string(),
+        },
+    );
+    work.moments.push(moment(at, 20));
+    t.store.save(number, &work).expect("the withdrawal is kept");
+    let restored = t._db.open().load(number).expect("the work reloads");
+    assert_eq!(restored.item_withdrawals, work.item_withdrawals);
+    assert_eq!(work::talk::withdrawn(&restored, 1), Some("Another choice settled it."));
+    assert!(work::talk::pending(&restored).next().is_none());
+    let page = t.talks.part(ItemNumber(1), None, 1).unwrap().unwrap();
+    assert_eq!(
+        page.messages[0].withdrawn.as_deref(),
+        Some("Another choice settled it.")
+    );
+    assert_eq!(page.messages[0].option, None);
+    assert!(!page.messages[0].answered);
+}
+
 // An old message with no act at its moment has no author, even if the preceding moment has one.
 // The side still reports the reply correctly.
 #[test]

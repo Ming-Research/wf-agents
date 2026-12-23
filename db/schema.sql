@@ -2071,6 +2071,17 @@ CREATE TABLE item_talk_answers (
     UNIQUE (work, message, version)
 );
 
+-- The architect took back the question in this message of the work's item's talk before the owner chose, for this
+-- reason: it counts for nothing and no option of it can be chosen. Hidden from agents.
+CREATE TABLE item_talk_withdrawals (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    message INTEGER NOT NULL CHECK (message > 0),
+    reason TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    UNIQUE (work, message)
+);
+
 -- A message between the overseer and the architect of a project, its nth counting from one within the project, said at
 -- `at` by the side `who`: a request of the architect's (`Architect`), kept with the batch of the tool `act` that made
 -- it, or the overseer's words to the architect (`Overseer`). `by` is who made it, JSON, as `acted` names a maker: the

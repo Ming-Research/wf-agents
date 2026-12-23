@@ -1726,6 +1726,8 @@ export interface TalkQuestion {
   recommends: number;
   why: string;
   answer: number | null;
+  /// Why the architect withdrew it, where it did; it can then no longer be answered.
+  withdrawn?: string;
 }
 
 /// What is said in an item's talk, as having read the talk up to the message of this number, none being 0, and what.

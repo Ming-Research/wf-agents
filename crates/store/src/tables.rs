@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::observations::Observations;
-use work::talk::ItemAnswer;
+use work::talk::{ItemAnswer, ItemWithdrawal};
 use work::timed::{
     Base, Job, MachineName, MeasuredRow, MeasuredRule, MeasuredSlice, NamedTest, Picked, Reading, Short, ShortHow,
     ShortOfTime, Source, Status, Step, Test,
@@ -2021,6 +2021,24 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
     )? {
         work::talk::keep_answer(&mut out, answer);
     }
+    for withdrawal in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, message, reason FROM item_talk_withdrawals WHERE work = ?1 ORDER BY at",
+            End::at("item_talk_withdrawals"),
+        ),
+        &values,
+        |row| {
+            Ok(ItemWithdrawal {
+                at: Seq(row.get(0)?),
+                message: row.get(1)?,
+                reason: row.get(2)?,
+            })
+        },
+    )? {
+        work::talk::keep_withdrawal(&mut out, withdrawal);
+    }
     for (at, question, version, text, reservation) in rows(
         db,
         query!(
@@ -2250,6 +2268,12 @@ pub(crate) fn save(
     let item_answers = after("item_talk_answers", &held.item_answers, &given.item_answers, |answer| {
         answer.at
     })?;
+    let item_withdrawals = after(
+        "item_talk_withdrawals",
+        &held.item_withdrawals,
+        &given.item_withdrawals,
+        |withdrawal| withdrawal.at,
+    )?;
     // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
     // work's item.
     let talked: Vec<(&Talked, Time)> = (talked.iter())
@@ -3047,6 +3071,13 @@ pub(crate) fn save(
             db,
             "INSERT INTO item_talk_answers (work, at, message, version, option) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, answer.at.0, answer.message, answer.version, answer.option],
+        )?;
+    }
+    for withdrawal in item_withdrawals {
+        execute(
+            db,
+            "INSERT INTO item_talk_withdrawals (work, at, message, reason) VALUES (?1, ?2, ?3, ?4)",
+            params![w, withdrawal.at.0, withdrawal.message, withdrawal.reason],
         )?;
     }
     for m in moments {

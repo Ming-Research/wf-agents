@@ -59,6 +59,8 @@ pub struct Message {
     pub answered: bool,
     pub question: Option<ItemQuestion>,
     pub option: Option<u64>,
+    /// Why the architect took back the question, where it did.
+    pub withdrawn: Option<String>,
 }
 
 /// What one side has said that the other has not answered.
@@ -151,7 +153,8 @@ const PAGE: &str = "SELECT n, at, who, after, text, place, recipient, EXISTS (
     SELECT 1 FROM item_talk AS reply WHERE reply.item = item_talk.item
     AND reply.who = item_talk.recipient AND reply.recipient = item_talk.who AND reply.after >= item_talk.n
 ), question, (SELECT option FROM item_talk_answers WHERE work = ?4 AND message = item_talk.n
-    AND version = json_extract(item_talk.question, '$.version'))
+    AND version = json_extract(item_talk.question, '$.version')),
+    (SELECT reason FROM item_talk_withdrawals WHERE work = ?4 AND message = item_talk.n)
 FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
 
 const PLACE: &str = "SELECT place FROM item_talk WHERE item = ?1 AND n = ?2";
@@ -360,11 +363,12 @@ impl Talks {
                 row.get::<_, bool>(7)?,
                 row.get::<_, Option<String>>(8)?,
                 row.get::<_, Option<u64>>(9)?,
+                row.get::<_, Option<String>>(10)?,
             ))
         })?;
         let mut messages = Vec::new();
         for row in kept {
-            let (n, at, who, after, text, place, to, covered, question, option) = row?;
+            let (n, at, who, after, text, place, to, covered, question, option, withdrawn) = row?;
             let who = who_of(&who)?;
             let question = question
                 .as_deref()
@@ -381,6 +385,7 @@ impl Talks {
                 answered: if question.is_some() { option.is_some() } else { covered },
                 question,
                 option,
+                withdrawn,
             });
         }
         messages.reverse();

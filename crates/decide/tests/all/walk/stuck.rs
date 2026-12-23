@@ -1,7 +1,7 @@
 //! Which blocks of a cell would let a work go on that waits for what cells write and none of which will run, where its
 //! run finished as a return would have it: the walk is read on the records with that finish added.
 
-use decide::stuck_blocks;
+use decide::{AsTaken, stuck_blocks};
 use decide::{Test, TestKind, TestName};
 
 use super::support::Says;
@@ -76,6 +76,7 @@ fn stuck_after_pausing(w: &mut World, writes: &[(&str, Says)], pausing: bool) ->
         run,
         &["background".into()],
         &writes,
+        AsTaken::default(),
         &deep_is_a_choice(),
     );
     assert_eq!(
@@ -338,6 +339,7 @@ fn a_call_held_as_the_last_entry_of_the_records_does_not_hide_a_work_stuck_for_t
             run,
             &["background".into()],
             &[deep],
+            AsTaken::default(),
             &deep_is_a_choice()
         ),
         ["plan".into()]

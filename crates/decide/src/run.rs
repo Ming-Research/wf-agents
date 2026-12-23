@@ -297,6 +297,8 @@ pub struct Told {
     /// of its asked before the run began: the round was entered for the owner turning to the cell meanwhile, answers
     /// and goes on waiting, and so is held to no block its cell must write (design document `data-and-context`, 36).
     pub waits: bool,
+    /// Whether it is the results of calls its cell still waits for, among what `waits` says.
+    pub owes: bool,
     /// Whether the round was given the telling to hand in what it has now, for the owner turning to a cell before its
     /// own, after it began: it may hand in none of what its cell must write, and nothing as dealt with (design document
     /// `data-and-context`, 35). Whatever it does hand in is judged as any return is.
@@ -420,7 +422,7 @@ pub struct Stuck<'a>(pub &'a StuckBy<'a>);
 
 /// The function a [`Stuck`] holds: given what a run would finish having dealt with and the blocks it would write, the
 /// blocks of its cell that would let the work go on.
-pub type StuckBy<'a> = dyn Fn(&[BlockId], &[Write]) -> Vec<BlockId> + 'a;
+pub type StuckBy<'a> = dyn Fn(&[BlockId], &[Write], &[Asking]) -> Vec<BlockId> + 'a;
 
 impl std::fmt::Debug for Stuck<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1296,12 +1298,17 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
                 let dealt_with = consumed(&taken.dealt_with, requires);
                 let writes: Vec<Write> = taken.writes.iter().cloned().chain(committed).collect();
                 // With the return taken the work could not go on: a block its cell may write, which has no version
-                // yet, would let it. Asked of a return held to the blocks its cell must hand in, which asks for no
-                // call and no question that waits, since a call's result and the answer to a question waited for may
-                // run what nothing else would; a question that does not wait runs nothing.
-                let holds = held_to_hand_in(&came, requires);
+                // yet, would let it. Asked of a return that asks for no call and writes no question that waits, since
+                // a call's result and the answer to a question waited for may run what nothing else would; a question
+                // that does not wait runs nothing. A run entered by messages alone, or while its cell waited for an
+                // answer, is asked too: its return may end that wait and leave the work nothing to go on. One whose cell
+                // still waits for the results of calls, one told to hand in what it has, and one held back to reply are
+                // not.
+                let told = &requires.told;
+                let asks =
+                    came.calls == 0 && !came.waits && !told.owes && !told.hurried && !told.held_back_for_messages;
                 let stuck = match requires.stuck {
-                    Some(Stuck(stuck)) if holds => stuck(&dealt_with[..], &writes[..]),
+                    Some(Stuck(stuck)) if asks => stuck(&dealt_with[..], &writes[..], came.questions),
                     _ => Vec::new(),
                 };
                 if stuck.is_empty() {

@@ -251,12 +251,15 @@ pub struct TalkMessage {
     pub question: Option<TalkQuestion>,
 }
 
-/// The question this message asks and the owner's answer to that version.
+/// The question this message asks, the owner's answer to that version, and why the architect took it back where it
+/// did.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TalkQuestion {
     #[serde(flatten)]
     pub asked: work::talk::ItemQuestion,
     pub answer: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn: Option<String>,
 }
 
 /// What is said in an item's talk, as having read the talk up to the message of this number (none, 0), and what. By
@@ -483,6 +486,7 @@ fn history(
                     after,
                     question: (work::talk::question(work, n).cloned()).map(|asked| TalkQuestion {
                         answer: work::talk::answer(work, n, asked.version).map(|answer| answer.option),
+                        withdrawn: work::talk::withdrawn(work, n).map(str::to_owned),
                         asked,
                     }),
                 },
@@ -648,6 +652,7 @@ async fn one(
                     question: m.question.map(|asked| TalkQuestion {
                         asked,
                         answer: m.option,
+                        withdrawn: m.withdrawn,
                     }),
                 })
                 .collect(),

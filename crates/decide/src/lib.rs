@@ -64,7 +64,7 @@ pub use view::{
     versions_of_blocks, view, view_in, written_version,
 };
 pub use walk::{
-    Abandoning, CompletionInvalidated, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies,
+    Abandoning, AsTaken, CompletionInvalidated, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies,
     asked_in_call_row, began_while_held_back, calls_line, calls_line_before, check_completion_finish, decide,
     decide_and_count, decide_before, decide_in, decide_indexed_before, ended, ended_at, ended_at_before, ended_with,
     engine_hold, engine_hold_before, exchange_at_limit, first_let_go_on, held_back_since, hold, hold_in,

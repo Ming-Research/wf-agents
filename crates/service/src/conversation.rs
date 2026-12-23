@@ -1,6 +1,8 @@
 //! The conversation tool. The service resolves its scope from the recorded call.
 //! A read may be made again. A send and its receipt are one driver step.
 
+use std::borrow::Cow;
+
 use decide::Seq;
 use driver::{Driver, Failed, Todo, conversation};
 use engine::{Effect, Event};
@@ -48,6 +50,17 @@ fn page(
             conversation::Source::Message { n, .. } => ("message", n.to_string(), ""),
             conversation::Source::Words { cell, .. } => ("earlier", String::new(), cell.as_str()),
         };
+        let withdrawn = match &entry.source {
+            conversation::Source::Message { n, .. } => work::talk::withdrawn(kept.work, *n),
+            conversation::Source::Words { .. } => None,
+        };
+        let text = match withdrawn {
+            Some(reason) => Cow::Owned(fill(
+                &tool.texts["withdrawn"],
+                &[("text", &entry.text), ("reason", reason)],
+            )),
+            None => Cow::Borrowed(entry.text.as_ref()),
+        };
         messages.push(fill(
             &tool.texts[key],
             &[
@@ -56,7 +69,7 @@ fn page(
                 ("place", &entry.at.0.to_string()),
                 ("from", entry.from.name()),
                 ("to", entry.to.name()),
-                ("text", &entry.text),
+                ("text", &text),
             ],
         ));
     }

@@ -46,6 +46,7 @@ fn rebuilt(work: &Work) -> Work {
         short_of_time: work.short_of_time.clone(),
         talked: work.talked.clone(),
         item_answers: work.item_answers.clone(),
+        item_withdrawals: work.item_withdrawals.clone(),
         talk_questions: work.talk_questions.clone(),
         remarks: work.remarks.clone(),
         remark_reservations: work.remark_reservations.clone(),

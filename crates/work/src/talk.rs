@@ -111,11 +111,21 @@ pub struct ItemAnswer {
     pub option: u64,
 }
 
-/// What the item still asks and the choices it has received, indexed by talk message. Rebuilt as the records are read.
+/// The architect took back a question in the item's talk before the owner chose, for this reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemWithdrawal {
+    pub at: Seq,
+    pub message: u64,
+    pub reason: String,
+}
+
+/// What the item still asks, the choices it has received and the questions taken back, indexed by talk message.
+/// Rebuilt as the records are read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Questions {
     pending: SharedMap<u64, ()>,
     answered: SharedMap<u64, ItemAnswer>,
+    withdrawn: SharedMap<u64, String>,
 }
 
 /// Adds a talk message and indexes a question where the message asks one.
@@ -133,7 +143,19 @@ pub fn keep_answer(work: &mut Work, answer: ItemAnswer) {
     work.item_answers.push(answer);
 }
 
-/// The unanswered questions, oldest first. Reading them steps past ordinary talk and answered questions.
+/// Adds a withdrawal and clears the wait for its question.
+pub fn keep_withdrawal(work: &mut Work, withdrawal: ItemWithdrawal) {
+    (work.talk_questions.withdrawn).insert(withdrawal.message, withdrawal.reason.clone());
+    work.talk_questions.pending.remove(&withdrawal.message);
+    work.item_withdrawals.push(withdrawal);
+}
+
+/// Why the question at this message was taken back, where it was.
+pub fn withdrawn(work: &Work, message: u64) -> Option<&str> {
+    work.talk_questions.withdrawn.get(&message).map(String::as_str)
+}
+
+/// The questions neither answered nor withdrawn, oldest first. Reading them steps past ordinary talk and the rest.
 pub fn pending(work: &Work) -> impl Iterator<Item = (u64, &ItemQuestion)> {
     work.talk_questions
         .pending
@@ -181,7 +203,7 @@ pub fn answer(work: &Work, message: u64, version: u64) -> Option<&ItemAnswer> {
 /// What a fresh, exact answer would do, for the caller that checks and applies its effects.
 pub fn action_of_answer(work: &Work, message: u64, version: u64, option: u64) -> Option<ChoiceAction> {
     let question = question(work, message)?;
-    if question.version != version || answer(work, message, version).is_some() {
+    if question.version != version || answer(work, message, version).is_some() || withdrawn(work, message).is_some() {
         return None;
     }
     Some(question.option(option)?.action)

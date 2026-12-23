@@ -868,6 +868,44 @@ async fn a_work_line_can_read_its_items_talk_but_cannot_name_another_item_or_sen
     assert_eq!(trial.work(work).talked.len(), 1);
 }
 
+// The architect asks in an item's talk, takes the question back and reads the talk: the read says it was withdrawn
+// and why. Fails where `conversation` gives the question alone.
+#[tokio::test(start_paused = true)]
+async fn the_conversation_says_a_withdrawn_question_with_its_reason() {
+    let batch = concat!(
+        r##"{"why": "The other answer settled it.", "acts": ["##,
+        r##"{"ask_item": "#3", "choice": {"ask": "Which greeting?", "options": ["##,
+        r##"{"does": "Say hello", "follows": "Short."}, "##,
+        r##"{"does": "Say good morning", "follows": "Longer."}], "##,
+        r##""recommends": 1, "why": "Short reads well."}}, "##,
+        r##"{"withdraw_question": "#3", "message": 1, "reason": "Another answer settled it."}]}"##,
+    );
+    let read = r#"{ tool = "conversation", input = '{"item":3,"before":0}' }"#;
+    let script = script_asking(&format!("{}, {read}", act(batch)));
+    let forks = Forks {
+        acting: Some(acting()),
+        not_kept: ["conversation".to_owned()].into(),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script, (None, None), Scripted::halts(), forks);
+    let work = add_root(&mut trial);
+    let (item, _) = trial.add("First item", &[]);
+    assert_eq!(item, ItemNumber(3), "the requests name the item as #3");
+    trial.let_on(work);
+    let acted = until_acted(&mut trial, work, 1).await;
+    assert_eq!(acted, ["Every act was made."]);
+    let page = loop {
+        if let Some((_, Some(result))) = calls_of(&trial.work(work), "conversation").first() {
+            break result.clone();
+        }
+        assert!(trial.step().await.is_some(), "the read never had its result");
+    };
+    assert!(
+        page.contains("Which greeting?\nWithdrawn: Another answer settled it."),
+        "{page}"
+    );
+}
+
 // The end of an item as merged outside the engine is made where the project's host says the pull request is merged,
 // whatever the watch of main read, the item being one an earlier act of the batch adds; and is refused with the host's
 // words where it does not, nothing of the batch being made. Fails where the call is answered before the host is asked,

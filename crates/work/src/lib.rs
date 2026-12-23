@@ -181,6 +181,8 @@ pub struct Work {
     pub talked: List<Talked>,
     /// Each accepted answer to an item question, in order.
     pub item_answers: List<talk::ItemAnswer>,
+    /// Each item question the architect took back, in order.
+    pub item_withdrawals: List<talk::ItemWithdrawal>,
     /// The index made from the talk's questions and answers.
     pub talk_questions: talk::Questions,
     /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
@@ -324,6 +326,7 @@ macro_rules! own_lists {
             $w.kept_time,
             $w.talked,
             $w.item_answers,
+            $w.item_withdrawals,
             $w.remarks,
             $w.made_again,
             $w.query_outcomes
@@ -404,6 +407,7 @@ impl Work {
             kept_time,
             talked,
             item_answers,
+            item_withdrawals,
             talk_questions,
             remarks,
             remark_reservations,
@@ -451,6 +455,7 @@ impl Work {
             kept_time: kept_time.clone(),
             talked: talked.clone(),
             item_answers: item_answers.clone(),
+            item_withdrawals: item_withdrawals.clone(),
             talk_questions: talk_questions.clone(),
             remarks: remarks.clone(),
             remark_reservations: remark_reservations.clone(),
@@ -508,6 +513,7 @@ impl Work {
         hold(&mut self.kept_time, place, |e| e.at);
         hold(&mut self.talked, place, |e| e.at);
         hold(&mut self.item_answers, place, |e| e.at);
+        hold(&mut self.item_withdrawals, place, |e| e.at);
         hold(&mut self.remarks, place, |e| e.at);
         let r = &self.records;
         self.asked_at_finish
@@ -549,6 +555,7 @@ impl Work {
             && self.kept_time.held_from() == 0
             && self.talked.held_from() == 0
             && self.item_answers.held_from() == 0
+            && self.item_withdrawals.held_from() == 0
             && self.remarks.held_from() == 0
             && self.asked_at_finish.held_from().is_none()
             && self.why_cancelled.held_from().is_none()

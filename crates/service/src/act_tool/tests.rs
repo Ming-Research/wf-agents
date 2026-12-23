@@ -310,6 +310,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
         r##"{"does": "Study one case", "follows": "The first question is answered."}, "##,
         r##"{"does": "Study two cases", "follows": "Both cases get an answer."}], "##,
         r##""recommends": 2, "why": "A comparison would help."}}, "##,
+        r##"{"withdraw_question": "#2", "message": 7, "reason": "The other answer settled it."}, "##,
         r##"{"tell": "two", "text": "Your item waits."}, "##,
         r##"{"tell": "overseer", "text": "Install the linker."}, "##,
         r##"{"observe": "Slow start", "text": "It took a minute.", "tags": ["speed"], "engine": true}, "##,
@@ -362,6 +363,11 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
                     why: "A comparison would help.".to_string(),
                     pause: None,
                 },
+            },
+            BatchAct::WithdrawItemQuestion {
+                item: item(2),
+                message: 7,
+                reason: "The other answer settled it.".to_string(),
             },
             BatchAct::Tell {
                 to: Hearer::Architect("two".to_string()),
@@ -996,4 +1002,16 @@ fn a_main_written_the_wrong_way_round_is_refused_with_the_item_it_is_set_on() {
         "{said}"
     );
     assert!(!said.contains("main="), "{said}");
+}
+
+// A withdrawal that names no message, or gives a reason of no words, is refused with why, and nothing of it is read:
+// the owner is shown the reason, and the message says which question. Fails where either is passed to the driver.
+#[test]
+fn a_withdrawal_without_a_message_or_a_reason_is_refused() {
+    let no_message = refused(&request(r##"{"withdraw_question": "#2", "reason": "Settled."}"##));
+    assert!(no_message.contains("needs `message`"), "{no_message}");
+    let no_reason = refused(&request(
+        r##"{"withdraw_question": "#2", "message": 3, "reason": " "}"##,
+    ));
+    assert!(no_reason.contains("needs `reason`"), "{no_reason}");
 }

@@ -213,6 +213,18 @@ impl World {
         self.install(self.flow.cells().to_vec());
     }
 
+    /// Makes this source outside the work the writer of the block, a value of which other than its default holds back
+    /// the work's rounds: as the item's standing in the running scope and on hold does.
+    pub fn holding_rounds(&mut self, block: &str, source: &str) {
+        let outsiders = Outsiders {
+            outside: Some(source.to_string()),
+            holds_rounds: true,
+            ..Outsiders::default()
+        };
+        self.outsiders.insert(block.into(), outsiders);
+        self.install(self.flow.cells().to_vec());
+    }
+
     /// Makes this source outside the work the writer of the block, what it writes changing only as the owner acts, as
     /// the record of the questions changes only as the owner answers them.
     pub fn written_outside_by_owner(&mut self, block: &str, source: &str) {
@@ -611,6 +623,44 @@ impl World {
     /// Something outside the work writes the block.
     pub fn outside_writes(&mut self, block: &str) -> Seq {
         self.outsider_writes(block, Outsider::Outside, None)
+    }
+
+    /// Makes the cell take the block as a queue of which a run is told at most so many entries.
+    pub fn told_at_most(&mut self, cell: &str, block: &str, most: u32) {
+        let mut cells = self.flow.cells().to_vec();
+        let taking = (cells.iter_mut())
+            .find(|c| c.id.as_str() == cell)
+            .expect("a cell of the flow");
+        let most = std::num::NonZeroU32::new(most).expect("at least one");
+        taking.told_at_most.insert(block.into(), most);
+        let line_inputs = [BlockId::from(block)];
+        self.install(cells);
+        self.flow = self.flow.clone().with_line_inputs(line_inputs);
+    }
+
+    /// The architect sends the line a message: written from outside into the line's queue, with both roles of the
+    /// exchange, as every message of another agent is.
+    pub fn architect_says(&mut self, block: &str) -> Seq {
+        self.agent_says(block, "architect")
+    }
+
+    /// The same from this sender.
+    pub fn agent_says(&mut self, block: &str, sender: &str) -> Seq {
+        let at = self.tick();
+        self.records.push_written(Written {
+            block: block.into(),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            said_to: None,
+            exchange: Some(decide::Exchange {
+                sender: sender.into(),
+                recipient: "main".into(),
+            }),
+            empty: false,
+            at,
+        });
+        at
     }
 
     /// A person writes prose into the block, and the entry says the change does not matter.

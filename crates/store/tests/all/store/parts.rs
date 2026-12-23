@@ -64,6 +64,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.flows.iter().map(|e| e.at));
     places.extend(part.kept_time.iter().map(|e| e.at));
     places.extend(part.talked.iter().map(|e| e.at));
+    places.extend(part.item_withdrawals.iter().map(|e| e.at));
     places.extend(part.remarks.iter().map(|e| e.at));
     places
 }
@@ -525,6 +526,15 @@ fn every_list() -> Work {
         text: "Why?".to_string(),
         question: None,
     });
+    let place = at(&w);
+    work::talk::keep_withdrawal(
+        &mut w,
+        work::talk::ItemWithdrawal {
+            at: place,
+            message: 1,
+            reason: "Settled elsewhere.".to_string(),
+        },
+    );
     // What came back of the first round of the first run, which its observation belongs to.
     w.back.insert(
         (run, 1),
@@ -596,6 +606,7 @@ fn put(made: &mut Work, part: Work) {
         kept_time,
         talked,
         item_answers,
+        item_withdrawals,
         talk_questions: _,
         remarks,
         remark_reservations: _,
@@ -738,6 +749,9 @@ fn put(made: &mut Work, part: Work) {
     for answer in item_answers {
         work::talk::keep_answer(made, answer);
     }
+    for withdrawal in item_withdrawals {
+        work::talk::keep_withdrawal(made, withdrawal);
+    }
     for remark in remarks {
         work::remark::keep(made, remark);
     }
@@ -803,6 +817,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.waited.len(),
         whole.kept_time.len(),
         whole.talked.len(),
+        whole.item_withdrawals.len(),
         whole.remarks.len(),
         whole.observed.positions().len(),
         whole.acted.len(),
