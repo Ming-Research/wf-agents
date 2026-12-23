@@ -793,7 +793,7 @@ async fn a_piece_ended_unresolved_before_the_last_look_leaves_the_measurement_st
         .find(|line| line.starts_with("- costly, `rps`, head over base, "))
         .expect("the costly piece's line");
     assert!(
-        costly.contains(", 6 rounds: ") && costly.contains("not told apart when the time ran out"),
+        costly.contains(", 6 rounds: ") && costly.contains("ended for time, not told apart"),
         "{costly}"
     );
     assert!(
@@ -1337,25 +1337,47 @@ async fn the_result_says_once_for_each_deciding_metric_the_resolution_it_was_jud
     );
 }
 
-// A piece ended for time says the rounds its estimate needs and the time they would take, in the words `state_beyond`
-// and `state_unresolved` of `flow/agents/tools/run_tests.toml`, and the measurement says it stopped for time: the
-// first slice's job takes the whole minute its slices may take, so no slice fits; `near`, whose estimate is 6 rounds,
-// ends unresolved, and `far`, whose estimate is 762 rounds, ends beyond. The estimates are what the research's script
-// gives these ratios (`e2` of `research/measurement-rounds-by-data.py`, run on them), and the time is the rounds still
-// to run at 0.3 seconds a round, the three sides' tenths. Milliseconds alone; the one test that reads the two words of
-// a piece ended for time whole.
+// A piece ended for time says the rounds its estimate needs and the time they would take, in the words `state_beyond`,
+// `state_unresolved` and `state_ended_enough` of `flow/agents/tools/run_tests.toml`, and the measurement says it stopped
+// for time: the first slice's job takes the whole minute its slices may take, so no slice fits; `near`, whose estimate is
+// 6 rounds, ends unresolved with no count or time, as it ran those rounds, `mid`, whose estimate is 12 rounds, ends
+// unresolved with both, and `far` ends beyond for its requests a second, whose estimate is 762 rounds, its 99th
+// percentile, which the request has decide and whose estimate is 6 rounds, saying neither. The estimates are what the
+// research's script gives these ratios (`e2` of `research/measurement-rounds-by-data.py`, run on them), and the time is
+// the rounds still to run at 0.3 seconds a round, the three sides' tenths. Milliseconds alone; the one test that reads
+// the words of a piece ended for time whole.
 #[tokio::test]
 async fn a_piece_ended_for_time_says_the_rounds_its_estimate_needs_and_their_time() {
     let hub = Hub::new().with(measuring);
     let head = hub.committed().await;
     let far = [120000.0, 180000.0, 135000.0, 165000.0, 127500.0, 172500.0];
+    let mid = [146250.0, 152250.0, 148500.0, 151500.0, 149250.0, 150750.0];
+    // The head's 99th percentile of `far`, as far off the base's 0.31 in each round as `WIDE` is off 150,000.
+    let mut rows = bench(1..=6, &[("far", far), ("mid", mid), ("near", WIDE)]);
+    for (at, p99) in [0.3007, 0.3193, 0.3069, 0.3131, 0.31, 0.31].into_iter().enumerate() {
+        let (round, rps) = (at + 1, far[at]);
+        rows = rows.replacen(
+            &format!("head,{round},far,0.1,{rps},0.29"),
+            &format!("head,{round},far,0.1,{rps},{p99}"),
+            1,
+        );
+    }
     hub.github().of_workflow(
         "measure.yml",
         &head,
         vec![passed("bench")],
-        Some(("measurement", uploaded(&bench(1..=6, &[("far", far), ("near", WIDE)])))),
+        Some(("measurement", uploaded(&rows))),
     );
-    let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("run");
+    let mut asked = measured(&["compare"]);
+    asked.measure[0].resolution = BTreeMap::from([("p99_ms".to_string(), flow::agents::Resolution(0.02))]);
+    let said = hub.named_check(&asked).await.unwrap().expect("run");
+    assert!(
+        said.contains(
+            "- far, `p99_ms`, head over base, 6 rounds: medians 0.31 over 0.31 ms; -3.00 to +3.00; ended for time, not \
+             told apart\n"
+        ),
+        "{said}"
+    );
     assert!(
         said.contains(
             "- far, `rps`, head over base, 6 rounds: medians 150000 over 150000 requests/s; -20.00 to +20.00; ended for \
@@ -1365,8 +1387,15 @@ async fn a_piece_ended_for_time_says_the_rounds_its_estimate_needs_and_their_tim
     );
     assert!(
         said.contains(
-            "- near, `rps`, head over base, 6 rounds: medians 150000 over 150000 requests/s; -3.00 to +3.00; not told \
-             apart when the time ran out: it needs about 6 rounds, 0 seconds more\n"
+            "- mid, `rps`, head over base, 6 rounds: medians 150000 over 150000 requests/s; -2.50 to +1.50; not told \
+             apart when the time ran out: it needs about 12 rounds, 1 second more\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "- near, `rps`, head over base, 6 rounds: medians 150000 over 150000 requests/s; -3.00 to +3.00; ended for \
+             time, not told apart\n"
         ),
         "{said}"
     );

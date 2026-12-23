@@ -1096,8 +1096,8 @@ impl Inner {
             Ok(dir) => dir,
             Err(why) => return failed_before(begun.left(), why),
         };
-        // A round begun anew of a cell that takes main in takes it into the work's branch, at the run's first round;
-        // one of a cell on a line that follows main has the work's directory moved to the head of main the run is to
+        // A round begun anew of a cell that takes main in takes it into the work's branch, at the first round of a run
+        // that was not entered for the results of calls ([`Inner::caught_up`]); one of a cell on a line that follows main has the work's directory moved to the head of main the run is to
         // see instead, with no merge, the work having no branch ([`follows`]). A try an engine that ended left goes on
         // as it stood.
         let with_main = WithMain::of(&round.cell);
@@ -1701,7 +1701,8 @@ impl Inner {
     }
 
     /// What came of taking main in as the round's run started, as it was kept; taken in and kept first at the run's
-    /// first round. None for a later round of a run that kept nothing, which started before its cell took main in.
+    /// first round. None for a later round of a run that kept nothing, which started before its cell took main in, and
+    /// for a run entered for the results of calls, which goes on with what the run that asked for them began.
     /// With it, whether the repository's configuration was found to name nothing just now, by a take-in made here that
     /// went through, and not read back from what an earlier process kept or refused.
     pub(crate) async fn caught_up(
@@ -1720,7 +1721,9 @@ impl Inner {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", named())),
         }
-        if round.number != 1 {
+        // A return that asks for calls ends its run, so their results are the first round of a run of their own. Main
+        // taken in there would move the head past the commit those calls ran on.
+        if round.number != 1 || matches!(round.given, work::Given::Results(_)) {
             return Ok(None);
         }
         let whose = Whose {
@@ -5287,6 +5290,37 @@ mod tests {
         assert!(!marked.exists(), "the merge driver was run");
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
+    }
+
+    // A return that asks for calls ends its run, and their results enter a run of their own, at its first round. Main
+    // has moved since the work started: that round takes nothing in, so the head stays the commit the calls ran on, and
+    // a round given its task takes it in. Fails where the first moves the branch.
+    #[tokio::test]
+    async fn a_run_entered_for_the_results_of_calls_takes_nothing_of_main_in() {
+        use crate::git::tests::{Repo, commit, run};
+        let repo = Repo::new("true");
+        let place = repo.place(WorkNumber(1));
+        let worktree = place.dir.display().to_string();
+        run(
+            &repo.project.repo,
+            &["worktree", "add", "-q", "-b", &place.branch, &worktree, "main"],
+        );
+        commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+        let head = || run(&place.dir, &["rev-parse", "HEAD"]);
+        let began = head();
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, mut round) = given_round_of(dir.path(), Work::default());
+        let (of, _) = of_repo(&repo);
+        round.given = work::Given::Results(vec![HaltId(1)]);
+        let caught = agents.inner.caught_up(&round, &place, &of).await.expect("caught up");
+        assert_eq!(head(), began, "main was taken in");
+        assert!(caught.is_none(), "{caught:?}");
+        round.given = work::Given::Task;
+        let (caught, _) = (agents.inner.caught_up(&round, &place, &of).await)
+            .expect("caught up")
+            .expect("main is taken in");
+        assert!(matches!(caught.outcome, catch_up::Outcome::TookIn { .. }), "{caught:?}");
+        assert_ne!(head(), began);
     }
 
     // The check before the merge holds the work to the lists of changed files: a list its judge has not dealt with,

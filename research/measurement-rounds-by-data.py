@@ -366,8 +366,9 @@ CAP = 6000
 
 
 def ratio_walk(twins: list, candidates: list, resolution: float, looks: list):
-    """One comparison of ratios taken to its stop as the engine's rule judges it: the twin's rule T2 and the looks
-    question 2 took, a candidate's interval within `1 - resolution` to `1 + resolution` stopping it as within. Gives how
+    """One comparison of ratios taken to its stop as the engine's rule judges it, at the looks question 2 took: a twin
+    whose interval holds no 1 makes the distance of its farther end from 1 the margin of every verdict, and where that
+    interval also reaches beyond `1 - resolution` to `1 + resolution` there is no verdict, as by rule T2. Gives how
     it ended (`higher`, `lower`, `within`, `biased`, or `going` at the last look), the rounds of the look it ended at,
     and at each look where it went on, the rounds `e2` estimates, with the target of that resolution."""
     doubted, estimates = False, []
@@ -375,21 +376,48 @@ def ratio_walk(twins: list, candidates: list, resolution: float, looks: list):
         twin, candidate = sorted(twins[:look]), sorted(candidates[:look])
         twin_low, twin_high = ends(twin)
         low, high = ends(candidate)
-        if twin_low > 1 or twin_high < 1:
+        shifted = twin_low > 1 or twin_high < 1
+        bias = max(abs(twin_low - 1), abs(twin_high - 1)) if shifted else 0.0
+        if shifted and (twin_low < 1 - resolution or twin_high > 1 + resolution):
             if doubted:
                 return "biased", look, estimates
             doubted = True
+            bias = 0.0
         else:
             doubted = False
-            if low > 1:
+            if low > 1 + bias:
                 return "higher", look, estimates
-            if high < 1:
+            if high < 1 - bias:
                 return "lower", look, estimates
-            if 1 - resolution <= low and high <= 1 + resolution:
+            if 1 - resolution + bias <= low and high <= 1 + resolution - bias:
                 return "within", look, estimates
         logs = sorted(math.log(ratio) for ratio in candidate)
         estimates.append((look, e2(logs, CAP, math.log(1 + resolution), quantile)))
     return "going", looks[-1], estimates
+
+
+# Twins shifted from 1, against candidates that meet each side of the margin of a resolution of 0.01: a large change past
+# a tiny bias, a small one past it, one on the far side of a bias near the resolution, and one straddling the margin; then
+# twins under 1, one within the resolution whose far end alone makes a margin that holds a candidate above 1, and one
+# beyond the resolution. Each is six rounds of twin and of candidate ratios, repeated to the last look; no ratio lies
+# near a bar.
+TINY = [1.0001, 1.0002, 1.00015, 1.00012, 1.00018, 1.00016]
+SHIFTED = [
+    (TINY, [0.71, 0.712, 0.708, 0.709, 0.711, 0.7105]),
+    (TINY, [1.004, 1.005, 1.006, 1.0045, 1.0055, 1.0052]),
+    ([1.0088, 1.009, 1.0092, 1.0089, 1.0091, 1.00905], [0.9948, 0.995, 0.9952, 0.9949, 0.9951, 0.99505]),
+    ([1.0018, 1.002, 1.0022, 1.0019, 1.0021, 1.00205], [1.001, 1.007, 1.003, 1.0095, 1.005, 1.009]),
+    ([0.991, 0.999, 0.993, 0.997, 0.994, 0.996], [1.004, 1.005, 1.006, 1.0045, 1.0055, 1.0052]),
+    ([0.969, 0.971, 0.9695, 0.9705, 0.9692, 0.9708], [1.048, 1.052, 1.049, 1.051, 1.0495, 1.0505]),
+]
+
+
+def vector(out, resolution: float, twins: list, candidates: list, looks: list) -> None:
+    """One sequence's line: what the rule gives it, and as many of its ratios as it ran."""
+    end, after, estimates = ratio_walk(twins, candidates, resolution, looks)
+    out.writerow([resolution, end, after, " ".join(f"{look}:{n}" for look, n in estimates),
+                  " ".join(f"{ratio:.6f}" for ratio in twins[:after]),
+                  " ".join(f"{ratio:.6f}" for ratio in candidates[:after])])
 
 
 def vectors_command() -> int:
@@ -411,10 +439,9 @@ def vectors_command() -> int:
                 # Each ratio as six decimals, which both implementations read from the file as the same number.
                 twins = [float(f"{math.exp(unit * twin):.6f}") for twin, _ in rounds]
                 candidates = [float(f"{math.exp(unit * candidate):.6f}") for _, candidate in rounds]
-                end, after, estimates = ratio_walk(twins, candidates, resolution, looks)
-                out.writerow([resolution, end, after, " ".join(f"{look}:{n}" for look, n in estimates),
-                              " ".join(f"{ratio:.6f}" for ratio in twins[:after]),
-                              " ".join(f"{ratio:.6f}" for ratio in candidates[:after])])
+                vector(out, resolution, twins, candidates, looks)
+    for twins, candidates in SHIFTED:
+        vector(out, 0.01, twins * (LIMIT // len(twins)), candidates * (LIMIT // len(candidates)), looks)
     return 0
 
 

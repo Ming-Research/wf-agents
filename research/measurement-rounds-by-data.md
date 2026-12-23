@@ -386,3 +386,28 @@ it only make a slice harder to fit and the look shorter. A piece that goes on st
 that fits: one taken after it goes on only where a slice of them all fits and its own need, which is no smaller, is
 within their look. The plan takes the one rule; pieces that need the same rounds are taken in the order of their
 names. The rule is not claimed to keep the most pieces running.
+
+### The twin's bias is a margin, 22 December 2026
+
+This supersedes "The rule stands as question 2 took it" above, and rule T2 where a twin's bias is within the
+resolution. A twin whose interval held no 1, however little it missed it, gave no verdict, so that a
+measurement far more exact than it was asked to be could tell nothing: twins of -0.02 to -0.00 in a hundred against a
+resolution of 1 left candidates 29 in a hundred lower without a conclusion (observation O4087).
+
+The rule now: the margin `b` is 0 where the twin's interval holds 1, and otherwise the distance from 1 of its farther
+end. Where the twin holds no 1 and reaches beyond `1 - r` to `1 + r`, there is no verdict, and `biased` at the second
+look running, as before. Otherwise a comparison ends higher where its interval lies above `1 + b`, lower where below
+`1 - b`, within where inside `1 - r + b` to `1 + r - b`, and else goes on. With `b` 0 this is the rule as it was.
+
+The estimate takes no margin. It decides which pieces end for time, and its factor 0.4 was measured without one. The
+margin is what one look's twin showed, which usually shrinks at the next, while a target near or under 0 estimates the
+most rounds there are and ends the piece at once, with every metric of it. The cost: a comparison the margin alone holds
+open goes on until its interval clears or its time ends, which can be the measurement's whole limit, where the second
+look ended it before. Its estimate can then be no more than the rounds run, and the result gives no rounds and no time
+still needed.
+
+Not taken: the rule question 8 names, a twin within the resolution being sound and the normal verdicts applying. It
+ends more comparisons, and it can report the machine's bias as a change, or hide a change behind it. The margin costs
+the small changes a large bias leaves undecided. Nothing was simulated again: for a twin that holds 1 the rule is the
+one simulated, and for one that holds none the margin only asks more of a verdict than the rule question 8 names.
+

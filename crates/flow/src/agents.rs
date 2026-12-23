@@ -2225,8 +2225,8 @@ pub struct Measurement {
     /// The side of `sides` every other is compared with, as the ratio of its value over this side's.
     pub reference: String,
     /// The side of `sides` that is a second copy of the reference, the control: its ratios over the reference's are the
-    /// measurement's own noise, and an interval of them that holds no 1 at two looks running ends a piece with no
-    /// conclusion.
+    /// measurement's own noise. An interval of them that holds no 1 is the margin the verdicts must clear, and one that
+    /// also reaches beyond the resolution at two looks running ends a piece with no conclusion.
     pub twin: String,
     /// The part of the reference's value each metric that decides is to be told to, such as `0.02`: a piece is measured
     /// until each of its comparisons of these metrics is told apart or known to lie within it. A metric of `metrics`
@@ -3589,13 +3589,15 @@ pub struct MeasurementWords {
     pub unratioed: String,
     /// What a comparison came to: higher, lower, within `{part}` in a hundred, biased by its twin, ended for time with
     /// `{rounds}` its estimate and `{time}` the time the rounds still to run would take, the same where the time ran
-    /// out, going on where the measurement stopped first, and reported only.
+    /// out, going on where the measurement stopped first, and reported only. `state_ended_enough` is said in place
+    /// of `state_beyond` and `state_unresolved` where the estimate is no more than the rounds it ran.
     pub state_higher: String,
     pub state_lower: String,
     pub state_within: String,
     pub state_biased: String,
     pub state_beyond: String,
     pub state_unresolved: String,
+    pub state_ended_enough: String,
     pub state_going: String,
     pub state_reported: String,
     /// A twin's line: its interval holds 1, holds no 1, or it has none.

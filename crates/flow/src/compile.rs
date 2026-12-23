@@ -408,8 +408,8 @@ pub struct CellSpec {
     /// How many levels above its item's level its line's file writes, as written; none for an engine cell. It is not
     /// the level the cell's rounds really run at: the work's `cell_level` and `raise` say that.
     pub levels_above: u32,
-    /// The work's branch takes the latest main in as each run of the cell starts, as an agent cell that changes the
-    /// code says; an engine cell's never does.
+    /// The work's branch takes the latest main in as each run of the cell starts, but a run entered for the results of
+    /// calls, as an agent cell that changes the code says; an engine cell's never does.
     pub takes_main: bool,
     /// The cell takes the turn of its work's project, as its file says ([`decide::Cell::turn`]).
     pub takes_turn: bool,

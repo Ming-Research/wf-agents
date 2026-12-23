@@ -1913,7 +1913,8 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
              timed on 1 core(s). It stopped because every piece ended.\n\n\
              `rps` is judged to 2 in a hundred of the reference's value, as the declaration gives it.\n\n\
              The comparisons, each a side's value over the reference's, round by round, with the interval at 95 in a \
-             hundred of the median of those ratios, as parts in a hundred off 1:\n\
+             hundred of the median of those ratios, as parts in a hundred off 1. Where the twin of a deciding metric \
+             holds no 1 but lies within the resolution, a verdict must also clear its farther end's distance from 1:\n\
              - set, `p99_ms`, head over base, 6 rounds: medians 0.29 over 0.31 ms; -6.45 to -6.45; reported, deciding \
              nothing\n\
              - set, `p99_ms`, twin over base, 6 rounds: medians 0.31 over 0.31 ms; +0.00 to +0.00; the twin: its \
@@ -1990,9 +1991,9 @@ async fn a_measurement_that_may_take_the_gate_and_holds_no_place_for_it_is_refus
     let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("said");
     assert_eq!(
         said,
-        "Nothing was run: the measurement compare may run on 14900k, where it must take the machine's gate, and its \
-         declaration has no input that holds {gate}, by which the engine tells the workflow to take it. Nothing was \
-         pushed."
+        "Nothing was run: the measurement compare may run on 14900k, which the installation's `machines.engine_only` \
+         does not name, so it must take the machine's gate there, and its declaration has no input that holds {gate}, \
+         by which the engine tells the workflow to take it. Nothing was pushed."
     );
     assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
     // Where the only machine it may run on is GitHub's own, each run has a machine of its own and takes no gate: no

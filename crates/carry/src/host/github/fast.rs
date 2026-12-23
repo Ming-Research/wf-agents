@@ -5913,6 +5913,10 @@ fn comparison_said(
         // default: a comparison within its resolution is of a deciding metric, which has one.
         State::Within => fill(&said.state_within, &[("part", &hundred(resolution.unwrap_or(0.0)))]),
         State::Biased => said.state_biased.clone(),
+        // An estimate no more than the rounds run has no rounds or time still needed to say.
+        State::Beyond | State::Unresolved if comparison.estimate.is_some_and(|of| of.rounds <= comparison.rounds) => {
+            said.state_ended_enough.clone()
+        }
         State::Beyond => estimate(&said.state_beyond),
         State::Unresolved => estimate(&said.state_unresolved),
         State::Going => said.state_going.clone(),

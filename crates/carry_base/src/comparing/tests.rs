@@ -159,22 +159,23 @@ fn a_comparison_ends_higher_lower_or_within_by_its_interval_and_goes_on_otherwis
     assert_eq!(of(&going, "build", "total", "twin").state, State::Twin(Some(true)));
 }
 
-// A twin whose interval holds no 1 gives its comparisons no verdict at that look, ends them biased where it holds no 1
-// at the next look either, and lets them be judged as any other where it holds 1 again. Microseconds.
+// A twin whose interval holds no 1 and reaches beyond the resolution gives its comparisons no verdict at that look,
+// ends them biased where it does so at the next look too, and lets them be judged as any other where it holds 1 again.
+// Microseconds.
 #[test]
-fn a_twin_that_holds_no_1_stops_a_verdict_and_ends_the_comparison_biased_only_at_two_looks_running() {
+fn a_twin_beyond_the_resolution_stops_a_verdict_and_ends_the_comparison_biased_only_at_two_looks_running() {
     let total = declared(&[("total", Some(0.02))]);
     let candidate = [0.995, 1.005, 1.0, 0.998, 1.003, 1.001];
     let biased_twin = |rounds: [f64; 6]| -> Vec<(f64, f64)> { rounds.into_iter().zip(candidate).collect() };
     // Held no 1 at the first look: no verdict, though the candidate is within.
-    let first = slice(runs("build", 1, &biased_twin([1.01; 6]), 1));
+    let first = slice(runs("build", 1, &biased_twin([1.03; 6]), 1));
     let judged = judge(&total, std::slice::from_ref(&first), AMPLE);
     assert_eq!(of(&judged, "build", "total", "candidate").state, State::Going);
     assert_eq!(of(&judged, "build", "total", "twin").state, State::Twin(Some(false)));
     let next = judged.next.expect("a next slice");
     assert_eq!((next.first, next.rounds), (7, 6));
     // Holds no 1 at the second look either: biased.
-    let again = slice(runs("build", 7, &biased_twin([1.01; 6]), 1));
+    let again = slice(runs("build", 7, &biased_twin([1.03; 6]), 1));
     let judged = judge(&total, &[first.clone(), again], AMPLE);
     let comparison = of(&judged, "build", "total", "candidate");
     assert_eq!(comparison.state, State::Biased);
@@ -182,7 +183,7 @@ fn a_twin_that_holds_no_1_stops_a_verdict_and_ends_the_comparison_biased_only_at
     assert_eq!(judged.next, None);
     // Holds 1 again at the second look: its six rounds under 1 and six over put 1 in its interval of twelve, and the
     // candidate is judged within.
-    let back = slice(runs("build", 7, &biased_twin([0.99; 6]), 1));
+    let back = slice(runs("build", 7, &biased_twin([0.97; 6]), 1));
     let judged = judge(&total, &[first, back], AMPLE);
     assert_eq!(of(&judged, "build", "total", "candidate").state, State::Within);
     assert_eq!(of(&judged, "build", "total", "twin").state, State::Twin(Some(true)));
@@ -296,6 +297,22 @@ fn a_reported_metric_keeps_no_piece_measured_and_its_interval_is_of_every_round_
     let ratio = 4.0 * 1.01 / 4.0;
     assert_eq!(cargo.interval, Some((ratio, ratio)));
     assert_eq!(of(&judged, "quiet", "cargo", "candidate").rounds, 6);
+}
+
+// The margin of a twin holds a comparison open and ends no piece for time: the twin's interval holds no 1 and reaches
+// 0.9 in a hundred of a resolution of 1, the candidate's neither clears that margin nor lies within what it leaves, and
+// the time allows hundreds of rounds, so it goes on to a next slice. Fails where the estimate takes the margin off its
+// target, which leaves none and ends the piece beyond. Microseconds.
+#[test]
+fn a_twins_margin_ends_no_piece_for_time() {
+    let total = declared(&[("total", Some(0.01))]);
+    let rounds: Vec<(f64, f64)> = ([1.001, 1.009, 1.003, 1.007, 1.002, 1.005].into_iter())
+        .zip([0.998, 1.012, 1.0, 1.008, 1.002, 1.006])
+        .collect();
+    // 18 runs of a second: 3000 s is ample for later slices, and far under 0.4 of CAP rounds of 3 s.
+    let judged = judge(&total, &[slice(runs("build", 1, &rounds, 1))], 3000.0);
+    assert_eq!(of(&judged, "build", "total", "candidate").state, State::Going);
+    assert_eq!(judged.next.expect("a next slice").pieces, vec!["build".to_string()]);
 }
 
 /// Six rounds of a candidate whose estimate is hundreds of rounds, spread wide.

@@ -13,14 +13,17 @@
 //!   hold 1.
 //! - A metric with a resolution decides: its comparisons end, and a piece is measured while one of them goes on. A
 //!   metric with none is reported: its interval is of every round its piece ran, and it keeps no piece measured.
+//! - A twin whose interval holds no 1 shows a bias: the distance from 1 of its interval's farther end is the margin
+//!   every comparison of its piece and metric must clear at that look. Where that interval also reaches beyond `1 - r`
+//!   to `1 + r`, the bias is more than the measurement is asked to tell, and there is no verdict.
 //! - A look follows each slice, after 6, 12, 24, 48, ... rounds: the first slice runs 6 rounds, the fewest an interval
 //!   at 95 in a hundred needs, and each later one as many rounds as all before it. Looking after every 6 rounds would
 //!   stop 13.8 comparisons in a hundred with no change as changed where the noise is large, over the 10 the research
 //!   allowed, and the doubling looks 9.8 (its question 2).
-//! - At a look, for each deciding comparison that goes on: where the twin's interval does not hold 1 there is no verdict,
-//!   and where it held no 1 at the look before either the comparison ends `Biased`; where the interval lies wholly above
-//!   or below 1 it ends `Higher` or `Lower`; where it lies within `1 - r` to `1 + r` it ends `Within`; otherwise it goes
-//!   on. Ending a comparison at the first look its twin holds no 1 would end 3.0 to 12.3 in a hundred with no conclusion
+//! - At a look, for each deciding comparison that goes on, with `b` the margin of its twin, 0 where the twin holds 1:
+//!   where the twin gives no verdict there is none, and where it gave none at the look before either the comparison ends
+//!   `Biased`; where the interval lies wholly above `1 + b` or below `1 - b` it ends `Higher` or `Lower`; where it lies
+//!   within `1 - r + b` to `1 + r - b` it ends `Within`; otherwise it goes on. Ending a comparison at the first look its twin holds no 1 would end 3.0 to 12.3 in a hundred with no conclusion
 //!   by chance alone (question 2). Each comparison is judged at 95 in a hundred: one level for all of a run's 72
 //!   comparisons would take 2.04 times the rounds (question 3), so the result says instead how many ended as changed
 //!   and how many chance gives.
@@ -325,7 +328,7 @@ pub fn quantile(p: f64) -> f64 {
 /// spread times the normal quantile of the rank's place; the estimate is the first of `n`, `n + 6`, `n + 12`, ... whose
 /// half-width is at most the target, the larger of the interval's centre's distance from 0 and the resolution's
 /// logarithm less that distance; [`CAP`] where none under it is. The research's estimate E2, which its factor 0.4 was
-/// measured for.
+/// measured for. It takes no margin of a twin: one look's twin would end a piece for time.
 pub fn estimate(logs: &[f64], resolution: f64) -> u32 {
     let Some((low, high)) = interval(logs) else {
         // default: too few values for an interval give no spread to work from, so the estimate is the most it counts.
@@ -510,7 +513,11 @@ pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
             for &(metric, resolution) in &deciding {
                 let (_, control) = compared(piece, twin, reference, metric, upto);
                 // default: a twin with no interval shows no bias.
-                let off = control.interval.is_some_and(|(low, high)| low > 1.0 || high < 1.0);
+                let shifted = control.interval.filter(|&(low, high)| low > 1.0 || high < 1.0);
+                let off = shifted.is_some_and(|(low, high)| low < 1.0 - resolution || high > 1.0 + resolution);
+                let biased = shifted.filter(|_| !off);
+                // default: a twin that holds 1 leaves no margin, and one that gives no verdict none to judge by.
+                let bias = biased.map_or(0.0, |(low, high)| (low - 1.0).abs().max((high - 1.0).abs()));
                 // default: the first look has no look before it.
                 let off_before = twin_off.get(&(*name, metric)).copied().unwrap_or(false);
                 twin_off.insert((name, metric), off);
@@ -525,9 +532,11 @@ pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
                     let state = match at.interval {
                         _ if off && off_before => State::Biased,
                         _ if off => State::Going,
-                        Some((low, _)) if low > 1.0 => State::Higher,
-                        Some((_, high)) if high < 1.0 => State::Lower,
-                        Some((low, high)) if 1.0 - resolution <= low && high <= 1.0 + resolution => State::Within,
+                        Some((low, _)) if low > 1.0 + bias => State::Higher,
+                        Some((_, high)) if high < 1.0 - bias => State::Lower,
+                        Some((low, high)) if 1.0 - resolution + bias <= low && high <= 1.0 + resolution - bias => {
+                            State::Within
+                        }
                         _ => State::Going,
                     };
                     standing.insert(key, Standing { state, at, logs });

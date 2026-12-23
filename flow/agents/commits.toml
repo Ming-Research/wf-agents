@@ -5,7 +5,8 @@
 # The words of each. Filled in a run: `{main}` the main branch's name, `{head}` the head of main merged, `{run}` the
 # run's number, `{branch}` the work's branch, `{name}` the name of the work's merge.
 #
-# A run of a cell that takes main in merges main's head into the work's branch as it starts.
+# A run of a cell that takes main in merges main's head into the work's branch as it starts, but a run entered for the
+# results of calls, which goes on with what the run that asked for them began.
 run = "Merge {main} at {head} into the work's branch as run {run} starts"
 # The merge of the work's branch into main where the local repository is the host: the commit the check makes for the
 # merge to land, and the merge of a flow that has no check.
