@@ -2167,7 +2167,7 @@ impl Inner {
                 }
             };
             let mut stream = cli::Stream::of(&program);
-            let lines = || printed.split(|b| *b == b'\n').filter(|line| !line.is_empty());
+            let lines = || printed.split(|b| *b == b'\n');
             for line in lines() {
                 stream.line(line);
             }
@@ -3012,7 +3012,8 @@ impl Inner {
             .get(&(using.program.name().to_string(), model))
             .zip(origin.held)
             .map(|(prices, held)| {
-                let (low, high) = driver::prices::fork_estimate(*prices, &shape, held, using.program.fork_messages());
+                let messages = using.program.fork_messages();
+                let (low, high) = crate::cost::fork_estimate(prices, using.program.price_shape(), held, messages);
                 match cache {
                     PreviewCache::Expired(_) => (high, high),
                     PreviewCache::Removed(_) | PreviewCache::AtLimit(_) | PreviewCache::Pinned(_) if !forked_since => {
@@ -3406,10 +3407,8 @@ impl Inner {
         // them ([`Keeping::calls_in`]).
         let mut calls = Tail::of(&calls_at);
         let take = |line: &[u8], stream: &mut cli::Stream, lines: &mut Lines| {
-            // Recovery skips empty lines. Keep the original bytes, including malformed nonempty lines.
-            if !line.is_empty() {
-                stream.line(line);
-            }
+            // Keep the original bytes, including malformed lines.
+            stream.line(line);
             lines.push(line);
         };
         // A calls file that cannot be read fails the fork, as it fails a round's try, since the calls it holds would go
@@ -3429,9 +3428,7 @@ impl Inner {
         let mut asks = UsageAsks::default();
         let mut each = |line: &[u8]| {
             calls_in(&mut stream, &mut lines, &mut unreadable);
-            if !line.is_empty() {
-                stream.line_with_usage(line, |said| self.observe_usage(&mut usage, said));
-            }
+            stream.line_with_usage(line, |said| self.observe_usage(&mut usage, said));
             lines.push(line);
             // The usage of the account changes as calls are made under it, which the loop is asked to read as each comes,
             // under the account this attempt of the fork runs under.
@@ -4823,7 +4820,7 @@ async fn left_try(base: &Path, programs: &Registry) -> Result<Option<(usize, cli
     };
     let program = kept::program_of_try(base, last, programs)?;
     let mut stream = cli::Stream::of(&program);
-    let lines = || printed.split(|b| *b == b'\n').filter(|line| !line.is_empty());
+    let lines = || printed.split(|b| *b == b'\n');
     for line in lines() {
         stream.line(line);
     }

@@ -18,7 +18,9 @@ extern crate test_support;
 
 use std::path::Path;
 
-use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceShape, Reader, RoundStart, Shown, Start};
+use program::{
+    Begin, CheckStart, Done, Ending, Failure, Fields, LongContext, Naming, PriceShape, Reader, RoundStart, Shown, Start,
+};
 
 pub mod account;
 pub mod failure;
@@ -260,13 +262,23 @@ impl program::Program for Codex {
     }
 
     fn price_shape(&self) -> PriceShape {
-        // As OpenAI's guide prices a write to the prompt cache: a quarter more than a token sent fresh, however long it
-        // is kept; a read at a tenth of one at the dearest; and what comes back at each model's own price.
+        // As OpenAI's guide prices a write to the prompt cache of the 30-minute lifetime, which a request that asks
+        // for none gets: a quarter more than a token sent fresh. Its price page's 12-hour write costs twice as much,
+        // and `codex exec` sends no lifetime (its source at `rust-v0.172.0`), so both lengths take this one. A read at a
+        // tenth of a fresh token at the dearest, and what comes back at each model's own price. The price page gives
+        // gpt-6's models (gpt-6.2-sol, gpt-6.3-astra, gpt-6-luna, gpt-6-astra) long rates above 272,000 input tokens,
+        // twice for what is sent and half as much again for what comes back; some earlier models, such as gpt-5.2 and
+        // gpt-4.1, have one rate and would be priced too high above the line.
         PriceShape {
             written_short: 1.25,
             written_long: 1.25,
             output: None,
             read_most: 0.1,
+            long: Some(LongContext {
+                above: 272_000,
+                input_times: 2.0,
+                output_times: 1.5,
+            }),
         }
     }
 

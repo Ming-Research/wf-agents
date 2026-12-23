@@ -568,7 +568,7 @@ impl Inner {
             ) {
                 (Ok(using), Ok(printed)) => {
                     let mut stream = cli::Stream::of(&using.program);
-                    for line in printed.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+                    for line in printed.split(|byte| *byte == b'\n') {
                         stream.line(line);
                     }
                     stream.learned = self.fork_prices(using.program.as_ref(), &left.prices, &stream);

@@ -74,11 +74,9 @@ export function Bar({ name, views, current, end }: {
 
 /// A button: words in a box edged in the accent, the one look of what can be pressed. `submit` sends the form it is in;
 /// `disabled` while it cannot be pressed yet, or while what it sent is on its way.
-export function Button({ submit, disabled, taken, title, keys, onClick, children, ref }: {
+export function Button({ submit, disabled, title, keys, onClick, children, ref }: {
   submit?: boolean;
   disabled?: boolean;
-  /// That what it names is the choice taken: filled as a switch's choice taken is, and not to be pressed.
-  taken?: boolean;
   title?: string;
   /// The keys that press it, drawn in brackets after its words.
   keys?: string;
@@ -90,7 +88,7 @@ export function Button({ submit, disabled, taken, title, keys, onClick, children
     <button
       ref={ref}
       type={submit ? 'submit' : 'button'}
-      className={taken === true ? 'button button-taken' : 'button'}
+      className="button"
       disabled={disabled}
       title={title}
       data-keys={keys}

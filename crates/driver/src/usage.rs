@@ -417,9 +417,16 @@ impl Usages {
         self.refresh_retained(&saved.name, now);
     }
 
+    /// Asks for a short request under this account at `at`, keeping an entry for an account nothing was heard of; none
+    /// asks for no request.
     pub(crate) fn set_recheck(&mut self, name: &str, at: Option<Time>) {
-        if let Some(usage) = self.0.get_mut(name) {
-            usage.recheck_after_take = at;
+        match at {
+            Some(_) => self.0.entry(name.to_string()).or_default().recheck_after_take = at,
+            None => {
+                if let Some(usage) = self.0.get_mut(name) {
+                    usage.recheck_after_take = None;
+                }
+            }
         }
     }
 

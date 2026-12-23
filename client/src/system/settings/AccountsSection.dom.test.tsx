@@ -79,10 +79,12 @@ describe("the Settings view's accounts", () => {
     expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Ceiling', 'Resets', 'Open to moves', '']);
     expect(rows.map((r) => cell(r, 1).querySelector('.mono')?.textContent)).toEqual(['work', 'home', 'old']);
     expect(rows.map((r) => cell(r, 2).textContent)).toEqual(['claude', 'claude', 'claude']);
-    // The account in use is a button that says so and cannot be pressed; the others say Use.
+    // The account in use is a button that says so and can be pressed to check it; the others say Use.
     const inUse = useOf(rows[0]);
-    expect([inUse.textContent, inUse.disabled, inUse.classList.contains('button-taken')]).toEqual(['In use', true, true]);
-    expect(inUse.title).toBe('The agents run under work');
+    expect([inUse.textContent, inUse.disabled, inUse.classList.contains('button-taken')]).toEqual(['In use', false, false]);
+    expect(inUse.title).toBe(
+      'The agents run under work. Press to check it now with a short request: if it can run, waiting rounds start; if it is still at a limit, they wait for its reset; a usage ceiling still holds',
+    );
     expect(useOf(rows[2]).textContent).toBe('Use');
     expect(useOf(rows[2]).disabled).toBe(false);
     // Used: a bar of the week's share and the share; a bar is drawn for none that is not said.
@@ -481,6 +483,12 @@ describe("the Settings view's accounts", () => {
     // No question is asked: the act is sent as it is pressed.
     expect(s.asked).toEqual([{ kind: 'take', name: 'old' }]);
     expect(page.querySelector('.said')?.textContent).toBe('The agents run under old.');
+    // The account in use is pressed to check it: the same act, and the words say a check was asked.
+    s.asked.length = 0;
+    act(() => useOf(accountRows(page)[0]).click());
+    await settle();
+    expect(s.asked).toEqual([{ kind: 'take', name: 'work' }]);
+    expect(page.querySelector('.said')?.textContent).toBe('Checking work now: waiting rounds start if it can run.');
     act(() => button(accountRows(page)[2], 'Remove').click());
     const ask = accountRows(page)[2].querySelector('.ask-line') as HTMLElement;
     expect(ask.textContent).toBe('Remove? Remove Cancel');

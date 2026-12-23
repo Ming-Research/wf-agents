@@ -4275,7 +4275,9 @@ impl Driver {
     /// what is to be done: every round handed out from now on runs under it, a round handed out before under the
     /// account it was handed out with. The prior checks of the account do not confirm a standing provider limit after
     /// the take. Where such a limit holds dispatch, a short request checks the account at once, before the engine
-    /// considers moving for the limit. Every work is looked at again. Taking the account in use changes nothing.
+    /// considers moving for the limit. Every work is looked at again. Taking the account in use keeps no record of a
+    /// take and always checks it at once: the owner knows it may run again, and the wait that stands would not ask
+    /// before the reset it was told.
     pub fn take_account(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         let scoped = self.open_watch_by(None)?;
         let done = self.take_account_in_scope(now, name);
@@ -4295,19 +4297,20 @@ impl Driver {
             });
         }
         if self.accounts.in_use() == Some(name) {
-            return Ok(Vec::new());
+            self.usage.set_recheck(name, Some(now));
+        } else {
+            let previous = self.accounts.in_use().map(str::to_string);
+            self.keep_account(now, name, AccountAct::Taken, None, None)?;
+            if let Some(previous) = previous {
+                self.usage.set_recheck(&previous, None);
+            }
+            // Check the newly taken account at once if a reported provider limit holds its dispatch.
+            let recheck = self.provider_hold(name, now).map(|_| now);
+            self.usage.set_recheck(name, recheck);
+            // A check after the take confirms whether the account can run now.
+            self.checked.remove(&Some(name.to_string()));
+            self.well.remove(&Some(name.to_string()));
         }
-        let previous = self.accounts.in_use().map(str::to_string);
-        self.keep_account(now, name, AccountAct::Taken, None, None)?;
-        if let Some(previous) = previous {
-            self.usage.set_recheck(&previous, None);
-        }
-        // Check the newly taken account at once if a reported provider limit holds its dispatch.
-        let recheck = self.provider_hold(name, now).map(|_| now);
-        self.usage.set_recheck(name, recheck);
-        // A check after the take confirms whether the account can run now.
-        self.checked.remove(&Some(name.to_string()));
-        self.well.remove(&Some(name.to_string()));
         // Let a round wait that needs an immediate check wake again, even if the clock was just told this time.
         self.ticked = self.ticked.filter(|at| *at < now);
         match self.look(now) {
@@ -5476,7 +5479,8 @@ impl Driver {
         let in_use = self.accounts.in_use();
         let added = |name: &str| self.works.limits.added_at(name);
         let (works, waits) = (self.works.waiting_rounds(), &self.works.waits);
-        let mut outage = outage::outage_kept(service, works, waits, &self.works.answered, in_use, &self.well, &added)?;
+        let under = (in_use, in_use.and_then(|name| self.accounts.owner_took_at(name)));
+        let mut outage = outage::outage_kept(service, works, waits, &self.works.answered, under, &self.well, &added)?;
         match service {
             Service::Agents => {
                 outage.checked = (self.checked.get(&in_use.map(str::to_string)))
@@ -5826,7 +5830,10 @@ impl Driver {
                 self.works.waiting_rounds(),
                 &self.works.waits,
                 &self.works.answered,
-                under.as_deref(),
+                (
+                    under.as_deref(),
+                    under.as_deref().and_then(|name| self.accounts.owner_took_at(name)),
+                ),
                 &decide::Map::new(),
                 &|name| self.works.limits.added_at(name),
             )
@@ -5940,7 +5947,10 @@ impl Driver {
                 .is_some_and(|usage| usage.recheck_after_take == Some(*taken))
             && began >= *taken
         {
-            self.usage.set_recheck(account, None);
+            // A round that failed after this check began leaves it passed over ([`Driver::tick`]), so it is asked for
+            // again, as of now: the runtime takes a check to have begun at the time it was asked for.
+            let passed_over = self.agents_wait().is_some_and(|outage| began < outage.met);
+            self.usage.set_recheck(account, passed_over.then_some(now));
             let result = Check {
                 under: Some(account.to_string()),
                 began,
@@ -7643,10 +7653,11 @@ impl Driver {
         let in_use = self.accounts.in_use();
         let added = |name: &str| self.works.limits.added_at(name);
         let (waits, answered) = (&self.works.waits, &self.works.answered);
+        let under = (in_use, in_use.and_then(|name| self.accounts.owner_took_at(name)));
         let shared = [Service::Agents, Service::Host].into_iter().all(|service| {
             let kept = self.works.waiting_rounds();
-            outage::outage(service, self.rounds(), answered, in_use, &self.well, &added)
-                == outage::outage_kept(service, kept, waits, answered, in_use, &self.well, &added)
+            outage::outage(service, self.rounds(), answered, under, &self.well, &added)
+                == outage::outage_kept(service, kept, waits, answered, under, &self.well, &added)
         });
         shared
             && self.pinned_accounts().into_iter().all(|account| {

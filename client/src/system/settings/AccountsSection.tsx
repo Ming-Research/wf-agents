@@ -96,7 +96,8 @@ function unknownWhy(a: Account, reported: boolean): string | null {
 }
 
 /// The accounts the agents run under, as the engine holds them, of every program, in a table: the button at its left
-/// (the one in use is marked and cannot be pressed; another is taken at once, with no question, even at its limit), its
+/// (the one in use says so and is checked at once as it is pressed; another is taken at once, with no question, even at its
+/// limit), its
 /// name, its program, how much of its week is used, its usage ceilings, each a box typed in and saved with the page,
 /// when its week resets, whether the engine may take it at a usage limit (a switch, On or Off, that acts as it is
 /// pressed), and Remove, asked once beside it. Under the table, what is wrong with a ceiling typed, and Add account,
@@ -273,7 +274,12 @@ export function Accounts({ reading, drafts, problems, onCeiling }: {
             now={now}
             asking={asking === a.name}
             busy={busy !== null}
-            onUse={() => ask({ kind: 'take', name: a.name }, () => ({ ok: true, words: WORDS.takenSaid(a.name) }))}
+            onUse={() =>
+              ask({ kind: 'take', name: a.name }, () => ({
+                ok: true,
+                words: a.name === page.inUse ? WORDS.checkSaid(a.name) : WORDS.takenSaid(a.name),
+              }))
+            }
             onOpen={(open) =>
               ask({ kind: 'setOpenToMoves', name: a.name, open }, () => ({
                 ok: true,
@@ -482,8 +488,8 @@ function MoveRow({ move: m }: { move: AccountMove }) {
   );
 }
 
-/// An account's row: the button, which marks the account in use and cannot be pressed, and takes another at once, even
-/// one at its limit, which the button says on pointing with what taking it does; its name, with when it was added and
+/// An account's row: the button, which says In use on the account in use and checks it at once as it is pressed, and takes
+/// another at once, even one at its limit; each says on pointing what pressing it does; its name, with when it was added and
 /// until when its token lasts on pointing, and in the look of a warning from a month before the token ends, that it
 /// does; its program; how much of its week is used; its usage ceilings; when its week resets; whether it is open to
 /// moves, a switch that acts as it is pressed, and says on pointing, while the engine is to move to no account, that it
@@ -517,6 +523,9 @@ function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen
   const takeTitle = a.limited === null ? WORDS.takeTitle(a.name) : WORDS.takeAtLimit(limitHint);
   // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
   const useHint = busyWhy ?? page.closed ?? takeTitle;
+  const checkHint =
+    // default: as above; of the account in use, what it is and what pressing it does.
+    busyWhy ?? page.closed ?? WORDS.checkTitle(a.limited === null ? WORDS.runsUnder(a.name) : limitHint);
   // A ceiling's reading the engine says holds no longer is no reading: its window's share and reset are not known.
   const windows = a.usage.windows.map((window) => {
     const until = a.ceilings?.find((ceiling) => ceiling.window === window.name)?.readingValidUntil;
@@ -528,15 +537,9 @@ function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen
   return (
     <tr>
       <td className={unsaved ? 'unsaved-row' : undefined}>
-        {mine ? (
-          <Button taken disabled title={a.limited === null ? WORDS.runsUnder(a.name) : limitHint}>
-            {WORDS.inUse}
-          </Button>
-        ) : (
-          <Button disabled={busy || page.closed !== null} title={useHint} onClick={onUse}>
-            {WORDS.use}
-          </Button>
-        )}
+        <Button disabled={busy || page.closed !== null} title={mine ? checkHint : useHint} onClick={onUse}>
+          {mine ? WORDS.inUse : WORDS.use}
+        </Button>
       </td>
       <td
         title={

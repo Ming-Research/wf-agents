@@ -14,6 +14,10 @@ A cause outside all works holds the agents' rounds in one wait, a usage limit on
 - rejected: an agent proposed trying no round once the agents' program could not run, until the owner pressed a button to go on; the owner rejected it, because the engine can find out by itself that the outside works again, and every work then goes on without anyone pressing anything.
 - replaced: A round of an engine cell that met the host out of reach counting toward the limit of nine for a cause outside all works was on main; the owner changed it, because the round spends nothing and the work should go on by itself once the network is back.
 
+### decision a-left-accounts-limit-holds-others-only-before-the-owners-take
+A left account's limit holds unpinned works only if met before the owner took the account in use, at most until that one is checked; else only its own round runs again.
+- replaced: A left account's usage limit, met by a round begun under it, holding every work until the account taken was checked was on main; the architect changed it for the owner, because a late limit of the account left says nothing of the account in use.
+
 ### decision the-engine-checks-the-outside-itself
 While the agents' wait lasts, the engine checks the outside under the account whose limit holds the rounds, with no round, half a minute after the round that met it, then doubling up to five minutes.
 - replaced: Checking under the account in use, whichever account's limit held the rounds, was on main; the owner changed it, because the limit that holds a pinned item's rounds is its account's, which a check under another account says nothing of.

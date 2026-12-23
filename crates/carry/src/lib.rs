@@ -85,7 +85,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
-pub use carry_base::{account, cli, comparing, failure, permissions, programs, returns, session, settings};
+pub use carry_base::{account, cli, comparing, cost, failure, permissions, programs, returns, session, settings};
 use host::Host;
 pub use program::Registry;
 use service::Swap;

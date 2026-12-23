@@ -41,12 +41,34 @@ impl Tokens {
     }
 }
 
+/// The prices of a call whose prompt is this many tokens: those given, or, above the line of the shape's long context,
+/// each at its long rate.
+fn for_prompt(prices: &driver::prices::Prices, prompt: u64, shape: PriceShape) -> driver::prices::Prices {
+    match shape.long.filter(|long| prompt > long.above) {
+        Some(long) => driver::prices::Prices {
+            input: prices.input * long.input_times,
+            read: prices.read * long.input_times,
+            output: prices.output.map(|output| output * long.output_times),
+        },
+        None => *prices,
+    }
+}
+
+/// What a fork of a session that holds `held` tokens may cost ([`driver::prices::fork_estimate`]), the lowest and the
+/// highest, at the prices of a prompt of that length.
+pub fn fork_estimate(prices: &driver::prices::Prices, shape: PriceShape, held: u64, messages: usize) -> (u64, u64) {
+    let prices = for_prompt(prices, held, shape);
+    driver::prices::fork_estimate(prices, &crate::settings::shape(shape), held, messages)
+}
+
 /// What the call cost, in millionths of a dollar, at its model's prices: as the program's earlier reports of the work's
 /// calls on it tell them ([`driver::prices::learned`]), or as the installation's settings give them for a program that
 /// reports no cost. A token sent fresh and one read from the cache cost what the prices say, a write to the cache what
 /// the service's prices for the program make of the first (`shape`), and a token that comes back what the prices say
-/// where they say it, else what the shape makes of the first; none where neither says it.
+/// where they say it, else what the shape makes of the first; none where neither says it. A call whose prompt is long
+/// costs the shape's dearer rates, every token of it.
 pub fn at(prices: &driver::prices::Prices, tokens: &Tokens, shape: PriceShape) -> Option<u64> {
+    let prices = for_prompt(prices, tokens.prompt(), shape);
     let input = prices.input;
     let output = prices.output.or(shape.output.map(|times| input * times))?;
     let fresh = tokens.input - tokens.written_1h - tokens.written_5m;
@@ -100,6 +122,36 @@ mod tests {
         assert_eq!(at(&learned, &tokens), 4000 + 2000 + 5000 + 16_000 + 10_000);
     }
 
+    // A call whose prompt, read and written tokens included, is more than 272,000 tokens costs gpt-6.2-sol's long rates
+    // on every token; one of 272,000 the short ones. Prices and rates are OpenAI's price page's: $2.00 input, $0.10
+    // cached and $10.00 output a million tokens short, $4.00, $0.20 and $15.00 long; a write is a quarter more than
+    // input. The values are worked out by hand.
+    #[test]
+    fn a_call_with_a_prompt_over_272_000_costs_the_long_rates_on_every_token() {
+        let shape = codex::Codex.price_shape();
+        let sol = driver::prices::Prices {
+            input: 2.0,
+            read: 0.1,
+            output: Some(10.0),
+        };
+        let call = |input: u64, read: u64, written: u64| Tokens {
+            input,
+            read,
+            written_1h: 0,
+            written_5m: written,
+            output: 1_000,
+        };
+        // 2,000 × 2 + 270,000 × 0.1 + 1,000 × 10.
+        assert_eq!(super::at(&sol, &call(2_000, 270_000, 0), shape), Some(41_000));
+        // 2,000 × 4 + 270,001 × 0.2 + 1,000 × 15, rounded.
+        assert_eq!(super::at(&sol, &call(2_000, 270_001, 0), shape), Some(77_000));
+        // 100,000 of them sent, 40,000 written: 60,000 × 4 + 40,000 × 5 + 200,000 × 0.2 + 1,000 × 15.
+        assert_eq!(super::at(&sol, &call(100_000, 200_000, 40_000), shape), Some(495_000));
+        // A fork of a session at 300,000 tokens reads it at 0.2 or writes it at 5.
+        assert_eq!(fork_estimate(&sol, shape, 300_000, 1), (60_000, 1_500_000));
+        assert_eq!(fork_estimate(&sol, shape, 272_000, 1), (27_200, 680_000));
+    }
+
     // A model whose prices give what a token that comes back costs is priced at that, not at the shape's share of a
     // token sent fresh; and where neither gives it, the call has no price rather than one that leaves it out. Here
     // prices as the settings give them for a program that reports no cost: output at six times input, in a shape that
@@ -111,6 +163,7 @@ mod tests {
             written_long: 1.25,
             output: None,
             read_most: 0.1,
+            long: None,
         };
         let tokens = Tokens {
             input: 10_000 + 2_000,

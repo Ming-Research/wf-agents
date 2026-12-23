@@ -602,8 +602,12 @@ impl Stream {
         self.line_with_usage(line, |_| {})
     }
 
-    /// Takes a line and gives each usage report to its reader as it comes.
+    /// Takes a line and gives each usage report to its reader as it comes. An empty line is no line of the program's: it
+    /// is not kept and changes nothing. The one place that says so, for every way a stream is fed.
     pub fn line_with_usage(&mut self, line: &[u8], mut observed: impl FnMut(&Said)) -> bool {
+        if line.is_empty() {
+            return false;
+        }
         let read = self.reader.line(line);
         if let Some(from) = read.calls_from {
             self.priced
@@ -1037,7 +1041,7 @@ pub fn took(
         learned,
         ..Stream::of(program)
     };
-    for line in stream.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+    for line in stream.split(|b| *b == b'\n') {
         read.line(line);
     }
     read.what_it_took()
@@ -1055,7 +1059,7 @@ pub fn read(
 /// A whole stream, read line by line.
 pub fn whole(program: &Arc<dyn Program>, stream: &[u8]) -> Stream {
     let mut read = Stream::of(program);
-    for line in stream.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+    for line in stream.split(|b| *b == b'\n') {
         read.line(line);
     }
     read
@@ -1473,6 +1477,39 @@ mod tests {
         }
     }
 
+    // Each call of a Codex round is priced by its own prompt: one of 272,000 input tokens at gpt-6.2-sol's short rates,
+    // 41,000 millionths of a dollar, and one of 272,001 at its long ones, 77,000, both worked out by hand from OpenAI's
+    // price page. Fails where the round's tokens are priced at one rate, or both calls by one prompt. Microseconds.
+    #[test]
+    fn each_call_of_a_codex_round_is_priced_by_its_own_prompt() {
+        let codex: Arc<dyn Program> = Arc::new(codex::Codex);
+        let sol = driver::prices::Prices {
+            input: 2.0,
+            read: 0.1,
+            output: Some(10.0),
+        };
+        let mut stream = Stream {
+            learned: [(("codex".to_string(), "gpt-6.2-sol".to_string()), sol)].into(),
+            ..Stream::of(&codex)
+        };
+        let call = |prompt: u64, cached: u64| {
+            json!({ "hook_event_name": "PostModelRequest", "thread_id": "t", "model": "gpt-6.2-sol",
+                "status": "completed", "error": null, "token_usage": { "input_tokens": prompt,
+                "cached_input_tokens": cached, "cache_write_input_tokens": 0, "output_tokens": 1000 } })
+        };
+        for line in [
+            json!({ "thread_id": "t", "type": "thread.started" }),
+            json!({ "type": "turn.started" }),
+            call(272_000, 270_000),
+            call(272_001, 270_001),
+            json!({ "type": "turn.completed" }),
+        ] {
+            stream.line(line.to_string().as_bytes());
+        }
+        let took = stream.what_it_took().took;
+        assert_eq!((took.usd_micros, took.unpriced), (118_000, false));
+    }
+
     #[test]
     fn a_reported_codex_safety_refusal_is_kept_even_with_a_forbidden_status() {
         let codex: Arc<dyn Program> = Arc::new(codex::Codex);
@@ -1628,6 +1665,21 @@ mod tests {
         assert_eq!(again.took(), stream.took());
         assert_eq!(again.cost(), stream.cost());
         assert_eq!((again.began(), again.has_result()), (true, true));
+    }
+
+    // An empty line fed in between the program's lines, as a live stream or a hook's file may give one, changes nothing
+    // the stream says it took, and its cost stays known. Fails where it is taken as a line that cannot be read.
+    #[test]
+    fn an_empty_line_changes_nothing_a_stream_says() {
+        let (mut plain, mut spaced) = (Stream::default(), Stream::default());
+        for line in STREAM.lines() {
+            plain.line(line.as_bytes());
+            assert!(!spaced.line(b""), "an empty line is not kept");
+            spaced.line(line.as_bytes());
+        }
+        assert_eq!(spaced.fork_took(), plain.fork_took());
+        assert_eq!(spaced.took_or_not_known(), plain.took_or_not_known());
+        assert!(!spaced.fork_took().expect("the stream says what it took").unpriced);
     }
 
     #[test]

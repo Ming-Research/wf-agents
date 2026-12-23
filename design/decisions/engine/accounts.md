@@ -61,8 +61,9 @@ The engine works out no forecast of when an account's usage runs out, and the pa
 - rejected: an agent proposed telling only the project's architect and the assistant, by the existing waiting list, with nothing new on the owner's page; the architect rejected it for the owner, because the owner would learn only if they were told, which is the gap this item is about.
 
 ### decision an-account-the-owner-took-is-checked-before-its-limit-is-read
-An account the owner takes is checked at once by a short request where its provider limit stands, and the engine moves off it for that limit only after the check.
+An account the owner takes while a usage limit holds it or the rounds, or takes again while in use, is checked at once by a short request; the engine moves off it for its limit only after that.
 - replaced: Holding the rounds of an account the owner took back to the reset its usage limit's record said was on main; the owner changed it, because the owner can reset an account before the reset its record says, and the engine then held every round to a reset that no longer stood.
+- replaced: Taking the account already in use changing nothing was on main; the architect changed it for the owner, because a limit lifted before its recorded reset then held the rounds unless the owner took another account and this one back.
 
 ### decision the-engine-moves-to-the-account-whose-usage-resets-first
 When moving at a limit, the engine checks other accounts open to moves that are free of a ceiling hold and takes the one found able to run whose usage resets first.

@@ -349,9 +349,8 @@ button {
   background-color: var(--button-press);
 }
 
-/* A button that names the choice taken: filled as a switch's choice taken is, and it cannot be pressed. */
-.button-taken,
-.button-taken:disabled {
+/* A button that names a choice taken: filled as a switch's choice taken is. */
+.button-taken {
   border-color: var(--button-edge);
   background: var(--taken);
   color: var(--text);

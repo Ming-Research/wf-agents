@@ -313,6 +313,7 @@ impl program::Program for StandIn {
             written_long: 1.0,
             output: self.reports.then_some(4.0),
             read_most: 0.5,
+            long: None,
         }
     }
 

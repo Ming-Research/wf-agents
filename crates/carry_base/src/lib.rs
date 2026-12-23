@@ -32,7 +32,7 @@ extern crate test_support;
 pub mod account;
 pub mod cli;
 pub mod comparing;
-mod cost;
+pub mod cost;
 pub mod failure;
 pub mod permissions;
 pub mod programs;

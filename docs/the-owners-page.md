@@ -159,7 +159,8 @@ and those of its look.
     side from 1200 pixels, with an edge between them to drag, and one above the other, under a line, below it.
 
 24. The Accounts section is a table over the full width. At the left of each row is its button: the account in use says
-    In use, filled as a choice taken is and not to be pressed; any other says Use, which takes it at once, with no
+    In use, and pressing it checks that account at once with a short request, so that the rounds waiting for it start if
+    it can run again, however far off the reset the wait was told; any other says Use, which takes it at once, with no
     question, since taking an account is undone by taking another. An account at its usage limit can be taken too, since
     a service may reset early or be given more, and taking the account is how the owner finds out: its Use says on
     pointing "At its limit until" the time, and that taking it checks now whether it runs again. Whether an account is

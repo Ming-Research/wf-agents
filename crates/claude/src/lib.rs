@@ -327,6 +327,7 @@ impl program::Program for Claude {
             written_long: 2.0,
             output: Some(5.0),
             read_most: 0.1,
+            long: None,
         }
     }
 

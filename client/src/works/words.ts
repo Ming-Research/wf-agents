@@ -2699,6 +2699,10 @@ export const SETTINGS_ACCOUNT_WORDS = {
   use: 'Use',
   inUse: 'In use',
   runsUnder: (name: string): string => `The agents run under ${name}`,
+  /// What the button of the account in use says on pointing: what the account is, or its limit, and what pressing does.
+  checkTitle: (is: string): string =>
+    `${is}. Press to check it now with a short request: if it can run, waiting rounds start; if it is still at a limit, they wait for its reset; a usage ceiling still holds`,
+  checkSaid: (name: string): string => `Checking ${name} now: waiting rounds start if it can run.`,
   takeTitle: (name: string): string =>
     `Run the agents under ${name} from now on: each line's next round writes its session to ${name}'s cache`,
   addedOn: (time: string): string => `Added ${time}.`,

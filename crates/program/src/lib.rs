@@ -858,13 +858,26 @@ pub struct LoginWay {
 /// while, one kept as long as the program keeps a session there ([`Program::cache_ms`]), a token that comes back,
 /// where it is the same share on every model, and none where it differs from model to model, which the model's prices
 /// in the settings then give. A read from the cache costs a share of a token sent fresh that differs from model to
-/// model, which the work's own reports tell, and is at most `read_most`, on any of the service's models.
+/// model, which the work's own reports tell, and is at most `read_most`, on any of the service's models. A call whose
+/// prompt is long may cost more, as `long` says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PriceShape {
     pub written_short: f64,
     pub written_long: f64,
     pub output: Option<f64>,
     pub read_most: f64,
+    pub long: Option<LongContext>,
+}
+
+/// The dearer rates of a call whose prompt, tokens read from the cache included, is more than `above` tokens: every
+/// token sent in it, fresh, written or read, costs `input_times` its price, and every one that comes back
+/// `output_times`. It is the program's and not a model's, so it is true only of models priced so: a model with one rate
+/// for every prompt is priced too high above the line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LongContext {
+    pub above: u64,
+    pub input_times: f64,
+    pub output_times: f64,
 }
 
 /// The programs a binary registers, by their names, with the one that ran the tries recorded before tries recorded

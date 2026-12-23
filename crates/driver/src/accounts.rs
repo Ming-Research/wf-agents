@@ -268,6 +268,13 @@ impl Accounts {
         self.all.push(record);
     }
 
+    /// When the owner last took the account of this name, where that take is the latest of it: none where the engine
+    /// took it last, or it was never taken since it was added.
+    pub(crate) fn owner_took_at(&self, name: &str) -> Option<Time> {
+        let record = &self.all[self.current.get(name)?.taken?];
+        (record.taker == AccountTaker::Owner).then_some(record.at)
+    }
+
     /// The program of the account of this name that is added and not removed, of whichever program: a name is one
     /// account's, since its credential is kept under the name alone. None where no account of the name is live.
     pub fn holder(&self, name: &str) -> Option<&str> {
