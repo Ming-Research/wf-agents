@@ -6,7 +6,7 @@ kind = "agent"
 line = "study"
 takes_main = true
 task = '''
-Read `background` to know where to look in the design tree. Read the tree as its rules say. Include principles and decisions about the change, its reasons or what must still hold. If unsure whether a principle applies, include it. Read nothing else the `background` names in this run.
+From `background`, judge which files of the design tree may bear on the item. Read those whole before choosing entries. Include principles and decisions about the change, its reasons or what must still hold. If unsure whether a principle applies, include it. Read nothing else the `background` names in this run.
 '''
 watches = ["background"]
 reads = ["tree", "tree_entries"]
