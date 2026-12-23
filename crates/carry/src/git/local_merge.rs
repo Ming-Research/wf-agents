@@ -1,5 +1,5 @@
-//! A local merge with no check. Git makes the merge commit in a repository of its own, away from the owner's checkout,
-//! under the settings and rule files the checkout gives a merge ([`inputs`]); only the objects the merge made are given
+//! A local merge with no check. Git makes the merge commit, the work's head the first side of the merge and main its
+//! first parent, in a repository of its own, away from the owner's checkout, under the settings and rule files the checkout gives a merge ([`inputs`]); only the objects the merge made are given
 //! to the project's repository. The commit is then put into the checkout by one update that holds the index and the
 //! branch and keeps every ignored file ([`landing`]). The same update moves a checked-out branch forward to a commit that
 //! is made already ([`advance`]): main in the owner's checkout, for every move the engine makes of it, and a work's
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use flow::agents::fill;
 
 use super::{
-    Git, LIMIT, NotMerged, Place, Project, Whose, With, bytes_with, checking, command, configuration_dirs,
-    fit_checkout, git, git_with, guarded_main_checkout, not_by, refused, refused_not_by, said,
+    Git, LIMIT, Merged, NotMerged, Place, Project, Whose, With, bytes_with, checking, command, configuration_dirs,
+    fit_checkout, git, git_with, guarded_main_checkout, merge_tree, not_by, refused, refused_not_by, said,
 };
 use inputs::{Lent, Rules};
 use scratch::Kind;
@@ -129,7 +129,7 @@ pub(super) async fn merge_branch(
     scratch::settle(project, &checking(place))
         .await
         .map_err(NotMerged::refused)?;
-    let mut inputs = Inputs::new(&project.main, repo);
+    let mut inputs = Inputs::new(repo);
     let main = guarded_main_checkout(project, place, Some(&mut inputs)).await?;
     let reference = place.reference();
     let head = git(Git::Read, repo, &["rev-parse", &reference]).await?;
@@ -254,7 +254,7 @@ async fn prepare_advance(
     if dir != project.repo {
         dirs.push(project.repo.clone());
     }
-    let mut inputs = Inputs::new(branch, dir);
+    let mut inputs = Inputs::new(dir);
     refused(project, &dirs, Some(&mut inputs)).await.map_err(refuse)?;
     fit_checkout(project, dir, branch)
         .await
@@ -490,47 +490,39 @@ async fn make(
     )
     .await?;
     lent.verified(&listed)?;
+    // Nothing is checked out here, so the attributes are always given: main's, with the owner's untracked files where
+    // there are any.
     let attributes = match rules.local.is_empty() {
-        true => None,
-        false => Some(format!(
-            "--attr-source={}",
-            attributes_tree(&private, scratch, main, &rules.local).await?
-        )),
+        true => main.to_string(),
+        false => attributes_tree(&private, scratch, main, &rules.local).await?,
     };
-    let with_attributes = |args: &[&'static str], last: &[&str]| -> Vec<String> {
-        attributes
-            .iter()
-            .cloned()
-            .chain(args.iter().map(|arg| arg.to_string()))
-            .chain(last.iter().map(|arg| arg.to_string()))
-            .collect()
+    let attributes = format!("--attr-source={attributes}");
+    // The work's head is the first side of the merge, as in the merge a check makes: of a file merged by `union`, its
+    // lines stand above main's. Main is still the commit's first parent.
+    let tree = match merge_tree(Git::Change, &private.dir, &private.with, &attributes, (head, main)).await? {
+        Merged::Clean(tree) => tree,
+        Merged::Conflict(conflict) => {
+            return Err(format!(
+                "git merge-tree left conflicts in:\n{}\n{}",
+                conflict.files, conflict.kinds
+            ));
+        }
     };
-    let checkout = with_attributes(&["checkout", "--quiet", "--detach"], &[main]);
-    let checkout: Vec<&str> = checkout.iter().map(String::as_str).collect();
-    git_with(Git::Change, &private.dir, &private.with, &checkout).await?;
-    let merge = with_attributes(&["merge", "--no-ff", "-m"], &[message, head]);
-    let merge: Vec<&str> = merge.iter().map(String::as_str).collect();
-    git_with(Git::Change, &private.dir, &private.with, &merge).await?;
-    let parents = git_with(
-        Git::Read,
+    let candidate = git_with(
+        Git::Change,
         &private.dir,
         &private.with,
-        &["rev-list", "--parents", "-1", "HEAD"],
+        &["commit-tree", &tree, "-p", main, "-p", head, "-m", message],
     )
     .await?;
-    let mut fields = parents.split_whitespace();
-    let candidate = match (fields.next(), fields.next(), fields.next(), fields.next()) {
-        (Some(commit), Some(first), Some(second), None) if first == main && second == head => commit.to_string(),
-        _ => return Err("git did not make a merge commit with main and the work as its parents".to_string()),
-    };
     transfer(project, &private, &candidate, main, head).await?;
-    // The commit is made and held; the head goes back to the commit the owner's files are at, which is what a write of
+    // The commit is made and held; the head is set to the commit the owner's files are at, which is what a write of
     // the merge into them is made from.
     git_with(
         Git::Change,
         &private.dir,
         &private.with,
-        &["update-ref", "--no-deref", "HEAD", main, &candidate],
+        &["update-ref", "--no-deref", "HEAD", main],
     )
     .await?;
     Ok((candidate, private))

@@ -1292,8 +1292,8 @@ pub(crate) fn checked_reference(place: &Place) -> String {
     format!("refs/wf-agents/checked/{}", place.branch)
 }
 
-/// Makes the commit a merge of the work lands, with the tree `tree` (main's head at `main` and the work's head at
-/// `head` merged), main's head as its first parent and, where `landing` says so, the work's head as its second, in
+/// Makes the commit a merge of the work lands, with the tree `tree` (the work's head at `head` merged with main's
+/// head at `main`, [`merge_of`]), main's head as its first parent and, where `landing` says so, the work's head as its second, in
 /// the words `landing` gives, by the installation's identity as author and committer, both dated `at`. Made of the
 /// same, it is the same commit: a round of the check tried again makes the commit the round before it made, and finds
 /// the runs that round asked for on it. Keeps it under [`checked_reference`], and gives it.
@@ -1483,20 +1483,30 @@ pub(crate) enum Merged {
     Conflict(Conflict),
 }
 
-/// How the commit merges into main's head at `main`, worked out with main's attributes ([`attributes_of`]) without
-/// changing anything: the tree of a clean merge, or the conflict. A name with characters outside ASCII is listed as
+/// How the commit merges with main's head at `main`, worked out with main's attributes ([`attributes_of`]) without
+/// changing anything: the tree of a clean merge, or the conflict. The commit is the first side of the merge and main the
+/// second, as where a work's branch takes main in ([`merge_as`]): of a file merged by `union`, the work's lines, which
+/// land later, stand above those main holds. A name with characters outside ASCII is listed as
 /// written, not as git's escape of its bytes.
 pub(crate) async fn merge_of(project: &Project, main: &str, commit: &str) -> Result<Merged, String> {
     let attributes = attributes_of(main);
-    let args = [
-        attributes.as_str(),
-        "merge-tree",
-        "--write-tree",
-        "--name-only",
-        main,
-        commit,
-    ];
-    let merged = said_with(Git::Read, &project.repo, &verbatim(), &args).await?;
+    let with = With::default();
+    merge_tree(Git::Read, &project.repo, &with, &attributes, (commit, main)).await
+}
+
+/// How `git merge-tree` merges `theirs` into `ours` in the directory, reading attributes as `attributes` says
+/// ([`attributes_of`]): the tree of a clean merge, or the conflict.
+async fn merge_tree(
+    purpose: Git,
+    dir: &Path,
+    with: &With,
+    attributes: &str,
+    (ours, theirs): (&str, &str),
+) -> Result<Merged, String> {
+    let mut with = with.clone();
+    with.settings.extend(verbatim().settings);
+    let args = [attributes, "merge-tree", "--write-tree", "--name-only", ours, theirs];
+    let merged = said_with(purpose, dir, &with, &args).await?;
     match merged.code {
         Some(0) => match merged.out.lines().next() {
             Some(tree) => Ok(Merged::Clean(tree.to_string())),

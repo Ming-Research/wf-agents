@@ -494,7 +494,7 @@ pub(super) async fn landed(project: &Project, prepared: &Prepared) -> Result<boo
 /// base is, where the checkout has one.
 async fn reread(project: &Project, prepared: &Prepared) -> Result<Held, NotMerged> {
     let repo = &prepared.checkout;
-    let mut again = super::Inputs::new(&prepared.branch, repo);
+    let mut again = super::Inputs::new(repo);
     crate::git::refused(project, &prepared.dirs, Some(&mut again)).await?;
     let lent = again.lent()?;
     let changed = prepared.lent.differs(&lent);

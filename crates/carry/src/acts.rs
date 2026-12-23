@@ -1779,7 +1779,8 @@ fn budget_observations(
     said
 }
 
-/// The tree the work's head at `head` makes merged onto `before`, the commit of the works before it in its lot; or,
+/// The tree of the merge of the work's head at `head` with `before`, the commit of the works before it in its lot,
+/// the work's side first ([`git::merge_of`]); or,
 /// where it conflicts there, what keeps it from it, in the words of the check's `lot`, or, where it leaves the design
 /// tree's files out of their forms, as [`tree_faults`] says it. Worked out holding the repository, with nothing changed.
 async fn onto(
@@ -1804,8 +1805,8 @@ async fn onto(
     Ok(Ok(tree))
 }
 
-/// The tree the work's head at `head` makes merged into main's head at `main`, worked out with main's attributes and
-/// nothing changed ([`git::merge_of`]); or, where they conflict, the conflict, in the words of the check's `found`. The
+/// The tree of the merge of the work's head at `head` with main's head at `main`, the work's side first, worked out
+/// with main's attributes and nothing changed ([`git::merge_of`]); or, where they conflict, the conflict, in the words of the check's `found`. The
 /// check before the merge and the look at whether the work merges both find it so.
 async fn merged_tree(
     project: &Project,

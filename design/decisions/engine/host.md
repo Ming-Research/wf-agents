@@ -20,8 +20,9 @@ After the GitHub host fetches main, it moves local main to that head by decision
 - rejected: an agent proposed never moving a main that is checked out anywhere; the architect rejected it for the owner, because main would stay old wherever it is checked out, and the local host's merge keeps its own rule.
 
 ### decision an-unchecked-local-merge-is-made-in-a-repository-of-its-own
-With no check, the local host makes the merge commit in a temporary repository under the project's effective merge rules, and puts it in by decision a-checked-out-main-moves-only-by-the-locked-update.
+With no check, the local host merges in its own repository, work side first, by the project's attributes and drivers, landed by decision a-checked-out-main-moves-only-by-the-locked-update.
 - rejected: an agent proposed making it in a temporary checkout that shares the project's configuration, refusing where the two sets of rules differ; the architect rejected it for the owner, because some projects that could merge would stop for the owner over a configuration difference.
+- replaced: Making it by `git merge`, with main's merge options and `pull.twohead`, was on main; the architect changed it for the owner, because one thing is done one way, and two merge algorithms drift apart.
 
 ### decision a-checked-out-main-moves-only-by-the-locked-update
 The engine moves a checked-out main to a commit by one update that holds the index and the branch, keeps every ignored file and refuses where the branch or settings changed; it never runs `git merge`.
@@ -37,7 +38,7 @@ The engine merges a work's pull request itself once the check before the merge p
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
 ### decision the-check-judges-the-commit-that-lands
-The check makes, outside the work's branch, the commit a merge lands: its first parent main's head or, in a lot, the work's before it, its tree that merged with the work's head.
+The check makes, outside the work's branch, the commit a merge lands: first parent main's head or, in a lot, the work's before it; tree, the work's head merged with that, the work's side first.
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
 - replaced: Judging the engine's merge of main into the work's branch, and making the commit that lands at the merge, was on main; the owner changed it, because in a batch a later work's commit is built on the one before, which cannot be in its branch, and a review reads main to the branch's head.
 - rejected: an agent proposed code that knows a commit an earlier engine's check passed and checks the work again at once; the owner rejected it, because it serves one install alone and needs an item to take it out, and installing while no work waits between its check and merge avoids the case.

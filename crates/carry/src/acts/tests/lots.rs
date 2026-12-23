@@ -825,6 +825,28 @@ async fn with_the_local_host_a_lot_of_two_lands_by_one_fast_forward_of_main() {
     assert_eq!(moves(), before + 1, "main moved once");
 }
 
+// Each work of a lot and main add a line at the top of a file merged by `union`: in the commits the check makes, a
+// later work's line stands above those of the works before it, and theirs above main's, and each commit's first parent
+// is still the one before it. Fails where a merge takes main, or the work before, as its first side.
+#[tokio::test]
+async fn a_lot_puts_each_later_works_line_above_those_before_it_in_a_union_merged_file() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    commit(dir, ".gitattributes", "log.md merge=union\n");
+    commit(dir, "log.md", "Old.\n");
+    let works = [(1, "log.md", "One.\nOld.\n"), (2, "log.md", "Two.\nOld.\n")];
+    let (list, places, _) = started(&repo, &works).await;
+    let main = commit(dir, "log.md", "Main.\nOld.\n");
+    let host = repo.local();
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let [c1, c2] = two_checked(&repo, &host, &places, (&lots, &list), &repository)
+        .await
+        .map(|checked| checked.commit);
+    assert_eq!(run(dir, &["show", &format!("{c1}:log.md")]), "One.\nMain.\nOld.");
+    assert_eq!(run(dir, &["show", &format!("{c2}:log.md")]), "Two.\nOne.\nMain.\nOld.");
+    assert_eq!((first_parent(&repo, &c2), first_parent(&repo, &c1)), (c1, main));
+}
+
 /// Makes the commit a local check would hand to the merge, with the preceding commit as its first parent.
 async fn local_commit_to_land(repo: &Repo, host: &Local, branch: &Branch<'_>, parent: &str) -> String {
     let head = run(&repo.project.repo, &["rev-parse", &branch.place.reference()]);

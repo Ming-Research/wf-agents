@@ -542,6 +542,18 @@ mod tests {
         assert_eq!(log, "Work.\nMain.\nOld.", "both lines are kept");
     }
 
+    // What a landing is made of holds the same order as the work taking main in: of a file merged by `union`, the work's
+    // lines stand above those main already holds, the work being the later of the two.
+    #[tokio::test]
+    async fn the_merge_a_landing_is_made_of_puts_the_works_lines_above_mains() {
+        let (repo, _, head, main) = each_added_a_line(false).await;
+        let git::Merged::Clean(tree) = git::merge_of(&repo.project, &main, &head).await.unwrap() else {
+            panic!("the two lines are no conflict");
+        };
+        let log = run(&repo.project.repo, &["show", &format!("{tree}:log.md")]);
+        assert_eq!(log, "Work.\nMain.\nOld.");
+    }
+
     // Main's attributes merge only the files they name: a file both sides wrote, which they do not name, is still in
     // conflict, and is the only file said to be.
     #[tokio::test]

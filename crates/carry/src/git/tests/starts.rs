@@ -525,18 +525,18 @@ async fn unchecked_merge_after(before: impl FnOnce(&Path)) -> Vec<Made> {
 }
 
 // The merge of a local project with no check. Reads: the repository's configuration in the checkout and the work's
-// worktree, its branch, its merge state and its head, and a look at the work's head, whether it is on main and who made
-// its commits (9); where the index and the common directory are (2); the untracked attribute files (1); the worktrees
-// the repository names (1); the private repository's configuration (1); the merge's parents (1); the pack of what the
-// merge made (1); then, with the index and the branch held, the same guard again (5), the branch's head, the reference
-// it leads to and the shared index in one start (1), the untracked attribute files again (1), the head and the files
-// after the write (2); and main's head as the act reads it (1): 26. Changes: the private repository, its checkout of
-// main's head, the merge, the unpacking of its objects into the project's repository, the move of its head back, the
-// held change of the branch, and the write of the owner's files: 7.
+// worktree, its branch, its merge state and its head, and a look at the work's head, whether it is on main and who
+// made its commits (9); where the index and the common directory are (2); the untracked attribute files (1); the
+// worktrees the repository names (1); the private repository's configuration (1); the pack of what the merge made
+// (1); then, with the index and the branch held, the same guard again (5), the branch's head, the reference it leads
+// to and the shared index in one start (1), the untracked attribute files again (1), the head and the files after
+// the write (2); and main's head as the act reads it (1): 25. Changes: the private repository, the tree of the
+// merge, its commit, the unpacking of its objects into the project's repository, the setting of its head to main's,
+// the held change of the branch, and the write of the owner's files: 7.
 #[tokio::test]
 async fn the_unchecked_merge_on_the_local_host() {
     let starts = unchecked_merge_after(|_| ()).await;
-    made(&starts, &[("git read", 26), ("git change", 7)]);
+    made(&starts, &[("git read", 25), ("git change", 7)]);
 }
 
 // Local attribute files, which Git ignores or does not track, are put in a tree of the private repository by four
@@ -547,7 +547,7 @@ async fn the_unchecked_merge_on_the_local_host_with_a_local_attributes_file() {
         write_ignored(dir, ".gitattributes", "greeting.txt merge=union\n");
     })
     .await;
-    made(&starts, &[("git read", 26), ("git change", 11)]);
+    made(&starts, &[("git read", 25), ("git change", 11)]);
 }
 
 // A sparse checkout has the engine ask where its selection is twice, once to copy it and once under the reservation.
@@ -558,7 +558,7 @@ async fn the_unchecked_merge_on_the_local_host_in_a_sparse_checkout() {
         std::fs::write(dir.join(".git/info/sparse-checkout"), "/*\n").unwrap();
     })
     .await;
-    made(&starts, &[("git read", 28), ("git change", 7)]);
+    made(&starts, &[("git read", 27), ("git change", 7)]);
 }
 
 // A split index is made again by the owner's repository, which writes its shared base, and read back once.
@@ -568,7 +568,7 @@ async fn the_unchecked_merge_on_the_local_host_with_a_split_index() {
         run(dir, &["update-index", "--split-index"]);
     })
     .await;
-    made(&starts, &[("git read", 27), ("git change", 8)]);
+    made(&starts, &[("git read", 26), ("git change", 8)]);
 }
 
 /// The end of a work whose worktree is taken away already lists no worktree: only a directory that is there is looked for

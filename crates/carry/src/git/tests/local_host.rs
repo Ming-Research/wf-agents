@@ -32,7 +32,7 @@ async fn merge_unchecked(repo: &Repo, place: &Place) -> Result<String, NotMerged
 /// A merge that would write over an ignored file of the owner's, refused with the file, main and the checkout as they
 /// were. The file is ignored by the repository's own exclude list, or, where `by_tracked_rule`, by a `.gitignore` that
 /// main tracks, which the repository the merge is made in reads from the owner's files.
-async fn refuses_ignored_path(incoming: &str, ignored: &str, strategy: Option<&str>, by_tracked_rule: bool) {
+async fn refuses_ignored_path(incoming: &str, ignored: &str, by_tracked_rule: bool) {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
     git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
@@ -41,9 +41,6 @@ async fn refuses_ignored_path(incoming: &str, ignored: &str, strategy: Option<&s
     let work = commit(&place.dir, incoming, "From the work.\n");
     let dir = &repo.project.repo;
     let mut main = commit(dir, "main.txt", "Only on main.\n");
-    if let Some(strategy) = strategy {
-        run(dir, &["config", "branch.main.mergeOptions", strategy]);
-    }
     let file = dir.join(ignored);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let original = "The owner's file.\n";
@@ -81,17 +78,17 @@ async fn refuses_ignored_path(incoming: &str, ignored: &str, strategy: Option<&s
 
 #[tokio::test]
 async fn an_unchecked_merge_preserves_an_ignored_file_at_the_same_path() {
-    refuses_ignored_path("notes", "notes", None, false).await;
+    refuses_ignored_path("notes", "notes", false).await;
 }
 
 #[tokio::test]
 async fn an_unchecked_merge_preserves_an_ignored_file_in_the_way_of_a_directory() {
-    refuses_ignored_path("notes/entry", "notes", None, false).await;
+    refuses_ignored_path("notes/entry", "notes", false).await;
 }
 
 #[tokio::test]
 async fn an_unchecked_merge_preserves_an_ignored_file_inside_a_directory_in_the_way() {
-    refuses_ignored_path("notes", "notes/entry", None, false).await;
+    refuses_ignored_path("notes", "notes/entry", false).await;
 }
 
 // The rule that ignores the file is a `.gitignore` main tracks, which the repository the merge is made in reads from the
@@ -99,17 +96,12 @@ async fn an_unchecked_merge_preserves_an_ignored_file_inside_a_directory_in_the_
 // checkout is not told to keep ignored files.
 #[tokio::test]
 async fn an_unchecked_merge_preserves_a_file_a_tracked_gitignore_ignores_at_the_same_path() {
-    refuses_ignored_path("notes", "notes", None, true).await;
+    refuses_ignored_path("notes", "notes", true).await;
 }
 
 #[tokio::test]
 async fn an_unchecked_merge_preserves_a_file_a_tracked_gitignore_ignores_inside_a_directory_in_the_way() {
-    refuses_ignored_path("notes", "notes/entry", None, true).await;
-}
-
-#[tokio::test]
-async fn an_unchecked_subtree_merge_preserves_an_ignored_file() {
-    refuses_ignored_path("notes", "notes", Some("-s subtree"), false).await;
+    refuses_ignored_path("notes", "notes/entry", true).await;
 }
 
 #[tokio::test]
@@ -131,6 +123,8 @@ async fn a_conflicting_unchecked_merge_preserves_an_ignored_file_and_cleans_up()
     );
 
     assert!(why.contains("CONFLICT") && why.contains("greeting.txt"), "{why}");
+    // The files are named, with none of git's listing of their modes and object ids.
+    assert!(!why.contains("100644"), "{why}");
     assert_eq!(
         std::fs::read_to_string(dir.join("notes")).ok().as_deref(),
         Some("The owner's file.\n")
@@ -146,6 +140,39 @@ async fn a_conflicting_unchecked_merge_preserves_an_ignored_file_and_cleans_up()
     assert!(!git::merging(dir).await.unwrap());
     assert_eq!(worktrees(&repo), 2);
     assert!(!git::checking(&place).exists());
+}
+
+// The merge of a local project with no check puts the sides as the check's merge does: of a file merged by `union`, the
+// work's line stands above main's, and main is still the commit's first parent. Fails where main is the first side of
+// the merge.
+#[tokio::test]
+async fn an_unchecked_merge_puts_the_works_line_above_mains_in_a_union_merged_file() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let place = repo.place(WORK);
+    commit(dir, ".gitattributes", "log.md merge=union\n");
+    commit(dir, "log.md", "Old.\n");
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
+    let work = commit(&place.dir, "log.md", "Work.\nOld.\n");
+    let main = commit(dir, "log.md", "Main.\nOld.\n");
+
+    let merged = merge_unchecked(&repo, &place).await.expect("the lines are no conflict");
+
+    assert_merge_parents(dir, &merged, &main, &work);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("log.md")).unwrap(),
+        "Work.\nMain.\nOld.\n"
+    );
+}
+
+/// A work that added a file, and main that added another since: they merge with no conflict.
+async fn clean_work() -> (Repo, Place, String, String) {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
+    let work = commit(&place.dir, "addition.txt", "An addition.\n");
+    let main = commit(&repo.project.repo, "main.txt", "Only on main.\n");
+    (repo, place, main, work)
 }
 
 async fn conflicting_greeting() -> (Repo, Place, String, String) {
@@ -168,23 +195,40 @@ fn include_on_main(repo: &mut Repo, contents: &str) {
     );
 }
 
-/// What Git's own merge of the work into main gives. It is made in a copy of the repository, which has its own objects,
-/// index and files, so that nothing it writes is in the repository the engine's merge is made in.
+/// What Git's own merge of main into the work gives, which is the side order the engine merges in. It is made in a copy
+/// of the repository, which has its own objects, index and files, so that nothing it writes is in the repository the
+/// engine's merge is made in.
 struct Direct {
     _copy: tempfile::TempDir,
     dir: std::path::PathBuf,
     passed: bool,
     said: String,
+    work: String,
 }
 
 fn direct_merge(repo: &Repo, work: &str) -> Direct {
+    merge_in_a_copy(repo, work, false)
+}
+
+/// As [`direct_merge`], with main's tracked attribute files read and not the work's, for a work that changes them.
+fn direct_merge_by_mains_attributes(repo: &Repo, work: &str) -> Direct {
+    merge_in_a_copy(repo, work, true)
+}
+
+fn merge_in_a_copy(repo: &Repo, work: &str, by_mains_attributes: bool) -> Direct {
     let copy = tempfile::tempdir_in(&repo.data).expect("a directory for the copy");
     let dir = copy.path().join("repository");
     copy_tree(&repo.project.repo, &dir);
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&dir)
-        .args(["merge", "--no-ff", "-m", "Reference merge", work])
+    let main = run(&dir, &["rev-parse", "HEAD"]);
+    // The work's content, on a branch of main's name, so that the settings a repository gives by that name apply.
+    run(&dir, &["checkout", "-q", "-B", "main", work]);
+    let mut command = std::process::Command::new("git");
+    command.arg("-C").arg(&dir);
+    if by_mains_attributes {
+        command.arg(format!("--attr-source={main}"));
+    }
+    let output = command
+        .args(["merge", "--no-ff", "-m", "Reference merge", &main])
         .output()
         .expect("git runs");
     Direct {
@@ -192,6 +236,7 @@ fn direct_merge(repo: &Repo, work: &str) -> Direct {
         dir,
         passed: output.status.success(),
         said: String::from_utf8_lossy(&output.stdout).into_owned(),
+        work: work.to_string(),
     }
 }
 
@@ -210,7 +255,8 @@ impl Direct {
 }
 
 /// What a merge refused for a conflict names, as Git's own merge names it: each `CONFLICT` line, which gives the kind of
-/// conflict the stages of the entry show, and each path whose entries Git's merge left unmerged in its index.
+/// conflict the stages of the entry show, and each path whose entries Git's merge left unmerged in its index. Git's
+/// merge names the work's side `HEAD`, where the engine's names the work's commit.
 fn assert_conflicts_as_direct(why: &str, direct: &Direct) {
     assert!(!direct.passed, "Git's own merge made no conflict: {}", direct.said);
     let conflicts = |text: &str| -> Vec<String> {
@@ -219,7 +265,7 @@ fn assert_conflicts_as_direct(why: &str, direct: &Direct) {
     };
     let wanted = conflicts(&direct.said);
     assert!(!wanted.is_empty(), "{}", direct.said);
-    assert_eq!(conflicts(why), wanted, "{why}");
+    assert_eq!(conflicts(&why.replace(&direct.work, "HEAD")), wanted, "{why}");
     let unmerged = run(&direct.dir, &["ls-files", "--unmerged"]);
     assert!(!unmerged.is_empty(), "Git's merge left no entry unmerged");
     for entry in unmerged.lines() {
@@ -246,17 +292,14 @@ fn assert_merge_parents(dir: &std::path::Path, merged: &str, main: &str, work: &
 }
 
 #[tokio::test]
-async fn an_unchecked_merge_uses_the_main_branch_options_and_installation_identity() {
-    let (mut repo, place, main, work) = conflicting_greeting().await;
-    include_on_main(&mut repo, "[branch \"main\"]\n\tmergeOptions = -X ours\n");
+async fn an_unchecked_merge_is_by_the_installations_identity_in_the_projects_words() {
+    let (repo, place, main, work) = clean_work().await;
     let dir = &repo.project.repo;
     let tree = direct_merge_tree(&repo, &work);
     write_ignored(dir, "notes", "Keep these.\n");
     run(dir, &["config", "user.name", "Someone Else"]);
 
-    let merged = merge_unchecked(&repo, &place)
-        .await
-        .expect("the branch options resolve the conflict");
+    let merged = merge_unchecked(&repo, &place).await.expect("the work merges");
 
     assert_merge_parents(dir, &merged, &main, &work);
     assert_eq!(run(dir, &["rev-parse", "HEAD^{tree}"]), tree);
@@ -271,33 +314,6 @@ async fn an_unchecked_merge_uses_the_main_branch_options_and_installation_identi
     );
     assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "Keep these.\n");
     assert_eq!(worktrees(&repo), 2);
-}
-
-async fn ours_leaves_ignored_notes(config: &str) {
-    let (mut repo, place, main, _) = conflicting_greeting().await;
-    let work = commit(&place.dir, "notes", "From the work.\n");
-    include_on_main(&mut repo, config);
-    let dir = &repo.project.repo;
-    let tree = direct_merge_tree(&repo, &work);
-    write_ignored(dir, "notes", "Keep these.\n");
-
-    let merged = merge_unchecked(&repo, &place)
-        .await
-        .expect("the ours strategy leaves notes alone");
-
-    assert_merge_parents(dir, &merged, &main, &work);
-    assert_eq!(run(dir, &["rev-parse", "HEAD^{tree}"]), tree);
-    assert_eq!(std::fs::read_to_string(dir.join("notes")).unwrap(), "Keep these.\n");
-}
-
-#[tokio::test]
-async fn an_unchecked_merge_keeps_an_ignored_file_when_the_branch_strategy_leaves_it_alone() {
-    ours_leaves_ignored_notes("[branch \"main\"]\n\tmergeOptions = -s ours\n").await;
-}
-
-#[tokio::test]
-async fn an_unchecked_merge_uses_the_main_two_head_strategy() {
-    ours_leaves_ignored_notes("[pull]\n\ttwohead = ours\n").await;
 }
 
 #[tokio::test]
@@ -397,7 +413,7 @@ async fn an_unchecked_merge_uses_the_main_default_merge_driver() {
     assert_eq!(run(dir, &["rev-parse", "HEAD^{tree}"]), tree);
     assert_eq!(
         std::fs::read_to_string(dir.join("greeting.txt")).unwrap(),
-        "From main.\nFrom the work.\n"
+        "From the work.\nFrom main.\n"
     );
 }
 
@@ -436,7 +452,7 @@ async fn an_unchecked_merge_reads_a_relative_attributes_file_from_main() {
     assert_eq!(run(dir, &["rev-parse", "HEAD^{tree}"]), tree);
     assert_eq!(
         std::fs::read_to_string(dir.join("greeting.txt")).unwrap(),
-        "From main.\nFrom the work.\n"
+        "From the work.\nFrom main.\n"
     );
 }
 
@@ -489,7 +505,7 @@ async fn the_merge_made_with_a_home_of_its_own() {
     assert_eq!(run(dir, &["rev-parse", "HEAD^{tree}"]), direct.tree());
     assert_eq!(
         std::fs::read_to_string(dir.join("greeting.txt")).unwrap(),
-        "From main.\nFrom the work.\n"
+        "From the work.\nFrom main.\n"
     );
     std::fs::write(home.join("played"), "").unwrap();
 }
@@ -528,7 +544,7 @@ async fn an_unchecked_merge_uses_ignored_root_and_nested_attributes_without_comm
     for path in ["greeting.txt", &file] {
         assert_eq!(
             std::fs::read_to_string(dir.join(path)).unwrap(),
-            "From main.\nFrom the work.\n"
+            "From the work.\nFrom main.\n"
         );
     }
     for (path, rule) in rules {
@@ -576,10 +592,6 @@ async fn an_unchecked_merge_refuses_an_ignored_attributes_collision() {
     commit(&place.dir, ".gitattributes", "addition.txt text\n");
     let main = run(dir, &["rev-parse", "HEAD"]);
     write_ignored(dir, ".gitattributes", "greeting.txt merge=union\n");
-    run(
-        dir,
-        &["config", "branch.main.mergeOptions", "-s subtree --overwrite-ignore"],
-    );
     let stale = git::checking(&place);
     run(dir, &["worktree", "add", "--detach", stale.to_str().unwrap(), &main]);
     std::fs::write(stale.join("old run"), "").unwrap();
@@ -615,7 +627,7 @@ async fn an_unchecked_merge_lands_once_an_ignored_attributes_file_is_moved_away(
     write_ignored(dir, ".gitattributes", "greeting.txt merge=union\n");
     let saved = repo.data.join("saved attributes");
     std::fs::rename(dir.join(".gitattributes"), &saved).unwrap();
-    let direct = direct_merge(&repo, &work);
+    let direct = direct_merge_by_mains_attributes(&repo, &work);
 
     let merged = merge_unchecked(&repo, &place).await.expect("the path is clear");
 
@@ -630,28 +642,9 @@ async fn an_unchecked_merge_lands_once_an_ignored_attributes_file_is_moved_away(
 }
 
 #[tokio::test]
-async fn an_unchecked_merge_requires_a_merge_commit_even_when_git_succeeds() {
-    let (repo, place, main, _) = conflicting_greeting().await;
-    let dir = &repo.project.repo;
-    run(dir, &["config", "branch.main.mergeOptions", "-X ours --no-commit"]);
-
-    let why = super::failed(
-        merge_unchecked(&repo, &place)
-            .await
-            .expect_err("Git did not create a commit"),
-    );
-
-    assert!(why.contains("did not make a merge commit"), "{why}");
-    assert_eq!(run(dir, &["rev-parse", "HEAD"]), main);
-    assert!(!git::merging(dir).await.unwrap());
-    assert_eq!(worktrees(&repo), 2);
-}
-
-#[tokio::test]
 async fn an_unchecked_merge_refuses_a_locked_spare_checkout() {
-    let (repo, place, main, _) = conflicting_greeting().await;
+    let (repo, place, main, _) = clean_work().await;
     let dir = &repo.project.repo;
-    run(dir, &["config", "branch.main.mergeOptions", "-X ours"]);
     let spare = git::checking(&place);
     let spare_path = spare.to_str().unwrap();
     run(dir, &["worktree", "add", "--detach", "--lock", spare_path, &main]);

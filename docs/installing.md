@@ -440,13 +440,14 @@ directory, and a GitHub project's follow of main only says so in the engine's lo
 
 For a local project whose flow has no check, the engine makes the merge commit in a temporary Git repository of its
 own, beside the work's worktree, which reads the project's objects and nothing else of it. That repository is given
-the settings the owner's checkout reads for a merge: the main branch's merge options, the two-head strategy, the rename
-and normalization settings, the default and the named merge drivers and filters that `allowed_config` lets through,
-the settings of line endings and of the file system, the attributes files (`info/attributes`, `core.attributesFile`
+the settings the owner's checkout reads for a merge: the rename and normalization settings, the default and the
+named merge drivers and filters that `allowed_config` lets through, the settings of line endings and of the file system, the attributes files (`info/attributes`, `core.attributesFile`
 and the local `.gitattributes` files that Git ignores or does not track) and the sparse checkout selection. It reads
 no system or global configuration, and nothing the owner's checkout did not lend it. The merge commit is made there and
 only the objects it made are given to the project; the local attributes files are in no commit and no object of the
-project.
+project. The merge is worked out with the work's side first, as the check before a merge works
+it out, so of a file merged by `union` the work's lines stand above main's; main stays the commit's first parent. An
+option only `git merge` reads, such as the main branch's merge options or the two-head strategy, has no effect.
 
 The engine then puts the merge commit into the checkout in one update, which every move of a checked-out main uses
 (a move to a commit that is made already is prepared in a temporary repository in the repository's git directory, with

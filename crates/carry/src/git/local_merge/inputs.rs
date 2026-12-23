@@ -41,16 +41,15 @@ pub(super) struct Entry {
 
 /// The settings of the checkout that a merge reads, collected as the guard reads its configuration.
 pub(crate) struct Inputs {
-    branch_key: String,
     repo: PathBuf,
     entries: Vec<Entry>,
 }
 
-/// The keys, as Git lists them in lower case, whose entries a merge reads whatever else the repository holds: its
-/// strategies, the rename and normalization controls, the default driver, what converts a file as it goes in and out,
-/// where the filesystem differs, the attributes file and the sparse selection.
-const LENT: [&str; 24] = [
-    "pull.twohead",
+/// The keys, as Git lists them in lower case, whose entries a merge reads whatever else the repository holds: the
+/// rename and normalization controls, the default driver, what converts a file as it goes in and out, where the
+/// filesystem differs, the attributes file and the sparse selection. An option only `git merge` reads, such as a
+/// branch's merge options or the two-head strategy, is not one: the merge is worked out by `git merge-tree`.
+const LENT: [&str; 22] = [
     "diff.renames",
     "diff.renamelimit",
     "merge.renames",
@@ -58,7 +57,6 @@ const LENT: [&str; 24] = [
     "merge.renamelimit",
     "merge.renormalize",
     "merge.default",
-    "merge.log",
     "core.attributesfile",
     "core.autocrlf",
     "core.eol",
@@ -77,9 +75,8 @@ const LENT: [&str; 24] = [
 ];
 
 impl Inputs {
-    pub(crate) fn new(main: &str, repo: &Path) -> Self {
+    pub(crate) fn new(repo: &Path) -> Self {
         Self {
-            branch_key: format!("branch.{main}.mergeoptions"),
             repo: repo.to_path_buf(),
             entries: Vec::new(),
         }
@@ -96,12 +93,8 @@ impl Inputs {
         }
     }
 
-    /// The key a private repository is given an entry under, where it is one a merge reads. The merge there is of a
-    /// detached head, which Git reads the branch options of as the branch `HEAD`.
+    /// The key a private repository is given an entry under, where it is one a merge reads.
     fn lends(&self, key: &str) -> Option<String> {
-        if key == self.branch_key {
-            return Some("branch.HEAD.mergeoptions".to_string());
-        }
         let lower = key.to_ascii_lowercase();
         if LENT.contains(&lower.as_str()) {
             return Some(key.to_string());

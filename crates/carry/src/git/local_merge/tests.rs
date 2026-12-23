@@ -13,7 +13,7 @@ use crate::process::Dialogue;
 /// The merge of the work's head `work` made in the owner's checkout's private repository, as the act makes it, and not
 /// yet put in the checkout.
 async fn prepared(repo: &Repo, place: &Place, work: &str) -> Prepared {
-    let mut inputs = Inputs::new(&repo.project.main, &repo.project.repo);
+    let mut inputs = Inputs::new(&repo.project.repo);
     let main = guarded_main_checkout(&repo.project, place, Some(&mut inputs))
         .await
         .expect("the checkout is fit");
@@ -854,16 +854,17 @@ fn private_listing(extra: &[(&str, &str, Option<&str>)]) -> Vec<u8> {
     listed
 }
 
-// Only what a merge reads is lent to the private repository: the main branch's options under the name Git reads them by
-// for a detached head, the merge and rename settings, and the drivers and filters the repository names; not another
-// branch's options, a credential helper, a pager, a signature check or a name. Fails where a setting is lent that a
-// merge does not read, or one is dropped.
+// Only what a merge reads is lent to the private repository: the merge and rename settings, and the drivers and
+// filters the repository names; not a branch's merge options or the two-head strategy, which only `git merge` reads,
+// a credential helper, a pager, a signature check or a name. Fails where a setting is lent that a merge does not read,
+// or one is dropped.
 #[test]
 fn only_what_a_merge_reads_is_lent() {
-    let mut inputs = Inputs::new("main", Path::new("/owner"));
+    let mut inputs = Inputs::new(Path::new("/owner"));
     for (key, value) in [
         ("branch.main.mergeoptions", "-X ours"),
-        ("branch.other.mergeoptions", "-s ours"),
+        ("pull.twohead", "ours"),
+        ("merge.log", "true"),
         ("merge.default", "union"),
         ("merge.verifysignatures", "true"),
         ("credential.helper", "store"),
@@ -881,7 +882,6 @@ fn only_what_a_merge_reads_is_lent() {
     assert_eq!(
         keys,
         [
-            "branch.HEAD.mergeoptions",
             "merge.default",
             "filter.lfs.smudge",
             "merge.mine.driver",
@@ -895,13 +895,13 @@ fn only_what_a_merge_reads_is_lent() {
 // cannot be lent as the checkout has it: refused, saying the key and never a value.
 #[test]
 fn a_setting_git_cannot_be_given_as_the_checkout_has_it_is_refused_without_its_value() {
-    let mut mixed = Inputs::new("main", Path::new("/owner"));
+    let mut mixed = Inputs::new(Path::new("/owner"));
     mixed.read("merge.renormalize", None);
     mixed.read("merge.renormalize", Some(b"secret value"));
     let why = mixed.lent().expect_err("the two forms cannot be given in their order");
     assert!(why.contains("merge.renormalize") && !why.contains("secret"), "{why}");
 
-    let mut odd = Inputs::new("main", Path::new("/owner"));
+    let mut odd = Inputs::new(Path::new("/owner"));
     odd.read("filter.a=b.required", None);
     let why = odd.lent().expect_err("the key cannot be given on a command line");
     assert!(why.contains("filter.a=b.required"), "{why}");
@@ -912,7 +912,7 @@ fn a_setting_git_cannot_be_given_as_the_checkout_has_it_is_refused_without_its_v
 // lent and missing, or a key of its own that `git init` does not write is refused, naming the key and never the value.
 #[test]
 fn the_private_configuration_is_what_was_lent_and_nothing_else() {
-    let mut inputs = Inputs::new("main", Path::new("/owner"));
+    let mut inputs = Inputs::new(Path::new("/owner"));
     inputs.read("merge.default", Some(b"union"));
     let lent = inputs.lent().unwrap();
     let union = ("command", "merge.default", Some("union"));
