@@ -69,7 +69,7 @@ use crate::items_cache::ItemsCache;
 use crate::overseer_messages::OverseerMessages;
 use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use crate::talks::Talks;
-use crate::works::{Broken, Ends, Failure, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Ends, Failure, Halt, HeldTurn, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -249,6 +249,8 @@ pub enum Line {
         since: u64,
         machine: String,
         behind: Option<Of>,
+        /// That measurement, where the turns know it.
+        turn: Option<HeldTurn>,
         now: Now,
     },
     /// The owner may answer these questions of the work ahead, as the page counts them, since the oldest was first
@@ -1388,6 +1390,7 @@ fn every(
                 since: wait.since,
                 machine: wait.machine.clone(),
                 behind,
+                turn: wait.turn.clone(),
                 now: s.now.clone(),
             };
             things.push(thing(line, 3, work));
@@ -3004,6 +3007,7 @@ mod tests {
                     since: 100,
                     machine: "m".to_string(),
                     behind: Some(of(4, "Ahead")),
+                    turn: None,
                     now: merged(1),
                 },
                 Some(Line::Machine {
@@ -3011,6 +3015,7 @@ mod tests {
                     since: 100,
                     machine: "m".to_string(),
                     behind: Some(of(4, "Ahead of it")),
+                    turn: None,
                     now: merged(2),
                 }),
                 Line::Machine {
@@ -3018,6 +3023,7 @@ mod tests {
                     since: 100,
                     machine: "m".to_string(),
                     behind: Some(of(5, "Ahead")),
+                    turn: None,
                     now: merged(1),
                 },
             ),

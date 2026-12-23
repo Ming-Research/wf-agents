@@ -76,7 +76,7 @@ async fn only_measurements_can_wait_for_their_machine_until_they_run() {
                 && read
                     .said
                     .as_ref()
-                    .is_err_and(|why| why == "no runner of that label is online")
+                    .is_err_and(|why| why == "no runner of that label is online; used by ci.full")
         }),
         "{looked:?}"
     );
@@ -350,7 +350,7 @@ async fn what_cannot_be_read_is_said_with_githubs_words_and_the_other_reads_are_
         .find(|read| read.what == "whether a runner labelled 14900k is online")
         .and_then(|read| read.said.clone().err())
         .expect("an offline runner is a fault");
-    assert_eq!(why, "no runner of that label is online");
+    assert_eq!(why, "no runner of that label is online; used by ci.fast");
     // The App's requests: none left is a fault, and a count GitHub will not give is one.
     github.limits(Ok(RateLimit {
         limit: 5000,

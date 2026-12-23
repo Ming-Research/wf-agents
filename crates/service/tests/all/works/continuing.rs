@@ -162,7 +162,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         .expect("the loop takes it");
     assert_eq!(
         answer.try_recv().expect("the loop answers at once"),
-        Ok((vec![true], vec![]))
+        Ok((vec![true], vec![], vec![]))
     );
     let (resumed, taken) = let_on(&mut service, work);
     resumed.expect("the work is let on");

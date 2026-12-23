@@ -52,9 +52,10 @@ With answers on, the architect gives reasons and answers all but credentials, po
 - rejected: an agent proposed letting the architect answer the question that releases a work the owner chose to hold before its merge, like the others; the owner rejected it, because a hold still means the owner looks before the merge.
 - rejected: an agent proposed that the architect never answer the question about protected files; the owner rejected it, because nearly every work changes protected files, so nearly every work would still wait for the owner at that question.
 
-### decision the-overseer-answers-for-the-owner-only-where-a-question-idles-half-the-slots
-The overseer answers a question of a project's rules or design left to the owner only while it leaves under half of all slots with work, the choice can be taken back, and the owner was asked first.
+### decision the-overseer-answers-for-the-owner-when-told-or-where-a-question-idles-half-the-slots
+The overseer answers the owner's question when told to, save one deciding an item's start, or unasked one of rules or design that idles half the slots, can be taken back and was put to the owner.
 - replaced: The overseer answering no question of an item was on main; the owner changed it, because one item waiting for the owner's word would stop the whole system while the owner is away.
+- replaced: Only the owner answering a question in an item's talk was on main; the architect changed it for the owner, because the overseer could not answer one the owner had told it to, and the owner had to act twice.
 
 ### decision the-architects-item-tab-shows-what-it-did-its-talk-its-policy-and-its-notes
 The architect's Item tab shows what it did, its talk, its policy with a draft not yet adopted inside it, and its notes folded; it has no Now, Rounds or Agents section.

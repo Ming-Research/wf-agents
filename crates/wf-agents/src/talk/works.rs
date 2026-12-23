@@ -43,6 +43,47 @@ pub(super) async fn ask_text(
     Ok(text_said(item, &page, &texts, whole, block.is_some()))
 }
 
+/// The backgrounds of a project's items that have not ended, a page of them.
+pub(super) async fn ask_item_texts(address: SocketAddr, project: String, from: Option<u64>) -> Result<String, String> {
+    // default: with no item named to begin at, the first page is asked for.
+    let from_said = from.map_or_else(String::new, |from| format!("&from={from}"));
+    let path = format!("/api/v1/item-texts?project={}{from_said}", encoded(&project));
+    let page: web::item_texts::ItemTexts = send(address, Method::GET, &path, None::<&()>).await?;
+    Ok(item_texts_said(&project, &page))
+}
+
+fn item_texts_said(project: &str, page: &web::item_texts::ItemTexts) -> String {
+    let mut lines = Vec::new();
+    for item in &page.items {
+        let number = item_number(item.item);
+        lines.push(format!("{number} {}", item.title));
+        if !item.on.is_empty() {
+            let on: Vec<String> = item.on.iter().map(|on| item_number(*on).to_string()).collect();
+            lines.push(format!("Depends on {}.", on.join(", ")));
+        }
+        if let Some(why) = &item.unreadable {
+            lines.push(format!("Its background cannot be read: {why}."));
+        } else if item.background.is_empty() {
+            lines.push("It has no background.".to_string());
+        } else {
+            lines.push(item.background.clone());
+        }
+        if let Some(chars) = item.cut {
+            lines.push(format!(
+                "Cut: {chars} characters in all; the whole: wf-agents text {} background --whole",
+                item.item
+            ));
+        }
+        lines.push(String::new());
+    }
+    lines.push(match page.next {
+        Some(next) => format!("Next: wf-agents text --project {project} --from {next}"),
+        None if page.items.is_empty() => format!("No item of the project {project} here has not ended."),
+        None => "That is the last page.".to_string(),
+    });
+    lines.join("\n")
+}
+
 /// What of a work [`ask_show`] gives: the whole work, or one part of it from a place or a time, or one question.
 #[derive(Default)]
 pub(super) struct Of {
@@ -273,7 +314,19 @@ pub(super) async fn ask_act(address: SocketAddr, work: u64, act: Act) -> Result<
     let path = format!("/api/v1/works/{work}/acts");
     // Words said answer with the cell the engine gave them to; every other act with nothing.
     let said: Option<Said> = send(address, Method::POST, &path, Some(&act)).await?;
-    Ok(done(work, &act, said.as_ref()))
+    let said = done(work, &act, said.as_ref());
+    if !matches!(act, Act::Resume { .. }) {
+        return Ok(said);
+    }
+    // Where the work goes once let on, as it stands now: it may go straight to its check and merge, or be kept back by
+    // its item's hold.
+    let after: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
+    let now = present::now(
+        &after.summary.now,
+        after.summary.item,
+        Fit::Excerpt(after.summary.number),
+    );
+    Ok(format!("{said} Now: {}", sentence(&now)))
 }
 
 /// Clears what is new in the work's item.
@@ -314,7 +367,11 @@ pub(super) async fn ask_cancel(address: SocketAddr, work: u64, why: String) -> R
     match after.summary.now {
         Now::Cancelled { .. } => Ok(warned(format!("Work {work} is cancelled."), &warnings)),
         Now::Merged { .. } => Err(format!("Work {work} is not cancelled: it has merged.")),
-        now => Err(not_cancelled(after.summary.number, after.summary.item, &now)),
+        // The engine took the cancel, or the request had been refused: the work ends once what is under way of it has.
+        now => Ok(warned(
+            cancel_taken(after.summary.number, after.summary.item, &now),
+            &warnings,
+        )),
     }
 }
 
@@ -352,7 +409,10 @@ fn answer_said(q: &QuestionPage) -> String {
         }
         None if q.withdrawn.is_some() => "    withdrawn unanswered".to_string(),
         None => match q.version {
-            Some(number) => format!("    unanswered: wf-agents answer <work> {} {number} <option>", q.name),
+            Some(number) => format!(
+                "    unanswered: wf-agents answer <work> {} {number} <option> --why TEXT",
+                q.name
+            ),
             None => "    unanswered, and no version of its cell's questions names it to answer by".to_string(),
         },
     }
@@ -443,11 +503,11 @@ fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
     lines
 }
 
-/// What a cancel that left the work as it was says of what it does now, each free text of it as a line of `list` gives it.
-fn not_cancelled(number: u64, item: u64, now: &Now) -> String {
+/// What a cancel the engine took says where the work has not ended yet: what it does now, after which it ends.
+fn cancel_taken(number: u64, item: u64, now: &Now) -> String {
     let work = work_number(number);
     format!(
-        "Work {work} is not cancelled: it {}",
+        "The cancel of work {work} is taken: it ends once what is under way of it stops. Now: {}",
         sentence(&present::now(now, item, Fit::Excerpt(number)))
     )
 }
@@ -467,6 +527,13 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         Act::GoOn { halt } => format!("The run of work {work} whose halt {halt} was at its limit goes on."),
         Act::Resume { .. } => format!("Work {work} goes on."),
         Act::Cancel { .. } => format!("Work {work} is cancelled."),
+        Act::CancelMeasure { call, name, .. } => {
+            format!("The measurement {name} of halt {call} of work {work} is cancelled.")
+        }
+        Act::EndRound { .. } => format!(
+            "The round under way of work {work} is ended, and its run is given it again. Where what the round cost is \
+             not known, or takes the work over its budget, the work first waits for the owner."
+        ),
         Act::Answer {
             question,
             version,
@@ -477,6 +544,7 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
             message,
             version,
             option,
+            ..
         } => {
             format!("Option {option} answered version {version} of question {message} in the talk of work {work}.")
         }
@@ -498,9 +566,15 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
             // default: `said.map_or("the cell the engine chose", ..)` names no cell instead of a wrong one where the
             // engine's answer to the words said lacks the cell.
             let cell = said.map_or("the cell the engine chose", |s| s.reached.as_str());
+            // default: words that wait for nothing say nothing of waiting.
+            let waits = said.and_then(|s| s.held_at.as_deref()).map_or_else(String::new, |at| {
+                format!(" The words wait until work {work} goes on: it is held back at {at}.")
+            });
             match to {
-                SpokenTo::Line { line } => format!("Said to {cell} of work {work}, where the line {line} stands."),
-                SpokenTo::Cell { .. } => format!("Said to {cell} of work {work}."),
+                SpokenTo::Line { line } => {
+                    format!("Said to {cell} of work {work}, where the line {line} stands.{waits}")
+                }
+                SpokenTo::Cell { .. } => format!("Said to {cell} of work {work}.{waits}"),
             }
         }
     }
@@ -641,6 +715,12 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
         format!("Depends on: {}.", dependencies(&page.dependencies.on)),
         format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
     ];
+    if let Some(reported) = &page.reported {
+        lines.push(format!(
+            "Of the round under way, {}.",
+            super::system::reported_said(reported)
+        ));
+    }
     lines.extend(waits_said(summary, fit));
     // What is new to the owner comes before the item's own line, which ends where its history begins.
     lines.extend(news_said(summary));
@@ -873,6 +953,12 @@ fn waits_said(summary: &web::works::Summary, fit: Fit) -> Vec<String> {
         let (first, rest) = said.split_once('\n').unwrap_or((said, ""));
         lines.push(format!("  {}: {first}", wait.key));
         lines.extend(rest.lines().map(|line| format!("    {line}")));
+        let number = summary.number;
+        match &wait.ends {
+            Ends::GoOn { halt } => lines.push(format!("    let it go on: wf-agents let-go {number} --halt {halt}")),
+            Ends::LetGo { cell } => lines.push(format!("    let it go on: wf-agents let-go {number} {cell}")),
+            _ => {}
+        }
     }
     lines
 }
@@ -1161,6 +1247,7 @@ fn run_said(run: &Run) -> Vec<String> {
         "  run {} of {}: {rounds}{halts}{context}{compacted}, {end}",
         run.run, run.cell
     )];
+    lines.extend(run.rounds.iter().filter_map(end_asked_said));
     for round in &run.rounds {
         let Some(missed) = &round.missed else {
             continue;
@@ -1168,7 +1255,23 @@ fn run_said(run: &Run) -> Vec<String> {
         lines.push(missed_said(round.number, missed));
     }
     lines.extend(past_of(run));
+    lines.extend(sent_of(run));
     lines
+}
+
+/// Who asked to end a round while its agent was at work and why, and whether the round came back first.
+fn end_asked_said(round: &web::works::Round) -> Option<String> {
+    let asked = round.asked_to_end.as_ref()?;
+    let came = match asked.came_back_first {
+        true => "; it had come back before the stop reached it, so what came back was taken",
+        false => "",
+    };
+    Some(format!(
+        "    round {}: {} asked to end it: {}{came}",
+        round.number,
+        who(asked.actor.as_ref()),
+        asked.why
+    ))
 }
 
 /// What an item was as it was added, as the end of a sentence about it, and whether anything happened to it since.
@@ -1380,6 +1483,33 @@ fn writer(writer: &Writer) -> String {
     }
 }
 
+/// What the rounds of the run that failed for a prompt that was too long were sent, the largest first.
+fn sent_of(run: &Run) -> Vec<String> {
+    (run.rounds.iter())
+        .filter_map(|round| Some(sent_lines(round.number, round.sent.as_ref()?)))
+        .flatten()
+        .collect()
+}
+
+/// What one round was sent, a line each, the largest first; what has no length kept comes last.
+fn sent_lines(round: usize, sent: &web::works::Sent) -> Vec<String> {
+    let of = sent
+        .message
+        // default: a message whose characters were not kept leaves them out.
+        .map_or_else(String::new, |chars| format!(", of a message of {chars} characters"));
+    let mut lines = vec![format!("    round {round} was sent, largest first{of}:")];
+    let mut parts: Vec<&web::works::SentPart> = sent.parts.iter().collect();
+    parts.sort_by_key(|part| std::cmp::Reverse(part.chars));
+    lines.extend(parts.into_iter().map(|part| {
+        let chars = match part.chars {
+            Some(chars) => format!("{chars} characters"),
+            None => "length not recorded".to_string(),
+        };
+        format!("      {}: {chars}", part.what)
+    }));
+    lines
+}
+
 /// What of the run went past the lines of its history, a line each: a round whose cost or time did, one under way
 /// that has taken longer so far than its line, and a call of a tool whose time did, or whose result's size did, or that
 /// has waited longer for its result.
@@ -1433,6 +1563,76 @@ mod tests {
 
     // `show` says the pause in its `Now` line with the reason as the owner gave it where it is within the bound, which the
     // lines of `list` and `wait` cut to the first line and point to `show` for.
+    // What a round with a too long prompt was sent is listed with the largest first, so the part to shorten is seen.
+    // A page says how to get the whole of what it cuts and how to go on.
+    #[test]
+    fn a_page_of_backgrounds_names_the_whole_of_what_it_cuts_and_the_next_page() {
+        let page = web::item_texts::ItemTexts {
+            items: vec![web::item_texts::ItemText {
+                item: 3,
+                title: "Install the engine".to_string(),
+                on: vec![2],
+                background: "Words".to_string(),
+                cut: Some(9_000),
+                unreadable: None,
+            }],
+            next: Some(5),
+        };
+        assert_eq!(
+            item_texts_said("trial", &page),
+            "#3 Install the engine\nDepends on #2.\nWords\nCut: 9000 characters in all; the whole: wf-agents text 3 \
+             background --whole\n\nNext: wf-agents text --project trial --from 5"
+        );
+    }
+
+    // Words said to a work held back are said to wait, with the cell it is held at; other words say nothing of waiting.
+    #[test]
+    fn words_said_to_a_work_held_back_are_said_to_wait_where_it_is_held() {
+        let act = Act::Say {
+            to: SpokenTo::Cell {
+                cell: "build".to_string(),
+            },
+            words: "Keep it short.".to_string(),
+        };
+        let said = |held_at: Option<&str>| {
+            let said = Said {
+                reached: "build".to_string(),
+                held_at: held_at.map(str::to_string),
+            };
+            done(3, &act, Some(&said))
+        };
+        assert_eq!(said(None), "Said to build of work W3.");
+        assert_eq!(
+            said(Some("plan")),
+            "Said to build of work W3. The words wait until work W3 goes on: it is held back at plan."
+        );
+    }
+
+    #[test]
+    fn what_a_round_was_sent_is_listed_largest_first() {
+        let part = |what: &str, chars| web::works::SentPart {
+            what: what.to_string(),
+            chars,
+        };
+        let sent = web::works::Sent {
+            message: Some(90_000),
+            parts: vec![
+                part("plan version 2", Some(10)),
+                part("why round 1 was sent back", None),
+                part("test_runs version 7", Some(80_000)),
+            ],
+        };
+        assert_eq!(
+            sent_lines(3, &sent),
+            [
+                "    round 3 was sent, largest first, of a message of 90000 characters:",
+                "      test_runs version 7: 80000 characters",
+                "      plan version 2: 10 characters",
+                "      why round 1 was sent back: length not recorded",
+            ]
+        );
+    }
+
     #[test]
     fn show_prints_the_whole_reason_of_the_owners_pause_where_the_pause_is_said_cut() {
         let said = |why: Option<&str>| {
@@ -1507,6 +1707,18 @@ mod tests {
         let questions = questions_said(&page, 1);
         assert!(questions.contains("May it merge?"), "{questions}");
         assert!(questions.contains("Which approach?"), "{questions}");
+        page.reported = Some(web::system::Reported {
+            message: "Selected model is at capacity.".to_string(),
+            since: 0,
+        });
+        let said = show(&page, &record(0, &[], SHOWN), 0);
+        assert!(
+            said.contains(&format!(
+                "\nOf the round under way, its program has reported \"Selected model is at capacity.\" since {}.\n",
+                utc(0)
+            )),
+            "{said}"
+        );
     }
 
     // What `show` says of the follow is bounded: it names at most NEWS_SHOWN areas and counts the rest, however many a
@@ -1515,6 +1727,17 @@ mod tests {
     fn show_says_whether_the_item_is_followed_and_names_the_areas_that_are_new_up_to_a_bound() {
         let mut page = work(0, 0, 0, 0, 0);
         assert!(show(&page, &record(0, &[], SHOWN), 0).contains("\nFollowed: no.\n"));
+        // What the program of the round under way reported as its error is said with since when.
+        page.reported = Some(web::system::Reported {
+            message: "Reconnecting... 1/5".to_string(),
+            since: 0,
+        });
+        let shown = show(&page, &record(0, &[], SHOWN), 0);
+        assert!(
+            shown.contains("\nOf the round under way, ") && shown.contains("\"Reconnecting... 1/5\" since 1970-01-01"),
+            "{shown}"
+        );
+        page.reported = None;
         page.summary.followed = true;
         assert!(show(&page, &record(0, &[], SHOWN), 0).contains("\nFollowed: yes, and nothing is new.\n"));
         // A reply is named by its version's number among its block's versions, not by the place of the entry that wrote it.
@@ -1733,6 +1956,12 @@ mod tests {
     #[test]
     fn a_question_is_shown_with_its_remark_or_that_its_latest_version_has_none_yet() {
         assert_eq!(remark_lines(&scope(None), false), [NONE_YET]);
+        // The command that answers it asks for a reason.
+        let unanswered = answer_said(&scope(None));
+        assert!(
+            unanswered.starts_with("    unanswered: wf-agents answer <work> ") && unanswered.ends_with(" --why TEXT"),
+            "{unanswered}"
+        );
         assert_eq!(
             remark_lines(&scope(remark_of(Some(2), "Take 1.")), false),
             ["    remark, 1970-01-01 00:00 UTC, by the session architect: Take 1."]
@@ -2822,12 +3051,36 @@ mod tests {
         assert!(show_as(&page, &record(0, &[], SHOWN), 0, Fit::Whole).contains(&"lint".repeat(1_000)));
     }
 
-    // A cancel that left the work as it was says what it does, as a line of a list does: a long text of it is cut to its
+    // A wait that is let go on by a command of its own says it beneath. Fails where a limit's wait names no command.
+    #[test]
+    fn a_wait_at_a_limit_is_listed_with_the_command_that_lets_it_go_on() {
+        let mut page = work(0, 0, 0, 0, 0);
+        let wait = |ends: serde_json::Value| {
+            serde_json::from_value(serde_json::json!({ "key": "limit", "why": "At its limit.", "ends": ends }))
+                .expect("a wait reads")
+        };
+        page.summary.waits = vec![
+            wait(serde_json::json!({ "kind": "goOn", "halt": 3 })),
+            wait(serde_json::json!({ "kind": "letGo", "cell": "plan" })),
+        ];
+        let number = page.summary.number;
+        let said = waits_said(&page.summary, Fit::Whole).join("\n");
+        assert!(
+            said.contains(&format!("let it go on: wf-agents let-go {number} --halt 3")),
+            "{said}"
+        );
+        assert!(
+            said.contains(&format!("let it go on: wf-agents let-go {number} plan")),
+            "{said}"
+        );
+    }
+
+    // A cancel taken while the work has not ended says what it does, as a line of a list does: a long text of it is cut to its
     // first line with where more is. Fails where the text enters the message whole.
     #[test]
-    fn a_cancel_that_left_the_work_as_it_was_says_what_it_does_within_a_line() {
-        let said = not_cancelled(4, 3, &Now::Fault { words: long_text() });
-        assert!(said.starts_with("Work W4 is not cancelled: it "), "{said}");
+    fn a_cancel_taken_says_what_the_work_still_does_within_a_line() {
+        let said = cancel_taken(4, 3, &Now::Fault { words: long_text() });
+        assert!(said.starts_with("The cancel of work W4 is taken: "), "{said}");
         assert!(said.contains("(cut; more in `wf-agents show 4`)"), "{said}");
         assert!(!said.contains(&"b".repeat(10)), "{said}");
     }

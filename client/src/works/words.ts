@@ -483,6 +483,8 @@ export function failureWords(failure: Failure): string {
       return 'the prompt is too long for the model';
     case 'noModel':
       return "the service has no model of the name the round's level gives";
+    case 'ended':
+      return 'the owner or the overseer ended it';
     case 'other':
       return 'a cause no kind tells apart';
   }
@@ -3607,6 +3609,7 @@ export const SYSTEM_TIMELINE = {
   transientFailure: 'Transient failure',
   unreadableResult: 'Unreadable result',
   promptTooLong: 'Prompt too long',
+  endedRound: 'Ended by hand',
   offline: 'Offline',
   serviceUnavailable: 'Service unavailable',
   hostHold: 'Host hold',

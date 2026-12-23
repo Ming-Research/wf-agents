@@ -1110,6 +1110,41 @@ async fn the_engine_does_not_move_between_accounts_until_the_owner_switches_it_o
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+// The page lists the latest five switchings of that, the newest first, each with who made it and when, and says there
+// are earlier ones only where there are. Fails where one is left out or out of order, its maker or time is missing, or
+// the earlier ones are said wrongly.
+#[tokio::test(start_paused = true)]
+async fn the_page_lists_the_latest_switchings_of_moving_on_and_says_where_earlier_ones_are_left_out() {
+    let (router, _dir) = serving(Arc::new(KeptTokens::new()));
+    let switch = |on: bool| json!({ "kind": "setMovingOn", "on": on });
+    for n in 0..5 {
+        assert_eq!(post(&router, PATH, &switch(n % 2 == 0)).await.0, StatusCode::OK);
+        crate::routes::pass(1000).await;
+    }
+    let page = get_json(&router, PATH).await;
+    assert_eq!(page["movingOnOlder"], false, "{page}");
+    assert_eq!(post(&router, PATH, &switch(false)).await.0, StatusCode::OK);
+    let page = get_json(&router, PATH).await;
+    assert_eq!(page["movingOnOlder"], true, "{page}");
+    let changes = page["movingOnChanges"].as_array().unwrap();
+    let said: Vec<(&Value, &Value)> = changes.iter().map(|c| (&c["on"], &c["by"])).collect();
+    let owner = json!("owner");
+    let (on, off) = (json!(true), json!(false));
+    assert_eq!(
+        said,
+        [
+            (&off, &owner),
+            (&on, &owner),
+            (&off, &owner),
+            (&on, &owner),
+            (&off, &owner)
+        ],
+        "{page}"
+    );
+    let times: Vec<u64> = changes.iter().map(|c| c["at"].as_u64().unwrap()).collect();
+    assert!(times.windows(2).all(|pair| pair[0] > pair[1]), "{page}");
+}
+
 // An account is open to moves when it is added, which the page says of each account; the owner marks one closed and open
 // again, the page reads each mark back and the accounts are said changed; a mark of an account that is not there is
 // refused, and one that says neither way is refused as unreadable. Fails where an account is listed closed as it is

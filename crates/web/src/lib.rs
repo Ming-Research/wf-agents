@@ -47,6 +47,7 @@ pub mod did;
 pub mod given;
 mod guard;
 pub mod interface;
+pub mod item_texts;
 pub mod items_cache;
 pub mod load;
 pub mod look;

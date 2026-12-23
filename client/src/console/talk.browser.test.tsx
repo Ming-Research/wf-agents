@@ -492,6 +492,38 @@ describe('an item question in the architect’s talk', () => {
 
   // A window opened after the withdrawal has no wait for the question and no earlier pick: it shows the same card,
   // with the reason and nothing to press. Fails where a question first read as withdrawn is drawn as standing.
+  // A question the overseer answered for the owner says the overseer chose and why. Fails where the choice is shown as
+  // the owner's or the reason is left out.
+  it('says who chose the option of an answered question and why', async () => {
+    const ask = 'Should the item start?';
+    const options = [
+      { does: 'Unhold', follows: 'The item starts.' },
+      { does: 'Cancel', follows: 'The item ends.' },
+    ];
+    const why = 'The owner told me to in message 4.';
+    const shown = long(30);
+    const { host } = draw(30, [], false, ['architect'], undefined, {
+      messages: () => shown.map((m) => m.n === 29 ? {
+        ...m, text: '',
+        question: {
+          version: 1, ask, options, recommends: 1, why: 'Its research is done.', answer: 1,
+          answeredBy: { Session: 'overseer' }, answeredWhy: why,
+        },
+      } : m),
+      waits: [],
+      wait: 'item-question-29',
+      act: () => { throw new Error('nothing can be answered'); },
+      say: () => { throw new Error('no message was sent'); },
+    });
+    const card = () => message(host, 29)?.querySelector<HTMLElement>('fieldset');
+    await expect.poll(() => card()?.textContent ?? '', { interval: 10 }).toContain(ask);
+    // An answered question opens folded.
+    card()?.querySelector<HTMLButtonElement>('.fold-line')?.click();
+    await expect.poll(() => card()?.textContent ?? '', { interval: 10 }).toContain(why);
+    expect(card()?.querySelector('.cw-settled-taken svg')?.getAttribute('aria-label'))
+      .toBe('Option taken by the session overseer');
+  });
+
   it('shows a question already withdrawn with its reason and no option to pick', async () => {
     const ask = 'Should the item start?';
     const reason = 'Your answer to the other question settled this.';

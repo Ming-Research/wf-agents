@@ -20,7 +20,8 @@ most `agents.subagents.most` of them. `wf-agents help` says every command and ho
 that passes. So the overseer keeps `wf-agents wait --since
 <mark>`, the mark of the last answer, waiting in the background, and is woken only by what is new. At the start of a
 session and after the session is compressed it asks once with no mark (`wf-agents wait --for 0`), which gives
-everything that stands now, most pressing first, at most twenty lines and the mark to ask the rest with.
+everything that stands now, most pressing first, at most twenty lines and the mark to ask the rest with. When `wait`
+ends, start it again with its new mark before anything else.
 
 ## 2. What an architect asks of it
 
@@ -33,7 +34,7 @@ An architect may ask for five kinds of thing:
 
 1. **Machines and software outside the system**, such as installing a program on a CI machine. The overseer does it.
 2. **GitHub's settings**, such as a repository's settings, the App's permissions or a workflow's schedule. The overseer
-   does it.
+   does it. One that only GitHub's web page changes it writes to the owner as the steps to take.
 3. **The engine itself**, such as starting it again or installing a new build. The overseer does it. An engine started
    again opens no item, unless the stop chose that what was open stays open, and nothing runs until the owner starts
    it. The overseer opens or closes items (`wf-agents open`, `wf-agents close`) only on the owner's word. What runs
@@ -135,6 +136,9 @@ answers one itself, in the owner's place, only where all of these hold:
 3. The choice can be taken back: until the owner has seen it, the work can be changed or undone at a cost the overseer
    can say.
 4. The owner has been asked and has not answered.
+
+Where the owner has told the overseer to answer a named question, it answers it, and its `--why` says where the owner
+said so; the four conditions are for answering unasked.
 
 It then takes the most reasonable option, tells the owner at once which it took, why and how it is taken back, and
 says to the architect that the overseer chose, never that the owner did. Where the owner decides otherwise, the owner's

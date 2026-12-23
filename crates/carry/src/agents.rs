@@ -121,7 +121,7 @@ use decide::run::{Failure, Unmet};
 use decide::{BlockId, CellId, HaltId, Pauser, RunId, Seq};
 use driver::history::LastRefusal;
 use driver::prices::{Priced, Prices};
-use driver::{Going, Instead, Policy};
+use driver::{Going, Instead, Policy, Reported};
 use engine::Came;
 use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
@@ -220,6 +220,8 @@ struct Inner {
     said: std::sync::Mutex<Tellings>,
     /// The works whose rounds were stopped because the work was cancelled, whose branch is left as it is.
     cancelled: std::sync::Mutex<BTreeSet<WorkNumber>>,
+    /// The rounds being stopped because the owner or the overseer ended them, by work, run and number.
+    ended_by_hand: std::sync::Mutex<BTreeSet<(WorkNumber, RunId, usize)>>,
     /// What keeps the tokens of the accounts the rounds run under.
     tokens: Arc<dyn Tokens>,
 }
@@ -623,6 +625,7 @@ impl Agents {
                 forks: std::sync::Mutex::new(BTreeMap::new()),
                 said: std::sync::Mutex::new(BTreeMap::new()),
                 cancelled: std::sync::Mutex::new(BTreeSet::new()),
+                ended_by_hand: std::sync::Mutex::new(BTreeSet::new()),
                 tokens,
             }),
         }
@@ -729,7 +732,7 @@ impl Rounds for Agents {
                 }
                 Ok(Carried::Stopped(spent)) => {
                     if let Some(reply) = inner.held.take(key) {
-                        reply.ended(Came::hands_in(Vec::new()), spent);
+                        inner.end_stopped(&round, reply, spent, owed);
                     }
                 }
                 Ok(Carried::Failed(why, failure, said, spent)) => match inner.held.fail(key) {
@@ -756,13 +759,13 @@ impl Rounds for Agents {
                             },
                         }
                     }
-                    Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), spent),
+                    Some(Failing::End(reply)) => inner.end_stopped(&round, reply, spent, owed),
                     None => {}
                 },
                 // What a round took whose carrying failed, which may have been after its program ran, is not known.
                 Err(why) => match inner.held.fail(key) {
                     Some(Failing::Fail(reply)) => reply.failed(with_owed(why), Spent::not_known()),
-                    Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::not_known()),
+                    Some(Failing::End(reply)) => inner.end_stopped(&round, reply, Spent::not_known(), owed),
                     None => {}
                 },
             }
@@ -775,6 +778,10 @@ impl Rounds for Agents {
             self.inner.cancelled_works().insert(round.work);
         }
         let key = (round.work, round.run, round.number);
+        // Kept before the carrying is told to stop, which reads it as it answers.
+        if round.kept.end_asked_of(round.run, round.number).is_some() {
+            self.inner.ended_by_hand().insert(key);
+        }
         if let Some((reply, here)) = self.inner.held.stopped(key, reply) {
             // Nothing here carries the round out; a program a process of the engine that ended left running for it
             // is stopped before the round ends, which takes what its last try took, as its stream kept it says: the
@@ -794,7 +801,7 @@ impl Rounds for Agents {
                     inner.restore_stopped(&round, &teller).await;
                 }
                 match left {
-                    Ok(()) => reply.ended(Came::hands_in(Vec::new()), spent),
+                    Ok(()) => inner.end_stopped(&round, reply, spent, None),
                     Err(why) => reply.failed(why, spent),
                 }
             });
@@ -1505,6 +1512,8 @@ impl Inner {
                     // refused the session and printed no call (`Stream::refused`), so there are no figures of an
                     // earlier try to be shown over.
                     let mut told_going = Going::default();
+                    // When the program first reported an error it has not gone on from.
+                    let mut erring = None;
                     let ran = {
                         let mut each = |line: &[u8]| {
                             let changed = kept.line_with_usage(line, |said| {
@@ -1539,9 +1548,20 @@ impl Inner {
                                 // What the calls cost so far is not known where some are of a model no earlier
                                 // report prices.
                                 let usd = (!kept.stream.unpriced()).then(|| kept.stream.cost().0);
-                                let going = Going::of(&round.lines, calls.count, calls.last, usd);
+                                let mut going = Going::of(&round.lines, calls.count, calls.last, usd);
+                                let error = kept.stream.error();
+                                if error.is_none() {
+                                    erring = None;
+                                }
+                                // default: where the clock cannot be read, no error is told until it can.
+                                if let (Some(message), Ok(now)) = (error, self.clock.now()) {
+                                    going.reported = Some(Reported {
+                                        message: message.to_string(),
+                                        since: *erring.get_or_insert(now.0),
+                                    });
+                                }
                                 if going != told_going {
-                                    told_going = going;
+                                    told_going = going.clone();
                                     teller.going(round.number, going);
                                 }
                             }
@@ -1787,6 +1807,27 @@ impl Inner {
                 program::Fields::default(),
                 read.spent,
             )),
+        }
+    }
+
+    fn ended_by_hand(&self) -> std::sync::MutexGuard<'_, BTreeSet<(WorkNumber, RunId, usize)>> {
+        // default: a poisoned lock of the set is recovered, as an entry is whole or absent.
+        (self.ended_by_hand.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Answers for a round that was stopped. One ended by hand is cut off as any other round may be, and its work goes
+    /// on, so it is judged as such a round is: its work waits for the owner where it is over its budget, what it cost
+    /// is not known, or `owed` says a restore is. A round stopped with its work's run has no next round to hold back.
+    fn end_stopped(&self, round: &Round, reply: RoundReply, spent: Spent, owed: Option<String>) {
+        let by_hand = self.ended_by_hand().remove(&(round.work, round.run, round.number));
+        let why = by_hand.then(|| {
+            (self.to_wait(round, &spent).into_iter())
+                .chain(owed)
+                .reduce(|first, then| format!("{first}{}{then}", round.flow.waits.paused.between))
+        });
+        match why.flatten() {
+            Some(why) => reply.ended_and_paused(Came::stopped(), spent, why),
+            None => reply.ended(Came::stopped(), spent),
         }
     }
 

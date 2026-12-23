@@ -538,7 +538,8 @@ fn entered(
     situation.sent_back = !sent_back.is_empty();
     // The parts the session keeps that it holds, by their text as the round fills them.
     for (part, text) in message::kept(flow, words, cell, Values::Run(&values)) {
-        if held.parts.contains(&Fill::part(&part, &text)) {
+        let now = Fill::part(&part, &text);
+        if held.parts.iter().any(|held| held.same_part(&now)) {
             situation.holds.push(part);
         }
     }

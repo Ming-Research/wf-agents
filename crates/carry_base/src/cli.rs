@@ -475,6 +475,8 @@ pub struct Stream {
     /// Why the program is to be stopped, as a line of its stream said, with what the line said: the round is failed as
     /// of that kind of cause ([`program::Said::Stop`]).
     stopped: Option<(decide::run::Failure, String)>,
+    /// The error the program reported and has not gone on from ([`program::Said::Error`]).
+    error: Option<String>,
     /// What the calls the reader holds cost, kept as the lines come: only the calls a line added or changed are priced
     /// again ([`program::Line::calls_from`]).
     priced: Priced,
@@ -592,6 +594,7 @@ impl Stream {
             usages: 0,
             learned: BTreeMap::new(),
             stopped: None,
+            error: None,
             priced: Priced::default(),
         }
     }
@@ -623,6 +626,7 @@ impl Stream {
                     self.usage = Some(said);
                     self.usages += 1;
                 }
+                program::Said::Error(message) => self.error = message,
                 program::Said::Stop(kind) => {
                     if self.stopped.is_none() {
                         self.stopped = Some((kind, String::from_utf8_lossy(line).into_owned()));
@@ -631,6 +635,11 @@ impl Stream {
             }
         }
         read.kept
+    }
+
+    /// The error the program reported and has not gone on from; none where it reported none or went on.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     /// Why the program is to be stopped, as the first line of its stream that said so said, with what that line said;

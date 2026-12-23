@@ -174,6 +174,7 @@ fn a_flagged_round_pauses_the_work_saying_what_its_message_was_made_of() {
     let fill = |part: &str| Fill::Part {
         part: part.to_string(),
         digest: "d".to_string(),
+        chars: None,
     };
     w.on(Event::Filled {
         run: write,

@@ -226,6 +226,21 @@ fn names(list: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+/// What is said of a call the command line tries again by itself, from the fields of its notice that it gives.
+fn retry(notice: &Value) -> String {
+    let mut said = "the call to the model is tried again".to_string();
+    if let (Some(attempt), Some(most)) = (notice["attempt"].as_u64(), notice["max_retries"].as_u64()) {
+        said.push_str(&format!(", attempt {attempt} of {most}"));
+    }
+    if let Some(error) = notice["error"].as_str() {
+        said.push_str(&format!(": {error}"));
+    }
+    if let Some(status) = notice["error_status"].as_u64() {
+        said.push_str(&format!(" (HTTP {status})"));
+    }
+    said
+}
+
 /// The command line's stream as it comes, line by line: its results, and each attempt at a return, rebuilt from the
 /// partial messages, with what the command line said of those it refused; the calls to the model, by their messages'
 /// ids; and what it said of itself, of its session and of the service's errors.
@@ -258,6 +273,8 @@ pub struct Read {
     reported: Vec<Reported>,
     /// Whether the service has answered a call of the main loop with a message that is no error.
     answered: bool,
+    /// Whether a retry was said and no call of the session's own agent has begun since.
+    retrying: bool,
     /// What the program said of itself in its first line.
     begun: Option<Begun>,
     /// The session the program says it runs in, from the first line that names it.
@@ -449,6 +466,9 @@ impl Read {
             Some("stream_event") => {
                 let own = starts && v["parent_tool_use_id"].is_null();
                 if own {
+                    if std::mem::take(&mut self.retrying) {
+                        said.push(Said::Error(None));
+                    }
                     let usage = &v["event"]["message"]["usage"];
                     said.push(Said::Own(Counts::of(usage).prompt()));
                 }
@@ -483,6 +503,10 @@ impl Read {
                 self.result = Some(v);
             }
             Some("user") if v["parent_tool_use_id"].is_null() => self.refusals.extend(refusals(&v)),
+            Some("system") if v["subtype"] == "api_retry" && v["parent_tool_use_id"].is_null() => {
+                self.retrying = true;
+                said.push(Said::Error(Some(retry(&v))));
+            }
             Some("system") if v["subtype"] == "compact_boundary" && v["parent_tool_use_id"].is_null() => {
                 said.push(Said::Compacted);
             }
@@ -901,6 +925,23 @@ mod tests {
     /// A stream the command line printed for a session's first round, what named the machine and the account replaced:
     /// a tool used, then the return written in pieces and taken, the result, and a `task_summary` after it.
     const STREAM: &str = include_str!("../../carry/tests/fixtures/stream.jsonl");
+
+    // The notice of a call Claude Code tries again by itself is said as the program's error, and no longer once a call
+    // of the session's own agent begins. The line is as a round's stream gave it.
+    #[test]
+    fn a_retry_of_a_call_is_said_as_an_error_until_the_next_call_begins() {
+        let mut read = Read::default();
+        let line = br#"{"type":"system","subtype":"api_retry","attempt":2,"max_retries":9,"retry_delay_ms":1103,"error_status":529,"error":"unknown"}"#;
+        assert_eq!(
+            read.line(line).said,
+            [Said::Error(Some(
+                "the call to the model is tried again, attempt 2 of 9: unknown (HTTP 529)".to_string()
+            ))]
+        );
+        let start = br#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","usage":{}}},"parent_tool_use_id":null}"#;
+        assert_eq!(read.line(start).said.first(), Some(&Said::Error(None)));
+        assert!(!read.line(start).said.contains(&Said::Error(None)));
+    }
 
     #[test]
     fn an_isolated_fork_takes_any_version_with_only_the_structured_return() {

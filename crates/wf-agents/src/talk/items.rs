@@ -1353,6 +1353,8 @@ mod tests {
             ran: true,
             why: Some("A round of it failed.".to_string()),
             actor: None,
+            hold: None,
+            goes_despite_hold: false,
         });
         assert!(
             said.contains("paused at plan by the engine. A round of it failed."),

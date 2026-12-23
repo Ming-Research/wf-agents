@@ -423,6 +423,12 @@ pub struct AccountsPage {
     pub in_use: Option<String>,
     /// Whether the owner has let the engine move to another account at the usage limit of the one in use.
     pub moving_on: bool,
+    /// The latest switchings of that, the newest first, at most [`SWITCHINGS`].
+    #[serde(default)]
+    pub moving_on_changes: Vec<Switching>,
+    /// Whether it was switched before the oldest of those too.
+    #[serde(default)]
+    pub moving_on_older: bool,
     /// Every account taken in the last [`MOVES_SPAN_MS`], by the owner or by the engine at a usage limit, newest first.
     pub moves: Vec<AccountMove>,
     /// The agents' programs an account may be added for, in the order of their names, each with what it says of its
@@ -474,6 +480,18 @@ pub struct AccountMove {
     pub left_resets: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_ceiling: Option<store::CeilingReason>,
+}
+
+/// The most switchings of a switch given.
+const SWITCHINGS: usize = 5;
+
+/// A switch turned on or off, by the owner or by the engine, at this time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Switching {
+    pub on: bool,
+    pub by: AccountMoveBy,
+    pub at: u64,
 }
 
 /// An account added.
@@ -873,12 +891,36 @@ async fn accounts(State(at): State<Accounted>) -> Response {
             accounts_of(driver, now),
             driver.accounts().in_use().map(str::to_string),
             driver.moving_on(),
+            // One past the most given, to tell whether there are older ones.
+            driver.moving_on_changes(SWITCHINGS + 1),
             moves,
         )
     });
-    let (now, mut accounts, in_use, moving_on, moves) = match read.await {
+    let (now, mut accounts, in_use, moving_on, switchings, moves) = match read.await {
         Ok(read) => read,
         Err(refusal) => return refused(&refusal),
+    };
+    let (moving_on_changes, moving_on_older) = match switchings {
+        Ok(changes) => {
+            let older = changes.len() > SWITCHINGS;
+            let shown = (changes.into_iter().take(SWITCHINGS))
+                .map(|change| Switching {
+                    on: change.on,
+                    by: match change.by {
+                        store::TurnedBy::Owner => AccountMoveBy::Owner,
+                        store::TurnedBy::Engine => AccountMoveBy::Engine,
+                    },
+                    at: change.at.0,
+                })
+                .collect();
+            (shown, older)
+        }
+        Err(fault) => {
+            return fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("The switchings cannot be read: {fault}."),
+            );
+        }
     };
     let programs: Vec<AccountProgramPage> = (at.handle.account_programs().iter())
         .map(|program| AccountProgramPage {
@@ -905,6 +947,8 @@ async fn accounts(State(at): State<Accounted>) -> Response {
         accounts,
         in_use,
         moving_on,
+        moving_on_changes,
+        moving_on_older,
         moves,
         programs,
         closed,

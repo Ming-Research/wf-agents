@@ -5,7 +5,7 @@
 //! runners online, and how many are busy; and how many requests the App may still make. A read that cannot be made
 //! is said with GitHub's words, and the others are made all the same.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use store::NightlyState;
@@ -150,13 +150,16 @@ impl<A: Api> GitHub<A> {
         });
         // A machine used only for measurements can be off until a measurement needs it. Still check its
         // workflow above, and check the machine here if ordinary checks also run on it.
-        let checks: BTreeSet<_> = ci
-            .into_iter()
-            .flat_map(|ci| ci.fast.runners.iter().chain(&ci.full.runners))
-            .map(String::as_str)
-            .filter(|runner| *runner != HOSTED)
-            .collect();
-        for runner in checks {
+        let mut checks: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for ci in ci.into_iter() {
+            for (workflow, runners) in [("ci.fast", &ci.fast.runners), ("ci.full", &ci.full.runners)] {
+                for runner in runners.iter().map(String::as_str).filter(|runner| *runner != HOSTED) {
+                    checks.entry(runner).or_default().insert(workflow);
+                }
+            }
+        }
+        for (runner, workflows) in checks {
+            let needed = workflows.into_iter().collect::<Vec<_>>().join(" and ");
             let what = format!("whether a runner labelled {runner} is online");
             let (online, seen) = self.online_seen(runner).await;
             looked.push(match online {
@@ -177,7 +180,7 @@ impl<A: Api> GitHub<A> {
                     ),
                     None => Looked::found(what, "one is online; how many are busy cannot be told"),
                 },
-                Online::No => Looked::unreadable(what, "no runner of that label is online"),
+                Online::No => Looked::unreadable(what, format!("no runner of that label is online; used by {needed}")),
                 Online::Unknown(why) => Looked::unreadable(what, format!("it cannot be told: {why}")),
             });
         }

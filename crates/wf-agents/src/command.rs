@@ -495,11 +495,20 @@ pub(super) enum Command {
     },
     /// The text of an item's blocks, as the latest version of each says it, in short: of each section, its heading and
     /// first paragraph, cut. With a block, that block alone; with --whole, that block whole.
+    /// With --project instead of an item, the background of each item of the project that has not ended, with its title
+    /// and what it depends on, a page at a time.
     Text {
-        item: u64,
+        #[arg(required_unless_present = "project")]
+        item: Option<u64>,
         block: Option<String>,
         #[arg(long, requires = "block")]
         whole: bool,
+        /// The project whose unended items' backgrounds to give.
+        #[arg(long, conflicts_with = "item")]
+        project: Option<String>,
+        /// The number of the item the page begins with, as the page before said.
+        #[arg(long, requires = "project")]
+        from: Option<u64>,
         #[command(flatten)]
         at: At,
     },
@@ -665,6 +674,36 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// Ends the agent's round of a work that is under way, saying why: what it was doing is lost and the run is given
+    /// it again. As after any round cut off, the work first waits for the owner where what the round cost is not known,
+    /// or takes the work over its budget. The owner and the overseer do this, for a round that is stuck or goes wrong.
+    /// An act of the engine's own, a check or a merge, is not ended.
+    EndRound {
+        work: u64,
+        /// Why the round is ended, in a sentence; kept with the round.
+        #[arg(long)]
+        why: String,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Cancels one measurement of a call of the tests under way, saying why: what is left of it is not run, and the
+    /// call goes on with the rest. The owner and the overseer do this, for a measurement that was asked for more than
+    /// is needed. `wf-agents show` gives the calls' halts.
+    CancelMeasure {
+        work: u64,
+        /// The halt of the call of `run_tests`, as `wf-agents show` numbers it.
+        call: u64,
+        /// The measurement's name.
+        name: String,
+        /// Its place among those the call names, the first being 0, where it names it more than once.
+        #[arg(long)]
+        place: Option<usize>,
+        /// Why it is cancelled, in a sentence; kept with the cancel and told to the agent.
+        #[arg(long)]
+        why: String,
+        #[command(flatten)]
+        at: At,
+    },
     /// Follows a work's item for the owner: what is written to it from now on is new to them, counted by area, and stays
     /// new until it is cleared. An item added with `wf-agents add` is followed already. Follow what the owner should
     /// look at; an item that is followed already is left as it is.
@@ -765,12 +804,17 @@ pub(super) enum Command {
         at: At,
     },
     /// Answers a version of a question of a work, by its number among the versions of its cell's questions, taking an
-    /// option, counted from one.
+    /// option, counted from one. A question of the item's talk is answered by the name `item-question-N` and its own
+    /// version, by the overseer for the owner, unless an option of it acts on whether the item starts.
     Answer {
         work: u64,
+        /// The question's name; `item-question-N` is the question of message N in the item's talk.
         question: String,
         version: u64,
         option: u64,
+        /// Why you answer for the owner, such as where the owner told you to: it is kept with the answer and shown.
+        #[arg(long)]
+        why: String,
         #[command(flatten)]
         at: At,
     },
@@ -881,6 +925,11 @@ pub(crate) enum SystemOf {
         /// The most groups listed.
         #[arg(long, default_value_t = 20)]
         limit: usize,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Whether the engine may move to another account at a usage limit, who switched it and when, and the latest moves.
+    Accounts {
         #[command(flatten)]
         at: At,
     },

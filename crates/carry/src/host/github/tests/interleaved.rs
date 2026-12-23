@@ -116,6 +116,7 @@ fn of(work: u64) -> HoldOf<'static> {
         slice: 0,
         visit: 0,
         cores: Some(1),
+        too_long: Duration::from_secs(60),
     }
 }
 

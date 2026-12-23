@@ -4,8 +4,11 @@ use std::net::SocketAddr;
 
 use hyper::Method;
 use web::outside::{By, Cannot};
+use web::settings::{AccountMoveBy, AccountsPage};
 use web::system::usage::Usage;
-use web::system::{Figure, Going, LISTED, LatestStanding, LeftOf, Past, Rest, System, UnderWay, WaitReason, WaitedFor};
+use web::system::{
+    Blocked, Figure, Going, LISTED, LatestStanding, LeftOf, Past, Rest, System, UnderWay, WaitReason, WaitedFor,
+};
 use web::works::{Against, Engine, EngineAct, Opened};
 
 use super::said::{call_past, cost_past, dollars, duration, given_by, spent, time_past, utc};
@@ -17,7 +20,9 @@ pub(super) async fn ask_system(address: SocketAddr, days: u64, limit: usize) -> 
     let path = format!("/api/v1/system?weeks={from}");
     let system: System = send(address, Method::GET, &path, None::<&()>).await?;
     let going: Vec<Going> = send(address, Method::GET, "/api/v1/system/under-way", None::<&()>).await?;
+    let blocked: Vec<Blocked> = send(address, Method::GET, "/api/v1/system/blocked", None::<&()>).await?;
     let mut said = system_said(&system, &going, days, limit);
+    said.push_str(&blocked_said(&blocked));
     said.push_str(&lists(address, days, limit).await?);
     Ok(said)
 }
@@ -30,6 +35,86 @@ async fn lists(address: SocketAddr, days: u64, limit: usize) -> Result<String, S
         said.push_str(&list_said(&usage, days, by, limit));
     }
     Ok(said)
+}
+
+/// Every measurement a machine fault keeps from a machine, each on a line with where it failed and the observation
+/// that says it; nothing where none is.
+fn blocked_said(blocked: &[Blocked]) -> String {
+    if blocked.is_empty() {
+        return String::new();
+    }
+    let mut lines = vec![format!(
+        "\nMeasurements kept from a machine until the fault is handled ({}):",
+        blocked.len()
+    )];
+    lines.extend(blocked.iter().map(|b| {
+        format!(
+            "  {} of {} ({}) on {}: it failed at the step {} of the job {}, observation O{}",
+            b.measure, b.workflow, b.project, b.machine, b.step, b.job, b.observation
+        )
+    }));
+    lines.join("\n")
+}
+
+/// Whether the engine may move to another account at a usage limit, who switched it and when, and the latest moves.
+pub(super) async fn ask_accounts(address: SocketAddr) -> Result<String, String> {
+    let page: AccountsPage = send(address, Method::GET, "/api/v1/settings/accounts", None::<&()>).await?;
+    Ok(accounts_said(&page))
+}
+
+/// The most moves of account listed.
+const MOVES_LISTED: usize = 10;
+
+fn mover(by: AccountMoveBy) -> &'static str {
+    match by {
+        AccountMoveBy::Owner => "the owner",
+        AccountMoveBy::Engine => "the engine",
+    }
+}
+
+fn accounts_said(page: &AccountsPage) -> String {
+    let mut lines = vec![format!(
+        "The engine {} move to another account at the usage limit of the one in use.",
+        if page.moving_on { "may" } else { "may not" }
+    )];
+    if page.moving_on_changes.is_empty() {
+        lines.push("This was never switched.".to_string());
+    } else {
+        lines.push("Switched, the newest first:".to_string());
+        lines.extend(page.moving_on_changes.iter().map(|change| {
+            format!(
+                "  {} by {} at {}",
+                if change.on { "on" } else { "off" },
+                mover(change.by),
+                utc(change.at)
+            )
+        }));
+        if page.moving_on_older {
+            lines.push("  and earlier switchings, not listed.".to_string());
+        }
+    }
+    if page.moves.is_empty() {
+        lines.push("No account was taken lately.".to_string());
+    } else {
+        lines.push("Accounts taken lately, the newest first:".to_string());
+        lines.extend(page.moves.iter().take(MOVES_LISTED).map(|moved| {
+            format!(
+                "  {} at {} by {}{}",
+                moved.to,
+                utc(moved.at),
+                mover(moved.by),
+                moved
+                    .from
+                    .as_ref()
+                    // default: a move from no account says none it left.
+                    .map_or_else(String::new, |from| format!(", from {from}"))
+            )
+        }));
+        if let Some(more) = page.moves.len().checked_sub(MOVES_LISTED).filter(|more| *more > 0) {
+            lines.push(format!("  and {more} before them."));
+        }
+    }
+    lines.join("\n")
 }
 
 /// The dearest groups by this key, on lines of their own after what is said before; nothing where there is none.
@@ -459,6 +544,15 @@ fn rest_said(total: usize, listed: usize, limit: usize, days: u64) -> Option<Str
     Some(said)
 }
 
+/// What the program of a round under way reported as its error and has not gone on from.
+pub(super) fn reported_said(reported: &web::system::Reported) -> String {
+    format!(
+        "its program has reported \"{}\" since {}",
+        reported.message,
+        utc(reported.since)
+    )
+}
+
 /// How the system ran over the last `days`: what its rounds took, what ended past the lines of its history, the latest
 /// first, and what is under way against its own, the oldest first, each agent's round with what its calls have come to
 /// so far as `going` says it, at most `limit` of each, with how many more there are and how to see them.
@@ -596,6 +690,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
                         let said = [
                             g.context.map(|context| format!("its context is {context} tokens")),
                             g.cost.map(|f| figure_said("its calls cost", &f, dollars)),
+                            g.reported.as_ref().map(reported_said),
                         ];
                         let said: Vec<String> = said.into_iter().flatten().collect();
                         if said.is_empty() {
@@ -783,6 +878,64 @@ mod tests {
     // The system view says, by project and day, the latest first and bounded as every list is, how many calls of
     // run_tests the fast check's budget kept tests of from their end, and how many tests it stopped, did not start and
     // refused. Microseconds.
+    // Every measurement kept from a machine is said, not only the first, so that all of them are seen at once.
+    // Who switched the moving on and when, and the latest moves, are said, so that a change no one remembers is found.
+    #[test]
+    fn the_switching_of_moving_on_and_the_latest_moves_are_said_bounded() {
+        let moved = |n: u64| web::settings::AccountMove {
+            at: n,
+            from: Some("first".to_string()),
+            to: format!("account-{n}"),
+            by: AccountMoveBy::Engine,
+            left_resets: None,
+            left_ceiling: None,
+        };
+        let page = AccountsPage {
+            now: 0,
+            accounts: Vec::new(),
+            in_use: None,
+            moving_on: true,
+            moving_on_changes: vec![web::settings::Switching {
+                on: true,
+                by: AccountMoveBy::Owner,
+                at: 0,
+            }],
+            moving_on_older: true,
+            moves: (0..12).map(moved).collect(),
+            programs: Vec::new(),
+            closed: None,
+        };
+        let said = accounts_said(&page);
+        assert!(said.contains(&format!("\n  on by the owner at {}\n", utc(0))), "{said}");
+        assert!(
+            said.contains("account-9 at") && !said.contains("account-10 at"),
+            "{said}"
+        );
+        assert!(said.ends_with("\n  and 2 before them."), "{said}");
+        assert!(said.contains("\n  and earlier switchings, not listed.\n"), "{said}");
+    }
+
+    #[test]
+    fn every_blocked_measurement_is_listed() {
+        let blocked = |measure: &str| Blocked {
+            project: "trial".to_string(),
+            workflow: "measure.yml".to_string(),
+            measure: measure.to_string(),
+            machine: "nuc".to_string(),
+            job: "measure".to_string(),
+            step: "Set up".to_string(),
+            observation: 7,
+        };
+        let said = blocked_said(&[blocked("compare"), blocked("regression")]);
+        assert_eq!(
+            said,
+            "\nMeasurements kept from a machine until the fault is handled (2):\n  compare of measure.yml (trial) on \
+             nuc: it failed at the step Set up of the job measure, observation O7\n  regression of measure.yml (trial) \
+             on nuc: it failed at the step Set up of the job measure, observation O7"
+        );
+        assert_eq!(blocked_said(&[]), "");
+    }
+
     #[test]
     fn the_system_says_by_project_and_day_how_often_the_fast_budget_kept_tests_from_their_end() {
         let day = |day: u64, calls: usize| web::system::ShortDay {
@@ -1488,12 +1641,20 @@ mod tests {
                 line: None,
                 past: false,
             }),
+            reported: Some(web::system::Reported {
+                message: "Reconnecting... 1/5 (Selected model is at capacity.)".to_string(),
+                since: 1_700_000_000_000,
+            }),
         }];
         let said = system_said(&system, &going, 7, 10);
         let lines: Vec<&str> = said.lines().filter(|l| l.starts_with("  W")).collect();
         assert_eq!(lines.len(), 2, "{said}");
         assert!(
-            lines[0].ends_with("; its context is 12000 tokens, its calls cost $0.25, no line yet"),
+            lines[0].ends_with(&format!(
+                "; its context is 12000 tokens, its calls cost $0.25, no line yet, its program has reported \
+                 \"Reconnecting... 1/5 (Selected model is at capacity.)\" since {}",
+                crate::talk::said::utc(1_700_000_000_000)
+            )),
             "{}",
             lines[0]
         );

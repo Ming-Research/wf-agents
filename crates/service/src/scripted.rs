@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use decide::{HaltId, RunId};
 use driver::{Along, Found};
+use engine::Came;
 use store::WorkNumber;
 
 use crate::Projects;
@@ -214,7 +215,15 @@ impl Rounds for Scripted {
             }
         };
         if let Some(reply) = reply {
-            end(reply, planned);
+            match planned.stops_ms {
+                0 => reply.ended(Came::stopped(), planned.spent),
+                ms => {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                        reply.ended(Came::stopped(), planned.spent);
+                    });
+                }
+            }
         }
     }
 }

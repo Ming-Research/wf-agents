@@ -56,6 +56,7 @@ pub mod carrying;
 pub mod catch_up;
 mod changed;
 pub mod commit_lines;
+mod dropping;
 mod expected;
 mod file_changes;
 mod follows;

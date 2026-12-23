@@ -83,7 +83,7 @@ fn the_usage_says_each_kind_of_token_under_its_own_name() {
 #[test]
 fn system_says_what_a_limit_of_nothing_left_out_of_the_lists_of_spend() {
     let said = said(&["system", "--limit", "0"], |path| {
-        if path.starts_with("/api/v1/system/under-way") {
+        if path.starts_with("/api/v1/system/under-way") || path.starts_with("/api/v1/system/blocked") {
             json!([])
         } else if path.starts_with("/api/v1/system/usage") {
             let usage = Usage {

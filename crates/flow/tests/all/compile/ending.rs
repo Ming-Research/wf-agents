@@ -53,12 +53,18 @@ fn only_a_flow_that_completes_without_a_merge_needs_the_discard_explanations() {
     assert_eq!(missing.len(), 3);
     assert!(missing.iter().all(|fault| fault.file == file));
     let words = include_str!("../../../../../flow/agents/waits.toml");
-    let mut blank = words
+    // Blanked where it stands: a line appended to the file would fall into whatever table comes last.
+    let blank = words
         .lines()
-        .filter(|line| !line.starts_with("completion_input_changed ="))
+        .map(|line| {
+            if line.starts_with("completion_input_changed =") {
+                "completion_input_changed = \"   \""
+            } else {
+                line
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
-    blank += "\ncompletion_input_changed = \"   \"\n";
     let faults = faults(&set(completing, &file, &blank));
     assert_eq!(faults.len(), 1);
     assert_eq!(faults[0].file, file);

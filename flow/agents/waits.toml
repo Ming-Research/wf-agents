@@ -334,3 +334,10 @@ guarded = "The run guard stopped the run's round twice, with no round coming bac
 completion_input_changed = "The completion result was discarded because {block} changed during the final check."
 completion_conditions_changed = "The completion result was discarded because its conditions no longer hold."
 completion_merge_pending = "The completion result was discarded because a merge is pending or may already have landed."
+
+# Why a round that was ended while its agent was at work failed: `{who}` who ended it, `owner` or `overseer`, and `{why}`
+# the reason given.
+[ended]
+round = "{who} ended the round while its agent was at work, to have it given again. The reason: {why}"
+owner = "The owner"
+overseer = "The overseer"

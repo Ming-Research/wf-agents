@@ -189,7 +189,7 @@ use std::sync::{Arc, OnceLock};
 pub mod outage;
 
 pub use accounts::{Accounts, Instead, Live, Moved};
-pub use along::{Along, Figure, Going, Queued, Under};
+pub use along::{Along, Figure, Going, Queued, Reported, TurnHeld, Under};
 use decide::run::Failure;
 use decide::{
     BlockId, CellId, Decision, End, HaltId, Holder, Outsider, Pauser, Room, Seq, TurnWait, View, begun, decide,
@@ -3704,7 +3704,7 @@ impl Driver {
         };
         // The owner's message in an item's talk is told to the architect of the item's project as an entry, written in
         // one scope of the store with the message, so that a stop keeps both or neither ([`entries`]).
-        let talked = self.talked(work, &event);
+        let talked = self.talked(work, &event, acted.map(|acted| &acted.by));
         let scoped = talked.is_some();
         let before_answer = match &talked {
             Some(talk) if item_action.is_some() => self.copies_for_talk_answer(work, talk),
@@ -3990,6 +3990,11 @@ impl Driver {
     /// it; it may not until he switches it on.
     pub fn moving_on(&self) -> bool {
         self.moving_on
+    }
+
+    /// The latest switchings of that, the newest first, at most `limit`; a store that cannot be read says why.
+    pub fn moving_on_changes(&self, limit: usize) -> Result<Vec<store::SwitchChange>, store::Fault> {
+        self.store.moving_on_changes(limit)
     }
 
     /// Lets the engine move to another account at a usage limit from the time the caller's clock gives, or does not,
@@ -5610,7 +5615,7 @@ impl Driver {
                 let held = self.works.get(work)?;
                 under
                     .under_way(&held.work.records)
-                    .then_some((*work, *run, *round, *going))
+                    .then_some((*work, *run, *round, going.clone()))
             })
             .collect()
     }
@@ -7293,6 +7298,33 @@ impl Driver {
             }
         };
         Ok(machine_fault::not_placed(&faults, &unhandled))
+    }
+
+    /// Every measurement a machine fault whose observation is not handled keeps from a machine, with the project whose
+    /// works it keeps it from, as the readings and the store say it now: what [`Driver::machine_faults`] refuses of each
+    /// work, for every project at once.
+    pub fn blocked_measurements(
+        &self,
+        engine_project: &str,
+    ) -> Result<Vec<(String, machine_fault::NotPlaced)>, store::Fault> {
+        let handled = self.store.handled_machine_faults()?;
+        let projects: BTreeSet<Option<&str>> = (self.works.every_numbered())
+            .map(|(_, held)| held.item.project.as_deref())
+            .collect();
+        let unhandled = self.store.unhandled_machine_faults()?;
+        let mut blocked = Vec::new();
+        for project in projects {
+            // default: as for a work, works of no project are the engine's project's.
+            let said_by = project.unwrap_or(engine_project);
+            let faults = machine_fault::judge(said_by, self.works_of(project), &handled);
+            for refused in machine_fault::not_placed(&faults, &unhandled) {
+                let refused = (said_by.to_string(), refused);
+                if !blocked.contains(&refused) {
+                    blocked.push(refused);
+                }
+            }
+        }
+        Ok(blocked)
     }
 
     /// The waits and turns already kept for a call, when the call is handed out again.

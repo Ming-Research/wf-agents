@@ -258,6 +258,11 @@ pub struct TalkQuestion {
     #[serde(flatten)]
     pub asked: work::talk::ItemQuestion,
     pub answer: Option<u64>,
+    /// Who chose that option, and why where they said.
+    #[serde(default, rename = "answeredBy", skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<work::Actor>,
+    #[serde(default, rename = "answeredWhy", skip_serializing_if = "Option::is_none")]
+    pub answered_why: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawn: Option<String>,
 }
@@ -484,10 +489,16 @@ fn history(
                 Identity::Talk {
                     n,
                     after,
-                    question: (work::talk::question(work, n).cloned()).map(|asked| TalkQuestion {
-                        answer: work::talk::answer(work, n, asked.version).map(|answer| answer.option),
-                        withdrawn: work::talk::withdrawn(work, n).map(str::to_owned),
-                        asked,
+                    question: (work::talk::question(work, n).cloned()).map(|asked| {
+                        let answer = work::talk::answer(work, n, asked.version);
+                        let acted = answer.and_then(|answer| work.acted_for(answer.at));
+                        TalkQuestion {
+                            answer: answer.map(|answer| answer.option),
+                            answered_by: acted.map(|acted| acted.by.clone()),
+                            answered_why: acted.and_then(|acted| acted.why.clone()),
+                            withdrawn: work::talk::withdrawn(work, n).map(str::to_owned),
+                            asked,
+                        }
                     }),
                 },
                 words
@@ -652,6 +663,8 @@ async fn one(
                     question: m.question.map(|asked| TalkQuestion {
                         asked,
                         answer: m.option,
+                        answered_by: m.answered_by,
+                        answered_why: m.answered_why,
                         withdrawn: m.withdrawn,
                     }),
                 })

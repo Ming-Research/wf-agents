@@ -14,9 +14,13 @@ import argparse
 import json
 import subprocess
 import sys
-import tomllib
 import urllib.request
 from pathlib import Path
+
+if sys.version_info < (3, 11):
+    sys.exit("assemble.py needs Python 3.11 or later: run it as `python3.11 overseer/assemble.py`, or a later version.")
+
+import tomllib  # noqa: E402 (the standard library has it from 3.11)
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "AGENTS.md"

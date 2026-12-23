@@ -254,3 +254,10 @@ then = ", and "
 # the guard was removed hold.
 [abandoned]
 guarded = "The run guard stopped the run's round twice, with no round coming back between, the second time in a new session: the run was abandoned, and what it was given is new to its cell again, for a run in a new session."
+
+# Why a round that was ended while its agent was at work failed: `{who}` who ended it, `owner` or `overseer`, and `{why}`
+# the reason given.
+[ended]
+round = "{who} ended the round while its agent was at work, to have it given again. The reason: {why}"
+owner = "The owner"
+overseer = "The overseer"

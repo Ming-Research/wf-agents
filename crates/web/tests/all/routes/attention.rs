@@ -592,7 +592,13 @@ impl Tools for Measuring {
                 saying.say(Some(Along::WaitsForMachine {
                     machine: "14900k".to_string(),
                     since: START + began.elapsed().as_millis() as u64,
-                    behind: Some(WorkNumber(4)),
+                    behind: Some(service::TurnHeld {
+                        work: WorkNumber(4),
+                        asking: "call/1".to_string(),
+                        measure: "rebuild".to_string(),
+                        began: None,
+                        too_long_ms: 60_000,
+                    }),
                 }));
             });
         }

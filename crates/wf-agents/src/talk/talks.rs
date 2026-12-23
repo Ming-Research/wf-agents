@@ -201,7 +201,17 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
     for message in shown {
         let answered = match message.question.as_ref().and_then(|q| q.withdrawn.as_deref()) {
             Some(why) => format!("withdrawn ({why})"),
-            None if message.answered => "answered".to_string(),
+            None if message.answered => match message.question.as_ref() {
+                // A choice of an option says who made it, and why where they said.
+                Some(question) if question.answered_by.is_some() => {
+                    let by = who(question.answered_by.as_ref());
+                    let why = question.answered_why.as_deref();
+                    // default: a choice with no reason is said with no reason.
+                    let why = why.map_or_else(String::new, |why| format!(": \"{why}\""));
+                    format!("answered by {by}{why}")
+                }
+                _ => "answered".to_string(),
+            },
             None => "unanswered".to_string(),
         };
         lines.push(format!(
@@ -347,11 +357,39 @@ mod tests {
         page.messages[1].question = Some(web::talks::TalkQuestion {
             asked: question,
             answer: None,
+            answered_by: None,
+            answered_why: None,
             withdrawn: Some("Settled elsewhere.".to_string()),
         });
         let said = talk_said(&page, None, 20, false);
         assert!(said.contains("read up to 1, withdrawn (Settled elsewhere.):"), "{said}");
         assert!(!said.contains("unanswered"), "{said}");
+    }
+
+    // A question answered for the owner is said with who chose it and why.
+    #[test]
+    fn talk_says_who_answered_a_question_and_why() {
+        let mut page = talk_of(2);
+        page.messages[1].answered = true;
+        page.messages[1].question = Some(web::talks::TalkQuestion {
+            asked: work::talk::ItemQuestion {
+                version: 1,
+                ask: "Which case?".to_string(),
+                options: Vec::new(),
+                recommends: 1,
+                why: "Start small.".to_string(),
+                pause: None,
+            },
+            answer: Some(1),
+            answered_by: Some(service::Actor::Session("overseer".to_string())),
+            answered_why: Some("The owner said so.".to_string()),
+            withdrawn: None,
+        });
+        let said = talk_said(&page, None, 20, false);
+        assert!(
+            said.contains("answered by the session overseer: \"The owner said so.\""),
+            "{said}"
+        );
     }
 
     #[test]

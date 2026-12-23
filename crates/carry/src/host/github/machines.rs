@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use driver::load::Seen;
-use service::{Along, Clock, MeasurementWatch};
+use service::{Along, Clock, MeasurementWatch, TurnHeld};
 use store::{HoldEnd, MachineHold, RecoveryTarget, TurnTaken, WorkNumber};
 use tokio::sync::watch;
 use work::Time;
@@ -87,8 +87,9 @@ struct Account {
     /// Unsubmitted measurements, in the order they entered the queue.
     queued: BTreeMap<u64, WaitingSlice>,
     next: u64,
-    /// Slices authorized to dispatch or found running, until their results have been read.
-    active: BTreeMap<WorkNumber, usize>,
+    /// Slices authorized to dispatch or found running, until their results have been read: by their work and the
+    /// number of the turn.
+    active: BTreeMap<(WorkNumber, u64), TurnHeld>,
     /// Startup checks for earlier dispatches whose clearance has not been established, each by the workflow it reads.
     recovering: Vec<RecoveryTarget>,
     /// The first failed startup check, which holds the machine closed until the next start.
@@ -255,8 +256,8 @@ pub(crate) fn choose(declared: &[Candidate<'_>], built_on: Option<&str>) -> Opti
 pub(crate) struct Wait {
     /// The first machine declared, which the wait is said for.
     pub machine: String,
-    /// The work whose measurement holds the turn on it, where one does.
-    pub behind: Option<WorkNumber>,
+    /// The measurement that holds the turn on it, where one does.
+    pub behind: Option<TurnHeld>,
 }
 
 /// A run placed on a machine, counted in the engine's account of it until this is dropped, which is where the run has
@@ -328,19 +329,29 @@ struct Machine {
 pub(crate) struct Turn {
     accounts: Arc<Accounts>,
     machine: String,
-    work: WorkNumber,
+    key: (WorkNumber, u64),
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
         self.accounts.edit(&self.machine, |account| {
-            if let Some(active) = account.active.get_mut(&self.work) {
-                *active -= 1;
-                if *active == 0 {
-                    account.active.remove(&self.work);
-                }
-            }
+            account.active.remove(&self.key);
         });
+    }
+}
+
+impl Account {
+    /// The measurement a wait for the turn is said behind.
+    fn holder(&self) -> Option<TurnHeld> {
+        self.active.values().next().cloned()
+    }
+
+    /// Counts a turn taken, and gives its key.
+    fn take(&mut self, held: TurnHeld) -> (WorkNumber, u64) {
+        let key = (held.work, self.next);
+        self.next += 1;
+        self.active.insert(key, held);
+        key
     }
 }
 
@@ -371,6 +382,7 @@ pub(crate) struct HoldRecord<'a> {
     engine_only: bool,
     queue: Option<Queue>,
     pub(crate) paused_wait_ms: u64,
+    too_long: Duration,
 }
 
 /// What the wait for a measurement's run saw of the machine's runners: whether one was busy with a job that is none of the
@@ -414,9 +426,23 @@ pub(crate) struct HoldOf<'a> {
     pub visit: u32,
     /// The cores the measurement's workflow times on, as the project declares them.
     pub cores: Option<u32>,
+    /// The `too_long` the project declares for the measurement.
+    pub too_long: Duration,
 }
 
 impl HoldRecord<'_> {
+    /// The turn as a wait behind it names it.
+    pub(crate) fn held(&self) -> TurnHeld {
+        TurnHeld {
+            work: self.hold.work,
+            asking: self.hold.asking.clone(),
+            measure: self.hold.measure.clone(),
+            began: self.taken.began.map(|began| began.0),
+            // default: a declared `too_long` past what a `u64` holds is said as the longest.
+            too_long_ms: u64::try_from(self.too_long.as_millis()).unwrap_or(u64::MAX),
+        }
+    }
+
     /// Takes what the wait for the run says of the machine's runners: the turn is kept as disturbed where it says a job
     /// beside the run was seen, and with the number of complete checks where the machine is engine-only, whenever the turn
     /// ends.
@@ -540,6 +566,7 @@ impl Machines {
             engine_only,
             queue,
             paused_wait_ms: 0,
+            too_long: of.too_long,
         })
     }
 
@@ -768,9 +795,7 @@ impl Machines {
         let Some((place, why)) = choose(&candidates, built_on) else {
             // default: a declaration that names no machine is refused where it is read, so `declared` is never empty here.
             let machine = declared.first().cloned().unwrap_or_default();
-            let behind = account
-                .get(&machine)
-                .and_then(|kept| kept.active.keys().next().copied());
+            let behind = account.get(&machine).and_then(Account::holder);
             return Err(Wait { machine, behind });
         };
         let machine = declared[place].clone();
@@ -803,13 +828,13 @@ impl Machines {
     }
 
     /// Counts a measurement whose workflow is already on the machine.
-    pub(crate) fn measure_found(&self, machine: &str, work: WorkNumber) -> Turn {
-        self.accounts
-            .edit(machine, |account| *account.active.entry(work).or_default() += 1);
+    pub(crate) fn measure_found(&self, machine: &str, held: TurnHeld) -> Turn {
+        let mut key = (held.work, 0);
+        self.accounts.edit(machine, |account| key = account.take(held));
         Turn {
             accounts: self.accounts.clone(),
             machine: machine.to_string(),
-            work,
+            key,
         }
     }
 
@@ -878,7 +903,14 @@ impl Machines {
         stop: &Stop,
     ) -> Result<Option<Turn>, Failed> {
         let queue = self.enqueue(label, stop)?;
-        self.turn_asked(&queue, work, poll, stop, &mut Taken::default()).await
+        let held = TurnHeld {
+            work,
+            asking: "call/1".to_string(),
+            measure: "measure".to_string(),
+            began: None,
+            too_long_ms: 60_000,
+        };
+        self.turn_asked(&queue, held, poll, stop, &mut Taken::default()).await
     }
 
     /// A pause ends the current visit to the queue. The same slice may queue again once the work resumes.
@@ -888,7 +920,7 @@ impl Machines {
                 return Ok(None);
             };
             let turn = self
-                .turn_asked(queue, hold.hold.work, poll, hold.stop, &mut hold.taken)
+                .turn_asked(queue, hold.held(), poll, hold.stop, &mut hold.taken)
                 .await?;
             if turn.is_some() {
                 hold.say_taken();
@@ -922,7 +954,7 @@ impl Machines {
     async fn turn_asked(
         &self,
         queue: &Queue,
-        work: WorkNumber,
+        held: TurnHeld,
         poll: Duration,
         stop: &Stop,
         taken: &mut Taken,
@@ -950,10 +982,10 @@ impl Machines {
                     return Err(Failed::refused(why));
                 }
                 let first = account.recovering.is_empty() && account.first() == Some(queue.id);
-                (first, account.active.keys().next().copied())
+                (first, account.holder())
             };
             if !said || active.is_some() {
-                stop.say_measurement_wait(waits(active), queue.slice.pause);
+                stop.say_measurement_wait(waits(active.clone()), queue.slice.pause);
                 said = true;
             }
             let changed_status = async {
@@ -999,7 +1031,10 @@ impl Machines {
                 }
                 let began = self.now()?;
                 account.queued.remove(&queue.id);
-                account.active.insert(work, 1);
+                let key = account.take(TurnHeld {
+                    began: Some(began.0),
+                    ..held.clone()
+                });
                 taken.began = Some(began);
                 drop(publication);
                 drop(accounts);
@@ -1008,7 +1043,7 @@ impl Machines {
                 return Ok(Some(Turn {
                     accounts: self.accounts.clone(),
                     machine: label.clone(),
-                    work,
+                    key,
                 }));
             }
             if self.placed(label) == 0 {
@@ -1256,7 +1291,7 @@ mod tests {
         two.0.send_modify(|state| state.repairs_main = true);
         drop(first);
         let turn = machines
-            .turn_asked(&middle, WorkNumber(3), POLL, &repair, &mut Taken::default())
+            .turn_asked(&middle, held_of(3), POLL, &repair, &mut Taken::default())
             .await
             .unwrap()
             .unwrap();
@@ -1474,7 +1509,7 @@ mod tests {
             Some(Along::WaitsForMachine {
                 machine: "14900k".to_string(),
                 since: 1_700_000_000_000,
-                behind: Some(WorkNumber(work)),
+                behind: Some(held_of(work)),
             })
         };
         let mut said = || match came.try_recv() {
@@ -1503,6 +1538,17 @@ mod tests {
         }
     }
 
+    /// The turn of a work as `Machines::turn` takes it, begun at the time the stopped clock reads.
+    fn held_of(work: u64) -> TurnHeld {
+        TurnHeld {
+            work: WorkNumber(work),
+            asking: "call/1".to_string(),
+            measure: "measure".to_string(),
+            began: Some(1_700_000_000_000),
+            too_long_ms: 60_000,
+        }
+    }
+
     /// The request of a measurement of the work 3 for the machine `14900k`.
     fn of_3() -> HoldOf<'static> {
         HoldOf {
@@ -1514,7 +1560,51 @@ mod tests {
             slice: 0,
             visit: 0,
             cores: Some(1),
+            too_long: Duration::from_secs(60),
         }
+    }
+
+    // A work that waits behind its own other call is told that call, so that it is not read as waiting for itself.
+    #[tokio::test(start_paused = true)]
+    async fn a_wait_names_the_call_and_the_measurement_that_have_the_turn() {
+        let machines = Machines::new(Arc::new(Still(1_000)));
+        let never = Stop::never();
+        let mut first = machines.hold(&never, of_3()).unwrap();
+        let _turn = machines.turn_held(&mut first, POLL).await.unwrap().expect("a turn");
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::CallReply::new(WorkNumber(3), decide::HaltId(9), to);
+        let stop = Stop::never().saying(reply.saying());
+        let other = HoldOf {
+            asking: "call/9".to_string(),
+            ..of_3()
+        };
+        let mut second = machines.hold(&stop, other).unwrap();
+        {
+            let waiting = machines.turn_held(&mut second, POLL);
+            tokio::pin!(waiting);
+            tokio::select! {
+                biased;
+                _ = &mut waiting => panic!("the turn is taken"),
+                () = tokio::task::yield_now() => {}
+            }
+        }
+        let behind = std::iter::from_fn(|| came.try_recv().ok()).find_map(|message| match message {
+            service::Message::Along {
+                along: Some(Along::WaitsForMachine { behind, .. }),
+                ..
+            } => behind,
+            _ => None,
+        });
+        assert_eq!(
+            behind,
+            Some(TurnHeld {
+                work: WorkNumber(3),
+                asking: "call/4".to_string(),
+                measure: "rust-build".to_string(),
+                began: Some(1_000),
+                too_long_ms: 60_000,
+            })
+        );
     }
 
     // A request whose turn is kept reads the clock once for when it asked, which its wait says as the time it began, once

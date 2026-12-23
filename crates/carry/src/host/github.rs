@@ -611,14 +611,16 @@ impl<A: Api> GitHub<A> {
             return Ok(open.clone());
         }
         if let Some(ended) = pulls.first() {
-            let how = if ended.state == State::Merged {
-                "merged"
+            // Any open pull request of the branch into main is taken above, so another one lets the work go on too. A
+            // merged one cannot be opened again.
+            let (how, reopen) = if ended.state == State::Merged {
+                ("merged", "")
             } else {
-                "closed"
+                ("closed", "reopen it, or ")
             };
             return Err(Failed::refused(format!(
-                "the pull request {} of the branch {name} was {how} on GitHub: the work is checked through no other; \
-                 reopen it to go on, or cancel the work",
+                "the pull request {} of the branch {name} was {how} on GitHub: {reopen}open another pull request of \
+                 the branch into {main}, then resume the work; or cancel the work",
                 ended.url
             )));
         }

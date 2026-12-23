@@ -20,6 +20,10 @@ A request of `run_tests` may name measurements its project declares, with the in
 - replaced: One measure workflow for each project, which timed scripts a request named and gave each timing in seconds, was on main; the owner changed it, because the projects measure throughput and p99 by workflows of their own, so each work started its runs by hand and asked him to wait for them.
 - replaced: One run of each measurement, of a count of rounds its workflow fixed or an agent set, its file given as written, was on main; the owner changed it, because three projects each had a count and a stop of their own, and one measurement took up to 115 minutes.
 
+### decision a-measurement-of-a-call-can-be-cancelled-alone
+The owner or the overseer can cancel one measurement of a `run_tests` call under way: its unfinished slices are dropped, and the call's other entries and finished slices stay.
+- rejected: an agent proposed cancelling only the whole request; the architect rejected it for the owner, because it would drop the tests, checks and measurements of the same request still needed, to be asked for and queued again.
+
 ### decision a-measurement-stops-each-piece-by-the-interval-of-its-ratios
 A measurement is judged after 6, 12, 24, ... rounds, and each piece ends by the 95% interval of each side's ratios to the reference, its twin's the control, or when `too_long` would pass.
 - rejected: an agent proposed ending a piece only where a side is told apart from the reference, or at `too_long`; the owner rejected it, because every piece the change leaves alone would then run to the limit.

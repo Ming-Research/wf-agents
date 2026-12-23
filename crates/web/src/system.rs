@@ -1239,7 +1239,7 @@ impl UnderWay {
 /// What the calls to the model of an agent's round under way have come to so far, each measure none before a call
 /// tells it: what `GET /api/v1/system/under-way` gives for each round. The lines are those of the
 /// round as they were when it began.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Going {
     pub work: u64,
@@ -1249,6 +1249,27 @@ pub struct Going {
     pub context: Option<u64>,
     /// What the calls cost so far, in millionths of a dollar, priced from the calls.
     pub cost: Option<Figure>,
+    /// The error the round's program reported and has not gone on from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported: Option<Reported>,
+}
+
+/// An error the program of a round under way reported: its last message, and when it first reported one since it last
+/// went on, in milliseconds since 1970.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reported {
+    pub message: String,
+    pub since: u64,
+}
+
+impl Reported {
+    pub(crate) fn of(reported: &driver::Reported) -> Reported {
+        Reported {
+            message: reported.message.clone(),
+            since: reported.since,
+        }
+    }
 }
 
 /// A measure of a round under way, with the line it is judged by where the history gives one, and whether it is past
@@ -1281,6 +1302,7 @@ impl Going {
                 round,
                 context: going.context,
                 cost: going.cost.as_ref().map(Figure::of),
+                reported: going.reported.as_ref().map(Reported::of),
             })
             .collect();
         going.sort_by_key(|g| (g.work, g.run, g.round));
@@ -1293,6 +1315,48 @@ impl Going {
 pub(crate) async fn under_way(State(handle): State<Handle>) -> Response {
     match handle.read(Going::of).await {
         Ok(going) => Json(going).into_response(),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+/// A measurement a machine fault not yet handled keeps from a machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Blocked {
+    pub project: String,
+    pub workflow: String,
+    pub measure: String,
+    pub machine: String,
+    pub job: String,
+    pub step: String,
+    /// The observation that says the fault.
+    pub observation: u64,
+}
+
+/// Answers `GET /api/v1/system/blocked`: every measurement a machine fault not yet handled keeps from a machine.
+pub(crate) async fn blocked(State(handle): State<Handle>) -> Response {
+    let engine_project = handle.engine_project().to_string();
+    let read = move |driver: &Driver| driver.blocked_measurements(&engine_project);
+    match handle.read(read).await {
+        Ok(Ok(blocked)) => Json(
+            blocked
+                .into_iter()
+                .map(|(project, refused)| Blocked {
+                    project,
+                    workflow: refused.workflow,
+                    measure: refused.measure,
+                    machine: refused.machine,
+                    job: refused.job,
+                    step: refused.step,
+                    observation: refused.observation,
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Ok(Err(fault)) => fail(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The measurements kept from a machine cannot be read: {fault}."),
+        ),
         Err(refusal) => refused(&refusal),
     }
 }

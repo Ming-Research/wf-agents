@@ -586,7 +586,13 @@ fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_said_once_with_who_
         Some(Along::WaitsForMachine {
             machine: MACHINE.to_string(),
             since: next.0 + 2_000,
-            behind: Some(a),
+            behind: Some(driver::TurnHeld {
+                work: a,
+                asking: "call/1".to_string(),
+                measure: "rebuild".to_string(),
+                began: None,
+                too_long_ms: 60_000,
+            }),
         }),
     );
     // A run of `c` waits in the machine's gate behind the measurement.

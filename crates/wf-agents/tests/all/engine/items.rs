@@ -314,7 +314,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     // The home of the first lets go of it: the second stands over it, so it has a parent.
     assert_eq!(
         engine.says(&["remove-dependency", "2", "3", "--why", "The second is its parent now."]),
-        "#2 no longer depends on #3.\n"
+        "#2 no longer depends on #3.\n#3 is now drawn under #5, not under #2.\n"
     );
     let refused = engine.refuses(&["change", "--why", "Apart.", "5:no-longer-depends-on=3"]);
     assert_eq!(
@@ -335,7 +335,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
             "5:no-longer-depends-on=3",
             "4:depends-on=3"
         ]),
-        "#5 no longer depends on #3.\n#4 depends on #3: its work waits for it to end.\n"
+        "#5 no longer depends on #3.\n#4 depends on #3: its work waits for it to end.\n#3 is now drawn under #4, not under #5.\n"
     );
 }
 

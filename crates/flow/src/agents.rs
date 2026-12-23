@@ -757,6 +757,16 @@ pub struct Waits {
     pub owner: OwnerWords,
     pub stalled: StalledWords,
     pub abandoned: AbandonedWords,
+    pub ended: EndedWords,
+}
+
+/// Why a round that the owner or the overseer ended failed: `{who}` who ended it, `owner` or `overseer`, and `{why}`
+/// the reason given.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct EndedWords {
+    pub round: String,
+    pub owner: String,
+    pub overseer: String,
 }
 
 /// Short clauses for two driver holds whose causes have no words suitable for a current state.
@@ -3640,6 +3650,13 @@ pub struct MeasurementWords {
     /// The rounds the next judgment needs would not end in the time left: `{left}` that time, `{limit}` the time its
     /// slices may take together.
     pub end_time: String,
+    /// The owner or the overseer cancelled what was left of it: `{who}` who, one of the two words following, and
+    /// `{why}` the reason given.
+    pub end_cancelled: String,
+    /// The same, where it was cancelled before any slice of it ran: `{name}` the measurement, `{who}` and `{why}`.
+    pub cancelled_before: String,
+    pub cancelled_by_owner: String,
+    pub cancelled_by_overseer: String,
     /// A slice's run ended the measurement: `{slice}` its number from 1, `{how}` one of the `how_` words.
     pub end_slice: String,
     /// How a slice's run that ended the measurement ended: it finished and a job did not pass; it was cancelled, not by

@@ -253,6 +253,8 @@ pub struct RoundScript {
     pub resets: Option<u64>,
     /// For an act of the engine, the link of the CI run it says it runs as, from its begin.
     pub at: Option<String>,
+    /// How long a round that is stopped takes to end, in milliseconds; at once where it says none.
+    pub stops_ms: Option<u64>,
 }
 
 fn first() -> usize {
@@ -300,6 +302,8 @@ pub struct Planned {
     pub ms: u64,
     /// The link of the CI run it says it runs as, from its begin.
     pub at: Option<String>,
+    /// How long it takes to end once stopped, in milliseconds.
+    pub stops_ms: u64,
 }
 
 /// How a round ends.
@@ -500,6 +504,8 @@ impl Script {
                     spent,
                     ms: or(took.ms, self.took.ms, ROUND_MS),
                     at: None,
+                    // default: a stopped round ends at once where its entry says nothing.
+                    stops_ms: entry.and_then(|entry| entry.stops_ms).unwrap_or(0),
                 };
             }
             Some(RoundScript { asks: Some(asks), .. }) => Came::asks(asks.iter().map(ToolAsk::ask).collect()),
@@ -623,6 +629,8 @@ impl Script {
             spent,
             ms: or(took.ms, self.took.ms, ROUND_MS),
             at: entry.and_then(|entry| entry.at.clone()),
+            // default: a stopped round ends at once where its entry says nothing.
+            stops_ms: entry.and_then(|entry| entry.stops_ms).unwrap_or(0),
         }
     }
 

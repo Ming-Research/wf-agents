@@ -82,7 +82,7 @@ async fn a_work_that_has_run_waits_where_it_stands_for_an_item_it_comes_to_depen
     });
     assert_eq!(
         answer.try_recv().expect("the loop answers at once"),
-        Ok((vec![true], vec![]))
+        Ok((vec![true], vec![], vec![]))
     );
     // Its round ends as it would, and then it waits, not at its first cell but where it stands, for the first item.
     let holds = |d: &Decision| {

@@ -1017,9 +1017,49 @@ fn two_rounds_past_their_lines_are_each_told_with_its_run_and_round() {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let mut driver = opened(&dir, Time(1_800_000_000_000));
     let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
+    let mut ran = ran_once();
+    ran.spent.insert(
+        (RunId(1), 1),
+        work::Spent {
+            took: work::Took {
+                usd_micros: 2_500_000,
+                unpriced: true,
+                ..work::Took::NOTHING
+            },
+            ..work::Spent::NOTHING
+        },
+    );
+    ran.measured.push(work::Measured {
+        at: Seq(4),
+        run: RunId(1),
+        round: 1,
+        attempt: 1,
+        measures: work::Measures {
+            model_calls: 41,
+            ..work::Measures::default()
+        },
+    });
+    // A second try of the round made more calls, and the merge's run is a round of an act of the engine's own.
+    ran.measured.push(work::Measured {
+        at: Seq(5),
+        run: RunId(1),
+        round: 1,
+        attempt: 2,
+        measures: work::Measures {
+            model_calls: 2,
+            ..work::Measures::default()
+        },
+    });
+    ran.records.push_started(decide::Started {
+        run: RunId(2),
+        cell: "merge".into(),
+        at: Seq(6),
+        because: Vec::new(),
+        basis: Default::default(),
+    });
     let works = vec![
         held(&keeping, 1, Vec::new(), Work::default(), None),
-        held(&items, 2, Vec::new(), ran_once(), None),
+        held(&items, 2, Vec::new(), ran, None),
     ];
     hold(&mut driver, works);
     let told = |number: usize| {
@@ -1032,14 +1072,39 @@ fn two_rounds_past_their_lines_are_each_told_with_its_run_and_round() {
         };
         driver.entry(WorkNumber(1), &happened).expect("an entry is written").1
     };
-    let wanted = |number: usize| {
+    let wanted = |number: usize, took: &str| {
         format!(
             "Round {number} of run 1 of write of {} \"Item 2\" went past the line the engine draws from past rounds, \
-             in how long it took.",
+             in how long it took. It made {took}.",
             item(2)
         )
     };
-    assert_eq!([told(1), told(2)], [wanted(1), wanted(2)]);
+    let unknown = "(not found in the records) calls to the model and cost (not found in the records)";
+    assert_eq!(
+        [told(1), told(2)],
+        [
+            wanted(
+                1,
+                "43 calls to the model and cost at least $2.50, as some of it is not known"
+            ),
+            wanted(2, unknown)
+        ]
+    );
+    let merged = Happened::PastLines {
+        item: item(2),
+        run: RunId(2),
+        number: 1,
+        cost: false,
+        time: true,
+    };
+    assert_eq!(
+        driver.entry(WorkNumber(1), &merged).expect("an entry is written").1,
+        format!(
+            "Round 1 of run 2 of merge of {} \"Item 2\" went past the line the engine draws from past rounds, in how long \
+             it took.",
+            item(2)
+        )
+    );
 }
 
 // Main red by a test that failed on its head and by one that passed there and took longer than the project's limit for one

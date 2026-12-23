@@ -129,7 +129,7 @@ async fn a_request_stands_in_wait_until_the_overseers_words_that_read_it_reach_t
     );
     assert_eq!(
         tells(router, "trial", 1, "Installed.").await,
-        (StatusCode::OK, json!({ "n": 2 }))
+        (StatusCode::OK, json!({ "n": 2, "unread": 0 }))
     );
     pass(1000).await;
     assert_eq!(
@@ -205,4 +205,19 @@ async fn what_cannot_be_told_or_read_is_refused_with_why() {
     assert!(none.1.contains("project other has no architect to tell"), "{none:?}");
     let page = get_json(router, path).await;
     assert_eq!(page["latest"], json!(0), "something refused was kept: {page}");
+}
+
+// Words said as having read less than the architect asked are kept, and answered with how many of its requests stand
+// unread. Fails where the count is left out.
+#[tokio::test(start_paused = true)]
+async fn words_said_with_a_request_unread_are_answered_with_how_many_stand_unread() {
+    let (running, file, _handle) = keeping();
+    let router = &running.router;
+    let work = architect(router).await;
+    pass(1000).await;
+    asks(&file, work, "Install the linker on the CI machine.");
+    assert_eq!(
+        tells(router, "trial", 0, "Still looking.").await,
+        (StatusCode::OK, json!({ "n": 2, "unread": 1 }))
+    );
 }

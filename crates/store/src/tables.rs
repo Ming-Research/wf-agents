@@ -22,10 +22,10 @@ use work::timed::{
     ShortOfTime, Source, Status, Step, Test,
 };
 use work::{
-    Acted, Ask, BeganOn, Filled, ForkBegan, ForkPaid, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck,
-    LotChecked, LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried,
-    QueryOutcome, Ran, RanAs, RanOn, Remark, Restore, Restored, SaidSession, Session, Spent, Talked, Time, Timed, Took,
-    Work,
+    Acted, Ask, BeganOn, EndAsked, Filled, ForkBegan, ForkPaid, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind,
+    LotCheck, LotChecked, LotOutcome, MadeAgain, MeasureCancelled, Measured, Measures, Merged, Moment, Observed,
+    OnFlow, Pinged, Pulled, Queried, QueryOutcome, Ran, RanAs, RanOn, Remark, Restore, Restored, SaidSession, Session,
+    Spent, Talked, Time, Timed, Took, Work,
 };
 use work::{HELD_RESULT_BYTES, Text, TextKey};
 
@@ -1071,6 +1071,40 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
             Ok(MadeAgain {
                 at: Seq(row.get(0)?),
                 halt: HaltId(row.get(1)?),
+            })
+        },
+    )?
+    .into();
+    out.measures_cancelled = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, call, place FROM measure_cancelled WHERE work = ?1 ORDER BY at",
+            End::at("measure_cancelled"),
+        ),
+        &values,
+        |row| {
+            Ok(MeasureCancelled {
+                at: Seq(row.get(0)?),
+                call: HaltId(row.get(1)?),
+                place: row.get(2)?,
+            })
+        },
+    )?
+    .into();
+    out.end_asked = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, run, round FROM end_asked WHERE work = ?1 ORDER BY at",
+            End::at("end_asked"),
+        ),
+        &values,
+        |row| {
+            Ok(EndAsked {
+                at: Seq(row.get(0)?),
+                run: RunId(row.get(1)?),
+                round: row.get(2)?,
             })
         },
     )?
@@ -2261,6 +2295,13 @@ pub(crate) fn save(
         |(key, _)| Entry::Halt(key.call),
     )?;
     let made_again = after("made_again", &held.made_again, &given.made_again, |m| m.at)?;
+    let end_asked = after("end_asked", &held.end_asked, &given.end_asked, |e| e.at)?;
+    let measures_cancelled = after(
+        "measure_cancelled",
+        &held.measures_cancelled,
+        &given.measures_cancelled,
+        |e| e.at,
+    )?;
     let query_outcomes = after("query_outcomes", &held.query_outcomes, &given.query_outcomes, |q| q.at)?;
     let spent = after_key("spent", &held.spent, &given.spent, round_entry)?;
     let waited = after_key("waited", &held.waited, &given.waited, round_entry)?;
@@ -2672,6 +2713,20 @@ pub(crate) fn save(
             db,
             "INSERT INTO made_again (work, at, halt) VALUES (?1, ?2, ?3)",
             params![w, m.at.0, m.halt.0],
+        )?;
+    }
+    for e in measures_cancelled {
+        execute(
+            db,
+            "INSERT INTO measure_cancelled (work, at, call, place) VALUES (?1, ?2, ?3, ?4)",
+            params![w, e.at.0, e.call.0, e.place],
+        )?;
+    }
+    for e in end_asked {
+        execute(
+            db,
+            "INSERT INTO end_asked (work, at, run, round) VALUES (?1, ?2, ?3, ?4)",
+            params![w, e.at.0, e.run.0, e.round],
         )?;
     }
     for q in query_outcomes {

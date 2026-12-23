@@ -377,6 +377,27 @@ async fn a_request_held_open_is_answered_as_a_question_is_asked_anew() {
     assert_eq!(missed(&answer), [[("scope".to_string(), 2)]], "{answer}");
 }
 
+// The overseer answers a question of a work with why: the page gives the answer as the overseer's with that reason,
+// which `wf-agents show` reads. Fails where the reason is not kept or the answer reads as another maker's.
+#[tokio::test(start_paused = true)]
+async fn an_answer_given_with_why_is_kept_and_given_with_its_maker() {
+    let running = asking(vec![vec![asked("scope", true)]]).await;
+    let router = &running.router;
+    pass(1000).await;
+    let answer =
+        json!({ "kind": "answer", "question": "scope", "version": 1, "option": 1, "why": "The owner said so." });
+    assert_eq!(
+        post_as(router, ACTS, &answer, Some("session:overseer")).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    let page = get_json(router, "/api/v1/works/2").await;
+    let q = (page["questions"].as_array().unwrap().iter())
+        .find(|q| q["name"] == "scope")
+        .unwrap_or_else(|| panic!("no question: {page}"));
+    assert_eq!(q["answer"]["why"], json!("The owner said so."), "{page}");
+    assert_eq!(q["answer"]["actor"], json!({ "Session": "overseer" }), "{page}");
+}
+
 // Reference: `wf-agents show` and the page say who added an item, who answered a question and who remarked on it, each
 // as it was kept: the add and an answer of the owner's page are the owner's, an answer a session gave is that session's;
 // and each answer names the version of its cell's questions the engine wrote with it. Fails where the add, the answer or

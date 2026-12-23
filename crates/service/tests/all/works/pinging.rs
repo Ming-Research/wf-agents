@@ -86,7 +86,7 @@ pub(super) fn pin_to(trial: &mut Trial, item: store::ItemNumber, account: &str) 
     });
     assert_eq!(
         answer.try_recv().expect("the loop answers at once"),
-        Ok((vec![true], vec![]))
+        Ok((vec![true], vec![], vec![]))
     );
 }
 

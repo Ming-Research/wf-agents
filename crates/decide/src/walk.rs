@@ -1353,6 +1353,15 @@ pub fn stop_value(flow: &Flow, records: &Records) -> Option<String> {
     })
 }
 
+/// Whether a hold of the work's item, or the running scope, keeps a round of the cell from beginning: an act of the
+/// engine's own of a work that has begun goes on to the end of its check and merge.
+pub fn hold_keeps(flow: &Flow, records: &Records, cell: &CellId) -> bool {
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        flow.place(cell).is_some_and(|i| walk.keeps(i))
+    })
+}
+
 /// The value of the block whose source holds back the work's rounds, where it would hold back a round of the cell begun
 /// now for anything but the owner's words to the cell ([`Decision::Stopped`]): what keeps the
 /// cell from its next round once what it waits for has come. None where the flow has no such block, its value is its
@@ -2902,13 +2911,18 @@ impl<'a> Walk<'a> {
         if self.for_the_owners_words(i, because, before) {
             return None;
         }
+        self.keeps(i).then_some(value)
+    }
+
+    /// Whether a value that holds back the work's rounds keeps a round of the cell at this place from beginning.
+    fn keeps(&self, i: usize) -> bool {
         let cell = &self.flow.cells()[i];
         // A work already in its project's queue to check and merge finishes there: a cell that takes the turn still
         // begins.
         if cell.turn && self.queued_as_stopped() {
-            return None;
+            return false;
         }
-        (cell.agent || !self.has_begun()).then_some(value)
+        cell.agent || !self.has_begun()
     }
 
     /// Whether the work stood in its project's queue to check and merge as the block whose source holds back its rounds

@@ -121,6 +121,10 @@ pub struct Fake {
     /// model, as with `plan_sleeps_once_begun` but sleeping nothing; and, once it has printed its result, holds until
     /// the test lets it go ([`Real::let_the_plan_go`]).
     pub plan_holds_once_returned: bool,
+    /// Whether the plan's first call, once it has made one call to the model, says twice that a call is tried again,
+    /// holds until the test lets the model go on ([`Real::let_the_model_go_on`]), begins another call, and holds until
+    /// the test lets it go ([`Real::let_the_plan_go`]).
+    pub plan_retries_once_begun: bool,
     /// How many seconds the plan's first call sleeps once it has printed its result, before it ends.
     pub plan_sleeps_once_returned: u32,
     /// How many seconds the plan's first call sleeps once it has said, as its stream begins, that it took its message
@@ -305,6 +309,7 @@ impl Default for Fake {
             plan_sleeps: 0,
             plan_sleeps_once_begun: 0,
             plan_holds_once_returned: false,
+            plan_retries_once_begun: false,
             plan_sleeps_once_returned: 0,
             plan_sleeps_once_it_wrote_its_return: 0,
             build_sleeps_once_committed: 0,
@@ -1082,6 +1087,19 @@ case "$first" in
                 sleep '{begun_sleeps}'
             fi
         fi
+        if [ '{retries}' = yes ] && [ ! -f "$log/retried" ]; then
+            : > "$log/retried"
+            start='{{"type":"stream_event","event":{{"type":"message_start","message":{{"usage":{{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000}}}}}},"parent_tool_use_id":null}}'
+            printf '%s\n' '{{"type":"system","subtype":"init","claude_code_version":"9.9.9"}}'
+            printf '%s\n' "$start"
+            printf '%s\n' '{{"type":"system","subtype":"api_retry","attempt":1,"max_retries":9,"error":"overloaded"}}'
+            # The second notice comes at a later millisecond than the first.
+            sleep 0.02
+            printf '%s\n' '{{"type":"system","subtype":"api_retry","attempt":2,"max_retries":9,"error":"overloaded"}}'
+            while [ ! -e "$log/go_on" ]; do sleep 0.01; done
+            printf '%s\n' "$start"
+            while [ ! -e "$log/go" ]; do sleep 0.01; done
+        fi
         if [ '{wrote_sleeps}' != 0 ] && [ ! -f "$log/wrote" ]; then
             : > "$log/wrote"
             printf '%s\n' '{{"type":"system","subtype":"init","claude_code_version":"9.9.9"}}'
@@ -1353,6 +1371,7 @@ fi
         sleeps = fake.plan_sleeps,
         begun_sleeps = fake.plan_sleeps_once_begun,
         holds = yes(fake.plan_holds_once_returned),
+        retries = yes(fake.plan_retries_once_begun),
         returned_sleeps = fake.plan_sleeps_once_returned,
         wrote_sleeps = fake.plan_sleeps_once_it_wrote_its_return,
         committed_sleeps = fake.build_sleeps_once_committed,
@@ -1854,6 +1873,7 @@ impl Real {
             question,
             version,
             option: 1,
+            why: None,
         };
         self.act(work, act);
     }
@@ -2182,6 +2202,11 @@ impl Real {
     pub fn call_process(&self, n: usize) -> u32 {
         let text = std::fs::read_to_string(self.calls.join(format!("{n}.pid"))).expect("its number is kept");
         text.trim().parse().expect("a number")
+    }
+
+    /// Lets the plan's first call that says a call is tried again ([`Fake::plan_retries_once_begun`]) begin its next.
+    pub fn let_the_model_go_on(&self) {
+        std::fs::write(self.calls.join("go_on"), "").expect("the fake goes on");
     }
 
     /// Lets the plan's first call that holds once it has printed its result ([`Fake::plan_holds_once_returned`]) end.

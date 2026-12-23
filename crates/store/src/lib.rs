@@ -327,6 +327,14 @@ pub enum TurnedBy {
     Engine,
 }
 
+/// A switch as it was turned on or off, by this one at this time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwitchChange {
+    pub on: bool,
+    pub by: TurnedBy,
+    pub at: Time,
+}
+
 /// A pause of everything, which the installation kept before Pause all became a batch of pauses of the works, set or
 /// lifted at this time by this one: what the store keeps of it, every one in order. Nothing sets it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -861,6 +869,9 @@ pub trait Storage {
 
     /// Keeps that the engine may move to another account at a usage limit from this time, or may not.
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault>;
+
+    /// The latest switchings of whether the engine may move to another account, the newest first, at most `limit`.
+    fn moving_on_changes(&self, limit: usize) -> Result<Vec<SwitchChange>, Fault>;
 
     /// Whether the architects answer the questions put to the owner, as it was last switched; they do not where it was
     /// never switched, as in a store that never kept it.
@@ -1805,6 +1816,26 @@ impl Storage for Store {
 
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
         self.keep_switch(Switch::MovingOn, moving, TurnedBy::Owner, at)
+    }
+
+    fn moving_on_changes(&self, limit: usize) -> Result<Vec<SwitchChange>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT ?2",
+        )?;
+        let rows = query.query_map(rusqlite::params![Switch::MovingOn.name(), limit as i64], |row| {
+            Ok((row.get::<_, bool>(0)?, row.get::<_, String>(1)?, row.get::<_, u64>(2)?))
+        })?;
+        let mut changes = Vec::new();
+        for row in rows {
+            let (on, by, time) = row?;
+            changes.push(SwitchChange {
+                on,
+                by: tables::from_name("switches", by)?,
+                at: Time(time),
+            });
+        }
+        Ok(changes)
     }
 
     fn architect_answers(&self) -> Result<bool, Fault> {

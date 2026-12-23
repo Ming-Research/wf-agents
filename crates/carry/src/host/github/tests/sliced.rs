@@ -12,6 +12,7 @@ use store::{HoldEnd, MachineHold};
 
 use super::fast::{FASTER, Standing, TWIN, hosted, measured, measuring, timings, uploaded};
 use super::*;
+use crate::dropping::{Dropped, Dropping};
 use crate::host::Named;
 use crate::host::github::machines::Idle;
 use crate::projects::{ByProject, ProjectTools};
@@ -1572,4 +1573,280 @@ async fn a_first_look_whose_later_slice_fails_says_the_rounds_that_ran_and_which
         said.contains("It stopped because the run of slice 2 finished and a job of it did not pass."),
         "{said}"
     );
+}
+
+// A measurement cancelled while its second slice runs: that run is cancelled on GitHub, no third is asked for, and the
+// result says who cancelled it and why, with the first slice's rows judged. Fails where the run goes on, a further slice
+// is dispatched, or the result says nothing of the cancel.
+#[tokio::test]
+async fn a_measurement_cancelled_while_a_slice_runs_cancels_that_run_and_asks_for_no_other() {
+    use super::again;
+
+    let hub = Hub::new().with(for_an_hour).sharing();
+    let head = hub.committed().await;
+    in_three_slices(&hub, &head);
+    hub.github().runs_go_on_after(1);
+    let asked = measured(&["compare"]);
+    let call = hub.call();
+    let cancels = Arc::new(Dropping::default());
+    let (stop, _heard) = hosted(call, &[]);
+    let mut stop = stop.dropping(cancels.clone());
+    let (said, ()) = tokio::join!(hub.asked_as(&asked, call, &mut stop), async {
+        again::asked_for(&hub, 2).await;
+        let dropped = Dropped {
+            by: work::Actor::Owner,
+            why: "Enough.".to_string(),
+        };
+        assert!(cancels.drop_measure(0, dropped), "it is under way");
+    });
+    assert!(
+        said.contains("the owner cancelled what was left of it, saying: Enough."),
+        "{said}"
+    );
+    assert!(
+        said.contains("set") && said.contains("get"),
+        "what the first slice measured is kept: {said}"
+    );
+    assert_eq!(hub.dispatched().len(), 2, "no third slice is dispatched");
+    let cancelled_runs = (hub.github().asked().into_iter())
+        .filter(|asked| matches!(asked, Asked::Cancel(_)))
+        .count();
+    assert_eq!(cancelled_runs, 1, "the second slice's run is cancelled");
+    let late = Dropped {
+        by: work::Actor::Owner,
+        why: "Again.".to_string(),
+    };
+    assert!(!cancels.drop_measure(0, late), "it came to its end");
+}
+
+// A measurement cancelled before its first slice is asked for is not run at all.
+#[tokio::test]
+async fn a_measurement_cancelled_before_it_is_asked_for_is_not_run() {
+    let hub = Hub::new().with(for_an_hour).sharing();
+    let head = hub.committed().await;
+    in_three_slices(&hub, &head);
+    let asked = measured(&["compare"]);
+    let call = hub.call();
+    let cancels = Arc::new(Dropping::default());
+    let dropped = Dropped {
+        by: work::Actor::Session("overseer".to_string()),
+        why: "Not needed.".to_string(),
+    };
+    assert!(cancels.drop_measure(0, dropped));
+    let (stop, _heard) = hosted(call, &[]);
+    let said = hub.asked_as(&asked, call, &mut stop.dropping(cancels)).await;
+    assert!(
+        said.contains("The measurement compare was not run: the overseer cancelled it, saying: Not needed."),
+        "{said}"
+    );
+    assert_eq!(hub.dispatched().len(), 0);
+}
+
+// One of two measurements of a call is cancelled: the other is run and judged, and the result gives both, the cancelled
+// one as not run. Fails where the cancel drops the call's other measurement, or the cancelled one is dispatched.
+#[tokio::test]
+async fn cancelling_one_of_two_measurements_leaves_the_other_to_run() {
+    let hub = Hub::new().with(for_an_hour).sharing();
+    let head = hub.committed().await;
+    in_two_slices(&hub, &head, vec![passed("bench")]);
+    let asked = measured(&["compare", "compare"]);
+    let call = hub.call();
+    let cancels = Arc::new(Dropping::default());
+    let dropped = Dropped {
+        by: work::Actor::Owner,
+        why: "One is enough.".to_string(),
+    };
+    assert!(cancels.drop_measure(1, dropped));
+    let (stop, _heard) = hosted(call, &[]);
+    let said = hub.asked_as(&asked, call, &mut stop.dropping(cancels)).await;
+    assert!(
+        said.contains("It stopped because every piece ended."),
+        "the first ran to its end: {said}"
+    );
+    assert!(
+        said.contains("The measurement compare was not run: the owner cancelled it, saying: One is enough."),
+        "{said}"
+    );
+    assert_eq!(hub.dispatched().len(), 2, "the two slices of the first alone");
+}
+
+// A call carried out again after the engine started again reads the cancel recorded before: the cancelled measurement
+// is not dispatched, and the result says who cancelled it and why. Fails where the new process runs it.
+#[tokio::test]
+async fn a_cancel_kept_in_the_records_holds_for_the_call_carried_out_again() {
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let mut call = crate::tools::tests::run_tests_call();
+    call.input = r#"{"measure":[{"name":"compare"}]}"#.to_string();
+    let kept = Arc::make_mut(&mut call.kept);
+    kept.records.push_halted(decide::Halted {
+        halt: call.call,
+        run: call.run,
+        on: None,
+        at: decide::Seq(1),
+    });
+    kept.measures_cancelled.push(work::MeasureCancelled {
+        at: decide::Seq(2),
+        call: call.call,
+        place: 0,
+    });
+    kept.moments.push(work::Moment {
+        from: decide::Seq(2),
+        at: work::Time(0),
+        launch: None,
+        applied: None,
+    });
+    let mut acted = work::Acted::by(work::Actor::Session("overseer".to_string()));
+    acted.why = Some("Not needed.".to_string());
+    kept.acted.insert(decide::Seq(2), acted);
+    let tools = Tools::new(
+        hub.host.clone(),
+        hub.repo.project.clone(),
+        hub.repo.data.clone(),
+        crate::git::tests::TAG.to_string(),
+        Arc::new(Mutex::new(())),
+        Querying::new(Limits::FIXED, None, &hub.repo.data, ""),
+        Said::of(&repo_flows::beside()).expect("the tool's words"),
+    );
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.call(call.clone(), service::CallReply::new(call.work, call.call, to));
+    let said = loop {
+        let message = heard.recv().await.expect("the carrier answers");
+        if let service::Message::Happened {
+            event: engine::Event::Done { result, .. } | engine::Event::Verified { result, .. },
+            ..
+        } = message
+        {
+            break result;
+        }
+    };
+    assert!(
+        said.contains("The measurement compare was not run: the overseer cancelled it, saying: Not needed."),
+        "{said}"
+    );
+    assert!(hub.dispatched().is_empty());
+}
+
+// A measurement cancelled while it waits for its turn behind another work's is not run, and leaves the machine's queue:
+// the holder keeps its turn, and the next to ask takes the machine once that turn ends. Fails where the cancelled one
+// goes on waiting, is dispatched, or keeps its place in the queue.
+#[tokio::test]
+async fn a_measurement_cancelled_while_it_waits_for_the_machine_is_not_run_and_leaves_the_queue() {
+    let soon = std::time::Duration::from_secs(10);
+    let poll = std::time::Duration::from_millis(1);
+    let machines = Arc::new(Machines::new(Arc::new(service::SystemClock)));
+    let shared = |config: &mut Config| config.machines = machines.clone();
+    let hub = Hub::new().with(for_an_hour).with(shared).sharing();
+    hub.committed().await;
+    let never = Stop::never();
+    let holder = (machines.turn("14900k", store::WorkNumber(99), poll, &never).await)
+        .unwrap()
+        .expect("a turn");
+    let call = hub.call();
+    let cancels = Arc::new(Dropping::default());
+    let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::CallReply::new(WORK, HaltId(77), to);
+    let (stop, _heard) = hosted(call, &[]);
+    let mut stop = stop.saying(reply.saying()).dropping(cancels.clone());
+    let asked = measured(&["compare"]);
+    let both = async {
+        tokio::join!(hub.asked_as(&asked, call, &mut stop), async {
+            loop {
+                let message = came.recv().await.expect("the request says where it stands");
+                if let service::Message::Along {
+                    along: Some(service::Along::WaitsForMachine { .. }),
+                    ..
+                } = message
+                {
+                    break;
+                }
+            }
+            let dropped = Dropped {
+                by: work::Actor::Owner,
+                why: "Enough.".to_string(),
+            };
+            assert!(cancels.drop_measure(0, dropped), "it has not ended");
+        })
+    };
+    let (said, ()) = (tokio::time::timeout(soon, both).await).expect("the cancelled measurement stops waiting");
+    assert!(
+        said.contains("The measurement compare was not run: the owner cancelled it, saying: Enough."),
+        "{said}"
+    );
+    assert!(hub.dispatched().is_empty(), "{:?}", hub.dispatched());
+    drop(holder);
+    let next = tokio::time::timeout(soon, machines.turn("14900k", store::WorkNumber(98), poll, &never)).await;
+    assert!(
+        next.expect("the cancelled one left the queue").unwrap().is_some(),
+        "the next takes the machine"
+    );
+}
+
+// A measurement of a paused work is cancelled without waiting for the work to go on: the call has its result, and nothing
+// is dispatched. Fails where the call goes on waiting for the work to be resumed.
+#[tokio::test]
+async fn a_measurement_cancelled_while_its_work_is_paused_gives_the_call_its_result() {
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let mut call = crate::tools::tests::run_tests_call();
+    call.input = r#"{"measure":[{"name":"compare"}]}"#.to_string();
+    let records = &mut Arc::make_mut(&mut call.kept).records;
+    records.push_halted(decide::Halted {
+        halt: call.call,
+        run: call.run,
+        on: None,
+        at: decide::Seq(1),
+    });
+    records.push_pauses(decide::Pause {
+        at: decide::Seq(2),
+        paused: true,
+        by: decide::Pauser::Engine,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+        waits_on_owner: false,
+    });
+    let tools = Tools::new(
+        hub.host.clone(),
+        hub.repo.project.clone(),
+        hub.repo.data.clone(),
+        crate::git::tests::TAG.to_string(),
+        Arc::new(Mutex::new(())),
+        Querying::new(Limits::FIXED, None, &hub.repo.data, ""),
+        Said::of(&repo_flows::beside()).expect("the tool's words"),
+    );
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    tools.call(call.clone(), service::CallReply::new(call.work, call.call, to));
+    let soon = std::time::Duration::from_secs(10);
+    let result = async {
+        loop {
+            match heard.recv().await.expect("the carrier answers") {
+                service::Message::Along {
+                    along: Some(service::Along::WaitingForResume),
+                    ..
+                } => {
+                    let cancel = service::MeasureCancel {
+                        work: call.work,
+                        call: call.call,
+                        item: &call.item,
+                        place: 0,
+                        by: &work::Actor::Owner,
+                        why: "Not now.",
+                    };
+                    assert!(tools.cancel_measure(&cancel), "it has not ended");
+                }
+                service::Message::Happened {
+                    event: engine::Event::Done { result, .. } | engine::Event::Verified { result, .. },
+                    ..
+                } => break result,
+                _ => {}
+            }
+        }
+    };
+    let said = (tokio::time::timeout(soon, result).await).expect("the paused call has its result once cancelled");
+    assert!(
+        said.contains("The measurement compare was not run: the owner cancelled it, saying: Not now."),
+        "{said}"
+    );
+    assert!(hub.dispatched().is_empty());
 }

@@ -456,6 +456,7 @@ async fn the_plan_commits_its_answer_without_the_edit_the_build_left_when_it_ask
         question,
         version,
         option: 1,
+        why: None,
     };
     let (_, _result) = plan_while_waiting(&mut real, work, answer).await;
     assert_eq!(

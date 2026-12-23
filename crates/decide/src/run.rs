@@ -15,17 +15,20 @@
 //! passing is tried again, after a wait that grows each time, as a call of the run that the engine makes; so many in a
 //! row and the next pauses the work ([`pausing`]). A return that could not be read is sent back, as any return that
 //! does not meet what the flow requires. A round the run guard stopped, which only records from before the guard was
-//! removed hold, is tried again in a new session of its line, and never pauses the work. A round the service's safety
-//! check flagged pauses the work at once, as one that trying again cannot mend, and its line begins a new session,
-//! since the message refused stays in the one that holds it. A cause outside every work, the same for all (the
-//! account's usage limit, a command line that cannot run, no network, a service that is down), holds the agents'
-//! rounds of every work, which is no matter of one run's: the run only has its next round once they may begin again,
-//! and so many failures of the run in a row for such a cause, each after the engine found the outside well, and the
-//! next pauses the work. A round of the engine's own act that the host only kept from running for now (its limit on
-//! requests, a fault of its own, no machine taking a run) is waited out, until the time the host names where it names
-//! one, and counts toward no pause. Any other failure pauses the work as the round fails, so that the owner sees the
-//! cause first. Once the work is let on, the run has its next round, given what the failed round was given, and the
-//! failures counted in a row start anew. A round that failed, or a return that was sent back, deals with nothing.
+//! removed hold, is tried again in a new session of its line, and never pauses the work. A round that the owner or the
+//! overseer ended is tried again, and its failure counts toward no pause; as with any round cut off, what carried it
+//! out has the work wait for the owner where it is over its budget, what the round cost is not known, or a restore is
+//! owed. A round the service's safety check flagged pauses the work at once, as one that trying again cannot mend, and
+//! its line begins a new session, since the message refused stays in the one that holds it. A cause outside every work,
+//! the same for all (the account's usage limit, a command line that cannot run, no network, a service that is down),
+//! holds the agents' rounds of every work, which is no matter of one run's: the run only has its next round once they
+//! may begin again, and so many failures of the run in a row for such a cause, each after the engine found the outside
+//! well, and the next pauses the work. A round of the engine's own act that the host only kept from running for now
+//! (its limit on requests, a fault of its own, no machine taking a run) is waited out, until the time the host names
+//! where it names one, and counts toward no pause. Any other failure pauses the work as the round fails, so that the
+//! owner sees the cause first. Once the work is let on, the run has its next round, given what the failed round was
+//! given, and the failures counted in a row start anew. A round that failed, or a return that was sent back, deals with
+//! nothing.
 //!
 //! A pause of the work holds back the rounds of a run, unless the run started for the owner's words: such a run has
 //! every round it needs while the work is paused, but the round after one that failed and paused the work, which still
@@ -150,6 +153,10 @@ pub enum Failure {
     /// It passes by itself, which no work's doing mends: the round is tried again after a wait, until the time the host
     /// names where it does, and counts toward no pause. What kept it is the round's hindrance, beside the kind.
     Held,
+    /// The owner or the overseer ended the round, its agent still at work, to have the run given it again. It is tried
+    /// again and counts toward no pause, though what carried it out may have the work wait for the owner; who ended it
+    /// and why is in the work's records.
+    Ended,
     /// A cause no other kind holds: a request the service refused, an error the command line reported of no kind its
     /// fields or its words tell, a refusal of the engine's act by its host or what only a person mends there, or a
     /// round that could not be carried out at all. Running again meets it again, and the work is paused. Rounds that
@@ -1424,7 +1431,7 @@ pub fn pausing(log: &Log) -> Option<Pausing> {
             let failed = outside_in_a_row(log);
             (failed > PASSING).then_some(Pausing::Outside { failed })
         }
-        Failure::Held | Failure::Unreadable | Failure::Guarded => None,
+        Failure::Held | Failure::Unreadable | Failure::Guarded | Failure::Ended => None,
     }
 }
 

@@ -1081,3 +1081,20 @@ fn the_machine_of_a_file_is_read_from_the_properties_of_its_root_and_not_from_a_
         .collect();
     assert_eq!(got, [("a", Some("x")), ("b", None)]);
 }
+
+// A check of a work whose pull request someone closed refuses it, saying that another pull request of the branch lets the
+// work go on as well as reopening this one. Fails where the refusal names reopening alone.
+#[tokio::test]
+async fn a_check_of_a_closed_pull_request_says_another_of_the_branch_also_lets_the_work_go_on() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.verdict(&head).await.unwrap().unwrap();
+    let pull = hub.github().pull_requests()[0].number;
+    hub.github().close(pull);
+    let said = format!("{:?}", hub.verdict(&head).await);
+    assert!(
+        said.contains("was closed on GitHub: reopen it, or open another pull request of the branch into main"),
+        "{said}"
+    );
+}

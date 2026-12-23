@@ -171,6 +171,7 @@ pub fn router_over_live(
         .route("/api/v1/plan/graph/{item}", get(graph))
         .route("/api/v1/plan/layer/{item}", get(layer))
         .route("/api/v1/plan/tags", get(tags))
+        .route("/api/v1/item-texts", get(crate::item_texts::item_texts))
         .route("/api/v1/pulls", get(pulls))
         .route("/api/v1/projects", get(named))
         .route("/api/v1/works/{work}", get(work))
@@ -205,6 +206,7 @@ pub fn router_over_live(
         .route("/api/v1/system", get(system_now))
         .route("/api/v1/system/charts", get(charts))
         .route("/api/v1/system/under-way", get(crate::system::under_way))
+        .route("/api/v1/system/blocked", get(crate::system::blocked))
         .route("/api/v1/system/works-spent", get(works_spent))
         .route("/api/v1/system/usage", get(usage_of_span))
         .route("/api/v1/system/windows", get(windows))
@@ -406,9 +408,9 @@ async fn change(
         );
     }
     match handle.change(asked.why, changes, by).await {
-        Ok((changed, crowded)) => Json(ItemsChanged {
+        Ok((changed, crowded, moved)) => Json(ItemsChanged {
             changed,
-            warnings: warnings(&crowded),
+            warnings: warnings(&crowded).into_iter().chain(moved).collect(),
         })
         .into_response(),
         Err(refusal) => refused(&refusal),
@@ -440,9 +442,9 @@ async fn order_layer(State(handle): State<Handle>, Extension(by): Extension<Acto
         .order_layer(asked.why, store::ItemNumber(asked.item), items, by)
         .await
     {
-        Ok((changed, crowded)) => Json(ItemsChanged {
+        Ok((changed, crowded, moved)) => Json(ItemsChanged {
             changed,
-            warnings: warnings(&crowded),
+            warnings: warnings(&crowded).into_iter().chain(moved).collect(),
         })
         .into_response(),
         Err(refusal) => refused(&refusal),
@@ -753,7 +755,7 @@ async fn versions(
 }
 
 /// The answer to a query that cannot be read.
-fn unreadable_query(rejection: &QueryRejection) -> Response {
+pub(crate) fn unreadable_query(rejection: &QueryRejection) -> Response {
     fail(
         StatusCode::BAD_REQUEST,
         format!("The request cannot be read: {}.", rejection.body_text()),
@@ -1121,13 +1123,16 @@ async fn act(
         // Words said answer with the cell the engine gave them to; a cancel that left an item with more open children
         // than the warning with what it says of each; every other act with nothing.
         Ok(service::Acted {
-            reached: Some(cell), ..
+            reached: Some(cell),
+            held_at,
+            ..
         }) => Json(Said {
             reached: cell.to_string(),
+            held_at: held_at.map(|at| at.to_string()),
         })
         .into_response(),
-        Ok(service::Acted { crowded, .. }) if !crowded.is_empty() => Json(Warned {
-            warnings: warnings(&crowded),
+        Ok(service::Acted { crowded, moved, .. }) if !crowded.is_empty() || !moved.is_empty() => Json(Warned {
+            warnings: warnings(&crowded).into_iter().chain(moved).collect(),
         })
         .into_response(),
         Ok(_) => StatusCode::NO_CONTENT.into_response(),

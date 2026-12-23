@@ -197,6 +197,8 @@ pub enum Failure {
     PromptTooLong,
     /// The service has no model of the name the round's level gives.
     NoModel,
+    /// The owner or the overseer ended the round while its agent was at work.
+    Ended,
     /// A cause no kind tells apart.
     Other,
 }
@@ -917,6 +919,12 @@ pub enum Now {
         why: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<work::Actor>,
+        /// The hold its item is on, which keeps it from going on once the pause is lifted; none where it is on none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hold: Option<Box<ItemHold>>,
+        /// Whether that hold does not keep it from its next round: a check or merge of a work that has begun.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        goes_despite_hold: bool,
     },
     /// Its item is on hold, by its own hold or by the holds of every item of its project that depends on it, and the hold keeps it from
     /// its next round at this cell, which waits until the item is let go on: said before whatever else the work waits
@@ -989,7 +997,8 @@ pub enum Unrun {
 
 /// A call that waits for its turn on a machine, on which one measurement runs at a time: the machine, by its runner's
 /// label, and since when it waits, in milliseconds since 1970; and the work whose measurement has the turn, which it
-/// waits behind, where the engine's turns know one, none where it waits behind a run on the machine they do not know.
+/// waits behind, with that measurement (`turn`), where the engine's turns know one, none where it waits behind a run on
+/// the machine they do not know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineWait {
@@ -997,6 +1006,31 @@ pub struct MachineWait {
     pub since: u64,
     #[serde(default)]
     pub behind: Option<u64>,
+    #[serde(default)]
+    pub turn: Option<HeldTurn>,
+}
+
+/// The measurement that has a machine's turn: the request that asked for it, its name, when it took the turn, in
+/// milliseconds since 1970, where the engine saw that, and the `too_long` the project declares for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldTurn {
+    pub asking: String,
+    pub measure: String,
+    #[serde(default)]
+    pub began: Option<u64>,
+    pub too_long_ms: u64,
+}
+
+impl HeldTurn {
+    pub(crate) fn of(held: &driver::TurnHeld) -> Self {
+        Self {
+            asking: held.asking.clone(),
+            measure: held.measure.clone(),
+            began: held.began,
+            too_long_ms: held.too_long_ms,
+        }
+    }
 }
 
 /// A call the host could not carry out for now, and held: the engine asks for it again once its wait is over.
@@ -1313,6 +1347,9 @@ pub struct WorkPage {
     /// The tags of its item, as [`Item`] has them.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The error the program of its round under way reported and has not gone on from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported: Option<crate::system::Reported>,
     /// How many entries its item's record holds: its adding, each change made to it and each thing a person did to the
     /// work ([`crate::record`]), read a page at a time by its own route; none where the record could not be read.
     pub record: Option<u64>,
@@ -2267,6 +2304,23 @@ pub struct Basis {
     pub version: Option<u64>,
 }
 
+/// An ask to end a round while its agent was at work.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskedToEnd {
+    /// Who asked, where it was kept.
+    pub actor: Option<work::Actor>,
+    pub why: String,
+    /// Whether the round had come back before the stop reached it, so that what came back was taken.
+    pub came_back_first: bool,
+}
+
+/// Whether a round came back with what is taken: calls it asks for or work it hands in. One that failed, for whatever
+/// cause, gave nothing to take.
+fn came_back(back: Option<&Back>) -> bool {
+    matches!(back, Some(Back::Asked { .. } | Back::HandedIn { .. }))
+}
+
 /// One round of a run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2292,6 +2346,13 @@ pub struct Round {
     pub session: Option<RoundSession>,
     /// Each try of it the records hold, in order; none for a try that began before tries were recorded.
     pub tries: Vec<RoundTry>,
+    /// Who asked to end this round while its agent was at work, and why; none where no one asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_to_end: Option<AskedToEnd>,
+    /// What the last try of a round that failed because its prompt was too long was sent. Worked out for a work's page
+    /// only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<Sent>,
     /// How it missed its session's prompt cache, where it did. Worked out for a work's page only, as are its tries.
     pub missed: Option<Missed>,
     /// Whether what it took was worked out from its calls at the models' prices, its program having printed no result
@@ -2424,6 +2485,78 @@ pub struct RoundSession {
     pub line: String,
     /// Which of the line's sessions it is, as the records count them: the line's first is none.
     pub number: u32,
+}
+
+/// What a try was sent: the characters of the whole message, where kept, and each thing filled into its session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sent {
+    pub message: Option<u64>,
+    pub parts: Vec<SentPart>,
+}
+
+/// One thing filled into a session, and how many characters it is, where the records say.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SentPart {
+    pub what: String,
+    pub chars: Option<u64>,
+}
+
+/// What the last try of the round was sent, of these fillings, with the results' lengths by halt.
+fn sent_of(
+    work: &work::Work,
+    round: (RunId, usize),
+    attempt: usize,
+    fills: &[usize],
+    results: &BTreeMap<u64, u64>,
+) -> Result<Sent, Broken> {
+    let message = (work.measured.iter())
+        .rfind(|m| (m.run, m.round, m.attempt) == (round.0, round.1, attempt))
+        .map(|m| m.measures.given);
+    let version = |block: &BlockId, at: Seq| -> Result<(u64, Option<u64>), Broken> {
+        let chars = (work.contents.get(&(block.clone(), at)))
+            .and_then(|content| counted(content.read()).0)
+            // default: a version that cannot be read is listed with its length not recorded.
+            .and_then(|chars| u64::try_from(chars).ok());
+        Ok((numbered(&work.records, block, at)?, chars))
+    };
+    let mut parts = Vec::new();
+    for &position in fills {
+        for fill in &work.filled[position].fills {
+            let (what, chars) = match fill {
+                FillOf::Part { part, chars, .. } => (format!("the {part} part of the message"), *chars),
+                FillOf::Whole { block, version: at } => {
+                    let (number, chars) = version(block, *at)?;
+                    (format!("{block} version {number}"), chars)
+                }
+                FillOf::Change {
+                    block,
+                    version: at,
+                    since,
+                } => {
+                    let (number, chars) = version(block, *at)?;
+                    let since = numbered(&work.records, block, *since)?;
+                    (
+                        format!("{block} version {number}, as changed since version {since}"),
+                        chars,
+                    )
+                }
+                FillOf::Results(halts) => {
+                    for halt in halts {
+                        parts.push(SentPart {
+                            what: format!("the result of halt {}", halt.0),
+                            chars: results.get(&halt.0).copied(),
+                        });
+                    }
+                    continue;
+                }
+                FillOf::SentBack { round } => (format!("why round {round} was sent back"), None),
+            };
+            parts.push(SentPart { what, chars });
+        }
+    }
+    Ok(Sent { message, parts })
 }
 
 /// A try of a round, as the records hold it: what it ran on, and what was filled into its session.
@@ -3013,15 +3146,37 @@ pub enum Act {
         #[serde(default)]
         why: Option<String>,
     },
+    /// Ends the agent's round of the work that is under way, to have the run given it again, saying why: the owner's
+    /// act, or the overseer's for them.
+    EndRound { why: String },
+    /// Cancels a measurement of a call of the tests under way, by its name and, where the call names it more than once,
+    /// its place among those it names, saying why: the owner's act, or the overseer's for them.
+    CancelMeasure {
+        call: u64,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<usize>,
+        why: String,
+    },
     /// Answers a version of a question, the one the page shows, by its number among the versions of its cell's
-    /// questions, taking an option, counted from one, and nothing else.
+    /// questions, taking an option, counted from one.
     Answer {
         question: String,
         version: u64,
         option: u64,
+        /// Why a session answers for the owner; the page sends none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
     },
     /// Chooses an option of this question in the item's talk.
-    AnswerItemQuestion { message: u64, version: u64, option: u64 },
+    AnswerItemQuestion {
+        message: u64,
+        version: u64,
+        option: u64,
+        /// Why the overseer answers for the owner; the page sends none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
     /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's
     /// page shows (`speaking`), and which the act answers with ([`Said`]).
     Say { to: SpokenTo, words: String },
@@ -3301,6 +3456,9 @@ impl ForkPage {
 #[serde(rename_all = "camelCase")]
 pub struct Said {
     pub reached: String,
+    /// The cell the work is held at, where it is held back and the words wait until it goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_at: Option<String>,
 }
 
 /// An item the owner adds, with its work, which begins no round until the running scope of its project has it.
@@ -4802,10 +4960,12 @@ impl Now {
                     queued_for,
                 }
             }
-            Decision::Paused { cell } => Now::paused(work, cell)?,
+            Decision::Paused { cell } => Now::paused(work, &kept.flow.flow, cell, others)?,
             // A run at rest that goes on holds its next round while something holds it back: the engine leaves a work
             // so only then, as when the run's last round failed and the work was paused.
-            Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => Now::paused(work, cell)?,
+            Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => {
+                Now::paused(work, &kept.flow.flow, cell, others)?
+            }
             Decision::Stopped { cell, value } => Now::stopped(work, cell, value, others, Vec::new())?,
             Decision::GoOn { cell, run } if held == Some(Holder::Stopped) => {
                 let value = decide::stopped_before(&kept.flow.flow, &work.records, *run, None)
@@ -4917,7 +5077,9 @@ impl Now {
             | Decision::Abandon { cell, .. } => Now::Next { cell: cell.to_string() },
             // A stalled work that its own pause holds is shown paused: it is the pauser's to let on. One its item's
             // hold or the running scope holds back is shown so, for it is started only once its item runs.
-            Decision::Stalled { at, .. } if decide::paused(&work.records) => Now::paused(work, at)?,
+            Decision::Stalled { at, .. } if decide::paused(&work.records) => {
+                Now::paused(work, &kept.flow.flow, at, others)?
+            }
             Decision::Stalled { at, .. } if let Some(value) = decide::stop_value(&kept.flow.flow, &work.records) => {
                 Now::stopped(work, at, &value, others, Vec::new())?
             }
@@ -4972,7 +5134,7 @@ impl Now {
     }
 
     /// The work's pause at the cell it would go on at, with who paused it and why.
-    pub(crate) fn paused(work: &Work, at: &CellId) -> Result<Now, Broken> {
+    fn paused(work: &Work, flow: &decide::Flow, at: &CellId, others: &Others) -> Result<Now, Broken> {
         let pause = decide::pause(&work.records).ok_or_else(|| Broken("the work has no pause".to_string()))?;
         Ok(Now::Paused {
             at: at.to_string(),
@@ -4980,6 +5142,8 @@ impl Now {
             ran: ran_a_round(work),
             why: pause.why.clone(),
             actor: person_actor(work, pause.by, pause.at),
+            goes_despite_hold: others.hold.is_some() && !decide::hold_keeps(flow, &work.records, at),
+            hold: others.hold.clone().map(Box::new),
         })
     }
 }
@@ -5393,7 +5557,14 @@ impl WorkPage {
             Err(error) => return Err(error),
         };
         summary.unreadable |= history_failed.is_some();
+        let reported = (driver.along_of(number).into_iter()).find_map(|(under, along)| match (under, along) {
+            (Under::Round { .. }, Along::Going(going)) if under.under_way(&kept.work.records) => {
+                going.reported.as_ref().map(crate::system::Reported::of)
+            }
+            _ => None,
+        });
         Ok(WorkPage {
+            reported,
             summary,
             title: kept.item.title.clone(),
             level: kept.item.level.clone(),
@@ -6696,23 +6867,34 @@ impl Act {
             Act::GoOn { halt } => service::Act::GoOn { halt: HaltId(halt) },
             Act::Resume { why } => service::Act::Resume { why },
             Act::Cancel { why } => service::Act::Cancel { why },
+            Act::EndRound { why } => service::Act::EndRound { why },
+            Act::CancelMeasure { call, name, place, why } => service::Act::CancelMeasure {
+                call: HaltId(call),
+                name,
+                place,
+                why,
+            },
             Act::Answer {
                 question,
                 version,
                 option,
+                why,
             } => service::Act::Answer {
                 question,
                 version,
                 option,
+                why,
             },
             Act::AnswerItemQuestion {
                 message,
                 version,
                 option,
+                why,
             } => service::Act::AnswerItemQuestion {
                 message,
                 version,
                 option,
+                why,
             },
             Act::Say { to, words } => service::Act::Say { to: to.taken(), words },
             Act::Remark {
@@ -6882,7 +7064,8 @@ fn call_waits_for_machine(held: Option<&HeldCall>, said: Option<&Along>) -> Opti
         (None, Some(Along::WaitsForMachine { machine, since, behind })) => Some(MachineWait {
             machine: machine.clone(),
             since: *since,
-            behind: behind.map(|work| work.0),
+            behind: behind.as_ref().map(|held| held.work.0),
+            turn: behind.as_ref().map(HeldTurn::of),
         }),
         _ => None,
     }
@@ -7187,6 +7370,10 @@ fn in_detail<'r>(
             halt.time = against.and_then(|against| against.time.as_ref()).map(Against::of);
             halt.size = against.and_then(|against| against.size.as_ref()).map(Against::of);
         }
+        let results: BTreeMap<u64, u64> = (r.halts.iter())
+            // default: a result the work holds no length of is listed as not recorded.
+            .filter_map(|halt| Some((halt.halt, u64::try_from(halt.chars?).ok()?)))
+            .collect();
         for round in &mut r.rounds {
             let number = round.number;
             // default: a round or call with no judgment of its history is unjudged, and the line of a cell is none
@@ -7239,6 +7426,19 @@ fn in_detail<'r>(
                     })
                 })
                 .collect::<Result<_, Broken>>()?;
+            let too_long = matches!(
+                &round.back,
+                Some(Back::Failed {
+                    failure: Failure::PromptTooLong,
+                    ..
+                })
+            );
+            if too_long && let Some(&position) = tries.last() {
+                let attempt = work.ran[position].attempt;
+                // default: a try with nothing filled has no fill.
+                let fills = (detail.fills.get(&(run, number, attempt))).map_or(&[][..], Vec::as_slice);
+                round.sent = Some(sent_of(work, (run, number), attempt, fills, &results)?);
+            }
         }
     }
     Ok(())
@@ -7439,6 +7639,12 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
             }
         };
         let took = took.flatten();
+        let asked_to_end = work.end_asked_of(run, number).map(|asked| AskedToEnd {
+            actor: actor_of(work, asked.at),
+            // default: whoever asks to end a round gives a reason, so only a record that kept none says nothing of it.
+            why: (work.acted_for(asked.at).and_then(|acted| acted.why.clone())).unwrap_or_default(),
+            came_back_first: came_back(back.as_ref()),
+        });
         rounds.push(Round {
             number,
             began,
@@ -7452,6 +7658,8 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
             session: None,
             tries: Vec::new(),
             missed: None,
+            asked_to_end,
+            sent: None,
             estimated: false,
             judged: Judged::default(),
         });
@@ -7677,6 +7885,7 @@ impl Failure {
             FailureOf::Unavailable => Failure::Unavailable,
             FailureOf::PromptTooLong => Failure::PromptTooLong,
             FailureOf::NoModel => Failure::NoModel,
+            FailureOf::Ended => Failure::Ended,
             FailureOf::Other => Failure::Other,
         }
     }
@@ -7695,6 +7904,20 @@ pub(crate) mod tests {
 
     use super::*;
     use driver::FaultCause;
+
+    // Reference: `AskedToEnd::came_back_first`: a round asked to end that failed for another cause gave nothing to take.
+    #[test]
+    fn a_round_that_failed_did_not_come_back_with_anything_to_take() {
+        let failed = Back::Failed {
+            why: "The program ended.".to_string(),
+            failure: Failure::UsageLimit,
+            resets: None,
+        };
+        assert!(!came_back(Some(&failed)));
+        assert!(!came_back(None));
+        assert!(came_back(Some(&Back::HandedIn { blocks: Vec::new() })));
+        assert!(came_back(Some(&Back::Asked { asks: Vec::new() })));
+    }
 
     /// What the driver keeps of a work on no version kept as its records grow, caught up with them as they stand.
     fn tally_of_work(work: &Work) -> Tally {
@@ -7864,6 +8087,65 @@ pub(crate) mod tests {
         assert_eq!(Ok(&whole), whole_life_read(kept).as_ref());
         assert_eq!(whole.spent.rounds, 4);
         assert!(whole.spent.cache_written_tokens > 0 && whole.forked.rounds == 1);
+    }
+
+    // What a try was sent is measured by what the records keep: a part by the characters kept as it was filled, a
+    // version of a block by its content, a result by its halt's, and the whole message by the try's measures.
+    #[test]
+    fn what_a_try_was_sent_is_measured_by_the_records() {
+        let mut work = Work::default();
+        work.records.push_written(Written {
+            block: "test_runs".into(),
+            by: Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            exchange: None,
+            at: Seq(1),
+        });
+        work.contents.insert(("test_runs".into(), Seq(1)), "0123456789".into());
+        work.measured.push(work::Measured {
+            at: Seq(3),
+            run: RunId(1),
+            round: 1,
+            attempt: 1,
+            measures: work::Measures {
+                given: 900,
+                ..work::Measures::default()
+            },
+        });
+        work.filled.push(work::Filled {
+            at: Seq(2),
+            run: RunId(1),
+            round: 1,
+            attempt: 1,
+            fills: vec![
+                FillOf::part("task", "Write."),
+                FillOf::Whole {
+                    block: "test_runs".into(),
+                    version: Seq(1),
+                },
+                FillOf::Results(vec![HaltId(7)]),
+            ],
+        });
+        let results = BTreeMap::from([(7, 25)]);
+        let sent = sent_of(&work, (RunId(1), 1), 1, &[0], &results).expect("the records are read");
+        let part = |what: &str, chars| SentPart {
+            what: what.to_string(),
+            chars: Some(chars),
+        };
+        assert_eq!(
+            sent,
+            Sent {
+                message: Some(900),
+                parts: vec![
+                    part("the task part of the message", 6),
+                    part("test_runs version 1", 10),
+                    part("the result of halt 7", 25),
+                ],
+            }
+        );
     }
 
     // A run abandoned for the run guard, as records from before its removal hold, says why on its page, in the words of
@@ -8098,6 +8380,8 @@ pub(crate) mod tests {
             ran,
             why: None,
             actor: None,
+            hold: None,
+            goes_despite_hold: false,
         };
         let nothing: Vec<Wait> = Vec::new();
         let at = |now: &Now, cells: &[CellNow]| State::of(now, &nothing, cells);
@@ -12560,6 +12844,8 @@ pub(crate) mod tests {
             ran: true,
             why: None,
             actor: None,
+            hold: None,
+            goes_despite_hold: false,
         };
         assert!(
             !serde_json::to_string(&bare)
@@ -12946,7 +13232,13 @@ pub(crate) mod tests {
         let waits = Along::WaitsForMachine {
             machine: "14900k".to_string(),
             since: 1_700_000_000_000,
-            behind: Some(WorkNumber(33)),
+            behind: Some(driver::TurnHeld {
+                work: WorkNumber(33),
+                asking: "call/4".to_string(),
+                measure: "rust-build".to_string(),
+                began: Some(1_700_000_001_000),
+                too_long_ms: 1_200_000,
+            }),
         };
         let wait = call_waits_for_machine(None, Some(&waits)).expect("it waits for the machine");
         assert_eq!(runs_at(Some(&waits)), (None, None), "no run is asked for yet");
@@ -12978,7 +13270,17 @@ pub(crate) mod tests {
         let said = serde_json::to_value(call).expect("it is JSON");
         assert_eq!(
             said["machine"],
-            serde_json::json!({ "machine": "14900k", "since": 1_700_000_000_000u64, "behind": 33 }),
+            serde_json::json!({
+                "machine": "14900k",
+                "since": 1_700_000_000_000u64,
+                "behind": 33,
+                "turn": {
+                    "asking": "call/4",
+                    "measure": "rust-build",
+                    "began": 1_700_000_001_000u64,
+                    "tooLongMs": 1_200_000,
+                },
+            }),
             "{said}"
         );
     }

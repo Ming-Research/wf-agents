@@ -21,6 +21,19 @@ pub struct Queued {
     pub since: Option<u64>,
 }
 
+/// The measurement that has the turn on a machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnHeld {
+    pub work: WorkNumber,
+    /// The request that asked for it, as `timed` keeps it: it tells a work's calls apart.
+    pub asking: String,
+    pub measure: String,
+    /// When it took the turn, in milliseconds since 1970; none where the engine did not see it taken.
+    pub began: Option<u64>,
+    /// The `too_long` the project declares for the measurement, in milliseconds.
+    pub too_long_ms: u64,
+}
+
 /// Where a round or a call stands as it goes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Along {
@@ -28,12 +41,12 @@ pub enum Along {
     /// for ([`Queued`]).
     Runs { at: String, queued_for: Option<Queued> },
     /// It waits for its turn on the machine of this runner's label, on which one measurement runs at a time, since this
-    /// time, in milliseconds since 1970: behind the work whose measurement has the turn, where the engine's turns know
-    /// one, and else behind a run on the machine they do not know, as one asked for before the engine started again.
+    /// time, in milliseconds since 1970: behind the measurement that has the turn, where the engine's turns know one,
+    /// and else behind a run on the machine they do not know, as one asked for before the engine started again.
     WaitsForMachine {
         machine: String,
         since: u64,
-        behind: Option<WorkNumber>,
+        behind: Option<TurnHeld>,
     },
     /// A call of `run_tests` waits until its work goes on: one kept before it was handed out, or a measurement between
     /// slices, with no slice running.
@@ -63,13 +76,24 @@ impl Figure {
 }
 
 /// What the calls of an agent's round to the model have come to so far, each measure none before a call tells it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Going {
     /// The whole prompt of the latest call, in tokens.
     pub context: Option<u64>,
     /// What the calls cost, in millionths of a dollar, priced from the calls, against the line of rounds on its model;
     /// none where what some of them cost is not known, no report of their model pricing them.
     pub cost: Option<Figure>,
+    /// The error the round's program reported and has not gone on from, as one it retries by itself.
+    pub reported: Option<Reported>,
+}
+
+/// An error the program of a round under way reported.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reported {
+    /// The last message of it, as the program gave it.
+    pub message: String,
+    /// When the program first reported an error since it last went on, in milliseconds since 1970.
+    pub since: u64,
 }
 
 impl Going {
@@ -85,6 +109,7 @@ impl Going {
                 value: usd as f64,
                 line: lines.cost,
             }),
+            reported: None,
         }
     }
 }

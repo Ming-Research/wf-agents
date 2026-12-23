@@ -2081,6 +2081,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     offline: labels.offline,
     unavailable: labels.serviceUnavailable,
     held: labels.hostHold,
+    ended: labels.endedRound,
     other: labels.otherFailure,
   };
   function frequencies(list, read) {

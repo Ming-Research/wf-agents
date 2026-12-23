@@ -54,8 +54,11 @@ pub const TALK_MISSING: &str = "missing";
 pub const TALK_ANSWER: &str = "answer";
 pub const TALK_ANSWER_DETAILS: &str = "answer_details";
 pub const TALK_ANSWER_UNAVAILABLE: &str = "answer_unavailable";
+pub const TALK_ANSWER_OWNER: &str = "answer_owner";
+pub const TALK_ANSWER_OVERSEER: &str = "answer_overseer";
+pub const TALK_ANSWER_WHY: &str = "answer_why";
 /// The entries of the owner's and the lines' messages, the owner's choices, and the ways to resolve them on delivery.
-pub const TALKS_WORDS: [&str; 13] = [
+pub const TALKS_WORDS: [&str; 16] = [
     TEXT,
     "line",
     TALK_DETAILS,
@@ -66,6 +69,9 @@ pub const TALKS_WORDS: [&str; 13] = [
     TALK_ANSWER,
     TALK_ANSWER_DETAILS,
     TALK_ANSWER_UNAVAILABLE,
+    TALK_ANSWER_OWNER,
+    TALK_ANSWER_OVERSEER,
+    TALK_ANSWER_WHY,
     "answer_unhold",
     "answer_keep_on_hold",
     "answer_cancel",
@@ -120,6 +126,8 @@ pub(crate) struct Talk {
     sender: Who,
     /// The question version and selected option, where the entry reports an answer.
     answer: Option<(u64, u64)>,
+    /// Whether the overseer chose it in the owner's place.
+    by_overseer: bool,
 }
 
 /// The engine's item-scoped conversation tool.
@@ -301,7 +309,7 @@ impl Driver {
     /// Of what happened to a work, a message to the architect in the project's item, or the owner's first choice of an
     /// option of the architect's question there. This is what the entry of [`TALKS`] that tells the project's architect
     /// of it points to. Messages between other participants do not wake the architect.
-    pub(crate) fn talked(&self, work: WorkNumber, event: &Event) -> Option<Talk> {
+    pub(crate) fn talked(&self, work: WorkNumber, event: &Event, by: Option<&Actor>) -> Option<Talk> {
         let held = self.works.get(&work)?;
         let (message, sender, answer) = match event {
             Event::Talked {
@@ -324,6 +332,7 @@ impl Driver {
             message,
             sender,
             answer,
+            by_overseer: matches!(by, Some(Actor::Session(name)) if name == work::OVERSEER),
         })
     }
 
@@ -361,6 +370,14 @@ impl Driver {
             Some((version, option)) => fill(
                 block.writes.must(TALK_ANSWER),
                 &[
+                    (
+                        "chooser",
+                        block.writes.must(if talk.by_overseer {
+                            TALK_ANSWER_OVERSEER
+                        } else {
+                            TALK_ANSWER_OWNER
+                        }),
+                    ),
                     ("item", &item),
                     ("message", &message),
                     ("version", &version.to_string()),

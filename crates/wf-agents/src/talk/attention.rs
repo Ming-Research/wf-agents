@@ -6,7 +6,7 @@ use flow::agents::sentence;
 use hyper::Method;
 use web::attention::{Asked as AskedAhead, Attention, Behind, Line, Mark, Of, Stuck, Unremarked};
 use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
-use web::works::{Now, Wait};
+use web::works::{Ends, Now, Wait};
 
 use super::present::{self, shared_wait};
 use super::said::{Fit, architect_name, cut_title, duration, excerpt, numbers, utc, who};
@@ -270,14 +270,15 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             since,
             machine,
             behind,
+            turn,
             now: is,
         } => {
             let behind = match behind {
                 Some(holder) => format!(
-                    "behind item {item} \"{title}\", work {work}",
+                    "behind item {item} \"{title}\", {held}",
                     item = item_number(holder.item),
                     title = cut_title(&holder.title),
-                    work = work_number(holder.work)
+                    held = present::held_turn(holder.work, turn.as_ref())
                 ),
                 None => "behind a run there the engine's turns do not hold".to_string(),
             };
@@ -355,7 +356,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             let project = waits.first().and_then(|wait| wait.architect.as_deref());
             let same = waits.iter().all(|wait| wait.architect.as_deref() == project);
             // A question asked again in the same words while the first stands is said once.
-            let mut said: Vec<String> = Vec::new();
+            let mut said: Vec<(String, String)> = Vec::new();
             for wait in waits {
                 let reason = excerpt(&wait.why, of.work);
                 let reason = if same {
@@ -363,11 +364,19 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 } else {
                     format!("{} ({})", sentence(&reason), wait_makers(wait.architect.as_deref()))
                 };
-                if !said.contains(&reason) {
-                    said.push(reason);
+                if !said.iter().any(|(_, was)| *was == reason) {
+                    said.push((wait_name(wait), reason));
                 }
             }
-            let why = said.join(" ");
+            // Where several stand, each is named, so that one is not read as part of another.
+            let why = match said.as_slice() {
+                [(_, one)] => one.clone(),
+                _ => said
+                    .iter()
+                    .map(|(name, reason)| format!("{name}: {reason}"))
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            };
             let waits_for = if same {
                 format!("waits for {}{at}", wait_makers(project))
             } else {
@@ -751,6 +760,15 @@ fn stuck(why: Stuck) -> &'static str {
         Stuck::ItemsNotGoingOn => "waiting in turn for items none of which is going on",
         Stuck::OutOfScope => "outside the running scope",
         Stuck::Fault => "unable to go on",
+    }
+}
+
+/// What names a wait beside the others of its work: the question it asks, as `answer` takes it, else its key.
+fn wait_name(wait: &Wait) -> String {
+    match &wait.ends {
+        Ends::Answer { question, .. } => question.clone(),
+        Ends::ItemAnswer { message, .. } => format!("item-question-{message}"),
+        _ => wait.key.clone(),
     }
 }
 
@@ -1490,6 +1508,7 @@ mod tests {
             since: hour,
             machine: "14900k".to_string(),
             behind: Some(of(7)),
+            turn: None,
             now: Now::Merged { time: Some(hour) },
         };
         assert_eq!(
@@ -1829,9 +1848,17 @@ mod tests {
             shared,
             "Item #40 \"Greet\", work W5: waits for the owner or the architect of wf-agents at plan for 0s: Which way?"
         );
+        let two = said(json!([
+            { "key": "answer-way", "why": "Which way?", "ends": { "kind": "answer", "question": "way", "version": 1 } },
+            { "key": "answer-how", "why": "How far?", "ends": { "kind": "answer", "question": "how", "version": 1 } },
+        ]));
+        assert!(
+            two.ends_with("waits for the owner at plan for 0s: way: Which way?; how: How far?"),
+            "{two}"
+        );
         assert_eq!(
             mixed,
-            "Item #40 \"Greet\", work W5: waits at plan for 0s: Which way? (the owner or the architect of wf-agents) The command line could not run. (the owner)."
+            "Item #40 \"Greet\", work W5: waits at plan for 0s: way: Which way? (the owner or the architect of wf-agents); agents: The command line could not run. (the owner)."
         );
     }
 }

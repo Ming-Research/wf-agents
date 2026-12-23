@@ -111,6 +111,15 @@ pub enum Event {
     /// The work's item, which was cancelled, was reopened, for this reason: the work no longer ends there, and is
     /// paused by the owner, as a work added is, until it is let on.
     Reopened { why: String },
+    /// The owner or the overseer ends the agent round of this run that is under way, to have the run given it again:
+    /// its carrier is told to stop it ([`Effect::Stop`]), and what comes of a round so stopped ([`Came::stopped`]) is
+    /// its failure ([`Failure::Ended`]). A return that came before the stop is taken as any return is. A run with no
+    /// round under way is refused ([`Refused::NoRoundUnderWay`]).
+    EndRound { run: RunId },
+    /// The owner or the overseer cancels the measurement at this place of the call of `run_tests`, which has no result
+    /// yet: what is left of it is not run. A call that has its result, or that the work does not have, is refused
+    /// ([`Refused::AlreadyDone`], [`Refused::NoSuchHalt`]).
+    CancelMeasure { call: HaltId, place: usize },
     /// The round of the run that was under way ended, having taken this.
     Returned { run: RunId, came: Came, spent: Spent },
     /// The round of the run that was under way failed, for this reason, having taken this: nothing came back. The
@@ -429,9 +438,19 @@ pub struct Came {
     /// repository, in milliseconds: kept with the round's end, so that the history of the act's time takes the round's time without it. None where it
     /// waited for none, as every agent's round.
     pub waited: Option<u64>,
+    /// Whether the round came back because its carrier stopped it, so that nothing came of it.
+    pub stopped: bool,
 }
 
 impl Came {
+    /// What comes back of a round its carrier stopped: nothing.
+    pub fn stopped() -> Came {
+        Came {
+            stopped: true,
+            ..Came::default()
+        }
+    }
+
     /// A return that does the cell's work, writing these blocks, without naming what it dealt with: it dealt with
     /// everything that ran its round, as the engine's acts and a return of the form before a return named it do.
     pub fn hands_in(writes: Vec<Handed>) -> Came {

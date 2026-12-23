@@ -462,6 +462,9 @@ pub enum Said {
     /// The round is to be stopped, as failed for this kind of cause: the program will not end by itself, as one that
     /// waits for the network without end does not.
     Stop(Failure),
+    /// The program reported an error it has not ended the round for, as it retries a call, with what it said; none once
+    /// it goes on.
+    Error(Option<String>),
 }
 
 /// What a line of the stream was, as the program's reader took it.

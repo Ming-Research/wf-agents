@@ -1215,6 +1215,12 @@ pub trait Tools: Send + Sync {
     /// and where the call's result was sent already this one is dropped and nothing more is sent.
     fn withdraw(&self, call: ToolCall, reply: CallReply);
 
+    /// Cancels a measurement of a call of the tool that runs the project's tests: what is left of it is not run, and
+    /// the call goes on with the rest. Whether it was taken: not where that measurement already came to its end.
+    fn cancel_measure(&self, _cancel: &MeasureCancel<'_>) -> bool {
+        true
+    }
+
     /// The machine and workflow pairs this open call could have dispatched a measurement to before startup.
     fn measurement_recovery(&self, _call: &RecoveryCall<'_>) -> Vec<store::Recovery> {
         Vec::new()
@@ -1235,6 +1241,16 @@ pub trait Tools: Send + Sync {
     fn follow_measurement_recovery(&self, _run: u64) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
         Box::pin(async { Err("This project's host cannot follow GitHub workflow runs".to_string()) })
     }
+}
+
+/// A measurement that is cancelled: the call, its place among those the request names, and who cancels it and why.
+pub struct MeasureCancel<'a> {
+    pub work: WorkNumber,
+    pub call: HaltId,
+    pub item: &'a Item,
+    pub place: usize,
+    pub by: &'a work::Actor,
+    pub why: &'a str,
 }
 
 pub struct RecoveryCall<'a> {

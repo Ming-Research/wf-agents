@@ -69,6 +69,7 @@ use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
 use super::{GitHub, Given, log, pushed};
 use crate::comparing;
+use crate::dropping::Dropped;
 use crate::git;
 use crate::held::Stop;
 use crate::host::output;
@@ -76,6 +77,7 @@ use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdic
 use crate::programs::Git;
 use decide::Obstacle;
 use service::{Along, Queued};
+use work::Actor;
 use work::timed::{
     Base, Job, MachineName, MeasuredRow, MeasuredRule, MeasuredSlice, NamedTest, Picked, Reading, Source, Step, Test,
 };
@@ -1905,12 +1907,16 @@ enum Stopped {
     Time,
     /// A slice did not finish with every job passed, or gave no file the engine could read.
     Slice(SliceEnd),
+    /// The owner or the overseer cancelled what was left of it.
+    Cancelled,
 }
 
 /// What the slices of a measurement came to: the comparisons, why it stopped, the rule they were judged by, and the time
 /// its slices may take together and what was left of it.
 struct Ended<'a> {
     judged: &'a comparing::Judged,
+    /// Who cancelled it and why, where [`Stopped::Cancelled`].
+    dropped: Option<Dropped>,
     stopped: Stopped,
     rule: &'a comparing::Declared,
     left: Duration,
@@ -2439,6 +2445,7 @@ impl<A: Api> GitHub<A> {
         let mut read: Vec<comparing::Slice> = Vec::new();
         let mut used = Duration::ZERO;
         let mut judged = comparing::judge(&rule, &read, limit.as_secs_f64());
+        stop.measure(Some(measuring.place));
         let stopped = loop {
             let Some(next) = &judged.next else {
                 break if judged.time_ran_out {
@@ -2453,6 +2460,21 @@ impl<A: Api> GitHub<A> {
                 pieces: next.pieces.clone(),
             };
             let number = ran.len() as u32;
+            // A cancelled measurement asks for no further slice; a run of this one that is under way or done already is
+            // still read, and cancelled where it is under way.
+            if stop.measure_dropped().is_some() {
+                let call = self.call(request, &slice_asking(measuring, number));
+                let Some((_, listed)) = self
+                    .found_on(&declared.workflow, &call, &declared.runners, stop)
+                    .await?
+                else {
+                    stop.measure(None);
+                    return Ok(None);
+                };
+                if listed.iter().all(|run| run.cancelled()) {
+                    break Stopped::Cancelled;
+                }
+            }
             let left = limit.saturating_sub(used);
             let of = Of {
                 measuring,
@@ -2462,6 +2484,10 @@ impl<A: Api> GitHub<A> {
                 limit,
             };
             let Some(slice) = self.run_slice(&of, &asked, number, left, stop).await? else {
+                if stop.measure_dropped().is_some() && !stop.was_told() {
+                    break Stopped::Cancelled;
+                }
+                stop.measure(None);
                 return Ok(None);
             };
             // The slice's time is its jobs' from their start to their end, as GitHub keeps them, which a slice read again
@@ -2474,6 +2500,9 @@ impl<A: Api> GitHub<A> {
             let allowed = slice.allowed;
             ran.push(slice);
             let Some(rows) = rows else {
+                if stop.measure_dropped().is_some() {
+                    break Stopped::Cancelled;
+                }
                 let end = SliceEnd {
                     number,
                     how,
@@ -2488,8 +2517,13 @@ impl<A: Api> GitHub<A> {
             });
             judged = comparing::judge(&rule, &read, limit.as_secs_f64());
         };
+        let dropped = stop.measure_dropped();
+        stop.measure(None);
+        // A measurement that came to its own end is said so, whether or not a cancel reached it too late to matter.
+        let dropped = dropped.filter(|_| matches!(stopped, Stopped::Cancelled));
         let ended = Ended {
             judged: &judged,
+            dropped,
             stopped,
             rule: &rule,
             left: limit.saturating_sub(used),
@@ -2523,14 +2557,7 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<SliceRan>, Failed> {
         let (measuring, request) = (of.measuring, of.request);
         let declared = measuring.declared;
-        let mut asking = format!(
-            "{}/measurement/{}/{}",
-            declared.workflow, measuring.place, measuring.name
-        );
-        // The first slice is asked for as a measurement's one run was before it ran in slices.
-        if number > 0 {
-            asking.push_str(&format!("/slice/{number}"));
-        }
+        let asking = slice_asking(measuring, number);
         let call = self.call(request, &asking);
         // The machine: where a run of the request is on one already, that one; otherwise the first of those it may be placed
         // on (declared, and not kept from by a fault) that no other measurement holds.
@@ -2542,8 +2569,14 @@ impl<A: Api> GitHub<A> {
         };
         let fresh = asked.iter().all(|run| run.cancelled());
         let running = asked.iter().any(|run| !run.cancelled() && !run.completed);
-        if fresh && !stop.can_measure().await {
-            return Ok(None);
+        if fresh {
+            let may = tokio::select! {
+                may = stop.can_measure() => may,
+                () = stop.until_dropped() => false,
+            };
+            if !may {
+                return Ok(None);
+            }
         }
         let (machine, measurement_why) = match found {
             Some(machine) => (machine, Why::Found),
@@ -2641,6 +2674,7 @@ impl<A: Api> GitHub<A> {
                         slice: number,
                         visit: next_visit,
                         cores: declared.cores,
+                        too_long: limit,
                     },
                     fresh,
                 )?;
@@ -2661,12 +2695,12 @@ impl<A: Api> GitHub<A> {
                             Some(lost) => hold.restore(lost),
                             None => hold.unseen(),
                         }
-                        running.then(|| self.config.machines.measure_found(&machine, request.work))
+                        running.then(|| self.config.machines.measure_found(&machine, hold.held()))
                     }
-                    false => match (self.config.machines)
-                        .turn_held(&mut hold, self.config.fast_poll)
-                        .await?
-                    {
+                    false => match tokio::select! {
+                        turn = (self.config.machines).turn_held(&mut hold, self.config.fast_poll) => turn?,
+                        () = stop.until_dropped() => None,
+                    } {
                         Some(turn) => Some(turn),
                         None => {
                             // default: where the clock cannot be read the end is not known, and no turn is kept for it.
@@ -4929,6 +4963,8 @@ impl<A: Api> GitHub<A> {
         // Whether the engine cancelled the run as a check the project runs first failed beside it: it is then read as it
         // ended, not as one cut for its time.
         let mut for_first = false;
+        // The measurement was cancelled, and the run with it.
+        let mut dropped_run = false;
         let mut first_red = plan.beside_first.cloned();
         // From when the run is near the time it is expected to end; none until it is found, or where its workflow has
         // no usual time.
@@ -5065,6 +5101,12 @@ impl<A: Api> GitHub<A> {
                     cancelled_at = Some(now);
                     for_first = true;
                 }
+                // The measurement was cancelled: its run is cancelled once, and waited for as one cancelled for its time.
+                Some(run) if cancelled_at.is_none() && plan.measures && stop.measure_dropped().is_some() => {
+                    self.api.cancel(run.id).await?.require()?;
+                    cancelled_at = Some(now);
+                    dropped_run = true;
+                }
                 // GitHub has not ended a run the engine cancelled in the time the run may take: it is given back as it
                 // stands, said so.
                 Some(run) if cancelled_at.is_some_and(|at| now.saturating_duration_since(at) >= plan.limit) => {
@@ -5164,10 +5206,12 @@ impl<A: Api> GitHub<A> {
                 () = tokio::time::sleep_until(next) => {}
                 // A check the project runs first that fails beside a run found and not cancelled yet is acted on at once.
                 () = first_fails(first_red.as_mut().filter(|_| found.is_some() && cancelled_at.is_none())) => {}
+                () = stop.until_dropped(), if plan.measures && found.is_some() && cancelled_at.is_none() => {}
                 () = stop.told() => return Ok(None),
             }
         };
-        let cut_short = cancelled_at.is_some() && (unended || run.cancelled());
+        // A run cancelled with its measurement judged nothing, and is read as one cancelled.
+        let cut_short = !dropped_run && cancelled_at.is_some() && (unended || run.cancelled());
         let cut_for_time = cut_short && !for_first;
         // Once GitHub ends the run, its files and final jobs can be read together. Act on a red job as soon as
         // the jobs settle. Keep a download that finishes first, but never judge it before the jobs.
@@ -5831,6 +5875,19 @@ impl RunEnd {
     }
 }
 
+/// What the run of a slice is asked for by, beside the request: the first as a measurement's one run was before it ran
+/// in slices.
+fn slice_asking(measuring: &Measuring<'_>, number: u32) -> String {
+    let mut asking = format!(
+        "{}/measurement/{}/{}",
+        measuring.declared.workflow, measuring.place, measuring.name
+    );
+    if number > 0 {
+        asking.push_str(&format!("/slice/{number}"));
+    }
+    asking
+}
+
 /// How a measurement's run ended, by what became of it.
 fn how_ended(ran: &Ran<Table>) -> RunEnd {
     match (ran.cut, ran.run.cancelled()) {
@@ -5842,6 +5899,17 @@ fn how_ended(ran: &Ran<Table>) -> RunEnd {
     }
 }
 
+/// These words of a cancel, filled with who cancelled it, `{who}`, and why, `{why}`.
+fn cancelled_said(said: &MeasurementWords, words: &str, dropped: Option<&Dropped>) -> String {
+    let who = match dropped.map(|dropped| &dropped.by) {
+        Some(Actor::Session(_)) => &said.cancelled_by_overseer,
+        _ => &said.cancelled_by_owner,
+    };
+    // default: a cancel always gives a reason, and only a measurement that was cancelled is said so.
+    let why = dropped.map_or("", |dropped| dropped.why.as_str());
+    fill(words, &[("who", who), ("why", why)])
+}
+
 /// What a measurement held of its machine and why it stopped, in words for the agent, from what the engine kept of each
 /// slice's turn: on a machine of the host's own, which it shares with none, nothing; else the turns its slices took,
 /// their waits and holds together, the slices whose runs were on the machine already, which took none, and the slices
@@ -5849,6 +5917,7 @@ fn how_ended(ran: &Ran<Table>) -> RunEnd {
 fn held_said(said: &MeasurementWords, ran: &[SliceRan], ended: &Ended<'_>) -> String {
     let end = match ended.stopped {
         Stopped::Ended => said.end_every.clone(),
+        Stopped::Cancelled => cancelled_said(said, &said.end_cancelled, ended.dropped.as_ref()),
         Stopped::Time => fill(
             &said.end_time,
             &[("left", &super::span(ended.left)), ("limit", &super::span(ended.limit))],
@@ -6098,6 +6167,10 @@ fn measured(
 ) -> String {
     let declared = measuring.declared;
     let judged = ended.judged;
+    if ran.is_empty() && matches!(ended.stopped, Stopped::Cancelled) {
+        let words = fill(&said.cancelled_before, &[("name", measuring.name)]);
+        return cancelled_said(said, &words, ended.dropped.as_ref());
+    }
     let came = match (ran.iter()).any(|slice| slice.ran.jobs.iter().any(red_job)) {
         true => &said.came_failed,
         false => &said.came_passed,

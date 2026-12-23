@@ -81,6 +81,8 @@ pub struct Read {
     failed: Option<String>,
     /// The latest of the program's notices of an error.
     error: Option<String>,
+    /// Whether a notice of an error was said and the model has given no item since.
+    reporting: bool,
     /// How many times in a row it said it waits for the network.
     waiting: usize,
     /// The prompt of the latest call of the session's own agent in the turn under way, which is the context the turn
@@ -234,8 +236,17 @@ impl Read {
                 self.begun = Some(Begun::default());
             }
             "turn.started" => self.said = None,
-            "error" => self.error = value["message"].as_str().map(str::to_string),
+            "error" => {
+                self.error = value["message"].as_str().map(str::to_string);
+                if let Some(message) = &self.error {
+                    self.reporting = true;
+                    said.push(Said::Error(Some(message.clone())));
+                }
+            }
             "item.started" | "item.completed" => {
+                if std::mem::take(&mut self.reporting) {
+                    said.push(Said::Error(None));
+                }
                 // A message of the model's the service gave whole answered a call with no error, as the short request
                 // that checks the outside is told, whose start has no hook to say its calls.
                 if value["item"]["type"] == "agent_message" {
@@ -799,6 +810,22 @@ mod tests {
             assert!(no.why.contains(detail), "{}", no.why);
             assert!(no.report.is_empty());
         }
+    }
+
+    // The notice of a call Codex retries by itself is said as the program's error, and no longer once the model gives
+    // an item. The line is as a round's stream gave it.
+    #[test]
+    fn a_notice_of_a_retry_is_said_as_an_error_until_the_model_goes_on() {
+        let mut read = Read::default();
+        let message = "Reconnecting... 1/5 (Selected model is at capacity. Please try a different model.)";
+        let line = format!(r#"{{"type":"error","message":"{message}"}}"#);
+        assert_eq!(
+            read.line(line.as_bytes()).said,
+            [Said::Error(Some(message.to_string()))]
+        );
+        let item = br#"{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}"#;
+        assert_eq!(read.line(item).said, [Said::Error(None)]);
+        assert_eq!(read.line(item).said, []);
     }
 
     // A failed turn holds no return, and says why in the program's words, which tell its kind; a stream that waits for

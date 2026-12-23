@@ -128,6 +128,7 @@ export type Failure =
   | 'unavailable'
   | 'promptTooLong'
   | 'noModel'
+  | 'ended'
   | 'other';
 
 /// When the rounds a wait holds may begin again: once a check of the outside of the agents' rounds, which the engine
@@ -1086,6 +1087,8 @@ export interface Round {
   tries: RoundTry[];
   /// How it missed its session's prompt cache, where it did.
   missed: Missed | null;
+  /// Who asked to end it while its agent was at work, and why; absent where no one asked.
+  askedToEnd?: { actor: Actor | null; why: string; cameBackFirst: boolean };
   /// Whether what it took was worked out from its calls at the models' prices, no result saying it: an estimate.
   estimated: boolean;
   /// What it cost and how long it took, or has taken so far while it is under way, against the lines of their history.
@@ -1729,6 +1732,9 @@ export interface TalkQuestion {
   recommends: number;
   why: string;
   answer: number | null;
+  /// Who chose that option, and why where they said.
+  answeredBy?: Actor | null;
+  answeredWhy?: string | null;
   /// Why the architect withdrew it, where it did; it can then no longer be answered.
   withdrawn?: string;
 }

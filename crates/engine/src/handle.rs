@@ -23,9 +23,9 @@ use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::timed::Asked;
 use work::{
-    Ask, Back, BeganOn, Fill, Filled, ForkBegan, ForkPaid, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured,
-    Merged, Moment, Pinged, Pulled, Ran, Restore, Restored, SaidSession, Session, ShortOfTime, Taken, Time, Timed,
-    Work,
+    Actor, Ask, Back, BeganOn, EndAsked, Fill, Filled, ForkBegan, ForkPaid, Forked, Given, Halt, Left, LeftBehind,
+    LotChecked, MeasureCancelled, Measured, Merged, Moment, Pinged, Pulled, Ran, Restore, Restored, SaidSession,
+    Session, ShortOfTime, Taken, Time, Timed, Work,
 };
 use work::{Text, Unreadable};
 
@@ -344,7 +344,10 @@ pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
         };
         let (number, _) = r.rounds_of(run);
         let under_way = r.run_unended(run);
-        if r.run_open(run)
+        if r.run_open(run) && under_way && work.end_asked_of(run, number).is_some() {
+            // A round asked to end is stopped, not given again.
+            effects.push(Effect::Stop { run });
+        } else if r.run_open(run)
             && under_way
             && let Some(given) = work.given.get(&(run, number))
         {
@@ -664,6 +667,51 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 },
                 effects,
             );
+        }
+        Event::Returned { run, came, spent }
+            if came.stopped && open(work, run) && work.end_asked_of(run, began(work, run)).is_some() =>
+        {
+            let why = ended_why(flow, work, run);
+            return take(
+                flow,
+                work,
+                now,
+                Event::Failed {
+                    run,
+                    why,
+                    failure: Failure::Ended,
+                    resets: None,
+                    hindrance: None,
+                    spent,
+                    stopped_after_ms: None,
+                },
+                effects,
+            );
+        }
+        Event::CancelMeasure { call, place } => {
+            if !work.halts.contains_key(&call) {
+                return Err(Refused::NoSuchHalt(call));
+            }
+            if !work.records.open_halts().iter().any(|open| open.halt == call) {
+                return Err(Refused::AlreadyDone(call));
+            }
+            // Cancelled twice, the first cancel stands.
+            if work.measure_cancelled(call, place).is_none() {
+                let at = work.tick();
+                work.measures_cancelled.push(MeasureCancelled { at, call, place });
+            }
+        }
+        Event::EndRound { run } => {
+            if !open(work, run) || !work.records.run_unended(run) {
+                return Err(Refused::NoRoundUnderWay(run));
+            }
+            let number = began(work, run);
+            // Asked again, the carrier is told again, and the first ask stands.
+            if work.end_asked_of(run, number).is_none() {
+                let at = work.tick();
+                work.end_asked.push(EndAsked { at, run, round: number });
+            }
+            effects.push(Effect::Stop { run });
         }
         Event::Returned { run, came, spent } => {
             if !work.records.run_unended(run) {
@@ -2773,6 +2821,19 @@ fn message_of(work: &Work, run: RunId, number: usize) -> String {
         })
         .collect();
     named.join(", ")
+}
+
+/// Why the round of the run that was ended failed: who ended it and why, in the words beside the flows.
+fn ended_why(flow: &Compiled, work: &Work, run: RunId) -> String {
+    let words = &flow.waits.ended;
+    let acted = (work.end_asked_of(run, began(work, run))).and_then(|asked| work.acted_for(asked.at));
+    let who = match acted.map(|acted| &acted.by) {
+        Some(Actor::Session(_)) => &words.overseer,
+        _ => &words.owner,
+    };
+    // default: whoever asks a round to end gives a reason, so only a record that kept none says nothing of it.
+    let why = acted.and_then(|acted| acted.why.clone()).unwrap_or_default();
+    flow::agents::fill(&words.round, &[("who", who), ("why", &flow::agents::sentence(&why))])
 }
 
 /// Why the engine pauses the work as a round fails, in the words beside the flows ([`flow::agents::PausedWords`]), with

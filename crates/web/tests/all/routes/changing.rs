@@ -283,7 +283,10 @@ async fn a_change_that_would_leave_an_item_at_a_root_and_an_item_added_with_no_p
     // The home lets go of the first, which the second still stands over.
     assert_eq!(
         post(router, CHANGES, &changes("why", json!([leave(2, 3)]))).await,
-        (StatusCode::OK, json!({ "changed": [true] }))
+        (
+            StatusCode::OK,
+            json!({ "changed": [true], "warnings": ["#3 is now drawn under #5, not under #2."] })
+        )
     );
     // The second's dependency taken away is the last parent of the first.
     assert_eq!(
@@ -298,7 +301,10 @@ async fn a_change_that_would_leave_an_item_at_a_root_and_an_item_added_with_no_p
     let moved = json!([leave(5, 3), { "kind": "dependsOn", "item": 4, "on": 3 }]);
     assert_eq!(
         post(router, CHANGES, &changes("why", moved)).await,
-        (StatusCode::OK, json!({ "changed": [true, true] }))
+        (
+            StatusCode::OK,
+            json!({ "changed": [true, true], "warnings": ["#3 is now drawn under #4, not under #5."] })
+        )
     );
     // An item added with no place is refused, and none is added.
     let before = get_json(router, "/api/v1/items").await["items"]
@@ -371,7 +377,12 @@ async fn a_dependency_is_made_the_main_one_and_the_store_moves_the_main_one_once
         json!([{ "kind": "main", "item": 7, "on": 3 }]),
     );
     let changed = |changed: Value| (StatusCode::OK, json!({ "changed": changed }));
-    assert_eq!(post(router, CHANGES, &main).await, changed(json!([true])));
+    // The change moves #3 under #7, which the answer says.
+    let moved = |to: u64, from: u64| format!("#3 is now drawn under #{to}, not under #{from}.");
+    assert_eq!(
+        post(router, CHANGES, &main).await,
+        (StatusCode::OK, json!({ "changed": [true], "warnings": [moved(7, 2)] }))
+    );
     assert_eq!(post(router, CHANGES, &main).await, changed(json!([false])));
     assert_eq!(
         post(
@@ -398,7 +409,10 @@ async fn a_dependency_is_made_the_main_one_and_the_store_moves_the_main_one_once
     );
     // Its item cancelled, the main one goes to the earliest made of those left whose item is not cancelled: its home's.
     let cancel = changes("Joined into the second", json!([{ "kind": "cancel", "item": 7 }]));
-    assert_eq!(post(router, CHANGES, &cancel).await, changed(json!([true])));
+    assert_eq!(
+        post(router, CHANGES, &cancel).await,
+        (StatusCode::OK, json!({ "changed": [true], "warnings": [moved(2, 7)] }))
+    );
     let items = get_json(router, "/api/v1/items").await;
     assert_eq!(main_of(&items, 3), json!(2));
 }

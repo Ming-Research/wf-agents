@@ -26,8 +26,8 @@ use flow::Compiled;
 use flow::agents::{Declaration, NoProject, fill};
 use futures_util::future::{join_all, try_join_all};
 use service::{
-    CallReply, Changes, Diff, OfWork, OpenPull, PullMergedSaid, PullUnasked, RecoveryCall, RecoveryReply, Release,
-    ReleaseReply, Round, RoundReply, Rounds, Seen, Swap, ToolCall, Tools,
+    CallReply, Changes, Diff, MeasureCancel, OfWork, OpenPull, PullMergedSaid, PullUnasked, RecoveryCall,
+    RecoveryReply, Release, ReleaseReply, Round, RoundReply, Rounds, Seen, Swap, ToolCall, Tools,
 };
 use store::{Item, Recovery, RecoveryTarget};
 use work::Spent;
@@ -622,6 +622,11 @@ impl Tools for ByProject<dyn Tools> {
         }
     }
 
+    fn cancel_measure(&self, cancel: &MeasureCancel<'_>) -> bool {
+        // default: a work whose project is lost has no tools carrying its call out, so there is nothing to refuse.
+        of(&self.table(), cancel.item).map_or(true, |tools| tools.cancel_measure(cancel))
+    }
+
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         match of(&self.table(), &call.item) {
             Ok(tools) => tools.withdraw(call, reply),
@@ -645,6 +650,10 @@ impl Tools for ProjectTools {
 
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         self.projects.withdraw(call, reply);
+    }
+
+    fn cancel_measure(&self, cancel: &MeasureCancel<'_>) -> bool {
+        self.projects.cancel_measure(cancel)
     }
 
     fn measurement_recovery(&self, call: &RecoveryCall<'_>) -> Vec<Recovery> {

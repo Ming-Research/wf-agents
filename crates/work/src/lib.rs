@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 pub mod began_on;
 pub mod conflicts;
 pub mod conversation;
+pub mod end_asked;
 pub mod filled;
 pub mod flows;
 pub mod fork_tree;
@@ -25,6 +26,7 @@ pub mod gave;
 pub mod keyed;
 pub mod lots;
 pub mod made_again;
+pub mod measure_cancelled;
 pub mod measured;
 pub mod observations;
 pub mod queried;
@@ -38,12 +40,14 @@ pub mod timed;
 
 pub use began_on::BeganOn;
 pub use conflicts::MainConflict;
+pub use end_asked::EndAsked;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{FORK, FORK_RUNS, Gave, RUN_TESTS, TEST_RUNS, VERSION};
 pub use keyed::Keyed;
 pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
+pub use measure_cancelled::MeasureCancelled;
 pub use measured::{
     BesideKind, ForkBegan, ForkPaid, Forked, Measured, Measures, Pinged, RanAs, SpentBeside, unended_forks,
 };
@@ -103,6 +107,10 @@ pub struct Work {
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
     pub made_again: List<MadeAgain>,
+    /// Each round asked to end, in order (module [`end_asked`]).
+    pub end_asked: List<EndAsked>,
+    /// Each measurement cancelled, in order (module [`measure_cancelled`]).
+    pub measures_cancelled: List<MeasureCancelled>,
     /// What came of each answer to a `query` call that was taken, in order (module [`queried`]).
     pub query_outcomes: List<Queried>,
     /// Of each call of a tool judged as its return was taken, the call that first asked the same request among the
@@ -334,6 +342,8 @@ macro_rules! own_lists {
             $w.item_withdrawals,
             $w.remarks,
             $w.made_again,
+            $w.end_asked,
+            $w.measures_cancelled,
             $w.query_outcomes
         )
     };
@@ -380,6 +390,8 @@ impl Work {
             halts,
             results,
             made_again,
+            end_asked,
+            measures_cancelled,
             query_outcomes,
             first_asked,
             brought,
@@ -429,6 +441,8 @@ impl Work {
             halts: halts.clone(),
             results: results.clone(),
             made_again: made_again.clone(),
+            end_asked: end_asked.clone(),
+            measures_cancelled: measures_cancelled.clone(),
             query_outcomes: query_outcomes.clone(),
             first_asked: first_asked.clone(),
             brought: brought.clone(),
@@ -497,6 +511,8 @@ impl Work {
         self.moments.hold_from(covering);
         hold(&mut self.filled, place, |e| e.at);
         hold(&mut self.made_again, place, |e| e.at);
+        hold(&mut self.end_asked, place, |e| e.at);
+        hold(&mut self.measures_cancelled, place, |e| e.at);
         hold(&mut self.query_outcomes, place, |e| e.at);
         hold(&mut self.sessions, place, |e| e.at);
         hold(&mut self.ran, place, |e| e.at);
@@ -540,6 +556,8 @@ impl Work {
             && self.moments.held_from() == 0
             && self.filled.held_from() == 0
             && self.made_again.held_from() == 0
+            && self.end_asked.held_from() == 0
+            && self.measures_cancelled.held_from() == 0
             && self.query_outcomes.held_from() == 0
             && self.sessions.held_from() == 0
             && self.ran.held_from() == 0

@@ -59,6 +59,10 @@ pub struct Message {
     pub answered: bool,
     pub question: Option<ItemQuestion>,
     pub option: Option<u64>,
+    /// Who chose that option, and why where they said; none where the question stands unanswered or who did was not
+    /// kept.
+    pub answered_by: Option<Actor>,
+    pub answered_why: Option<String>,
     /// Why the architect took back the question, where it did.
     pub withdrawn: Option<String>,
 }
@@ -154,7 +158,9 @@ const PAGE: &str = "SELECT n, at, who, after, text, place, recipient, EXISTS (
     AND reply.who = item_talk.recipient AND reply.recipient = item_talk.who AND reply.after >= item_talk.n
 ), question, (SELECT option FROM item_talk_answers WHERE work = ?4 AND message = item_talk.n
     AND version = json_extract(item_talk.question, '$.version')),
-    (SELECT reason FROM item_talk_withdrawals WHERE work = ?4 AND message = item_talk.n)
+    (SELECT reason FROM item_talk_withdrawals WHERE work = ?4 AND message = item_talk.n),
+    (SELECT at FROM item_talk_answers WHERE work = ?4 AND message = item_talk.n
+    AND version = json_extract(item_talk.question, '$.version'))
 FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
 
 const PLACE: &str = "SELECT place FROM item_talk WHERE item = ?1 AND n = ?2";
@@ -164,6 +170,11 @@ const WORK_OF: &str = "SELECT number FROM works WHERE item = ?1";
 
 /// Like `Work::acted_for`, find the moment that owns the entry before looking for an act at its start.
 const ACTOR_AT: &str = "SELECT by FROM acted WHERE work = ?1 AND place = (
+    SELECT place FROM moments WHERE work = ?1 AND place <= ?2 ORDER BY place DESC LIMIT 1
+)";
+
+/// Who chose an option at this place, and why, by the moment that owns it as [`ACTOR_AT`] finds it.
+const ANSWERER_AT: &str = "SELECT by, why FROM acted WHERE work = ?1 AND place = (
     SELECT place FROM moments WHERE work = ?1 AND place <= ?2 ORDER BY place DESC LIMIT 1
 )";
 
@@ -349,6 +360,7 @@ impl Talks {
         let answered = answered(&db, item.0)?;
         let mut query = db.prepare(PAGE)?;
         let mut actor = db.prepare(ACTOR_AT)?;
+        let mut answerer = db.prepare(ANSWERER_AT)?;
         // default: with no `before` the page is of the latest messages, which no number reaches past.
         let below = before.map_or(i64::MAX, sql);
         let kept = query.query_map(params![sql(item.0), below, sql(count), work.0], |row| {
@@ -364,11 +376,22 @@ impl Talks {
                 row.get::<_, Option<String>>(8)?,
                 row.get::<_, Option<u64>>(9)?,
                 row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<u64>>(11)?,
             ))
         })?;
         let mut messages = Vec::new();
         for row in kept {
-            let (n, at, who, after, text, place, to, covered, question, option, withdrawn) = row?;
+            let (n, at, who, after, text, place, to, covered, question, option, withdrawn, chosen_at) = row?;
+            let answered_by: Option<(String, Option<String>)> = match chosen_at {
+                Some(at) => answerer
+                    .query_row(params![work.0, at], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?,
+                None => None,
+            };
+            let (answered_by, answered_why) = match answered_by {
+                Some((by, why)) => (Some(crate::tables::parse("acted", &by)?), why),
+                None => (None, None),
+            };
             let who = who_of(&who)?;
             let question = question
                 .as_deref()
@@ -385,6 +408,8 @@ impl Talks {
                 answered: if question.is_some() { option.is_some() } else { covered },
                 question,
                 option,
+                answered_by,
+                answered_why,
                 withdrawn,
             });
         }

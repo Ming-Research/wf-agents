@@ -3,7 +3,8 @@
 
 use flow::agents::{capital, sentence};
 use web::works::{
-    Checked, Ends, Failure, Found, Halt, ItemHold, Limit, Maker, Now, Outage, Pauser, Person, Summary, Until, Waited,
+    Checked, Ends, Failure, Found, Halt, HeldTurn, ItemHold, Limit, Maker, Now, Outage, Pauser, Person, Summary, Until,
+    Waited,
 };
 
 use super::said::{Fit, duration, numbers, utc, who};
@@ -50,12 +51,40 @@ fn stands_for_show(s: &Summary, fit: Fit) -> String {
             at,
             by: Pauser::Engine,
             ran,
+            hold,
+            goes_despite_hold,
             ..
         } if s.paused.is_some() && s.waits.iter().any(|wait| matches!(wait.ends, Ends::Resume { .. })) => {
-            format!("{}paused at {at}", not_started(*ran))
+            format!(
+                "{}paused at {at}{}",
+                not_started(*ran),
+                held_too(hold.as_deref(), *goes_despite_hold, s.item, fit)
+            )
         }
         _ => now_clause(&s.now, s.item, fit, naming),
     }
+}
+
+/// What a pause says of its item's hold too, where the item is on one: lifting the pause alone does not let the work
+/// go on, or, where the hold does not keep it (`goes_on`), that it does not. Empty where it is on none.
+fn held_too(hold: Option<&ItemHold>, goes_on: bool, item: u64, fit: Fit) -> String {
+    let Some(hold) = hold else {
+        return String::new();
+    };
+    let with = match hold.from == item {
+        true => String::new(),
+        false => format!(" with {}", item_number(hold.from)),
+    };
+    let so = match goes_on {
+        true => "The hold does not keep it: a check or merge of a work that has begun goes on once the pause is lifted",
+        false => "It goes on once the hold is lifted too",
+    };
+    format!(
+        ". Its item is also on hold{with}, held by {} since {}: {} {so}",
+        who(hold.by.as_ref()),
+        utc(hold.time),
+        sentence(&fit.text(&hold.reason))
+    )
 }
 
 /// A work held back by its item's hold, as a clause: that it is on hold, before all else, with the item the hold was put
@@ -141,16 +170,21 @@ fn now_clause(now: &Now, item: u64, fit: Fit, naming: Naming) -> String {
             ran,
             why,
             actor,
+            hold,
+            goes_despite_hold,
         } => format!(
-            "{}{}",
+            "{}{}{}",
             not_started(*ran),
-            owner_paused(at, actor.as_ref(), why.as_deref(), fit, naming)
+            owner_paused(at, actor.as_ref(), why.as_deref(), fit, naming),
+            held_too(hold.as_deref(), *goes_despite_hold, item, fit)
         ),
         Now::Paused {
             at,
             by: Pauser::Engine,
             ran,
             why,
+            hold,
+            goes_despite_hold,
             ..
         } => {
             let by = if matches!(naming, Naming::InClause) {
@@ -163,7 +197,8 @@ fn now_clause(now: &Now, item: u64, fit: Fit, naming: Naming) -> String {
                 (None, Naming::InClause) => ", which gave no reason".to_string(),
                 (None, Naming::Elsewhere) => ". No reason was given".to_string(),
             };
-            format!("{}paused at {at}{by}{reason}", not_started(*ran))
+            let held = held_too(hold.as_deref(), *goes_despite_hold, item, fit);
+            format!("{}paused at {at}{by}{reason}{held}", not_started(*ran))
         }
         Now::OnHold { at, ran, hold, on } => {
             let reasons: Vec<String> = on.iter().map(|on| waited(on, fit)).collect();
@@ -203,6 +238,25 @@ fn owner_paused(at: &str, actor: Option<&service::Actor>, why: Option<&str>, fit
     format!("paused at {at}{by}{}", reason_clause(why, fit))
 }
 
+/// The measurement that has a machine's turn, as what a wait behind it says: its work, and where it is known, the
+/// measurement, the call that asked for it, when it took the turn and the `too_long` the project declares for it.
+pub(super) fn held_turn(work: u64, turn: Option<&HeldTurn>) -> String {
+    let work = work_number(work);
+    let Some(turn) = turn else {
+        return format!("work {work}");
+    };
+    let since = match turn.began {
+        Some(began) => format!("on the machine since {}, ", utc(began)),
+        None => String::new(),
+    };
+    format!(
+        "work {work}'s measurement {} ({}, {since}too_long {})",
+        turn.measure,
+        turn.asking,
+        duration(turn.too_long_ms)
+    )
+}
+
 /// What a work waits for, as a clause.
 fn waited(waited: &Waited, fit: Fit) -> String {
     match waited {
@@ -238,7 +292,7 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             utc(machine.since),
             machine.machine,
             match machine.behind {
-                Some(work) => format!("behind work {work}", work = work_number(work)),
+                Some(work) => format!("behind {}", held_turn(work, machine.turn.as_ref())),
                 None => "behind a run there the engine's turns do not hold".to_string(),
             },
         ),
@@ -638,6 +692,8 @@ mod tests {
                     ran: true,
                     why: why.map(str::to_string),
                     actor,
+                    hold: None,
+                    goes_despite_hold: false,
                 },
                 3,
                 Fit::Excerpt(7),
@@ -653,6 +709,61 @@ mod tests {
         assert_eq!(
             paused(Pauser::Engine, None, Some("A round failed")),
             "paused at plan by the engine. A round failed."
+        );
+        // A pause of an item that is on hold too says the hold, and where the work stands, which is the next cell.
+        let held = now(
+            &Now::Paused {
+                at: "check".to_string(),
+                by: owner,
+                ran: true,
+                why: None,
+                actor: me(),
+                hold: Some(Box::new(web::works::ItemHold {
+                    from: 2,
+                    reason: "Wait for the base.".to_string(),
+                    by: me(),
+                    time: 0,
+                })),
+                goes_despite_hold: false,
+            },
+            3,
+            Fit::Excerpt(7),
+        );
+        assert!(
+            held.starts_with(
+                "paused at check by the owner. Its item is also on hold with #2, held by the owner since "
+            ),
+            "{held}"
+        );
+        assert!(
+            held.ends_with("Wait for the base. It goes on once the hold is lifted too"),
+            "{held}"
+        );
+        // Before a check or merge of a work that has begun, the hold does not keep it, which the pause says.
+        let passed = now(
+            &Now::Paused {
+                at: "merge".to_string(),
+                by: owner,
+                ran: true,
+                why: None,
+                actor: me(),
+                hold: Some(Box::new(web::works::ItemHold {
+                    from: 2,
+                    reason: "Wait for the base.".to_string(),
+                    by: me(),
+                    time: 0,
+                })),
+                goes_despite_hold: true,
+            },
+            3,
+            Fit::Excerpt(7),
+        );
+        assert!(
+            passed.ends_with(
+                "Wait for the base. The hold does not keep it: a check or merge of a work that has begun goes on once \
+                 the pause is lifted"
+            ),
+            "{passed}"
         );
         // A reason cut to its first line says so, and where the whole is, wherever the pause is said.
         assert_eq!(
@@ -717,6 +828,8 @@ mod tests {
                     ran,
                     why: None,
                     actor,
+                    hold: None,
+                    goes_despite_hold: false,
                 },
                 3,
                 Fit::Excerpt(7),
@@ -752,6 +865,8 @@ mod tests {
                     ran: true,
                     why: Some("After the base.".to_string()),
                     actor: Some(service::Actor::Session("architect".to_string())),
+                    hold: None,
+                    goes_despite_hold: false,
                 },
                 3,
                 Fit::Excerpt(7),
@@ -1136,6 +1251,12 @@ mod tests {
                 machine: "14900k".to_string(),
                 since: 1_700_000_000_000,
                 behind: Some(33),
+                turn: Some(web::works::HeldTurn {
+                    asking: "call/4".to_string(),
+                    measure: "rust-build".to_string(),
+                    began: Some(1_700_000_000_000),
+                    too_long_ms: 1_200_000,
+                }),
             }),
             held: None,
         };
@@ -1143,7 +1264,10 @@ mod tests {
             waited(&waits, Fit::Whole),
             format!(
                 "halt 2, the tool run_tests on \"x\", waiting since {until} for its turn on the machine 14900k, where \
-                 one measurement runs at a time, behind work W33"
+                 one measurement runs at a time, behind work W33's measurement rust-build (call/4, on the machine \
+                 since {since}, too_long {limit})",
+                since = utc(1_700_000_000_000),
+                limit = duration(1_200_000)
             )
         );
     }

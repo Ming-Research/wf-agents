@@ -101,6 +101,8 @@ pub(super) fn paused_for(why: Option<&str>) -> Now {
         ran: false,
         why: why.map(str::to_string),
         actor: Some(service::Actor::Owner),
+        hold: None,
+        goes_despite_hold: false,
     }
 }
 
@@ -157,6 +159,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         })
         .collect();
     WorkPage {
+        reported: None,
         summary: item.work,
         title: item.title,
         level: item.level,
@@ -251,6 +254,8 @@ pub(super) fn texted() -> Vec<Texted> {
             ran: true,
             why: Some(text.to_string()),
             actor: None,
+            hold: None,
+            goes_despite_hold: false,
         }),
         ("the owner's pause reason", |text| Now::Paused {
             at: "plan".to_string(),
@@ -258,6 +263,8 @@ pub(super) fn texted() -> Vec<Texted> {
             ran: true,
             why: Some(text.to_string()),
             actor: Some(service::Actor::Owner),
+            hold: None,
+            goes_despite_hold: false,
         }),
         ("a wait on the outside", |text| Now::Waits {
             at: "merge".to_string(),

@@ -14,6 +14,8 @@ fn rebuilt(work: &Work) -> Work {
         halts: work.halts.clone(),
         results: work.results.clone(),
         made_again: work.made_again.clone(),
+        end_asked: work.end_asked.clone(),
+        measures_cancelled: work.measures_cancelled.clone(),
         query_outcomes: work.query_outcomes.clone(),
         first_asked: work.first_asked.clone(),
         brought: work.brought.clone(),

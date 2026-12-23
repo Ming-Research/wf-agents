@@ -304,6 +304,89 @@ async fn two_questions_in_one_talk_wait_independently_of_each_other_and_of_the_w
     assert_eq!(page["messages"][0]["question"]["answer"], json!(1));
     assert_eq!(page["messages"][0]["answered"], json!(true));
     assert_eq!(page["messages"][1]["answered"], json!(false));
+
+    // The overseer answers the other for the owner, with why.
+    let mut answer = json!({ "kind": "answerItemQuestion", "message": 2, "version": 1, "option": 1 });
+    let (status, body) = post_as(router, &acts, &answer, Some("session:overseer")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    answer["why"] = json!("The owner said so.");
+    // Another session does not answer for the owner.
+    let (status, body) = post_as(router, &acts, &answer, Some("session:architect")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(
+        post_as(router, &acts, &answer, Some("session:overseer")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let page = get_json(router, &talk).await;
+    assert_eq!(page["messages"][1]["answered"], json!(true));
+    // The conversation says who answered, and why.
+    let conversation = get_json(router, &format!("/api/v1/items/{}/conversation", item.0)).await;
+    let question = &conversation["messages"][1]["question"];
+    assert_eq!(
+        question["answeredBy"],
+        json!({ "Session": "overseer" }),
+        "{conversation}"
+    );
+    assert_eq!(question["answeredWhy"], json!("The owner said so."), "{conversation}");
+    let talked = get_json(router, &talk).await;
+    assert_eq!(
+        talked["messages"][1]["question"]["answeredWhy"],
+        json!("The owner said so."),
+        "{talked}"
+    );
+}
+
+// The overseer answers a question of an item's talk by the command `answer` sends, its question named
+// `item-question-N`, with why: it is kept as the overseer's with the reason. With no reason, or from another session,
+// it is refused and the question stays open.
+#[tokio::test(start_paused = true)]
+async fn the_overseer_answers_a_talk_question_by_its_name_with_why_as_the_command_sends_it() {
+    let (dir, mut driver) = super::look::opened();
+    let home = super::look::home(&mut driver, "trial");
+    let (item, number) = super::look::add(&mut driver, ("Greet the user", "trial", "Please."), &[home], &[]);
+    let question = serde_json::from_value(json!({
+        "version": 1,
+        "ask": "Which case should we study?",
+        "options": [
+            { "does": "Use the first", "follows": "One result is enough." },
+            { "does": "Use both", "follows": "The comparison is kept." }
+        ],
+        "recommends": 1,
+        "why": "The first is ready."
+    }))
+    .unwrap();
+    driver
+        .happened(work::Time(START), number, engine::Event::AskedInTalk { question })
+        .unwrap();
+    drop(driver);
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (running, _, _) = running_kept(
+        Box::new(store),
+        dir,
+        Scripted::new(trial_script()).carriers(&projects()),
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let acts = format!("/api/v1/works/{}/acts", number.0);
+    let mut answer = json!({ "kind": "answer", "question": "item-question-1", "version": 1, "option": 2 });
+    let (status, body) = post_as(router, &acts, &answer, Some("session:overseer")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    answer["why"] = json!("The owner said so.");
+    let (status, body) = post_as(router, &acts, &answer, Some("session:architect")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let (status, body) = post_as(router, &acts, &answer, Some("session:overseer")).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let conversation = get_json(router, &format!("/api/v1/items/{}/conversation", item.0)).await;
+    let question = &conversation["messages"][0]["question"];
+    assert_eq!(question["answer"], json!(2), "{conversation}");
+    assert_eq!(
+        question["answeredBy"],
+        json!({ "Session": "overseer" }),
+        "{conversation}"
+    );
+    assert_eq!(question["answeredWhy"], json!("The owner said so."), "{conversation}");
 }
 
 // The route accepts a version and option only. Two requests for the same deferral leave one answer, no release or
@@ -342,6 +425,18 @@ async fn a_start_choice_kept_paused_stays_protected_after_two_concurrent_request
     let acts = format!("{work}/acts");
     let before = get_json(router, &work).await;
     let conversation = get_json(router, &format!("/api/v1/items/{}/conversation", item.0)).await;
+    // The answer starts the item or not, so it is not the overseer's to give.
+    let delegated = json!({
+        "kind": "answerItemQuestion", "message": 1, "version": 1, "option": 2, "why": "The owner said so."
+    });
+    let (status, body) = post_as(router, &acts, &delegated, Some("session:overseer")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("whether the item starts")),
+        "{body}"
+    );
     assert_eq!(
         before["summary"]["waits"],
         json!([{

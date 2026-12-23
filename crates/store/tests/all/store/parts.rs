@@ -41,6 +41,8 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.acted.keys().copied());
     places.extend(part.filled.iter().map(|e| e.at));
     places.extend(part.made_again.iter().map(|e| e.at));
+    places.extend(part.end_asked.iter().map(|e| e.at));
+    places.extend(part.measures_cancelled.iter().map(|e| e.at));
     places.extend(part.query_outcomes.iter().map(|e| e.at));
     places.extend(part.moments.iter().map(|m| m.from));
     places.extend(part.sessions.iter().map(|e| e.at));
@@ -325,6 +327,18 @@ fn every_list() -> Work {
     });
     let place = at(&w);
     w.made_again.push(work::MadeAgain { at: place, halt: call });
+    let place = at(&w);
+    w.end_asked.push(work::EndAsked {
+        at: place,
+        run,
+        round: 1,
+    });
+    let place = at(&w);
+    w.measures_cancelled.push(work::MeasureCancelled {
+        at: place,
+        call,
+        place: 1,
+    });
     w.first_asked.insert(call, call);
     let place = at(&w);
     w.query_outcomes.push(work::Queried {
@@ -582,6 +596,8 @@ fn put(made: &mut Work, part: Work) {
         halts,
         results,
         made_again,
+        end_asked,
+        measures_cancelled,
         query_outcomes,
         first_asked,
         brought,
@@ -703,6 +719,8 @@ fn put(made: &mut Work, part: Work) {
         made.results.insert(*key, value.clone());
     }
     made.made_again.extend(made_again);
+    made.end_asked.extend(end_asked);
+    made.measures_cancelled.extend(measures_cancelled);
     made.query_outcomes.extend(query_outcomes);
     for (key, value) in first_asked.in_order() {
         made.first_asked.insert(*key, *value);

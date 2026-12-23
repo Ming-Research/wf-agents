@@ -442,6 +442,7 @@ pub(super) fn measuring_on(machine: &'static str) -> HoldOf<'static> {
         slice: 0,
         visit: 0,
         cores: None,
+        too_long: Duration::from_secs(60),
     }
 }
 
@@ -520,7 +521,7 @@ async fn a_request_for_the_one_machine_declared_that_a_measurement_holds_waits_f
         matches!(
             said.last(),
             Some(Some(service::Along::WaitsForMachine { machine, behind, .. }))
-                if machine == "nuc" && *behind == Some(WorkNumber(9))
+                if machine == "nuc" && behind.as_ref().map(|held| held.work) == Some(WorkNumber(9))
         ),
         "{said:?}"
     );

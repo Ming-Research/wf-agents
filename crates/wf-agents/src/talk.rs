@@ -66,6 +66,8 @@ pub enum Asked {
         by: String,
         limit: usize,
     },
+    /// The accounts, and the latest switchings of and takings from them.
+    Accounts,
     /// The cycles of the accounts' windows over the last days, at most this many, of this account alone where one is
     /// named.
     Windows {
@@ -148,6 +150,11 @@ pub enum Asked {
     },
     /// The tags items carry.
     Tags,
+    /// A page of the project's unfinished items with their dependencies and backgrounds.
+    ItemTexts {
+        project: String,
+        from: Option<u64>,
+    },
     /// The text of the item's blocks, in short, or of one block, whole where asked.
     Text {
         item: u64,
@@ -235,6 +242,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::Graph { item, way, depth } => plan::ask_graph(address, item, way, depth).await,
             Asked::Tags => observations::ask_tags(address).await,
             Asked::Text { item, block, whole } => works::ask_text(address, item, block, whole).await,
+            Asked::ItemTexts { project, from } => works::ask_item_texts(address, project, from).await,
             Asked::Observations { from, limit, showing } => {
                 observations::ask_observations(address, from, limit, showing).await
             }
@@ -280,6 +288,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             }
             Asked::System { days, limit } => system::ask_system(address, days, limit).await,
             Asked::Usage { days, by, limit } => usage::ask_usage(address, days, &by, limit).await,
+            Asked::Accounts => system::ask_accounts(address).await,
             Asked::Windows { days, account, limit } => {
                 usage::ask_windows(address, days, account.as_deref(), limit).await
             }
@@ -857,6 +866,8 @@ mod tests {
             ran,
             why: None,
             actor: Some(service::Actor::Owner),
+            hold: None,
+            goes_despite_hold: false,
         };
         let engine = |ran: bool| Now::Paused {
             at: "plan".to_string(),
@@ -864,6 +875,8 @@ mod tests {
             ran,
             why: None,
             actor: None,
+            hold: None,
+            goes_despite_hold: false,
         };
         for (before, after) in [(pause(false), pause(true)), (engine(false), engine(true))] {
             let said = listed_doing(before.clone());

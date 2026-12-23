@@ -516,7 +516,18 @@ fn main() -> ExitCode {
             talk::ask(at.port, Asked::Graph { item, way, depth })
         }
         Command::Tags { at } => talk::ask(at.port, Asked::Tags),
-        Command::Text { item, block, whole, at } => talk::ask(at.port, Asked::Text { item, block, whole }),
+        Command::Text {
+            item,
+            block,
+            whole,
+            project,
+            from,
+            at,
+        } => match (item, project) {
+            (Some(item), _) => talk::ask(at.port, Asked::Text { item, block, whole }),
+            (None, Some(project)) => talk::ask(at.port, Asked::ItemTexts { project, from }),
+            (None, None) => unreachable!("clap requires an item or a project"),
+        },
         Command::Show {
             work,
             part,
@@ -582,6 +593,15 @@ fn main() -> ExitCode {
         Command::Close { item, all: _, at } => talk::ask(at.port, Asked::Close(item)),
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),
+        Command::CancelMeasure {
+            work,
+            call,
+            name,
+            place,
+            why,
+            at,
+        } => talk::ask(at.port, Asked::Act(work, Act::CancelMeasure { call, name, place, why })),
+        Command::EndRound { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::EndRound { why })),
         Command::Follow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Follow { why })),
         Command::Unfollow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Unfollow { why })),
         Command::Clear { work, upto, at } => talk::ask(at.port, Asked::Clear { work, upto }),
@@ -657,12 +677,14 @@ fn main() -> ExitCode {
             question,
             version,
             option,
+            why,
             at,
         } => {
             let act = Act::Answer {
                 question,
                 version,
                 option,
+                why: Some(why),
             };
             talk::ask(at.port, Asked::Act(work, act))
         }
@@ -735,6 +757,7 @@ fn main() -> ExitCode {
         } => talk::ask(at.port, Asked::System { days, limit }),
         Command::System { of: Some(of), .. } => match of {
             SystemOf::Usage { days, by, limit, at } => talk::ask(at.port, Asked::Usage { days, by, limit }),
+            SystemOf::Accounts { at } => talk::ask(at.port, Asked::Accounts),
             SystemOf::Windows {
                 days,
                 account,
@@ -1509,6 +1532,19 @@ mod tests {
         let registered = programs();
         assert_eq!(registered.names().collect::<Vec<_>>(), [claude::NAME, codex::NAME]);
         assert_eq!(registered.earlier().name(), claude::NAME);
+    }
+
+    // An answer from the command line says why it is given for the owner. Fails where one without a reason is read.
+    #[test]
+    fn answer_is_read_only_with_why() {
+        use clap::Parser;
+        let read = |args: &[&str]| Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        assert!(read(&["answer", "3", "scope", "2", "1"]).is_err());
+        let with = read(&["answer", "3", "scope", "2", "1", "--why", "The owner said so."]);
+        assert!(matches!(
+            with.expect("the command is read").command,
+            Command::Answer { .. }
+        ));
     }
 
     // `order-layer` takes the item whose layer it is first, then each item of the layer in the order they are to stand in,

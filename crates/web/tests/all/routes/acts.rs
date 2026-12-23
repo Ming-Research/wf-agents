@@ -207,6 +207,124 @@ async fn a_cell_at_its_limit_is_let_go_on_and_shown_among_the_steps() {
     assert_eq!(kinds.iter().filter(|k| **k == "letGo").count(), 1, "{kinds:?}");
 }
 
+// Words that are not the owner's wake no cell of a work outside the running scope, and the answer says where it is held.
+#[tokio::test(start_paused = true)]
+async fn words_of_a_session_to_a_work_held_back_are_answered_as_waiting_where_it_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    // The plan takes other agents' messages to its line too, which wait while the work is held back.
+    let (_, script) = trial_with_messages();
+    let source = set(
+        source_with_messages("[\"plan\"]"),
+        "../data/of_a_line/agent_messages.toml",
+        include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+    );
+    let source = edit(
+        source,
+        "cells/plan.toml",
+        "\"engineer_owner_messages\"]",
+        "\"engineer_owner_messages\", \"engineer_agent_messages\"]",
+    );
+    let source = edit(
+        source,
+        "cells/plan.toml",
+        "engineer_owner_messages = { new_entries = 3 }",
+        "engineer_owner_messages = { new_entries = 3 }\nengineer_agent_messages = { new_entries = 3 }",
+    );
+    let flow = flow::compile(&source, &trial_has_with_messages(&source)).unwrap();
+    let (running, _, _) = running_compiled(
+        Box::new(store),
+        dir,
+        replying(script),
+        flow,
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    added_followed(router).await;
+    plan_ran(router).await;
+    // What was under way as the scope closed comes to its end, and the work rests held back.
+    pass(60_000).await;
+    let say = json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": "Keep it short." });
+    assert_eq!(
+        post_as(router, ACTS, &say, Some("session:architect")).await,
+        (StatusCode::OK, json!({ "reached": "plan", "heldAt": "plan" }))
+    );
+}
+
+// Words said to a cell behind a cell that must run first, of a paused work, wait: the answer says where the work is
+// held, and no earlier cell runs for them. Fails where the answer says nothing of waiting or a round begins.
+#[tokio::test(start_paused = true)]
+async fn words_behind_a_cell_that_must_run_first_wait_on_a_paused_work_which_runs_nothing_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    // The build takes messages to its line, as the plan does, and the plan before it has never run.
+    let source = set(
+        source_with_messages("[\"plan\"]"),
+        "../data/of_a_line/agent_messages.toml",
+        include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+    );
+    let source = edit(
+        source,
+        "cells/build.toml",
+        "watches = [\"plan\", \"opinions\"]",
+        "watches = [\"plan\", \"opinions\", \"engineer_owner_messages\", \"engineer_agent_messages\"]",
+    );
+    let source = edit(
+        source,
+        "cells/build.toml",
+        "opinions = \"last_and_latest\"",
+        "opinions = \"last_and_latest\"\nengineer_owner_messages = { new_entries = 3 }\nengineer_agent_messages = { new_entries = 3 }",
+    );
+    let flow = flow::compile(&source, &trial_has_with_messages(&source)).unwrap();
+    // The plan and the build run, the review fails, which pauses the work, and a new request makes the plan due again.
+    let script = service::Script::read(
+        "[[flows.trial.rounds]]\ncell = \"review\"\nfails = \"The agent's program could not start.\"\n",
+    )
+    .unwrap();
+    let (running, _, _) = running_compiled(
+        Box::new(store),
+        dir,
+        replying(script),
+        flow,
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    added_followed(router).await;
+    open(router).await;
+    pass(5000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(page["summary"]["now"]["kind"], "paused", "{page}");
+    let request = json!({
+        "kind": "write", "block": "request", "content": "Greet by name.", "value": null, "why": "A name is wanted.",
+    });
+    assert_eq!(
+        post(router, ACTS, &request).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    let runs = |page: &Value| -> Vec<(String, usize)> {
+        (page["steps"].as_array().unwrap().iter())
+            .filter(|s| s["kind"] == "run")
+            .map(|run| {
+                (
+                    run["cell"].as_str().unwrap().to_string(),
+                    run["rounds"].as_array().unwrap().len(),
+                )
+            })
+            .collect()
+    };
+    let before = runs(&get_json(router, "/api/v1/works/2").await);
+    let say = json!({ "kind": "say", "to": { "kind": "cell", "cell": "build" }, "words": "Keep it short." });
+    assert_eq!(
+        post(router, ACTS, &say).await,
+        (StatusCode::OK, json!({ "reached": "build", "heldAt": "plan" }))
+    );
+    pass(5000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(runs(&page), before, "{page}");
+}
+
 // What the owner says to a cell or a line, and the option the owner takes for a question, are acts of the route as the
 // others are: each is read, handed to the engine with what it names, and refused in words that name it where nothing
 // takes it. The trial flow has no question and no cell that takes the owner's messages, so each is refused here, and
@@ -241,9 +359,16 @@ async fn words_said_and_an_answer_given_are_taken_as_acts_and_refused_naming_wha
         post(router, ACTS, &answer).await,
         refused("The work has no question `check`.")
     );
+    // A session's reason is read with its answer, and nothing else is.
     let with_a_reason =
         json!({ "kind": "answer", "question": "check", "version": 1, "option": 2, "why": "It is short." });
-    let (status, json) = post(router, ACTS, &with_a_reason).await;
+    assert_eq!(
+        post(router, ACTS, &with_a_reason).await,
+        refused("The work has no question `check`.")
+    );
+    let with_words =
+        json!({ "kind": "answer", "question": "check", "version": 1, "option": 2, "words": "It is short." });
+    let (status, json) = post(router, ACTS, &with_words).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{json}");
     assert!(
         json["error"].as_str().unwrap().starts_with("The act cannot be read: "),
@@ -368,6 +493,12 @@ pub(crate) fn replying(script: service::Script) -> service::Carriers {
 
 /// The trial flow of [`trial_with_messages`], its item's card as `card` writes it.
 fn trial_with_messages_and_card(card: &str) -> flow::Compiled {
+    let source = source_with_messages(card);
+    flow::compile(&source, &trial_has_with_messages(&source)).unwrap()
+}
+
+/// The files of the flow of [`trial_with_messages_and_card`], before they are compiled.
+fn source_with_messages(card: &str) -> flow::Source {
     // A cell that is spoken to may ask, so the plan has its questions beside the owner's messages to its line.
     let questions = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n[writes]\n\
         text = \"{question}, {version}: {option}, {does}.\"\n\
@@ -401,13 +532,12 @@ fn trial_with_messages_and_card(card: &str) -> flow::Compiled {
         "outputs = [\"plan\"]",
         "outputs = [\"plan\", \"plan_questions\"]",
     );
-    let source = edit(
+    edit(
         source,
         "cells/plan.toml",
         "request = \"last_and_latest\"",
         "request = \"last_and_latest\"\nplan_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }",
-    );
-    flow::compile(&source, &trial_has_with_messages(&source)).unwrap()
+    )
 }
 
 /// Opens the item in the running scope until the plan's first run has handed in the plan, then closes it: the plan's
@@ -560,7 +690,8 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     let say = json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": "Keep it short." });
     assert_eq!(
         post(router, ACTS, &say).await,
-        (StatusCode::OK, json!({ "reached": "plan" }))
+        (StatusCode::OK, json!({ "reached": "plan" })),
+        "words of the owner's to a cell run it outside the running scope"
     );
     // The item is out of the running scope, and the plan's line has not replied yet: the conversation says the message
     // is not answered.
@@ -844,4 +975,150 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
         .map(|r| r["n"].clone())
         .collect();
     assert_eq!(unread, [json!(4)], "{work}");
+}
+
+// The owner or the overseer ends the agent's round under way, with why: the round fails as ended, by whom and why, and
+// is given again at once, which hands in the plan. Fails where the stopped round is read as a return that dealt with
+// what ran it, the work pauses, the act is taken from another session or with no why, or a work with no round under
+// way is ended.
+#[tokio::test(start_paused = true)]
+async fn a_round_ended_by_hand_fails_as_ended_and_is_given_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let script =
+        service::Script::read("[[flows.trial.rounds]]\ncell = \"plan\"\nrun = 1\ntook = { ms = 600000 }\n").unwrap();
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = &running.router;
+    added_followed(router).await;
+    let end = |why: &str| json!({ "kind": "endRound", "why": why });
+    let refused = |(status, body): (StatusCode, Value), words: &str| {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            body["error"].as_str().is_some_and(|error| error.contains(words)),
+            "{body}"
+        );
+    };
+    refused(
+        post(router, ACTS, &end("It hangs.")).await,
+        "no round of an agent under way",
+    );
+    open(router).await;
+    pass(1000).await;
+    refused(
+        post_as(router, ACTS, &end("It hangs."), Some("session:architect")).await,
+        "The owner ends a round, or the overseer for them.",
+    );
+    refused(post(router, ACTS, &end(" ")).await, "A round is ended with why.");
+    assert_eq!(
+        post_as(router, ACTS, &end("It hangs."), Some("session:overseer")).await,
+        (StatusCode::NO_CONTENT, Value::Null)
+    );
+    pass(5000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let steps = page["steps"].as_array().unwrap();
+    let run = steps.iter().find(|s| s["kind"] == "run" && s["run"] == 1).unwrap();
+    let rounds = run["rounds"].as_array().unwrap();
+    assert_eq!(rounds.len(), 2, "{run}");
+    assert_eq!(rounds[0]["back"]["failure"], "ended", "{run}");
+    assert!(
+        rounds[0]["back"]["why"]
+            .as_str()
+            .unwrap()
+            .contains("The overseer ended the round"),
+        "{run}"
+    );
+    assert_eq!(
+        rounds[0]["askedToEnd"],
+        json!({ "actor": { "Session": "overseer" }, "why": "It hangs.", "cameBackFirst": false }),
+        "{run}"
+    );
+    assert_eq!(rounds[1]["back"]["kind"], "handedIn", "{run}");
+    assert_ne!(page["summary"]["paused"], "engine", "{page}");
+}
+
+// An act of the engine's own under way, the merge, is not ended by hand: the refusal says there is no agent's round,
+// and the merge goes on. Fails where it is taken, or the merge is stopped or given again.
+#[tokio::test(start_paused = true)]
+async fn an_act_of_the_engines_own_under_way_is_not_ended_by_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let script = service::Script::read(
+        "[[flows.trial.rounds]]\ncell = \"review\"\nhands_in = [{ block = \"verdict\", value = \"yes\" }]\n\n\
+         [[flows.trial.rounds]]\ncell = \"merge\"\ntook = { ms = 600000 }\n",
+    )
+    .unwrap();
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = &running.router;
+    added_followed(router).await;
+    open(router).await;
+    pass(20_000).await;
+    let merging = |page: &Value| {
+        let steps = page["steps"].as_array().unwrap();
+        let run = steps.iter().find(|s| s["kind"] == "run" && s["cell"] == "merge");
+        run.map(|run| run["rounds"].as_array().unwrap().len())
+    };
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(merging(&page), Some(1), "{page}");
+    let (status, body) = post(router, ACTS, &json!({ "kind": "endRound", "why": "It hangs." })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no round of an agent under way")),
+        "{body}"
+    );
+    pass(1000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(merging(&page), Some(1), "{page}");
+}
+
+// The owner or the overseer cancels one measurement of a call of the tests under way, with why, naming its place where
+// the call names it twice. Fails where another session cancels one, a cancel with no why is taken, a name the call does
+// not measure or a name it measures twice with no place is taken, or the refusals do not say what the call measures.
+#[tokio::test(start_paused = true)]
+async fn a_measurement_of_a_call_under_way_is_cancelled_by_its_name_and_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let input = r#"{"measure":[{"name":"compare"},{"name":"compare","inputs":{"size":"1"}}]}"#;
+    let script = service::Script::read(&format!(
+        "[[flows.trial.rounds]]\ncell = \"build\"\nasks = [{{ tool = \"run_tests\", input = '{input}' }}]\n\n\
+         [tools.run_tests]\nms = 600000\n"
+    ))
+    .unwrap();
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = &running.router;
+    added_followed(router).await;
+    open(router).await;
+    pass(20_000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let halt = (page["steps"].as_array().unwrap().iter())
+        .filter(|step| step["kind"] == "run" && step["cell"] == "build")
+        .find_map(|step| step["halts"][0]["halt"].as_u64())
+        .unwrap_or_else(|| panic!("no call of the build: {page}"));
+    let cancel = |name: &str, place: Option<u64>, why: &str| json!({ "kind": "cancelMeasure", "call": halt, "name": name, "place": place, "why": why });
+    let refused = |(status, body): (StatusCode, Value), words: &str| {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert!(
+            body["error"].as_str().is_some_and(|error| error.contains(words)),
+            "{body}"
+        );
+    };
+    let one = cancel("compare", Some(1), "One is enough.");
+    refused(
+        post_as(router, ACTS, &one, Some("session:architect")).await,
+        "The owner cancels a measurement, or the overseer for them.",
+    );
+    refused(
+        post(router, ACTS, &cancel("compare", Some(1), " ")).await,
+        "cancelled with why",
+    );
+    refused(
+        post(router, ACTS, &cancel("compare", None, "One is enough.")).await,
+        "say which with --place. place 0: compare",
+    );
+    refused(
+        post(router, ACTS, &cancel("other", None, "One is enough.")).await,
+        "measures no such measurement: it measures place 0: compare",
+    );
+    assert_eq!(post(router, ACTS, &one).await, (StatusCode::NO_CONTENT, Value::Null));
 }

@@ -60,7 +60,45 @@ impl fmt::Display for Refusal {
                 write!(f, "{stopped} {kept}")
             }
             Refusal::Failed(failed) => f.write_str(&sentence(&failed_words(failed))),
-            Refusal::ItemAnswerNeedsOwner => f.write_str("The owner answers the question in the item's talk."),
+            Refusal::ItemAnswerNeedsOwner => {
+                f.write_str("The owner answers the question in the item's talk, or the overseer for them.")
+            }
+            Refusal::ItemAnswerNeedsWhy => {
+                f.write_str("The overseer answers it with why, such as where the owner said to.")
+            }
+            Refusal::ItemAnswerStartsTheItem => {
+                f.write_str("Its answer acts on whether the item starts, which the owner alone decides.")
+            }
+            Refusal::EndRoundNeedsOwner => f.write_str("The owner ends a round, or the overseer for them."),
+            Refusal::EndRoundNeedsWhy => f.write_str("A round is ended with why."),
+            Refusal::NoAgentRound(work) => write!(
+                f,
+                "{work} has no round of an agent under way: only such a round is ended, not an act of the engine's, a \
+                 check or a merge."
+            ),
+            Refusal::CancelMeasureNeedsOwner => {
+                f.write_str("The owner cancels a measurement, or the overseer for them.")
+            }
+            Refusal::CancelMeasureNeedsWhy => f.write_str("A measurement is cancelled with why."),
+            Refusal::NoMeasurement(call, asked) if asked.is_empty() => write!(
+                f,
+                "Halt {halt} is no call of the tests under way that measures anything.",
+                halt = call.0
+            ),
+            Refusal::NoMeasurement(call, asked) => write!(
+                f,
+                "Halt {halt} measures no such measurement: it measures {asked}.",
+                halt = call.0,
+                asked = asked.join("; ")
+            ),
+            Refusal::SeveralMeasurements(asked) => write!(
+                f,
+                "The call measures it more than once: say which with --place. {asked}.",
+                asked = asked.join("; ")
+            ),
+            Refusal::MeasurementEnded => {
+                f.write_str("The measurement came to its end: nothing of it is left to cancel.")
+            }
             Refusal::NotAtItsLimit(halt) => {
                 write!(
                     f,
@@ -291,6 +329,17 @@ const CHILDREN_MAX: &str = "items.children_max";
 
 /// The key of the installation's settings past which an act that leaves an item with more open children is warned of.
 const CHILDREN_WARN: &str = "items.children_warn";
+
+/// What is said of each item whose main dependency moved between these: the item it was drawn under and the one it is
+/// drawn under now. An item that had none is not said.
+pub(crate) fn moved_mains(was: &store::Mains, is: &store::Mains) -> Vec<String> {
+    (was.iter())
+        .filter_map(|(item, before)| {
+            let now = is.get(item)?;
+            (now != before).then(|| format!("{item} is now drawn under {now}, not under {before}."))
+        })
+        .collect()
+}
 
 /// What an act that was done says of an item it left with more open children than the warning, as a sentence.
 pub fn crowded_words(crowded: &Crowded) -> String {

@@ -291,9 +291,13 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
         "why": "The first stands under the third",
         "changes": [{ "kind": "main", "item": 7, "on": 3 }],
     });
+    // The first's main dependency moved with it, which the answer says.
     assert_eq!(
         post(router, "/api/v1/items/changes", &main).await,
-        (StatusCode::OK, json!({ "changed": [true] }))
+        (
+            StatusCode::OK,
+            json!({ "changed": [true], "warnings": ["#3 is now drawn under #7, not under #2."] })
+        )
     );
     let mained = read(router, Some(&cursor(&moved))).await;
     assert_eq!(numbers(&mained), vec![3]);

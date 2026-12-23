@@ -58,6 +58,8 @@ fn round(number: usize, from: u64, to: u64, usd_micros: u64) -> Round {
             filled: Vec::new(),
         }],
         missed: None,
+        asked_to_end: None,
+        sent: None,
         estimated: false,
         judged: Judged::default(),
     }

@@ -91,10 +91,12 @@ pub struct NewOverseerWords {
     pub text: String,
 }
 
-/// The number the overseer's words took among the project's messages.
+/// The number the overseer's words took among the project's messages, and how many requests of the architect's it had
+/// not read when it said them; none where that could not be read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverseerWordsAdded {
     pub n: u64,
+    pub unread: Option<u64>,
 }
 
 /// The page asked for: the messages numbered below `before`, at most `count` of them.
@@ -300,7 +302,18 @@ async fn say(
         );
     }
     match inner.handle.tell(project.clone(), new.after, new.text, by).await {
-        Ok(Some(n)) => Json(OverseerWordsAdded { n }).into_response(),
+        Ok(Some(n)) => {
+            // default: the words are kept whether or not the standing can be read; what could not be read is said as
+            // none, and never as none unread.
+            let unread = inner.messages.standing().await.ok().map(|projects| {
+                (projects.into_iter())
+                    .find(|standing| standing.project == project)
+                    .and_then(|standing| standing.requests)
+                    // default: a project with no standing for requests has none unread.
+                    .map_or(0, |requests| requests.count)
+            });
+            Json(OverseerWordsAdded { n, unread }).into_response()
+        }
         Ok(None) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The engine took the words and gave them no number among the messages of {project}."),

@@ -2071,6 +2071,7 @@ impl Tally {
             Some(Back::Failed { failure, why, .. }) => match failure {
                 Failure::Guarded => Some(Why::Guarded),
                 Failure::PromptTooLong => Some(Why::TooLong),
+                Failure::Ended => None,
                 _ if decide::run::refused_for_safety(*failure, why) => Some(Why::Flagged),
                 _ => None,
             },

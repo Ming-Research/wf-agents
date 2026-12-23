@@ -43,10 +43,25 @@ pub(super) async fn ask_tell(address: SocketAddr, project: String, after: u64, t
     let asked = NewOverseerWords { after, text };
     let path = format!("/api/v1/projects/{}/overseer-messages", encoded(&project));
     let added: OverseerWordsAdded = send(address, Method::POST, &path, Some(&asked)).await?;
-    Ok(format!(
+    Ok(told_said(&project, after, &added))
+}
+
+/// What `tell` says of the words it added: that they were told, and how many requests of the architect stand unread
+/// after what the teller had read, with the command that reads them.
+fn told_said(project: &str, after: u64, added: &OverseerWordsAdded) -> String {
+    let told = format!(
         "Told the architect of {project}, as message {} of its messages with the overseer.",
         added.n
-    ))
+    );
+    match added.unread {
+        Some(0) => told,
+        Some(unread) => format!(
+            "{told} {unread} of the architect's requests after message {after} are unread, which these words do not \
+             answer: wf-agents overseer-messages {project} --from {}",
+            after.saturating_add(1)
+        ),
+        None => format!("{told} Whether it has requests you have not read could not be told."),
+    }
 }
 
 /// How many messages, in words.
@@ -359,6 +374,23 @@ mod tests {
         assert_eq!(
             page_path("a b", Some(3), 5),
             "/api/v1/projects/a%20b/overseer-messages?before=8&count=5"
+        );
+    }
+
+    // `tell` says how many requests of the architect stand unread after what the teller had read, with the command that
+    // reads them from the next message, and nothing of it where none do. Fails where the count or the command is left
+    // out or wrong.
+    #[test]
+    fn what_tell_says_names_the_unread_requests_and_the_command_that_reads_them() {
+        let said = |unread| told_said("wf", 7, &OverseerWordsAdded { n: 12, unread });
+        assert_eq!(
+            said(Some(0)),
+            "Told the architect of wf, as message 12 of its messages with the overseer."
+        );
+        assert_eq!(
+            said(Some(2)),
+            "Told the architect of wf, as message 12 of its messages with the overseer. 2 of the architect's requests \
+             after message 7 are unread, which these words do not answer: wf-agents overseer-messages wf --from 8"
         );
     }
 }

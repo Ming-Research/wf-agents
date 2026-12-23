@@ -10,8 +10,6 @@ use carry::building::{Build, Github, TAR};
 use carry::programs::{Purpose, command_std};
 use hyper::Method;
 use tokio::runtime::Runtime;
-use web::build::Built;
-use web::works::Engine;
 
 use super::{Fetched, Outside, Staged, Started, bounded, stage, swap};
 use crate::talk;
@@ -134,13 +132,13 @@ impl Outside for Real {
     }
 
     fn started(&self) -> Result<Started, String> {
-        let built: Built = self.runtime.block_on(talk::send(
+        let built: BuiltCommit = self.runtime.block_on(talk::send(
             self.address,
             Method::GET,
             "/api/v1/engine/build",
             None::<&()>,
         ))?;
-        let engine: Engine =
+        let engine: RunningScope =
             self.runtime
                 .block_on(talk::send(self.address, Method::GET, "/api/v1/engine", None::<&()>))?;
         Ok(Started {
@@ -148,6 +146,25 @@ impl Outside for Real {
             stopped: engine.scope.open.is_empty(),
         })
     }
+}
+
+/// What this program reads of a started engine's answers: the engine installed may be newer than it and say more, or
+/// say what it reads in another shape around them, so it reads nothing else.
+#[derive(serde::Deserialize)]
+pub(super) struct BuiltCommit {
+    pub(super) commit: String,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct RunningScope {
+    #[serde(default)]
+    pub(super) scope: OpenScope,
+}
+
+#[derive(Default, serde::Deserialize)]
+pub(super) struct OpenScope {
+    #[serde(default)]
+    pub(super) open: Vec<serde::de::IgnoredAny>,
 }
 
 /// Unpacks the artifact's tar into this directory, which is new and empty and the download's own, with the system's
@@ -243,4 +260,19 @@ fn said_by(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let lines: Vec<&str> = text.lines().collect();
     bounded(&lines, "run the program by hand to read the rest")
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+
+    #[test]
+    fn a_started_engines_answers_are_read_where_they_lack_or_add_fields() {
+        let built: BuiltCommit = serde_json::from_str(r#"{"commit":"8b0162944","more":1}"#).unwrap();
+        assert_eq!(built.commit, "8b0162944");
+        let engine: RunningScope = serde_json::from_str(r#"{"scope":{"open":[1],"held":2}}"#).unwrap();
+        assert_eq!(engine.scope.open.len(), 1);
+        let engine: RunningScope = serde_json::from_str("{}").unwrap();
+        assert!(engine.scope.open.is_empty());
+    }
 }

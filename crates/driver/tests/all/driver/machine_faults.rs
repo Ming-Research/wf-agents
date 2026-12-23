@@ -298,6 +298,15 @@ fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after
     let refused = refuses(&mut h);
     let names: Vec<(&str, u64)> = refused.iter().map(|r| (r.measure.as_str(), r.observation)).collect();
     assert_eq!(names, [("compiler-compare", number), ("compute-regression", number)]);
+    let blocked = h.d().blocked_measurements(ENGINE).expect("the store answers");
+    assert_eq!(
+        blocked,
+        refused
+            .iter()
+            .map(|r| (PROJECT.to_string(), r.clone()))
+            .collect::<Vec<_>>(),
+        "every measurement kept is listed with its project"
+    );
     assert!(
         refused
             .iter()

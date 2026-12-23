@@ -10,6 +10,7 @@ mod calls;
 mod cancelling;
 mod changing_nothing;
 mod ending;
+mod ending_rounds;
 mod engine_asks;
 mod events;
 mod failing;

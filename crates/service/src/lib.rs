@@ -91,17 +91,17 @@ pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
     FileChanged, Fork, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation,
     ForkPreview, ForkProblem, ForkProgress, ForkRecovery, ForkResend, ForkResultFile, ForkTeller, ForkTreeTrial,
-    Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasurementStatus, MeasurementWatch,
-    Network, OfWork, OpenPull, Outside, Ping, PingReply, PreviewCache, Pricing, Pull, PullClosed, PullClosedSaid,
-    PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal,
-    Release, ReleaseReply, ResendProblem, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token,
-    Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasureCancel, MeasurementStatus,
+    MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping, PingReply, PreviewCache, Pricing, Pull, PullClosed,
+    PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply,
+    RehearsalRefusal, Release, ReleaseReply, ResendProblem, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
+    Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::record_fault_words;
 pub use driver::{
     Along, Awaited, Children, Crowded, Going, InUse, Instead, Judging, Opened, OpenedProject, ProgramRead, Queued,
-    Said, Under, Window, WorkUse,
+    Reported, Said, TurnHeld, Under, Window, WorkUse,
 };
 pub use fork_tool::{result as fork_tool_result, written as fork_written};
 pub use levels::{Level, Levels, LevelsFault, ordered as ordered_levels};
@@ -406,6 +406,8 @@ fn event_name(event: &Event) -> &'static str {
         Event::Cancelled { .. } => "Cancelled",
         Event::MergedOutside { .. } => "MergedOutside",
         Event::Reopened { .. } => "Reopened",
+        Event::EndRound { .. } => "EndRound",
+        Event::CancelMeasure { .. } => "CancelMeasure",
         Event::Returned { .. } => "Returned",
         Event::Failed { .. } => "Failed",
         Event::Done { .. } => "Done",
@@ -819,17 +821,36 @@ pub enum Act {
     Resume { why: Option<String> },
     /// Cancels the work's item, for this reason where one is given.
     Cancel { why: Option<String> },
+    /// Ends the agent's round of the work that is under way, to have the run given it again, for this reason: the
+    /// owner's act, or the overseer's for them.
+    EndRound { why: String },
+    /// Cancels a measurement of a call of the tool that runs the project's tests, by its name, or, where the call
+    /// names it more than once, by its place among those it names too, for this reason: the owner's act, or the
+    /// overseer's for them.
+    CancelMeasure {
+        call: HaltId,
+        name: String,
+        place: Option<usize>,
+        why: String,
+    },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
     Say { to: engine::spoken::To, words: String },
     /// Answers this version of a question, by its number among the versions of its cell's questions, taking this
-    /// option, counted from one, and nothing else.
+    /// option, counted from one, with why where whoever answers gives a reason.
     Answer {
         question: String,
         version: u64,
         option: u64,
+        /// The reason a session that answers for the owner gives; the owner's own answer has none.
+        why: Option<String>,
     },
-    /// Chooses the option of this question in the item's talk.
-    AnswerItemQuestion { message: u64, version: u64, option: u64 },
+    /// Chooses the option of this question in the item's talk: the owner's, or the overseer's for them, with why.
+    AnswerItemQuestion {
+        message: u64,
+        version: u64,
+        option: u64,
+        why: Option<String>,
+    },
     /// Writes the architect's remark on this version of a question, by its number among the versions of its cell's
     /// questions, for the owner to read with it.
     Remark {
@@ -861,7 +882,7 @@ pub type AddedItem = (ItemNumber, WorkNumber, Vec<Crowded>);
 
 /// Changes asked together and made: whether each changed its item, and each item they left with more open children
 /// than the warning.
-pub type ItemsChanged = (Vec<bool>, Vec<Crowded>);
+pub type ItemsChanged = (Vec<bool>, Vec<Crowded>, Vec<String>);
 
 /// What came of an act the loop took: of one that says the owner's words, the cell the engine gave them to; of a
 /// cancel, each item it left with more open children than the warning; of one that says something in the item's talk,
@@ -870,7 +891,11 @@ pub type ItemsChanged = (Vec<bool>, Vec<Crowded>);
 pub struct Acted {
     pub reached: Option<CellId>,
     pub crowded: Vec<Crowded>,
+    /// What is said of each item whose main dependency the act moved, a sentence each ([`moved_mains`]).
+    pub moved: Vec<String>,
     pub said: Option<u64>,
+    /// Where words said wait because the work is held back, by the cell its walk holds it at.
+    pub held_at: Option<CellId>,
 }
 
 /// Each project whose main is red, with since when, and each whose main could not be read, with since when: what the
@@ -960,8 +985,30 @@ pub enum Missing {
 pub enum Refusal {
     /// The driver did not do it.
     Failed(Failed),
-    /// The item question is for the owner to answer.
+    /// The item question is for the owner, or the overseer for them, to answer.
     ItemAnswerNeedsOwner,
+    /// The overseer answers an item question only with why.
+    ItemAnswerNeedsWhy,
+    /// The question's answer may start the item, which the owner alone decides.
+    ItemAnswerStartsTheItem,
+    /// A round is ended by the owner, or the overseer for them.
+    EndRoundNeedsOwner,
+    /// A round is ended only with why.
+    EndRoundNeedsWhy,
+    /// The work has no round of an agent under way, the only kind ended: an act of the engine's own, a check or a merge,
+    /// is not.
+    NoAgentRound(WorkNumber),
+    /// A measurement is cancelled by the owner, or the overseer for them.
+    CancelMeasureNeedsOwner,
+    /// A measurement is cancelled only with why.
+    CancelMeasureNeedsWhy,
+    /// The work has no call of the tests under way that measures the named measurement at the place given: what the
+    /// call measures, each with its place and inputs, where the call is under way.
+    NoMeasurement(HaltId, Vec<String>),
+    /// The call names the measurement more than once: each with its place and inputs.
+    SeveralMeasurements(Vec<String>),
+    /// The measurement came to its end, so there is nothing left of it to cancel.
+    MeasurementEnded,
     /// The call is no run at its limit, which is all the owner lets go on.
     NotAtItsLimit(HaltId),
     /// The token of an account to be added was not kept, or the login of one did not pass its check, for this reason, in
@@ -2420,7 +2467,7 @@ impl Service {
                     Ok((changed, todos, crowded)) => {
                         items = changed.iter().any(|changed| *changed);
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
-                        let _ = reply.send(Ok((changed, crowded)));
+                        let _ = reply.send(Ok((changed, crowded, Vec::new())));
                         self.hand(now, todos)?;
                     }
                     Err(failed) => {
@@ -2441,11 +2488,13 @@ impl Service {
                 reply,
             } => {
                 let now = self.now()?;
+                let mains = self.driver.mains().clone();
                 match self.driver.change(now, Some(&why), &by, changes) {
                     Ok((changed, todos, crowded)) => {
                         items = changed.iter().any(|changed| *changed);
+                        let moved = words::moved_mains(&mains, self.driver.mains());
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
-                        let _ = reply.send(Ok((changed, crowded)));
+                        let _ = reply.send(Ok((changed, crowded, moved)));
                         self.hand(now, todos)?;
                     }
                     Err(failed) => {
@@ -2648,6 +2697,36 @@ impl Service {
         self.clock.now().map_err(Fault::Clock)
     }
 
+    /// The message of the talk that this name of a question is, `item-question-N`, as the lists of what waits name it,
+    /// where no cell of the work asks a question of that name.
+    fn talk_question_named(&self, work: WorkNumber, question: &str) -> Option<u64> {
+        // default: a name that is not `item-question-N` names no message of the talk.
+        let message = question.strip_prefix("item-question-")?.parse().ok()?;
+        let asked = (self.driver.work(work)).is_some_and(|kept| kept.work.records.latest_asked(question).is_some());
+        (!asked).then_some(message)
+    }
+
+    /// Whether the actor may choose an option of the question of the talk: the owner, or the overseer for them with
+    /// why, but not where an option acts on the item's start, which the owner alone decides.
+    fn may_answer_in_talk(&self, work: WorkNumber, message: u64, by: &Actor, why: Option<&str>) -> Result<(), Refusal> {
+        if *by == Actor::Owner {
+            return Ok(());
+        }
+        if !by.is_owner_or_overseer() {
+            return Err(Refusal::ItemAnswerNeedsOwner);
+        }
+        if why.is_none_or(|why| why.trim().is_empty()) {
+            return Err(Refusal::ItemAnswerNeedsWhy);
+        }
+        let starts = (self.driver.work(work))
+            .and_then(|kept| work::talk::question(kept.work, message))
+            .is_some_and(|question| question.controls_start());
+        match starts {
+            true => Err(Refusal::ItemAnswerStartsTheItem),
+            false => Ok(()),
+        }
+    }
+
     /// The owner's act as what happened to the work, given to the driver, with what came of it: of words said, the cell
     /// the engine chose for them, as it chooses it on the work as it stands before it takes them.
     fn act(&mut self, now: Time, work: WorkNumber, act: Act, by: &Actor) -> Result<(Vec<Todo>, Acted), Refusal> {
@@ -2696,10 +2775,62 @@ impl Service {
                     .item
                     .number;
                 let asked = vec![(item, Asked::Cancel)];
+                let mains = self.driver.mains().clone();
                 let (_, todos, crowded) =
                     (self.driver.change(now, why.as_deref(), by, asked)).map_err(Refusal::Failed)?;
                 acted.crowded = crowded;
+                acted.moved = words::moved_mains(&mains, self.driver.mains());
                 return Ok((todos, acted));
+            }
+            Act::EndRound { why } => {
+                if !by.is_owner_or_overseer() {
+                    return Err(Refusal::EndRoundNeedsOwner);
+                }
+                if why.trim().is_empty() {
+                    return Err(Refusal::EndRoundNeedsWhy);
+                }
+                let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let records = &kept.work.records;
+                let runs: Vec<RunId> = (records.unended_runs().into_iter())
+                    .filter(|run| records.run_open(*run))
+                    .filter(|run| {
+                        (records.started_of(*run))
+                            .is_some_and(|started| kept.cell(&started.cell).is_some_and(|cell| cell.agent))
+                    })
+                    .collect();
+                if runs.is_empty() {
+                    return Err(Refusal::NoAgentRound(work));
+                }
+                person.why = Some(why);
+                let mut todos = Vec::new();
+                for run in runs {
+                    let ended = Event::EndRound { run };
+                    todos.extend((self.driver.happened_by(now, work, Some(&person), ended)).map_err(Refusal::Failed)?);
+                }
+                return Ok((todos, acted));
+            }
+            Act::CancelMeasure { call, name, place, why } => {
+                if !by.is_owner_or_overseer() {
+                    return Err(Refusal::CancelMeasureNeedsOwner);
+                }
+                if why.trim().is_empty() {
+                    return Err(Refusal::CancelMeasureNeedsWhy);
+                }
+                let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let place = measurement_of(kept.work, call, &name, place)?;
+                let cancel = MeasureCancel {
+                    work,
+                    call,
+                    item: kept.item,
+                    place,
+                    by,
+                    why: &why,
+                };
+                if !self.carriers.tools.cancel_measure(&cancel) {
+                    return Err(Refusal::MeasurementEnded);
+                }
+                person.why = Some(why);
+                Event::CancelMeasure { call, place }
             }
             Act::Say { to, words } => {
                 let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
@@ -2733,21 +2864,32 @@ impl Service {
                 question,
                 version,
                 option,
-            } => Event::Answer {
-                question,
-                version,
-                option,
-                // This act takes the option alone: no reason comes by it.
-                why: None,
+                why,
+            } => match self.talk_question_named(work, &question) {
+                Some(message) => {
+                    self.may_answer_in_talk(work, message, by, why.as_deref())?;
+                    person.why = why;
+                    Event::AnsweredInTalk {
+                        message,
+                        version,
+                        option,
+                    }
+                }
+                None => Event::Answer {
+                    question,
+                    version,
+                    option,
+                    why,
+                },
             },
             Act::AnswerItemQuestion {
                 message,
                 version,
                 option,
+                why,
             } => {
-                if *by != Actor::Owner {
-                    return Err(Refusal::ItemAnswerNeedsOwner);
-                }
+                self.may_answer_in_talk(work, message, by, why.as_deref())?;
+                person.why = why;
                 Event::AnsweredInTalk {
                     message,
                     version,
@@ -2802,7 +2944,15 @@ impl Service {
                 return Ok((todos, acted));
             }
         };
+        let spoke = matches!(event, Event::Said { .. } | Event::Talked { .. });
         let todos = (self.driver.happened_by(now, work, Some(&person), event)).map_err(Refusal::Failed)?;
+        // Words that wake no cell while the work is held back are answered as waiting, and where.
+        if spoke {
+            acted.held_at = match (self.driver.work(work)).map(|kept| kept.decision()) {
+                Some(decide::Decision::Paused { cell } | decide::Decision::Stopped { cell, .. }) => Some(cell),
+                _ => None,
+            };
+        }
         Ok((todos, acted))
     }
 
@@ -3694,7 +3844,7 @@ impl Service {
 
     /// Reads the exact answer named by a talk entry, independently of the paged item view.
     fn talk_answer(&self, round: &Round, version: &(BlockId, Seq), item: ItemNumber) -> Option<String> {
-        use driver::entries::{TALK_ANSWER, TALK_ANSWER_DETAILS, TALK_ANSWER_UNAVAILABLE, TALKS};
+        use driver::entries::{TALK_ANSWER, TALK_ANSWER_DETAILS, TALK_ANSWER_UNAVAILABLE, TALK_ANSWER_WHY, TALKS};
         use flow::agents::{fill, filled_place};
 
         let block = round.flow.blocks.get(&version.0)?;
@@ -3712,6 +3862,8 @@ impl Service {
         let message = part("message")?;
         let question_version = part("version")?;
         let option = part("option")?;
+        // default: an entry written by a flow that named no chooser was the owner's.
+        let chooser = filled_place(reference, content.trim_end_matches('\n'), "chooser").unwrap_or("The owner");
         let read = || {
             let found = self.driver.work(self.driver.work_of_item(item)?)?;
             if found.item.project != round.item.project {
@@ -3723,14 +3875,22 @@ impl Service {
                 return None;
             }
             let chosen = question.option(option)?;
-            let details = fill(
+            let mut details = fill(
                 block.writes.must(TALK_ANSWER_DETAILS),
                 &[
+                    ("chooser", chooser),
                     ("ask", &question.ask),
                     ("does", &chosen.way.does),
                     ("follows", &chosen.way.follows),
                 ],
             );
+            let why = found.work.acted_for(accepted.at).and_then(|acted| acted.why.as_deref());
+            if let Some(why) = why {
+                details = format!(
+                    "{details}\n{}",
+                    fill(block.writes.must(TALK_ANSWER_WHY), &[("why", why)])
+                );
+            }
             let action = match chosen.action {
                 work::talk::ChoiceAction::Record => return Some(details),
                 work::talk::ChoiceAction::Unhold => "answer_unhold",
@@ -4381,6 +4541,11 @@ impl Service {
 }
 
 impl Handle {
+    /// The project the engine works on itself, which works of no project are taken as of.
+    pub fn engine_project(&self) -> &str {
+        &self.carriers.engine_project
+    }
+
     /// Reads the works as the driver holds them, between two things the loop takes.
     pub async fn read<T: Send + 'static>(
         &self,
@@ -5303,6 +5468,40 @@ fn known_for(
 fn kind_of(kept: &driver::Kept<'_>, cell: &CellId) -> Option<Kind> {
     kept.cell(cell)
         .map(|c| if c.agent { Kind::Agent } else { Kind::Engine })
+}
+
+/// The place, among those the call of the tests names, of the measurement to cancel: the one of this name, at this place
+/// where one is given. Refused where the call has its result or names no such measurement, and, with no place given,
+/// where it names it more than once.
+fn measurement_of(work: &work::Work, call: HaltId, name: &str, place: Option<usize>) -> Result<usize, Refusal> {
+    let under_way = work.records.open_halts().iter().any(|open| open.halt == call);
+    let input = match work.halts.get(&call) {
+        Some(Halt::Asked(Ask::Tool { name, input })) if under_way && name == driver::timed::RUN_TESTS => input,
+        _ => return Err(Refusal::NoMeasurement(call, Vec::new())),
+    };
+    let asked = serde_json::from_str::<serde_json::Value>(input)
+        // default: a request that reads as no JSON measures nothing.
+        .ok()
+        .and_then(|read| read.get("measure").and_then(|measure| measure.as_array().cloned()));
+    // default: a request that names no measurement measures none.
+    let asked = asked.unwrap_or_default();
+    let named = |at: usize| asked[at].get("name").and_then(|name| name.as_str()).map(str::trim);
+    let said = |at: usize| {
+        // default: a measurement the request gives no inputs takes its declaration's.
+        let inputs = asked[at].get("inputs").map(ToString::to_string).unwrap_or_default();
+        // default: an entry of the request with no name is shown as unnamed.
+        let name = named(at).unwrap_or("?");
+        format!("place {at}: {name} {inputs}")
+    };
+    let of_name: Vec<usize> = (0..asked.len()).filter(|at| named(*at) == Some(name)).collect();
+    match (place, of_name.as_slice()) {
+        (Some(place), _) if of_name.contains(&place) => Ok(place),
+        (None, [only]) => Ok(*only),
+        (None, [_, _, ..]) => Err(Refusal::SeveralMeasurements(
+            of_name.iter().map(|at| said(*at)).collect(),
+        )),
+        _ => Err(Refusal::NoMeasurement(call, (0..asked.len()).map(said).collect())),
+    }
 }
 
 /// Whether the todo hands out a call of the tool `act`, whose batch is made before every other call handed out with it.

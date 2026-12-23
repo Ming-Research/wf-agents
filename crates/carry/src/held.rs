@@ -24,6 +24,7 @@ use tokio::sync::watch;
 use work::Left;
 use work::timed::NamedTest;
 
+use crate::dropping::{Dropped, Dropping};
 use crate::host::Asking;
 
 /// The rounds or the calls a carrier was given, by their key.
@@ -54,6 +55,9 @@ pub(crate) enum Failing<R> {
 pub(crate) struct Stop {
     /// Where it is told: true once it was. Never told where the way to tell it was dropped.
     told: watch::Receiver<bool>,
+    /// The measurements of the call that are cancelled, and the place of the one carried out now.
+    dropping: Arc<Dropping>,
+    measuring: Mutex<Option<usize>>,
     /// The way to say where it stands; none where nobody listens.
     saying: Option<Saying>,
     /// What each part of what is carried out says it stands at, and what was said last.
@@ -198,6 +202,8 @@ impl Stop {
     fn new(told: watch::Receiver<bool>) -> Stop {
         Stop {
             told,
+            dropping: Arc::default(),
+            measuring: Mutex::default(),
             saying: None,
             says: Mutex::new(Says::default()),
             workflow_call: None,
@@ -219,6 +225,39 @@ impl Stop {
             measurement: None,
             clock: Clock::new(),
             read_notes: Mutex::default(),
+        }
+    }
+
+    /// The cancels of the call's measurements.
+    pub(crate) fn dropping(mut self, dropping: Arc<Dropping>) -> Stop {
+        self.dropping = dropping;
+        self
+    }
+
+    fn measuring_now(&self) -> MutexGuard<'_, Option<usize>> {
+        // default: a poisoned lock is taken as it is, as each change is one assignment.
+        self.measuring.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Says which measurement of the call is carried out now; none once it is done, after which it takes no cancel.
+    pub(crate) fn measure(&self, place: Option<usize>) {
+        let was = std::mem::replace(&mut *self.measuring_now(), place);
+        if let (Some(was), None) = (was, place) {
+            self.dropping.finish(was);
+        }
+    }
+
+    /// The cancel of the measurement carried out now, where there is one.
+    pub(crate) fn measure_dropped(&self) -> Option<Dropped> {
+        self.dropping.dropped((*self.measuring_now())?)
+    }
+
+    /// Comes once the measurement carried out now is cancelled; never, where none is carried out.
+    pub(crate) async fn until_dropped(&self) {
+        let place = *self.measuring_now();
+        match place {
+            Some(place) => self.dropping.until_dropped(place).await,
+            None => std::future::pending().await,
         }
     }
 

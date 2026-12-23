@@ -29,7 +29,13 @@ pub enum Fill {
     /// A part of the message that the session keeps, as data are kept, by its `part` in the flow's message and the
     /// digest of its text as it was sent ([`Fill::part`]), by which a text that changed since is told apart: which work
     /// and item the session is for, what the cell returns, the cell's task.
-    Part { part: String, digest: String },
+    Part {
+        part: String,
+        digest: String,
+        /// How many characters the text is; none for a filling kept before this was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chars: Option<u64>,
+    },
     /// A version of a block, whole: the version is named by the place of the entry that wrote it.
     Whole { block: BlockId, version: Seq },
     /// A version of a block, as what changed in it since an earlier version: one the session held, or the one the cell
@@ -48,7 +54,17 @@ impl Fill {
         Fill::Part {
             part: part.to_string(),
             digest: crate::digest(text),
+            chars: Some(text.chars().count() as u64),
         }
+    }
+
+    /// Whether this is the same text of the same part as the other: what was sent is told apart by its digest, which a
+    /// filling kept before the characters were has alone.
+    pub fn same_part(&self, other: &Fill) -> bool {
+        matches!((self, other), (
+            Fill::Part { part, digest, .. },
+            Fill::Part { part: theirs, digest: their_digest, .. },
+        ) if part == theirs && digest == their_digest)
     }
 }
 
@@ -227,7 +243,8 @@ mod tests {
             Fill::part("task", "abc"),
             Fill::Part {
                 part: "task".into(),
-                digest: "a9993e364706816aba3e25717850c26c9cd0d89d".into()
+                digest: "a9993e364706816aba3e25717850c26c9cd0d89d".into(),
+                chars: Some(3),
             }
         );
         assert_eq!(Fill::part("task", "Write."), Fill::part("task", "Write."));

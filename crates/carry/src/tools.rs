@@ -28,10 +28,11 @@ use std::sync::Arc;
 use decide::HaltId;
 use flow::agents::{LockWords, ResultGiven, Tool, fill};
 use serde::Deserialize;
-use service::{CallReply, RecoveryCall, RecoveryRead, ToolCall, Tools as ToolsTrait};
+use service::{CallReply, MeasureCancel, RecoveryCall, RecoveryRead, ToolCall, Tools as ToolsTrait};
 use store::WorkNumber;
 use tokio::sync::Mutex;
 
+use crate::dropping::{Dropped, Dropping};
 use crate::git;
 use crate::held::{Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, Measure, Named, test_names_on_one_line};
@@ -67,6 +68,8 @@ struct Inner<H> {
     /// The calls given, by the work, the call and how many times the call was held in the records it was given with: a
     /// call given again after its wait is another to carry out.
     held: Held<(WorkNumber, HaltId, usize), CallReply>,
+    /// The cancels of the measurements of each call carried out, by the work and the call.
+    dropping: std::sync::Mutex<BTreeMap<(WorkNumber, HaltId), Arc<Dropping>>>,
     /// The tool `query`, closed until the settings open it.
     query: Querying,
     /// What a request for the lock files runs: the project's lock commands, and with what; a refresh of the project's
@@ -152,6 +155,7 @@ impl<H: Host> Tools<H> {
                 repository,
                 said,
                 held: Held::new(),
+                dropping: Default::default(),
                 query,
                 locking: Swap::new(Locking::none()),
             }),
@@ -211,7 +215,23 @@ impl<H: Host> ToolsTrait for Tools<H> {
         let Some(stop) = self.inner.held.hold(key, reply) else {
             return;
         };
+        // The cancels already recorded hold for a call carried out again after the engine started again.
+        let dropping = self.inner.dropping((call.work, call.call));
+        for one in (call.kept.measures_cancelled.after(0).iter()).filter(|one| one.call == call.call) {
+            if let Some(acted) = call.kept.acted_for(one.at) {
+                // default: whoever cancels a measurement gives a reason, so only a record that kept none says none.
+                let why = acted.why.clone().unwrap_or_default();
+                dropping.drop_measure(
+                    one.place,
+                    Dropped {
+                        by: acted.by.clone(),
+                        why,
+                    },
+                );
+            }
+        }
         let mut stop = (stop.saying(saying).hosting(hosting))
+            .dropping(dropping)
             .workflow_call(call.call, call.kept.clone())
             .measurements(
                 call.measurement.clone(),
@@ -320,6 +340,16 @@ impl<H: Host> ToolsTrait for Tools<H> {
         });
     }
 
+    fn cancel_measure(&self, cancel: &MeasureCancel<'_>) -> bool {
+        // A call not carried out now reads the cancel from the records as it is given again.
+        let one = Dropped {
+            by: cancel.by.clone(),
+            why: cancel.why.to_string(),
+        };
+        (self.inner.dropping_of((cancel.work, cancel.call)))
+            .is_none_or(|dropping| dropping.drop_measure(cancel.place, one))
+    }
+
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         self.prune(&call);
         let key = (call.work, call.call, call.kept.records.holds(call.call));
@@ -329,11 +359,30 @@ impl<H: Host> ToolsTrait for Tools<H> {
     }
 }
 
+impl<H> Inner<H> {
+    fn dropped_calls(&self) -> std::sync::MutexGuard<'_, BTreeMap<(WorkNumber, HaltId), Arc<Dropping>>> {
+        // default: a poisoned lock is taken as it is, as each change is one insert or removal.
+        self.dropping.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The cancels of the call's measurements, made where there are none yet.
+    fn dropping(&self, call: (WorkNumber, HaltId)) -> Arc<Dropping> {
+        self.dropped_calls().entry(call).or_default().clone()
+    }
+
+    /// The cancels of the call's measurements, where the call is carried out.
+    fn dropping_of(&self, call: (WorkNumber, HaltId)) -> Option<Arc<Dropping>> {
+        self.dropped_calls().get(&call).cloned()
+    }
+}
+
 impl<H> Tools<H> {
     /// Forgets the calls of the work whose result the loop has taken, as its records show them.
     fn prune(&self, call: &ToolCall) {
         let records = &call.kept.records;
         (self.inner.held).prune(|(work, id, _)| *work == call.work && records.done.iter().any(|d| d.halt == *id));
+        (self.inner.dropped_calls())
+            .retain(|(work, id), _| *work != call.work || !records.done.iter().any(|d| d.halt == *id));
     }
 }
 

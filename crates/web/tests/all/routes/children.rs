@@ -101,7 +101,7 @@ async fn an_add_a_change_and_a_cancel_answer_with_their_warnings_and_are_refused
         post(router, "/api/v1/items/changes", &main(6, 3)).await,
         (
             StatusCode::OK,
-            json!({ "changed": [true], "warnings": [warning(6, 2)] })
+            json!({ "changed": [true], "warnings": [warning(6, 2), "#3 is now drawn under #6, not under #2."] })
         )
     );
     assert_eq!(
@@ -119,6 +119,9 @@ async fn an_add_a_change_and_a_cancel_answer_with_their_warnings_and_are_refused
     );
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &cancel).await,
-        (StatusCode::OK, json!({ "warnings": [warning(6, 2)] }))
+        (
+            StatusCode::OK,
+            json!({ "warnings": [warning(6, 2), "#4 is now drawn under #6, not under #2."] })
+        )
     );
 }

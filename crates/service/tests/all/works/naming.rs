@@ -433,6 +433,7 @@ async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the
                 message,
                 version: 1,
                 option,
+                why: None,
             },
         );
         assert!(acted.is_ok() && taken.is_ok(), "{acted:?} {taken:?}");

@@ -235,7 +235,7 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
             "It stands under the wave."
         ]),
         "#7 depends on #3: its work waits for it to end.\n#7 depends on #3 by its main dependency: the page draws #3 \
-         whole under #7.\n"
+         whole under #7.\n#3 is now drawn under #7, not under #2.\n"
     );
     assert_eq!(
         engine.says(&["set-main", "7", "3", "--why", "Again."]),
@@ -280,7 +280,8 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
     engine.says(&["reopen", "7", "--why", "Not joined after all."]);
     assert_eq!(
         engine.says(&["change", "--why", "It stands under the wave.", "7:main=3"]),
-        "#7 depends on #3 by its main dependency: the page draws #3 whole under #7.\n"
+        "#7 depends on #3 by its main dependency: the page draws #3 whole under #7.\n#3 is now drawn under #7, not under \
+         #2.\n"
     );
     let shown = engine.says(&["show", "3"]);
     assert!(
@@ -292,7 +293,7 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
     // of those that reach no other, and asking for #7 again is refused.
     assert_eq!(
         engine.says(&["add-dependency", "7", "5", "--why", "It uses the greeting."]),
-        "#7 depends on #5: its work waits for it to end.\n"
+        "#7 depends on #5: its work waits for it to end.\n#3 is now drawn under #2, not under #7.\n"
     );
     let shown = engine.says(&["show", "3"]);
     assert!(
@@ -627,4 +628,21 @@ fn what_happened_to_an_item_is_given_a_hundred_entries_at_a_time_the_latest_firs
     tagged.sort_unstable();
     tagged.dedup();
     assert_eq!(tagged.len(), 120);
+}
+
+// A cancel of a work whose round takes long to stop is taken: the command succeeds and says the work ends once what is
+// under way stops. Fails where it answers that the work is not cancelled.
+#[test]
+fn a_cancel_while_a_round_is_under_way_is_taken_and_says_the_work_ends_once_it_stops() {
+    let script = "[[flows.trial.rounds]]\ncell = \"plan\"\ntook = { ms = 600000 }\nstops_ms = 600000\n";
+    let place = Place::new(script);
+    let engine = Engine::start(&place);
+    engine.add(&add("Greet the user", "request=Please."));
+    engine.says(&["open", "3"]);
+    engine.until(&["show", "3"], |line| line.contains("run 1 of plan"));
+    let said = engine.says(&["cancel", "3", "--why", "Not wanted now."]);
+    assert!(
+        said.contains("The cancel of work W3 is taken: it ends once what is under way of it stops. Now: "),
+        "{said}"
+    );
 }

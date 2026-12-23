@@ -110,7 +110,9 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 /// - `engine_observed`: the engine added the observation `{observation}` of the project, saying `{said}`.
 /// - `past_lines`: the round `{number}` of the run `{run}` of the cell `{cell}` of the item's work went past the line
 ///   drawn from past rounds, in
-///   `{what}`: `past_cost`, `past_time` or `past_both`.
+///   `{what}`: `past_cost`, `past_time` or `past_both`; `{took}` is `past_took`, its calls to the model over its tries and
+///   its cost, or nothing for a round of an act of the engine's own,
+///   which is `past_unpriced` where some of the cost is not known.
 /// - `cancelled_elsewhere`: the item `{other}` of the project `{project}`, which the item depends on, was cancelled by
 ///   `{who}`.
 /// - `holds`: the items of the project on hold, `{holds}`: for each item put on hold itself, in the project's order,
@@ -120,7 +122,7 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 ///   words of the reason they gave, after the sentence, where they gave one; `between`, between two items or names.
 /// - `not_found`: what stands in place of a part of an entry the records do not give, the entry being written all the
 ///   same.
-pub const HAPPENED_WORDS: [&str; 47] = [
+pub const HAPPENED_WORDS: [&str; 49] = [
     "added",
     "completed",
     "main_red",
@@ -157,6 +159,8 @@ pub const HAPPENED_WORDS: [&str; 47] = [
     "past_cost",
     "past_time",
     "past_both",
+    "past_took",
+    "past_unpriced",
     "cancelled_elsewhere",
     "holds",
     "on_hold",
@@ -2121,12 +2125,42 @@ impl Driver {
                     (true, false) => words("past_cost"),
                     (false, _) => words("past_time"),
                 };
+                let of = self.held_of(*item);
+                // A round of an act of the engine's own makes no call to the model, so its entry says none.
+                let act = of.is_some_and(|of| {
+                    let cell = (of.work.records.started.iter()).find(|started| started.run == *run);
+                    let spec = cell.and_then(|started| of.flow.cells.iter().find(|spec| spec.id == started.cell));
+                    spec.is_some_and(|spec| spec.act.is_some())
+                });
+                let calls = of.and_then(|of| {
+                    let tries = (of.work.measured.iter()).filter(|m| m.run == *run && m.round == *number);
+                    // Each try's calls are its own, and the round's cost is of them all.
+                    let calls = tries
+                        .map(|m| u64::from(m.measures.model_calls))
+                        .reduce(|sum, more| sum + more);
+                    calls.map(|calls| calls.to_string())
+                });
+                let cost = of.and_then(|of| of.work.spent.get(&(*run, *number))).map(|spent| {
+                    let dollars = format!("${:.2}", spent.took.usd_micros as f64 / 1e6);
+                    match spent.took.unpriced {
+                        true => fill(words("past_unpriced"), &[("cost", &dollars)]),
+                        false => dollars,
+                    }
+                });
+                let took = match act {
+                    true => String::new(),
+                    false => fill(
+                        words("past_took"),
+                        &[("calls", &or_not_found(calls)), ("cost", &or_not_found(cost))],
+                    ),
+                };
                 let found = [
                     ("item", self.named(*item)),
                     ("cell", or_not_found(cell)),
                     ("what", what.to_string()),
                     ("run", run.0.to_string()),
                     ("number", number.to_string()),
+                    ("took", took),
                 ];
                 fill(
                     words("past_lines"),

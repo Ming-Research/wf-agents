@@ -56,7 +56,9 @@ fn a_failed_round_and_the_engines_pause_are_said_with_the_reason() {
         "{shown}"
     );
 
-    assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
+    // Where it stands once let on depends on how far the round has got.
+    let resumed = engine.says(&["resume", "3"]);
+    assert!(resumed.starts_with("Work W3 goes on. Now: "), "{resumed}");
     engine.until(&["list", "--all"], |line| {
         plain_line(line) == "#3 (project script) \"Greet the user\" at level 1, W3 on trial: merged"
     });

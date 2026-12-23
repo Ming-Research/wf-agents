@@ -130,6 +130,10 @@ impl Storage for Unreadable {
         self.store.moving_on()
     }
 
+    fn moving_on_changes(&self, limit: usize) -> Result<Vec<store::SwitchChange>, Fault> {
+        self.store.moving_on_changes(limit)
+    }
+
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
         self.store.set_moving_on(moving, at)
     }

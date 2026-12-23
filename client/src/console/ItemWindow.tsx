@@ -3188,6 +3188,11 @@ function ItemQuestionCard({ question, wait, chosen, pick, discuss }: {
     // default: a withdrawn question has no option chosen, whatever was picked before it was withdrawn.
     chosen: withdrawn ? null : question.answer === null ? chosen : question.answer - 1,
     confirmed,
+    // Who chose it and why, as a cell's question shows them.
+    ...(question.answer === null
+      ? {}
+      // default: a choice with no reason has none to show.
+      : { answer: { option: question.answer, at: 0, why: question.answeredWhy ?? null, wrote: null, actor: question.answeredBy } }),
     holds: !confirmed && !withdrawn && wait !== undefined,
   };
   const open = !confirmed && !withdrawn;

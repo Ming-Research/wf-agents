@@ -962,6 +962,28 @@ CREATE TABLE made_again (
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
+-- Each round the owner or the overseer asked to end, at the place of their act: who asked, and why, are the row of
+-- `acted` at the same place. The round is stopped, and fails for it.
+CREATE TABLE end_asked (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    run INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, run) REFERENCES started (work, run)
+);
+
+-- Each measurement of a call of `run_tests` that the owner or the overseer cancelled, by its place among those the
+-- request names: who cancelled it, and why, are the row of `acted` at the same place.
+CREATE TABLE measure_cancelled (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    place INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
+);
+
 -- What came of each answer to a `query` call that was taken, the first of a call or one of the call made again, at the
 -- place of the entry that took it (its `done` or `made_again`). No row: not kept, as of a call of another tool, one
 -- withdrawn, and an answer taken before these were kept.
