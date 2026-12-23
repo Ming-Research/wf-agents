@@ -864,6 +864,7 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 expected: Default::default(),
                 protected_reasons: Default::default(),
+                branch_tree: None,
             };
             work.back.insert((run, 1), back.into());
         }
@@ -1416,6 +1417,7 @@ pub(crate) mod tests {
             seen: Vec::new(),
             expected: Default::default(),
             protected_reasons: Box::new(looked.reasons.clone()),
+            branch_tree: None,
         };
         crate::reasons::tests::came_back(work, RunId(9), back);
     }

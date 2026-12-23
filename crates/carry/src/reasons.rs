@@ -716,6 +716,7 @@ protected_reasons = "latest"
             seen: Vec::new(),
             expected,
             protected_reasons: Default::default(),
+            branch_tree: None,
         }
     }
 }

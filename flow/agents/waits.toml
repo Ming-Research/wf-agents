@@ -278,7 +278,8 @@ queue_state_young = "not judged, as its earlier hours are too few"
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names; a
 # question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;
 # `limit`, `{by}` the cell that sent it back `{runs}` times in a row; `calls`, the cell's last `{runs}` runs in a row,
-# each dealing with nothing and asking for calls with no request new to the cell's row of calls among them, `calls` where
+# each dealing with nothing and asking for calls with no request new to the cell's row of calls and no change of the
+# work's branch new to it among them, `calls` where
 # the flow's limit stands, `calls_own` where the line of `{samples}` such rows of the cell's own gave it and
 # `calls_flow` where that of `{samples}` such rows of every cell of the flow did, `{allowed}` the most such runs in a
 # row the line allows; `left`, the cell's last `{runs}` returns in a row, each asking for no call, each leaving `{blocks}`

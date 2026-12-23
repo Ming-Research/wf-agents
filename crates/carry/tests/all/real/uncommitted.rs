@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use decide::records::CallEvidence;
 use decide::run::Unmet;
 use decide::{Decision, End, RunId};
 use engine::Event;
@@ -733,4 +734,50 @@ async fn a_directory_the_check_command_leaves_read_only_does_not_hold_the_work_b
     real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
         .await;
     assert_eq!(real.decision(work), Decision::Ended(End::Merged));
+}
+
+/// The trees the work's records keep of the branch as the rounds that asked for calls ended, each with its run.
+fn branch_trees(kept: &work::Work) -> Vec<(RunId, String)> {
+    (kept.records.call_progress.iter())
+        .filter_map(|entry| match &entry.evidence {
+            CallEvidence::BranchTree { run, tree, .. } => Some((*run, tree.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+// A round of a line that may change the work that asks for a call keeps the tree of all its branch holds, which the limit
+// of calls judges progress by; what moves under a line that only reads is none of its doing, so its asking rounds keep
+// none. Fails where the build's round keeps none, what is kept is not the tree of a commit of the work, or the review's
+// round keeps one.
+#[tokio::test]
+async fn only_an_asking_round_of_a_line_that_may_change_the_work_keeps_the_tree_of_its_branch() {
+    let fake = Fake {
+        build_then_asks: true,
+        review_then_asks: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::ReviewAsks, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
+        .await;
+    let kept = real.work(work);
+    assert_eq!(kept.records.halted.len(), 2, "the build and the review each asked once");
+    let trees = branch_trees(&kept);
+    let [(run, tree)] = &trees[..] else {
+        panic!("only the build's round keeps a tree: {trees:?}");
+    };
+    let build = kept
+        .records
+        .started
+        .iter()
+        .find(|started| started.cell.as_str() == "build");
+    assert_eq!(build.map(|started| started.run), Some(*run));
+    let commits = git_in(&real.repo, &["log", "--all", "--format=%T"]);
+    assert!(
+        commits.lines().any(|of| of == tree),
+        "{tree} is no commit's tree: {commits}"
+    );
+    git_in(&real.repo, &["rev-parse", "--verify", &format!("{tree}:built.txt")]);
 }

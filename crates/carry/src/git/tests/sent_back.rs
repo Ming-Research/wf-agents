@@ -53,6 +53,7 @@ fn round_kept(work: &mut Work, kept: Kept) {
         seen: Vec::new(),
         expected: kept.0,
         protected_reasons: Box::new(kept.1),
+        branch_tree: None,
     };
     crate::reasons::tests::came_back(work, RunId(1), back);
 }

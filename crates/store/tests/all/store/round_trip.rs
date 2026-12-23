@@ -438,6 +438,7 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
                     worktree: None,
                 },
             )]),
+            branch_tree: None,
         }),
     );
     let db = Db::new();
@@ -495,6 +496,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             seen: vec![],
             protected_reasons: Default::default(),
             expected: BTreeMap::new(),
+            branch_tree: None,
         }),
     );
     let db = Db::new();
@@ -753,6 +755,7 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
         seen: work::Handed::all_held(seen),
         protected_reasons: Default::default(),
         expected: BTreeMap::new(),
+        branch_tree: None,
     };
     let saw = returned(vec![seen]);
     let kept = serde_json::to_string(&saw).expect("it is JSON");
@@ -765,6 +768,10 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
     assert!(
         !kept.contains("protected_reasons"),
         "a return that gave no reason keeps no field of it: {kept}"
+    );
+    assert!(
+        !kept.contains("branch_tree"),
+        "a return with no tree of the branch keeps no field of it, and reads back as one kept before: {kept}"
     );
 }
 

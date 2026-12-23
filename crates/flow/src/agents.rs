@@ -3268,8 +3268,9 @@ pub struct Tool {
     pub kept: bool,
     /// Whether a request of it that its cell had not asked since the cell last handed something in is progress toward
     /// the limit of calls: a run that dealt with nothing and asked it such a request is not counted as one that only
-    /// asked for calls. A tool whose same request can bring something new, as a run of the tests on new code, or that
-    /// costs each time, says nothing and is not.
+    /// asked for calls. A tool that costs each time and whose new request shows no new work, as a fork, says nothing and
+    /// is not. What a request does not show, as changed code under the same words, is judged by the work's branch
+    /// (`decide::records::CallEvidence::BranchTree`).
     #[serde(default)]
     pub new_request_is_progress: bool,
     /// The shape of a request of it.

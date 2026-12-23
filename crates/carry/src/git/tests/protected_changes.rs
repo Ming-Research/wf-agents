@@ -149,6 +149,7 @@ fn asked_in_turn(questions: &[(&Question, Option<u64>)]) -> Work {
             seen: Vec::new(),
             expected: Default::default(),
             protected_reasons: Default::default(),
+            branch_tree: None,
         };
         work.back.insert((run, 1), back.into());
     }

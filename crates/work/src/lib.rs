@@ -1182,6 +1182,11 @@ pub enum Back {
         /// was kept have none.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         protected_reasons: Box<BTreeMap<String, Reasoned>>,
+        /// The git tree of the work's branch as the round ended, of a round of a cell that may change the work whose
+        /// return asks for calls, which the limit of calls judges progress by; none otherwise, where the branch was not
+        /// read, and in returns kept before it was kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch_tree: Option<String>,
     },
     /// Nothing came back: the round failed, for this reason, as whatever carried it out says, with the kind of cause
     /// it told apart. The run's next round is given what this one was given, as the kind's handling lets it (crate

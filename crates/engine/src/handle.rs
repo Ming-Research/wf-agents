@@ -771,6 +771,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     seen: work::Handed::all_held(came.seen),
                     expected: came.expected,
                     protected_reasons: Box::new(came.protected_reasons),
+                    branch_tree: came.branch_tree,
                 };
                 work.back.insert((run, number), back.into());
                 asked::tell(flow, work)?;
@@ -1934,14 +1935,17 @@ fn finish(
     let mut waits = None;
     let mut waits_for_questions = None;
     let mut read = Vec::new();
+    let mut branch_tree = None;
     let round = rounds_ended(work, run);
     let (asks, handed) = match work.back.get(&(run, round)).map(|back| &**back) {
         Some(Back::Returned {
             asks,
             waits_for,
             read: on_branch,
+            branch_tree: tree,
             ..
         }) => {
+            branch_tree = tree.clone();
             // What the returns of the run come to taken together (`run::together`): each block it writes as the latest
             // return that wrote it did, and each question it asks as the latest return that asked it did.
             // default: only a return that came reaches here, so the taken-together returns exist, and a write with no
@@ -1982,7 +1986,8 @@ fn finish(
     if asked && dealt_with.is_empty() {
         let evidence = track_calls(flow, &work.records, run)
             .into_iter()
-            .chain(new_requests(flow, work, run, &anew));
+            .chain(new_requests(flow, work, run, &anew))
+            .chain(branch_tree.and_then(|tree| judge_tree(work, run, tree)));
         for evidence in evidence.collect::<Vec<_>>() {
             let at = work.tick();
             work.records.push_call_progress(CallProgress { at, evidence });
@@ -2093,6 +2098,16 @@ fn new_requests(flow: &Compiled, work: &Work, run: RunId, anew: &[HaltId]) -> Op
         .copied()
         .collect();
     (!anew.is_empty()).then_some(CallEvidence::NewRequests { run, halts: anew })
+}
+
+/// The evidence of the tree of the work's branch the run's return was taken at: new where the earlier runs of its cell's
+/// row of calls kept a tree and none kept this one. The first run of a row to keep one has nothing to differ from. Judged
+/// as the return is taken and kept as it was judged, as [`new_requests`] is.
+fn judge_tree(work: &Work, run: RunId, tree: String) -> Option<CallEvidence> {
+    let cell = &work.records.started_of(run)?.cell;
+    let before = decide::trees_in_call_row(&work.records, cell);
+    let new = !before.is_empty() && !before.contains(&tree);
+    Some(CallEvidence::BranchTree { run, tree, new })
 }
 
 /// The watched entries the cell was given and can still dispose of through its calls: of the first block its run was

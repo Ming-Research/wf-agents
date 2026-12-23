@@ -23,6 +23,7 @@ fn returned(observations: &[&str]) -> Back {
         seen: Vec::new(),
         expected: BTreeMap::new(),
         protected_reasons: Default::default(),
+        branch_tree: None,
     }
 }
 

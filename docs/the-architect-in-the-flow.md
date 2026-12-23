@@ -209,16 +209,21 @@ The check is declared by the block's file (`verifies_dispositions`). It does not
 while their work is running, or where no architect's act touches them. At a limit, the wait detail shows what is still
 due, or that a reference cannot currently be checked. Earlier send-backs keep what was found when they were written.
 
-Every cell's streak of calls without progress is also broken by a request new to the cell's row of calls. The row is the
+Every cell's streak of calls without progress is also broken by a request new to the cell's row of calls, and, of a
+cell that may change the work, by a change of the work's branch. The row is the
 cell's runs in a row that dealt with nothing and asked for calls, up to the run whose return is being taken. As the
 engine takes that return it compares each request of a tool whose file says `new_request_is_progress` (`query`,
-`version`, `look`, `item_text`, `act`) with the requests asked in the row and earlier in the return: the same tool and the same JSON,
+`version`, `look`, `item_text`, `act`, `run_tests`) with the requests asked in the row and earlier in the return: the same tool and the same JSON,
 whatever the order of its keys. If any is new, it keeps one `NewRequests` entry in the call evidence, before the run's
 finish, and the walk and the history of the limit read only that entry, so a flow of a later day does not judge past
-runs again. `run_tests` and `fork` are not such tools. A request the tool will refuse counts as new, since no result
-exists as the return is taken. Where every request of a run was asked before, the run counts toward the limit as before.
-Investigation, fetching earlier records and reporting a blocker ask new requests, and are not counted; a cell asking the
-same request again and again is stopped at the line of its history.
+runs again. `fork` is not such a tool. A request the tool will refuse counts as new, since no result
+exists as the return is taken. The same words can run changed code, which the branch shows: where a round of a cell that
+may change the work asks for calls, the carrier reads the git tree of all the branch holds, and the engine keeps it in a
+`BranchTree` entry, new where earlier runs of the row kept trees and none this one, so that an empty commit or a change
+undone is no progress. A cell that only reads is not judged by the branch, which moves under it by others' doing. Where
+every request of a run was asked before and its tree is not new, the run counts toward the limit.
+Investigation, fetching earlier records, reporting a blocker and testing changed code are not counted; a cell asking the
+same request of unchanged code again and again is stopped at the line of its history.
 
 A message to the architect in an item's talk reaches K1 with the item whole, given by the engine with the entry, so
 that K1 reads the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without
@@ -825,7 +830,8 @@ is given are in the data's table above; the page's are in part 2.
   after, and why this way was taken.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
-  in a run, a cell's runs in a row that only ask for calls with no verified progress and no request new to their row,
+  in a run, a cell's runs in a row that only ask for calls with no verified progress, no request new to their row and
+  no change of the work's branch new to it,
   three of K1's runs in a row
   that each ask P1 for a change of the policy with no run of P1 between, the flow's one
   way round, and three of a cell's returns in a row that ask for no call and each leave the same versions of what runs

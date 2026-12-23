@@ -196,6 +196,8 @@ pub struct Fake {
     pub build_leaves_a_merge: bool,
     /// Whether the review, which only reads, edits a file git tracks and leaves the edit in the worktree.
     pub review_leaves_an_edit: bool,
+    /// Whether the review, which only reads, asks for a query before it hands in its verdict.
+    pub review_then_asks: bool,
     /// Whether the build, as it hands in, deletes the reference of the work's branch after it commits, so that the
     /// branch cannot be read as its round ends.
     pub build_loses_its_branch: bool,
@@ -336,6 +338,7 @@ impl Default for Fake {
             build_leaves_a_file: false,
             build_leaves_a_merge: false,
             review_leaves_an_edit: false,
+            review_then_asks: false,
             build_loses_its_branch: false,
             build_fails_once_committed: false,
             build_configures_once_committed: false,
@@ -411,6 +414,8 @@ fn refused_stream() -> String {
 pub enum On {
     /// The trial flow with a review that can read item text.
     ItemText,
+    /// [`On::Head`] with a review that can ask for a query.
+    ReviewAsks,
     /// The trial flow, which has no start and no check: the test makes the work's place.
     Trial,
     /// The trial flow with an owner dialogue on the plan.
@@ -618,7 +623,8 @@ fn compiled(on: On) -> Compiled {
         | On::Head
         | On::Expected
         | On::AnewAtLimit
-        | On::ItemText => Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow"),
+        | On::ItemText
+        | On::ReviewAsks => Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow"),
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
         On::Follows => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/follows"),
         On::Deliver => unreachable!("the deliver flow is the one of `repo_flows`"),
@@ -635,6 +641,10 @@ fn compiled(on: On) -> Compiled {
     if let On::ItemText = on {
         let review = source.cells.get_mut("review").expect("the trial flow has a review");
         *review = format!("tools = [\"item_text\"]\n{review}");
+    }
+    if let On::ReviewAsks = on {
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        *review = format!("tools = [\"query\"]\n{review}");
     }
     if let On::Looking = on {
         let order = "order = [\"start\", \"build\", \"check\", \"merge\"]";
@@ -685,6 +695,7 @@ fn compiled(on: On) -> Compiled {
     if let On::Testing
     | On::TestingWords
     | On::Head
+    | On::ReviewAsks
     | On::Expected
     | On::PlanExpected
     | On::PlanExpectedSkipping
@@ -695,7 +706,7 @@ fn compiled(on: On) -> Compiled {
             format!("from = \"{}\"\nshown = true\n", carry::head::HEAD),
         );
     }
-    if let On::Head = on {
+    if let On::Head | On::ReviewAsks = on {
         // The review is given the work's head, in the kind that says what changed in it.
         let review = source.cells.get_mut("review").expect("the trial flow has a review");
         let kinds = "[kinds]\n";
@@ -1329,6 +1340,9 @@ case "$first" in
             git add '{formed_file}'
             git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Write the tree'
         fi
+        if [ '{review_asks}' = yes ] && [ "$results" = no ]; then
+            calls='"query":[{{"sql":"select the check"}}]'
+        fi
         out='"verdict":{{"value":"yes","why":"Fine."}}' ;;
 esac
 if [ -n "$calls" ]; then
@@ -1409,6 +1423,7 @@ fi
         leaves_file = yes(fake.build_leaves_a_file),
         leaves_merge = yes(fake.build_leaves_a_merge),
         review_leaves = yes(fake.review_leaves_an_edit),
+        review_asks = yes(fake.review_then_asks),
         loses_branch = yes(fake.build_loses_its_branch),
         fails_committed = yes(fake.build_fails_once_committed),
         configures = yes(fake.build_configures_once_committed),

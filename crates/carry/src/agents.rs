@@ -1751,6 +1751,11 @@ impl Inner {
                     ));
                 }
                 came.read = committed;
+                // What a return that asks for calls is judged by for having moved the work on: the branch of a line that
+                // may change it, since what moves under a line that only reads is none of its doing.
+                if !came.asks.is_empty() && !round.cell.reads_only {
+                    came.branch_tree = looking.branch_tree().map(str::to_string);
+                }
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong (`decide::run::carried`). A return that asks for calls completes nothing: what stood before it
                 // is kept by the deciding code, without what the faults name (`decide::run::together`).
@@ -5812,6 +5817,7 @@ mod tests {
                 seen: Vec::new(),
                 expected: [("data/a.txt".to_string(), explained)].into(),
                 protected_reasons: Default::default(),
+                branch_tree: None,
             },
         );
         let mut looking = branch::Looking::of(&flow, &work, reading(), None);
@@ -6162,6 +6168,7 @@ mod tests {
                     seen: Vec::new(),
                     expected: came.expected.clone(),
                     protected_reasons: Default::default(),
+                    branch_tree: None,
                 },
             );
         }

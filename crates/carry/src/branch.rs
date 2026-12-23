@@ -90,10 +90,11 @@ impl Datum {
     }
 }
 
-/// What one read of the branch finds, in one start of git, for its data: the branch's head, and the git tree of the
-/// design tree at it, none where it holds none or no datum is of the tree.
+/// What one read of the branch finds, in one start of git, for its data: the branch's head, the git tree of all it
+/// holds there, and the git tree of the design tree at it, none where it holds none or no datum is of the tree.
 struct At {
     head: String,
+    branch_tree: Option<String>,
     tree: Option<String>,
 }
 
@@ -101,7 +102,7 @@ impl At {
     /// The branch as it stands, or the work's directory where `at` names the commit it holds ([`read_at`]), asked of
     /// git once for every datum `kept` reads.
     async fn read(place: &Place, at: &str, reading: &Reading, kept: &[Kept]) -> Result<At, String> {
-        let mut names = vec![format!("{at}^{{commit}}")];
+        let mut names = vec![format!("{at}^{{commit}}"), format!("{at}^{{tree}}")];
         let of_tree = kept.iter().any(|k| k.datum == Datum::Tree);
         if of_tree {
             names.push(tree::at_head(at, &reading.tree));
@@ -111,6 +112,7 @@ impl At {
             (found.next().flatten()).ok_or_else(|| format!("{at} in {} names no commit", place.dir.display()))?;
         Ok(At {
             head,
+            branch_tree: found.next().flatten(),
             tree: found.next().flatten(),
         })
     }
@@ -140,6 +142,9 @@ pub(crate) struct Looking {
     /// Whether the work follows main and has no branch ([`follows_main`]): its data are read at the commit its
     /// directory holds.
     follows: bool,
+    /// The git tree of the branch as the latest read found it; none before a read and where one read nothing. At the
+    /// end of a round of a line that may change the work, that read is the one that hands in ([`Self::handed_in`]).
+    branch_tree: Option<String>,
 }
 
 impl Looking {
@@ -183,6 +188,7 @@ impl Looking {
             awaiting,
             held: !waiting.is_empty(),
             follows: follows_main(flow),
+            branch_tree: None,
         }
     }
 
@@ -207,7 +213,8 @@ impl Looking {
         if held || self.kept.is_empty() {
             return Ok(Vec::new());
         }
-        let mut new = self.look(place, &self.kept).await?;
+        let (mut new, branch_tree) = self.look(place, &self.kept).await?;
+        self.branch_tree = branch_tree;
         for (block, content) in &new {
             // A new head is kept as it is read, so that what the work committed outlives its branch.
             if self.kept.iter().any(|k| &k.block == block && k.datum == Datum::Head) {
@@ -231,9 +238,10 @@ impl Looking {
 
     /// What the branch holds new of these blocks of `kept`, as each datum reads it after the last version of its block,
     /// with that version's content: read from git, and taken as nothing.
-    async fn look(&self, place: &Place, kept: &[Kept]) -> Result<Vec<(BlockId, String)>, String> {
+    /// With them, the git tree of the branch they were read at; none where nothing was looked at.
+    async fn look(&self, place: &Place, kept: &[Kept]) -> Result<(Vec<(BlockId, String)>, Option<String>), String> {
         if kept.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         }
         let at = At::read(place, &read_at(place, self.follows), &self.reading, kept).await?;
         let mut new = Vec::new();
@@ -242,7 +250,7 @@ impl Looking {
                 new.push((kept.block.clone(), content));
             }
         }
-        Ok(new)
+        Ok((new, at.branch_tree))
     }
 
     /// Whether a cell that may change the work waits for the results of calls, other than those the round's own run was
@@ -261,7 +269,7 @@ impl Looking {
             .filter(|kept| blocks.contains(&kept.block))
             .cloned()
             .collect();
-        let new = self.look(place, &kept).await?;
+        let (new, _) = self.look(place, &kept).await?;
         let seen = (new.into_iter())
             .map(|(block, content)| Handed {
                 block,
@@ -395,6 +403,7 @@ impl Looking {
             awaiting: false,
             held: false,
             follows: false,
+            branch_tree: None,
         }
     }
 
@@ -414,6 +423,7 @@ impl Looking {
             awaiting: false,
             held: false,
             follows: false,
+            branch_tree: None,
         }
     }
 
@@ -447,7 +457,13 @@ impl Looking {
             awaiting: false,
             held: false,
             follows: false,
+            branch_tree: None,
         }
+    }
+
+    /// The git tree of the branch as the latest read found it.
+    pub(crate) fn branch_tree(&self) -> Option<&str> {
+        self.branch_tree.as_deref()
     }
 
     /// What the latest version of the work's head says, as the last read left it: the work's head where a read since

@@ -423,6 +423,9 @@ pub struct Came {
     /// in, which the commit seen may be the waiting cell's own does not change. It is kept with the round, in the shape
     /// of `read`, so that what let the return pass is known without looking at the branch.
     pub seen: Vec<Handed>,
+    /// The git tree of the work's branch as the round ended, where the round was of a cell that may change the work, its
+    /// return asks for calls and the carrier read the branch: what the limit of calls judges a change of the work by.
+    pub branch_tree: Option<String>,
     /// Each file of the project's expected values that the work's branch changes as the round ends, of which the return,
     /// or an earlier return of the work for the file's change as it was then, says why, kept with the return so that a
     /// later one need not say it again while the file's change is the same.

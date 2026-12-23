@@ -701,6 +701,7 @@ mod tests {
                 seen: Vec::new(),
                 expected: Default::default(),
                 protected_reasons: Default::default(),
+                branch_tree: None,
             }
             .into(),
         );

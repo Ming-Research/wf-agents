@@ -868,6 +868,7 @@ fn kept(
         seen: Vec::new(),
         expected,
         protected_reasons: Box::new(protected_reasons),
+        branch_tree: None,
     }
 }
 
@@ -901,4 +902,29 @@ async fn the_reason_of_a_protected_file_given_last_is_listed_where_runs_returned
     })
     .await;
     assert_eq!(text, "`AGENTS.md` (+1 −1 words): Third.");
+}
+
+// The read that hands in what a round committed finds the tree of all the branch holds, which the limit of calls judges a
+// change of the work by: an empty commit, and a change undone, give the tree had before; a commit that changes a file
+// gives another; and a round that reads nothing, another cell waiting for its calls, finds none.
+#[tokio::test]
+async fn the_handing_read_finds_the_tree_of_the_branch_which_only_a_change_of_its_files_moves() {
+    let (_repo, place) = started().await;
+    async fn tree_of(place: &Place) -> String {
+        let mut looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+        looking.handed_in(place).await.unwrap();
+        looking.branch_tree().expect("the branch is read").to_string()
+    }
+    write(&place.dir, "a.txt", "One.\n");
+    let one = tree_of(&place).await;
+    assert_eq!(one, run(&place.dir, &["rev-parse", "HEAD^{tree}"]));
+    run(&place.dir, &["commit", "-q", "--allow-empty", "-m", "Nothing"]);
+    assert_eq!(tree_of(&place).await, one);
+    write(&place.dir, "a.txt", "Two.\n");
+    assert_ne!(tree_of(&place).await, one);
+    write(&place.dir, "a.txt", "One.\n");
+    assert_eq!(tree_of(&place).await, one);
+    let mut held = Looking::of(&reading_the_branch(), &asked_for_a_call(false), reading(), None);
+    held.handed_in(&place).await.unwrap();
+    assert_eq!(held.branch_tree(), None);
 }

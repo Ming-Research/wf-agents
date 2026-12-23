@@ -1117,7 +1117,8 @@ pub enum Waited {
         version: u64,
     },
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, no request among them new
-    /// to its row, and it would be entered again for their results: the owner lets it go on or cancels the work.
+    /// to its row and no change of the branch new to it, and it would be entered again for their results: the owner lets
+    /// it go on or cancels the work.
     Calls { runs: u32 },
     /// The cell's last returns, this many in a row, each asked for no call and left these blocks, which run it,
     /// undealt with at the same version, and nothing new has come to it: the owner lets it go on or cancels the work.
@@ -9180,6 +9181,7 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 expected: BTreeMap::new(),
                 protected_reasons: Default::default(),
+                branch_tree: None,
             }
             .into(),
         );
@@ -9289,6 +9291,7 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 protected_reasons: Default::default(),
                 expected: BTreeMap::new(),
+                branch_tree: None,
             }
             .into(),
         );

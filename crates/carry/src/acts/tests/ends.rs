@@ -2318,6 +2318,7 @@ async fn explaining(repo: &Repo, head: &str) -> work::Back {
         seen: Vec::new(),
         expected: [("data/a.txt".to_string(), explained)].into(),
         protected_reasons: Default::default(),
+        branch_tree: None,
     }
 }
 
@@ -2365,6 +2366,7 @@ async fn a_protected_change_with_no_reason_is_listed_and_reviewed_once_the_owner
         seen: Vec::new(),
         expected: Default::default(),
         protected_reasons: Box::new(came.protected_reasons),
+        branch_tree: None,
     };
     let unreasoned = Arc::new(unreasoned);
     let kept = || {

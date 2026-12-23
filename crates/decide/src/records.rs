@@ -746,6 +746,11 @@ pub enum CallEvidence {
     /// only asked for calls. Judged once, as the return is taken, and read so, never worked out again by the flow of
     /// a later day (principle the-past-as-it-ran).
     NewRequests { run: RunId, halts: Vec<HaltId> },
+    /// The run, of a cell that may change the work, asked for calls and dealt with nothing as its round ended with the
+    /// work's branch at the git tree `tree`. `new` says that the earlier runs of the cell's row of calls that kept a
+    /// tree kept none equal to it: the branch moved to content the row has not had, and the run is not one that only
+    /// asked for calls. Judged once, as the return is taken, and read so, as [`CallEvidence::NewRequests`] is.
+    BranchTree { run: RunId, tree: String, new: bool },
 }
 
 /// A halt has its result.

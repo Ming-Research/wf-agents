@@ -41,13 +41,15 @@ A message at its exchange's limit starts no round of its own; a round run anyway
 - replaced: The work waiting at the receiving cell as soon as a message there was at its limit was on main; the architect changed it for the owner, because reviews and checks with work to do stopped for one message too many.
 
 ### decision the-limit-of-calls-is-the-line-of-the-cells-history
-A cell's consecutive runs that only ask for calls, with no verified progress or new request, are limited by its own or the flow's history, recorded with each return, or by the flow's limit until then.
+A cell's calls-only runs in a row with no new request, new branch content of a writing cell or other progress are limited by the line of its own or the flow's history, else by the flow's limit.
 - replaced: Counting every run that only asked for calls toward the limit was on main; the architect changed it for the owner, because successful actions exhausted the limit while more of the same batch still blocked work.
 - replaced: A limit of calls written in the flow, the same for every cell, was on main; the owner changed it, because the number was chosen and not measured, and each cell's own history says what is usual for it (data: `research/line-past-extremes-measured.md`).
 - rejected: an agent proposed no limit of calls where the history is too short to draw a line; the owner rejected it, because the loop of a new project would then have no limit.
 - replaced: Counting every run that only asked for calls and cleared no owner wait as no progress was on main; the architect changed it for the owner, because investigation, fetching records and reporting a blocker counted as idle and stopped two works (data: `research/calls-limit-stops-read.md`).
 - rejected: the owner proposed no stop of the architect by its count of calls, only a warning; the architect rejected it for the owner, because an architect looping for real would have no stop, and the engine would treat one cell apart.
 - rejected: an agent proposed counting every run that only asks for calls, new requests too; the architect rejected it for the owner, because it would stop about 15 rows a week that ended in work, and the one loop found only after it ended (data: `research/calls-rows-counted-whole-replayed.md`).
+- replaced: No test run counting as progress was on main; the architect changed it for the owner, because nine rows on changed code were stopped, at the cost that failing changes or new test lists without end stop only at the budget (data: `research/calls-limit-test-reruns.md`).
+- rejected: an agent proposed counting changed code only where the failures changed too; the architect rejected it for the owner, because a proof fails in one step however far it has come (data: `research/calls-limit-test-reruns.md`).
 
 ### decision dependencies-reach-the-walk-as-a-datum
 The walk learns whether each dependency has ended from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.

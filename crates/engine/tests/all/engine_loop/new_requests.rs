@@ -188,6 +188,91 @@ fn a_view_asked_again_to_check_an_act_in_the_next_run_is_a_repeat_and_counts_tow
     );
 }
 
+/// A return that asks for a run of the tests, its round having ended with the work's branch at this tree.
+fn tested_at(tree: &str) -> Came {
+    Came {
+        branch_tree: Some(tree.to_string()),
+        ..Came::asks(vec![asking("run_tests", "{}")])
+    }
+}
+
+/// Has the cell ask for a run of the tests at each tree in turn, each answered, until the walk runs it no more: how many
+/// of the trees it asked at.
+fn tested_in_turn(w: &mut W, write: &mut RunId, trees: &[&str]) -> usize {
+    for (n, tree) in trees.iter().enumerate() {
+        let calls = halts_of(&w.returns(*write, tested_at(tree)));
+        let effects = w.done(calls[0]);
+        if effects.is_empty() {
+            return n + 1;
+        }
+        *write = round(&effects).0;
+    }
+    trees.len()
+}
+
+/// The walk holds the work at the flow's limit of three runs that only asked for calls.
+fn assert_held_at_three(w: &W) {
+    assert_eq!(
+        w.decision(),
+        decide::Decision::Wait {
+            at: "write".into(),
+            on: vec![decide::Waited::Calls { runs: 3 }],
+        }
+    );
+}
+
+// The same words run the tests of changed code, which the branch shows: a run that ends at a tree new to its row is not
+// one that only asked for calls. A tree the row had is not new again. Fails where changed code counts toward the limit,
+// or a change undone counts as progress.
+#[test]
+fn a_run_ending_on_a_branch_tree_new_to_its_row_breaks_the_streak_and_one_had_before_does_not() {
+    let (mut w, mut write, _) = W::requested();
+    let changing = ["a", "b", "c", "d", "e", "f"];
+    assert_eq!(tested_in_turn(&mut w, &mut write, &changing), 6);
+    assert_eq!(tested_in_turn(&mut w, &mut write, &["a", "b", "a", "c"]), 3);
+    assert_held_at_three(&w);
+}
+
+#[test]
+fn a_cell_testing_one_tree_again_and_again_is_stopped_at_the_limit() {
+    let (mut w, mut write, _) = W::requested();
+    assert_eq!(tested_in_turn(&mut w, &mut write, &["a"; 5]), 3);
+    assert_held_at_three(&w);
+}
+
+// A request of the tests that names another commit is new whether the branch moved or not, as the shipped flow says; the
+// same words at the same tree are not. Fails where the shipped flow does not say a new run of the tests is progress.
+#[test]
+fn a_run_of_the_tests_naming_a_new_commit_breaks_the_streak_with_the_branch_still() {
+    let (mut w, mut write, _) = W::requested();
+    w.flow.progress_tools = repo_flows::beside().progress_tools();
+    for n in 0..6 {
+        let came = Came {
+            branch_tree: Some("a".to_string()),
+            ..Came::asks(vec![asking("run_tests", &format!(r#"{{"commit":"c{n}"}}"#))])
+        };
+        let calls = halts_of(&w.returns(write, came));
+        write = answered(&mut w, &calls);
+    }
+    let again = [r#"{"commit":"c0"}"#; 5];
+    let mut runs = 0;
+    for request in again {
+        let came = Came {
+            branch_tree: Some("a".to_string()),
+            ..Came::asks(vec![asking("run_tests", request)])
+        };
+        let calls = halts_of(&w.returns(write, came));
+        runs += 1;
+        let effects = w.done(calls[0]);
+        if effects.is_empty() {
+            break;
+        }
+        write = round(&effects).0;
+    }
+    assert_eq!(runs, 3);
+    assert_held_at_three(&w);
+}
+
 /// The call that first asked each call's request, as the work keeps it.
 fn first_of(w: &W, calls: &[HaltId]) -> Vec<Option<HaltId>> {
     calls.iter().map(|call| w.work.first_asked.get(call).copied()).collect()

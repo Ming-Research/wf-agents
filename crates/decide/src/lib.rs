@@ -71,5 +71,5 @@ pub use walk::{
     input_is_new_indexed_at, judges, keeping, keeping_before, keeping_indexed_before, latest_letting_on, latest_pause,
     latest_pause_before, lettings_on, new_to, owed, pause, pause_before, paused, queued_as_stopped, reached,
     retired_pause_before, skipped, standing_waits, stop_value, stop_value_before, stop_value_since, stopped_before,
-    stopping, stops_at, streaks, streaks_after, stuck_blocks, told, told_and_count, told_before,
+    stopping, stops_at, streaks, streaks_after, stuck_blocks, told, told_and_count, told_before, trees_in_call_row,
 };

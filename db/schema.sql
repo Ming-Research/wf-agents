@@ -197,8 +197,8 @@ CREATE TABLE rounds (
 
 -- The round of a run that was under way ended. `calls_allowed` is the line the history of the run's cell gave, as the
 -- round ended, for the most runs in a row of the cell, each dealing with nothing and asking for calls with no request
--- new to the cell's row of calls among them, that are usual, at least one: the cell waits for the owner at the first
--- run past it. `calls_samples` is how many such rows of runs gave it, and `calls_whole_flow` is 1 where they are those
+-- new to the cell's row of calls among them and no change of the work's branch new to it, that are usual, at least one:
+-- the cell waits for the owner at the first run past it. `calls_samples` is how many such rows of runs gave it, and `calls_whole_flow` is 1 where they are those
 -- of every cell of the flow and 0 where they are the cell's own. All three are null where the history gave no line,
 -- and the flow's limit of calls stands. `ended` is how the round ended: `came_back` with a return, `failed`, or
 -- `guarded`, stopped by the run guard, which only records from before the guard was removed hold. Of a round that

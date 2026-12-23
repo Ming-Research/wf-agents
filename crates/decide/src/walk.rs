@@ -213,8 +213,9 @@ pub enum Waited {
     /// Another paid delivery needs the owner or overseer to let this exchange go on.
     Exchange { runs: u32, wait: crate::ExchangeWait },
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, no call among them a
-    /// request that was new, nor a verified disposition made, and it would be entered again for their results: the
-    /// owner lets it go on or cancels the work.
+    /// request that was new, nor a verified disposition made, nor, of a cell that may change the work, a tree of the
+    /// branch new to them had, and it would be entered again for their results: the owner lets it go on or cancels the
+    /// work.
     Calls { runs: u32 },
     /// The cell's last returns, this many in a row, each asked for no call and left every one of these blocks, which
     /// run it, undealt with at the version the next run would start from, and nothing new has come to the cell: it
@@ -3300,33 +3301,46 @@ fn asked_by<'a>(ix: &Indexed<'a>, run: RunId, finish: &'a Finished) -> impl Iter
         .filter(move |c| ended.is_none_or(|e| c.at > e) && c.at < finish.at)
 }
 
-/// Whether the run asked for calls and dealt with nothing, and no request it asked was new to its cell's row of calls
-/// ([`crate::records::CallEvidence::NewRequests`]), as the limit of calls counts a run.
+/// Whether the run asked for calls and dealt with nothing, and made no progress: no request it asked was new to its
+/// cell's row of calls ([`crate::records::CallEvidence::NewRequests`]), and its branch tree was not
+/// ([`crate::records::CallEvidence::BranchTree`]), as the limit of calls counts a run.
 pub(crate) fn asks_only(ix: &Indexed<'_>, run: &Fin<'_>) -> bool {
     run.finish.dealt_with.as_ref().is_some_and(Vec::is_empty)
-        && !ix.asked_anew(run.run.started.run)
+        && !ix.progressed(run.run.started.run)
         && asked_by(ix, run.run.started.run, run.finish).next().is_some()
 }
 
-/// The calls the cell's runs asked for in its row of calls: its runs that finished, from the latest back, while each
-/// dealt with nothing and asked for calls, however they were counted by the limit of calls, the latest run's calls
-/// first. The row a run whose return is being taken is in, which that run is not yet in. The calls are read from the
-/// runs of the row alone, so that what it reads grows with the row, not with the work's history.
+/// The cell's row of calls: its runs that finished, from the latest back, while each dealt with nothing and asked for
+/// calls, however they were counted by the limit of calls, each with the calls it asked. The runs of the row alone are
+/// read, so that what a reading of it takes grows with the row, not with the work's history.
+fn call_row<'a, 'i>(ix: &'i Indexed<'a>, cell: &'i CellId) -> impl Iterator<Item = (RunId, Vec<HaltId>)> + 'i {
+    ix.finished_of(cell).rev().map_while(move |fin| {
+        if fin.finish.dealt_with.as_ref().is_none_or(|dealt| !dealt.is_empty()) {
+            return None;
+        }
+        let run = fin.run.started.run;
+        let asked: Vec<HaltId> = asked_by(ix, run, fin.finish).map(|call| call.halt).collect();
+        (!asked.is_empty()).then_some((run, asked))
+    })
+}
+
+/// The calls the cell's runs asked for in its row of calls ([`call_row`]), the latest run's calls first. The row a run
+/// whose return is being taken is in, which that run is not yet in.
 pub fn asked_in_call_row(records: &Records, cell: &CellId) -> Vec<HaltId> {
     records.with_index(|index, _, _| {
         let ix = Indexed::new(records, index);
-        let mut asked = Vec::new();
-        for fin in ix.finished_of(cell).rev() {
-            let before = asked.len();
-            if fin.finish.dealt_with.as_ref().is_none_or(|dealt| !dealt.is_empty()) {
-                break;
-            }
-            asked.extend(asked_by(&ix, fin.run.started.run, fin.finish).map(|call| call.halt));
-            if asked.len() == before {
-                break;
-            }
-        }
-        asked
+        call_row(&ix, cell).flat_map(|(_, asked)| asked).collect()
+    })
+}
+
+/// The git trees of the work's branch that the runs of the cell's row of calls ([`call_row`]) kept, the latest run's
+/// first.
+pub fn trees_in_call_row(records: &Records, cell: &CellId) -> Vec<String> {
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        call_row(&ix, cell)
+            .filter_map(|(run, _)| ix.branch_tree(run).map(str::to_string))
+            .collect()
     })
 }
 

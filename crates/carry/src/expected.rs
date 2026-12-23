@@ -205,6 +205,7 @@ mod tests {
                 seen: Vec::new(),
                 expected: looked.explained.clone(),
                 protected_reasons: Default::default(),
+                branch_tree: None,
             },
         );
         work

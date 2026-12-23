@@ -2372,6 +2372,7 @@ mod tests {
             seen: Vec::new(),
             expected: BTreeMap::new(),
             protected_reasons: Default::default(),
+            branch_tree: None,
         }
     }
 

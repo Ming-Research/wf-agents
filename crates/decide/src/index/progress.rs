@@ -7,8 +7,11 @@ use crate::records::{CallEvidence, HaltId, Records, RunId, Seq, WaitDisposition}
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Progress {
     tracked: SharedMap<RunId, usize>,
-    /// The runs whose return asked a request new to their cell's row of calls.
-    anew: SharedMap<RunId, ()>,
+    /// The runs that made progress as their return was taken: a request new to their cell's row of calls, or a branch
+    /// tree new to it.
+    progressed: SharedMap<RunId, ()>,
+    /// The entry that keeps each run's branch tree.
+    trees: SharedMap<RunId, usize>,
     evidence: SharedMap<HaltId, usize>,
     /// The most recent verified disposition of each exact wait.
     disposed: SharedMap<WaitDisposition, Seq>,
@@ -40,7 +43,13 @@ impl Index {
                     }
                     self.progress.evidence.insert(*halt, n)
                 }
-                CallEvidence::NewRequests { run, .. } => self.progress.anew.insert(*run, ()),
+                CallEvidence::NewRequests { run, .. } => self.progress.progressed.insert(*run, ()),
+                CallEvidence::BranchTree { run, new, .. } => {
+                    if *new {
+                        self.progress.progressed.insert(*run, ());
+                    }
+                    self.progress.trees.insert(*run, n)
+                }
             };
         }
         let later = |at: Seq| self.latest.is_none_or(|previous| at > previous);
@@ -115,16 +124,31 @@ impl Index {
             at: known,
             start: start.at,
             highest: start.at,
-            asks_only: !results.is_empty() && !self.progress.anew.contains_key(&run),
+            asks_only: !results.is_empty() && !self.progress.progressed.contains_key(&run),
         };
         Some((&start.cell, step, results))
     }
 }
 
 impl<'a> Indexed<'a> {
-    /// Whether the run's return asked a request new to its cell's row of calls ([`CallEvidence::NewRequests`]).
-    pub(crate) fn asked_anew(&self, run: RunId) -> bool {
-        self.index.progress.anew.contains_key(&run)
+    /// Whether the run made progress as its return was taken ([`CallEvidence::NewRequests`], or a new
+    /// [`CallEvidence::BranchTree`]).
+    pub(crate) fn progressed(&self, run: RunId) -> bool {
+        self.index.progress.progressed.contains_key(&run)
+    }
+
+    /// The git tree of the work's branch the run's return was taken at ([`CallEvidence::BranchTree`]); none where none
+    /// was kept.
+    pub(crate) fn branch_tree(&self, run: RunId) -> Option<&'a str> {
+        match &self
+            .records
+            .call_progress
+            .at(*self.index.progress.trees.get(&run)?)
+            .evidence
+        {
+            CallEvidence::BranchTree { tree, .. } => Some(tree),
+            _ => None,
+        }
     }
 
     pub(crate) fn tracks_calls(&self, run: RunId) -> bool {
@@ -196,7 +220,7 @@ impl Records {
             .take_while(|progress| progress.at > since)
             .filter_map(|progress| match &progress.evidence {
                 CallEvidence::Disposed { waits, .. } => Some(waits),
-                CallEvidence::Track { .. } | CallEvidence::NewRequests { .. } => None,
+                CallEvidence::Track { .. } | CallEvidence::NewRequests { .. } | CallEvidence::BranchTree { .. } => None,
             })
             .flatten()
             .cloned()

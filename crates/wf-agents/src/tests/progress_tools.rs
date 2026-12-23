@@ -14,7 +14,11 @@ fn the_flows_of_the_repository_carry_the_tools_whose_files_say_a_new_request_is_
         let source = flow::read(&dir).expect("the flow is read");
         let compiled = flow::compile(&source, &has).expect("the flow compiles");
         let progress: Vec<&str> = compiled.progress_tools.iter().map(String::as_str).collect();
-        assert_eq!(progress, ["act", "item_text", "look", "query", "version"], "{name}");
+        assert_eq!(
+            progress,
+            ["act", "item_text", "look", "query", "run_tests", "version"],
+            "{name}"
+        );
     }
 }
 

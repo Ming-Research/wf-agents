@@ -369,22 +369,21 @@ fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_kee
 
 // A tool says in its own file whether a request of it that its cell had not asked in its row of calls is progress toward
 // the limit of calls, so that the engine names no tool: the reads of the engine's records and views, `query`, `version`,
-// `look` and `item_text`, and `act`, say so; `run_tests` and `fork`, whose same request can bring something new on new
-// code or cost each time, say nothing and are not. A file that says nothing is not, and one that says it in other than
+// `look` and `item_text`, `act` and `run_tests` say so; `fork`, which costs each time, says nothing and is not. A file that says nothing is not, and one that says it in other than
 // a yes or a no is refused. Fails where the engine counts a request new by a tool's name, where a file that says
 // nothing is progress, or where a value that is no boolean is taken.
 #[test]
 fn a_tool_s_file_says_whether_a_new_request_of_it_is_progress_and_one_that_says_nothing_is_not() {
     let read = read_beside();
     let progress: Vec<String> = read.progress_tools().into_iter().collect();
-    assert_eq!(progress, ["act", "item_text", "look", "query", "version"]);
-    assert!(!read.tools["run_tests"].new_request_is_progress && !read.tools["fork"].new_request_is_progress);
+    assert_eq!(progress, ["act", "item_text", "look", "query", "run_tests", "version"]);
+    assert!(!read.tools["fork"].new_request_is_progress);
     let dir = copy("progress-tools");
     change(&dir, "agents/tools/query.toml", "new_request_is_progress = true\n", "");
     let read = agents::read(&dir).unwrap();
     assert!(!read.tools["query"].new_request_is_progress);
     let progress: Vec<String> = read.progress_tools().into_iter().collect();
-    assert_eq!(progress, ["act", "item_text", "look", "version"]);
+    assert_eq!(progress, ["act", "item_text", "look", "run_tests", "version"]);
     change(
         &dir,
         "agents/tools/look.toml",
