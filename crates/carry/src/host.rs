@@ -333,11 +333,12 @@ pub enum Part {
     Workflows(Vec<String>),
 }
 
-/// A test new to the project that took longer than the project's limit for one test on a lot's last commit: its name,
-/// its times there in milliseconds, and the limit. A search finds the first commit of the lot that has it, as the one
+/// A test new to the project that took longer than the project's limit for one test on a lot's last commit: its unit and
+/// name, its times there in milliseconds, and the limit. A search finds the first commit of the lot that has it, as the one
 /// whose work added it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTest {
+    pub unit: String,
     pub name: String,
     pub millis: Vec<u64>,
     pub limit: u64,

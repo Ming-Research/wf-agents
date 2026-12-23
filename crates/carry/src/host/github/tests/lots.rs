@@ -775,6 +775,7 @@ async fn a_too_slow_new_test_is_found_at_the_first_commit_it_runs_on() {
     fast_in_turn(&hub, &commits[2], &[&[("carry", SLOW, true, 50)]]);
     let judged = lot_judged(&hub, &commits, hub.round()).await;
     let new_test = NewTest {
+        unit: "carry".to_string(),
         name: SLOW.to_string(),
         millis: vec![300, 300, 300],
         limit: 200,
@@ -797,6 +798,56 @@ async fn a_too_slow_new_test_is_found_at_the_first_commit_it_runs_on() {
     );
     assert!(failed.ends_with(&said), "{failed}");
     assert!(!failed.contains("in the three runs of it the check made"), "{failed}");
+}
+
+/// A lot whose last commit has a new test of `carry` too slow, searched where the second commit's run of the search gives
+/// these results and the third has the test: the commit found to have it.
+async fn found_where_the_second_commit_ran(results: &str) -> (Hub, [String; 4], LotVerdict) {
+    let hub = Hub::limited();
+    let commits = four(&hub).await;
+    let a: Case = ("carry", "tools::tests::a", true, 10);
+    let slow: Case = ("carry", SLOW, true, 300);
+    full(&hub, &commits[3], &[a, slow]);
+    fast_in_turn(&hub, &commits[3], &[&[slow], &[slow]]);
+    let main = hub.main_on_github();
+    fast_in_turn(&hub, &main, &[&[a]]);
+    let given = vec![("test.xml".to_string(), results.as_bytes().to_vec())];
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &commits[1],
+        vec![(vec![passed("lint"), passed("test")], Some(("test-results", given)))],
+    );
+    full(&hub, &commits[1], &[a]);
+    fast_in_turn(&hub, &commits[2], &[&[("carry", SLOW, true, 50)]]);
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    (hub, commits, judged)
+}
+
+// A search charges a new test to a commit by a test of its own unit and name, not by another unit's test of the name.
+// Fails where a commit whose only test of the name is another unit's is taken to have the new one.
+#[tokio::test]
+async fn a_search_does_not_charge_a_new_test_to_a_commit_with_another_units_test_of_its_name() {
+    let other = format!(
+        r#"<testsuites><testsuite name="other"><testcase name="{SLOW}" time="0.010"/></testsuite></testsuites>"#
+    );
+    let (_, _, judged) = found_where_the_second_commit_ran(&other).await;
+    assert_eq!(judged.red.as_ref().map(|(at, _)| *at), Some(2), "{judged:?}");
+}
+
+// Where no test of the new one's unit and name ran and a unit was not built, the step cannot tell whether the commit has
+// it, and the whole check judges that commit. Fails where the other unit's passing test of the name is taken for it.
+#[tokio::test]
+async fn a_search_cannot_say_a_commit_lacks_a_new_test_where_a_unit_was_not_built() {
+    let unbuilt = format!(
+        r#"<testsuites><testsuite name="other"><testcase name="{SLOW}" time="0.010"/></testsuite>
+<testsuite name="carry"><error message="build failed"/></testsuite></testsuites>"#
+    );
+    let (hub, commits, judged) = found_where_the_second_commit_ran(&unbuilt).await;
+    assert_eq!(judged.red.as_ref().map(|(at, _)| *at), Some(2), "{judged:?}");
+    assert!(
+        (calls(&hub).iter()).any(|(workflow, commit, _)| workflow == "ci.yml" && *commit == commits[1]),
+        "the whole check judges the second commit"
+    );
 }
 
 // The search given again as the same round of the lot's last work, its runs having ended and the process that read

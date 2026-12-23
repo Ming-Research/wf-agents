@@ -1094,26 +1094,32 @@ fn slow_new(ran: &[Ran], limit: u64, stop: &Stop, main: &str) -> Vec<Candidate> 
 /// What a test that is too slow on the commit came to on main's head, where it did not pass within the limit there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlowThere {
-    /// A test of its name failed there: it is red on main.
+    /// It failed there: it is red on main.
     Failed,
     /// It passed and took longer than the limit there too: it is already slow on main's head.
     Over,
 }
 
+/// The cases of the candidate's own unit and name in what became of the tests a run named. The rows are by name alone, so
+/// a case of another unit's test of the name is left out.
+fn own_cases<'a>(rows: &[results::Row<'a>], candidate: &Candidate) -> Vec<&'a results::Case> {
+    (rows.iter())
+        .filter(|row| row.named == candidate.name)
+        .flat_map(|row| row.matched.iter().copied())
+        .filter(|case| case.test.unit == candidate.unit)
+        .collect()
+}
+
 /// What a test that is too slow on the commit came to in one run on main's head: that it failed or took longer than the
 /// limit there; none where it took the limit or less, or the head has no test of its unit and name.
 fn slow_there(rows: &[results::Row<'_>], candidate: &Candidate, limit: u64) -> Option<SlowThere> {
-    let row = rows.iter().find(|row| row.named == candidate.name)?;
-    let over = (row.matched.iter()).any(|case| {
-        case.test.unit == candidate.unit
-            && case.outcome == results::Outcome::Passed
-            && case.millis.is_some_and(|millis| millis > limit)
-    });
-    match row.became {
-        Became::Failed => Some(SlowThere::Failed),
-        _ if over => Some(SlowThere::Over),
-        _ => None,
+    let own = own_cases(rows, candidate);
+    if own.iter().any(|case| case.outcome == results::Outcome::Failed) {
+        return Some(SlowThere::Failed);
     }
+    let over = (own.iter())
+        .any(|case| case.outcome == results::Outcome::Passed && case.millis.is_some_and(|millis| millis > limit));
+    over.then_some(SlowThere::Over)
 }
 
 /// What one candidate's run again says of it.
@@ -1123,29 +1129,23 @@ enum Reread {
     Under,
     /// It took longer, this many milliseconds.
     Over(u64),
-    /// A test of its name failed.
+    /// It failed.
     Failed,
     /// The run gave no passed test of its unit and name with a time.
     Unjudged,
 }
 
-/// What the run again says of the candidate, from what became of the tests it named.
+/// What the run again says of the candidate, from the cases of its unit and name among what became of the tests it named.
 fn judge_candidate(rows: &[results::Row<'_>], candidate: &Candidate, limit: u64) -> Reread {
-    let Some(row) = rows.iter().find(|row| row.named == candidate.name) else {
-        return Reread::Unjudged;
-    };
-    match row.became {
-        Became::Failed => Reread::Failed,
-        Became::Passed => {
-            let own = (row.matched.iter())
-                .find(|case| case.test.unit == candidate.unit && case.outcome == results::Outcome::Passed);
-            match own.and_then(|case| case.millis) {
-                Some(millis) if millis > limit => Reread::Over(millis),
-                Some(_) => Reread::Under,
-                None => Reread::Unjudged,
-            }
-        }
-        _ => Reread::Unjudged,
+    let own = own_cases(rows, candidate);
+    if own.iter().any(|case| case.outcome == results::Outcome::Failed) {
+        return Reread::Failed;
+    }
+    let passed = own.iter().find(|case| case.outcome == results::Outcome::Passed);
+    match passed.and_then(|case| case.millis) {
+        Some(millis) if millis > limit => Reread::Over(millis),
+        Some(_) => Reread::Under,
+        None => Reread::Unjudged,
     }
 }
 
@@ -4124,19 +4124,20 @@ impl<A: Api> GitHub<A> {
             let Some(rows_again) = judged(&on_commit_again, &again_names) else {
                 return Ok(Some(early(lead(&first, again_on_commit.clone()), flaky)));
             };
+            // A test of a name run again that failed, the candidate's own or another unit's of its name, is a failed test.
+            for row in rows_again.iter().filter(|row| row.became == Became::Failed) {
+                if !red_tests.iter().any(|name| name == row.named) {
+                    red_tests.push(row.named.to_string());
+                }
+            }
             for (candidate, mut seen) in over {
                 match judge_candidate(&rows_again, candidate, slow.limit) {
                     Reread::Over(millis) => {
                         seen.push(millis);
                         confirmed.push((candidate, seen));
                     }
-                    Reread::Failed => {
-                        if !red_tests.contains(&candidate.name) {
-                            red_tests.push(candidate.name.clone());
-                        }
-                    }
                     Reread::Unjudged => unjudged = true,
-                    Reread::Under => {}
+                    Reread::Under | Reread::Failed => {}
                 }
             }
             if unjudged {
@@ -4384,6 +4385,7 @@ impl<A: Api> GitHub<A> {
                 .collect(),
             new_tests: (slow_here.iter())
                 .map(|(candidate, seen)| NewTest {
+                    unit: candidate.unit.clone(),
                     name: candidate.name.clone(),
                     millis: seen.clone(),
                     limit: slow.limit,
@@ -4634,12 +4636,28 @@ impl<A: Api> GitHub<A> {
                 _ => return Ok(Some(Searched::Unjudged(run))),
             }
         }
+        // A new test is told by its unit and name: a case of another unit's test of the name says nothing of whether the
+        // commit has it, and nor does a run that did not build some unit.
+        let built_every_unit = matches!(
+            ran.as_slice(),
+            [one] if one.results.as_ref().is_ok_and(|run| run.unbuilt.is_empty())
+        );
         let mut red_new = Vec::new();
         for new in new_tests {
-            match became(&new.name) {
-                Some(Became::Passed | Became::Failed) => red_new.push(new.clone()),
-                Some(Became::NotRun) => {}
-                _ => return Ok(Some(Searched::Unjudged(run))),
+            let own: Vec<results::Outcome> = (rows.iter())
+                .filter(|row| row.named == new.name)
+                .flat_map(|row| row.matched.iter())
+                .filter(|case| case.test.unit == new.unit)
+                .map(|case| case.outcome)
+                .collect();
+            let ran_it = (own.iter()).any(|o| matches!(o, results::Outcome::Passed | results::Outcome::Failed));
+            if ran_it {
+                red_new.push(new.clone());
+                continue;
+            }
+            let lacks_it = own.is_empty() && (built_every_unit || became(&new.name) == Some(Became::NotRun));
+            if !lacks_it {
+                return Ok(Some(Searched::Unjudged(run)));
             }
         }
         let mut red_checks = Vec::new();

@@ -87,6 +87,66 @@ async fn a_slow_known_test_of_the_name_of_a_new_one_does_not_make_the_new_one_to
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
 }
 
+/// The full workflows and two runs again of the new test of `carry`, slow in every reading, beside a known test of the same
+/// name in the unit `other` that passes, or fails where `failed` says so for that run again; main's head has no test of
+/// the name.
+async fn with_the_other_unit_failing_in(failed: usize) -> (Verdict, String) {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("other", SLOW, true, 10), ("carry", SLOW, true, 300)]);
+    let turn = |n: usize, millis| [("other", SLOW, n != failed, 10), ("carry", SLOW, true, millis)];
+    fast_in_turn(&hub, &head, &[&turn(1, 280), &turn(2, 250)]);
+    fast_in_turn(&hub, &main, &[&[("carry", "tools::tests::a", true, 10)]]);
+    let (verdict, _) = hub.judged_with(&head, &[("other", SLOW)]).await;
+    (verdict, main)
+}
+
+// A test of the same name in another unit that fails in a run again is a failed test, and the new one is still judged by
+// its own unit's readings: it is too slow. Fails where the failure of the name is taken for the new test's, which then
+// is not said too slow.
+#[tokio::test]
+async fn a_failure_of_another_units_test_of_the_name_does_not_stand_for_the_new_ones_reading() {
+    for failed in [1, 2] {
+        let (verdict, _) = with_the_other_unit_failing_in(failed).await;
+        let said = verdict.failed.as_ref().expect("the commit fails");
+        assert!(
+            said.contains(&format!("The test `{SLOW}` is new to the project")),
+            "the other unit failed in run again {failed}: {said}"
+        );
+        match &verdict.part {
+            Some(Part::Named { tests, new_tests, .. }) => {
+                assert_eq!(tests, &[SLOW.to_string()], "failed in run again {failed}");
+                assert_eq!(new_tests.len(), 1, "failed in run again {failed}: {new_tests:?}");
+            }
+            part => panic!("failed in run again {failed}: {part:?}"),
+        }
+    }
+}
+
+// On main's head the new test is slow in all three readings and another unit's test of its name fails: the test is slow
+// on main already, not red there. Fails where the other unit's failure is taken for the new test's, which holds the
+// commit.
+#[tokio::test]
+async fn another_units_failure_on_mains_head_does_not_change_what_the_new_test_came_to_there() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(&hub, &head, &[&[("carry", SLOW, true, 280)]]);
+    fast_in_turn(
+        &hub,
+        &main,
+        &[&[("other", SLOW, false, 10), ("carry", SLOW, true, 260)]],
+    );
+    let (verdict, _) = hub.judged_with(&head, &[("other", SLOW)]).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert!(
+        (verdict.notes.iter()).any(|note| note.contains("they were slow") && note.contains(SLOW)),
+        "{verdict:?}"
+    );
+}
+
 // Two new tests are too slow in all three readings and one of them is also too slow on main's head: the commit fails by
 // the other alone, which is slow only here, and the one slow on main already is said in a note and not as too slow;
 // main's head is run once for both, and the one slow there is read twice more.
@@ -125,6 +185,7 @@ async fn two_too_slow_tests_of_which_one_is_too_slow_on_main_too_fail_the_commit
             tests: Vec::new(),
             checks: Vec::new(),
             new_tests: vec![NewTest {
+                unit: "carry".to_string(),
                 name: b.to_string(),
                 millis: vec![300, 300, 300],
                 limit: 200,

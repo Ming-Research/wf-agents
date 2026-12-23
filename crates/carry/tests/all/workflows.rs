@@ -785,12 +785,21 @@ fn the_full_workflow_keeps_the_checks_a_merge_waits_for() {
     let text = workflow("ci.yml");
     let jobs = block(&text, "jobs");
     let names = children(&jobs);
-    for want in ["scope", "tree", "page", "page-tests", "lint", "test", "check"] {
+    for want in [
+        "scope",
+        "tree",
+        "page",
+        "page-tests",
+        "lint",
+        "test",
+        "limit-again",
+        "check",
+    ] {
         assert!(names.iter().any(|n| n == want), "no job {want} in {names:?}");
     }
     let check = under(&jobs, "check").join("\n");
     assert!(
-        check.contains("needs: [scope, tree, page, page-tests, lint, test]"),
+        check.contains("needs: [scope, tree, page, page-tests, lint, test, limit-again]"),
         "{check}"
     );
     assert!(check.contains("if: ${{ always() &&"), "{check}");
@@ -1163,6 +1172,12 @@ fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor
         ("lint", &guard),
         ("test", &guard),
         ("check", &check),
+        (
+            "limit-again",
+            &format!(
+                "if: ${{{{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && {work} && needs.scope.outputs.tree_only != 'true' }}}}"
+            ),
+        ),
     ] {
         // The job's own condition stands at the job's indentation; those of its steps are deeper.
         let own: Vec<&str> = (under(&jobs, job).into_iter())

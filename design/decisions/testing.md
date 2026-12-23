@@ -35,8 +35,9 @@ A new test over the limit on a work's commit and, in three readings, on main's h
 - replaced: Judging a new test slow on main's head, and main red, by one reading there was on main; the architect changed it for the owner, because main went red on a test that reads about 100 ms in its place, one reading over the limit being enough there where the check before a merge needs three.
 
 ### decision a-pull-request-is-held-to-the-limit-of-a-new-test-by-its-full-run
-A pull request's run of the full workflow fails where a test its base's sources do not hold passed and took longer than the declared limit, in that run's one reading.
+A pull request's full run fails where a test its base's sources do not hold read over the declared limit there and in two runs again, each on a machine of its own.
 - replaced: A pull request's run judging no single test's time was on main; the owner changed it, because a pull request merged outside the engine passed with tests over the limit, which the engine then took for every work's.
+- replaced: Failing a pull request on that run's one reading was on main; the architect changed it for the owner, because a reading swings to 4 to 7 times a test's median, so the swing alone would fail a pull request (data: `research/new-tests-over-the-line-measured.md`).
 
 ### decision a-nightly-test-is-not-judged-by-the-limit-of-the-merge-check
 This repository's full workflow lists the tests of the nightly groups in `rust-nightly-tests.txt` and `page-nightly-tests.txt`, and the check before a merge does not judge their time.

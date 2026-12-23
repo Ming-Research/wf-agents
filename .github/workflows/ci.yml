@@ -11,7 +11,8 @@ name: ci
 # once for a pull request into `main` as well, when the pull request is opened as ready for review or is made ready for
 # review, and not for one from the branch of a work of the engine (`work-…`), whose result the engine does not read: it
 # reads the run it asked for. For a pull request, `check` also fails the run where a test the pull request adds took
-# longer than the limit the declaration writes for one test, as the engine fails a work for it before a merge. A draft pull request is opened with its run skipped as a whole, and a push to a pull
+# longer than the limit the declaration writes for one test in three readings, the run's and those of the two runs
+# again of the job `limit-again`, as the engine fails a work for it before a merge. A draft pull request is opened with its run skipped as a whole, and a push to a pull
 # request starts no run, since each push would run the whole of it again before anyone means to merge. To run it again
 # after a fix, convert the pull request to a draft and make it ready for review again. A head pushed to after its run
 # shows no check, which is how a head that no run read looks. It does not run on a push to `main`, which nothing reads.
@@ -578,8 +579,76 @@ jobs:
           path: ${{ runner.temp }}/rust-nightly-tests.txt
           if-no-files-found: ignore
 
+  # The tests a pull request adds that the run says are over the limit for one test are run twice more, each time on a
+  # runner of its own, so that the three readings the gate of `check` judges are of three runs, as the engine's check
+  # before a merge judges them (ci/new_test_limit.py). Only for a pull request of this repository that is no work's,
+  # whose tests ran here; the engine judges its own runs itself. Where no test is over the limit, the job ends after
+  # reading the results. It runs whatever else failed, so that one run says every fault.
+  limit-again:
+    needs: [scope, test, page-tests]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-') && needs.scope.outputs.tree_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # To read the results of the run's other jobs.
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        reading: [1, 2]
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its parents, the first of which is the head of main the change is merged into.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Name the tests to run again
+        id: names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          base=$(git rev-parse --verify 'HEAD^1') || { echo "The commit the run is based on cannot be read."; exit 1; }
+          mkdir -p "$RUNNER_TEMP/limit/base" "$RUNNER_TEMP/limit/results"
+          git archive "$base" -- Cargo.toml crates client | tar -x -C "$RUNNER_TEMP/limit/base"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'junit-*' --dir "$RUNNER_TEMP/limit/results"
+          python3 -I ci/new_test_limit.py --declaration wf-agents.toml --results "$RUNNER_TEMP/limit/results" \
+            --base "$RUNNER_TEMP/limit/base" --names "$RUNNER_TEMP/limit/names"
+          for kind in rust page; do
+            if [ -s "$RUNNER_TEMP/limit/names/$kind" ]; then echo "$kind=true" >> "$GITHUB_OUTPUT"; fi
+          done
+      - uses: ./.github/actions/hosted
+        if: ${{ steps.names.outputs.rust == 'true' || steps.names.outputs.page == 'true' }}
+        with:
+          role: test
+      # A test that fails, or a name the command finds no test for, is judged by the gate from the results, so that the
+      # step ends well whatever the command says.
+      - name: Run the Rust tests again
+        if: ${{ steps.names.outputs.rust == 'true' }}
+        run: |
+          python3 -I ci/fast_rust_tests.py --tests "$RUNNER_TEMP/limit/names/rust" --results "$RUNNER_TEMP/limit/reading/rust" \
+            --cargo-profile ci --profile ci --prepare "python3 -I ci/fast_lint.py --page-for" \
+            || echo "The command ended with $?; the gate reads what it reported."
+      - name: Install Chromium for the page tests
+        if: ${{ !cancelled() && steps.names.outputs.page == 'true' }}
+        working-directory: client
+        run: npx --no-install playwright install --only-shell chromium
+      - name: Run the page tests again
+        if: ${{ !cancelled() && steps.names.outputs.page == 'true' }}
+        run: |
+          python3 -I ci/fast_page_tests.py --tests "$RUNNER_TEMP/limit/names/page" --results "$RUNNER_TEMP/limit/reading/page" \
+            --root client || echo "The command ended with $?; the gate reads what it reported."
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: limit-reading-${{ matrix.reading }}
+          path: ${{ runner.temp }}/limit/reading
+          if-no-files-found: ignore
   check:
-    needs: [scope, tree, page, page-tests, lint, test]
+    needs: [scope, tree, page, page-tests, lint, test, limit-again]
     # Not for a work's branch of this repository, whose run is skipped as a whole: a pull request from a fork still gets
     # it, red, whatever its branch is called. Nor for a draft pull request, which runs when it is made ready for review.
     if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-')) }}
@@ -675,13 +744,13 @@ jobs:
           echo "Did not pass: ${names:-no job found; the page of the run says which}."
           exit 1
       # A pull request is held to the limit the declaration writes for one test (`test_too_long` of `[ci]` in
-      # wf-agents.toml), as the engine's check before a merge holds a work: a test it adds that passed and took longer
-      # fails the run, a test the head of main it is based on has already is not judged, whatever it took, and nor is a
-      # nightly test (ci/new_test_limit.py says how each is told). The engine judges its own runs itself, so this is for a
-      # pull request of this repository alone, whose tests ran here: a fork's ran none, and its code is not run here. It
-      # reads the results of this run and the sources of the commit the run
-      # is based on, the first parent of the merge commit the run tested, and builds and runs nothing: some seconds. It
-      # runs whatever else failed, so that one run says every fault.
+      # wf-agents.toml), as the engine's check before a merge holds a work: a test it adds that passed and took longer in
+      # the run and in both runs again of the job `limit-again` fails the run, a test the head of main it is based on has
+      # already is not judged, whatever it took, and nor is a nightly test (ci/new_test_limit.py says how each is told).
+      # The engine judges its own runs itself, so this is for a pull request of this repository alone, whose tests ran
+      # here: a fork's ran none, and its code is not run here. It reads the results of this run, those of the runs again
+      # and the sources of the commit the run is based on, the first parent of the merge commit the run tested, and builds
+      # and runs nothing: some seconds. It runs whatever else failed, so that one run says every fault.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.scope.outputs.tree_only != 'true' }}
         with:
@@ -696,8 +765,13 @@ jobs:
           set -o pipefail
           base=$(git rev-parse --verify 'HEAD^1') || { echo "The commit the run is based on cannot be read."; exit 1; }
           echo "The head of main the run is based on: $base"
-          mkdir -p "$RUNNER_TEMP/limit/base" "$RUNNER_TEMP/limit/results"
+          mkdir -p "$RUNNER_TEMP/limit/base" "$RUNNER_TEMP/limit/results" "$RUNNER_TEMP/limit/again"
           git archive "$base" -- Cargo.toml crates client | tar -x -C "$RUNNER_TEMP/limit/base"
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name test-results --dir "$RUNNER_TEMP/limit/results"
+          # Nothing is kept where no test was run again, and the gate says where one was to be and is missing.
+          for reading in 1 2; do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "limit-reading-$reading" \
+              --dir "$RUNNER_TEMP/limit/again/$reading" || echo "No results of the run again $reading."
+          done
           python3 -I ci/new_test_limit.py --declaration wf-agents.toml --results "$RUNNER_TEMP/limit/results" \
-            --base "$RUNNER_TEMP/limit/base"
+            --base "$RUNNER_TEMP/limit/base" --again "$RUNNER_TEMP/limit/again"

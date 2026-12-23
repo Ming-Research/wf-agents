@@ -38,10 +38,11 @@ of each part.
    the limit (decision a-red-of-a-test-for-its-time-ends-only-by-a-reading-within-the-limit). One that takes the limit
    or less in any reading on main's head is one the work made slow, and still sends the work back (decision
    a-test-slow-on-mains-head-too-does-not-hold-a-work). A pull request that is not a work's is held to
-   the same limit by its run of the full workflow: `check` fails the run where a test the sources of its base do not
-   hold passed and took longer, in that one reading (`ci/new_test_limit.py`; decision
-   a-pull-request-is-held-to-the-limit-of-a-new-test-by-its-full-run). The answer is to make the test faster, do its
-   work in memory, or move it to a nightly group.
+   the same limit by its run of the full workflow, in three readings too: where a test the sources of its base do not
+   hold passed and took longer, the job `limit-again` runs it again twice, each on a machine of its own, and `check` fails
+   the run where all three readings are over, or a run again failed it or did not read it (`ci/new_test_limit.py`;
+   decision a-pull-request-is-held-to-the-limit-of-a-new-test-by-its-full-run). The answer is to make the test faster, do
+   its work in memory, or move it to a nightly group.
 
    What each step of a fast request took is kept with the request, and what each step of the whole rebuild took at
    each commit of main, which the nightly measurement reports, with that commit; a step that a merge made slower is

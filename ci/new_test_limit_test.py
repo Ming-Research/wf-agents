@@ -53,25 +53,31 @@ def junit(cases) -> str:
 
 
 class Run:
-    """A declaration, the results of a run and a base, in a temporary directory, and what the gate says of them."""
+    """A declaration, the results of a run and of its two runs again and a base, in a temporary directory, and what the
+    gate says of them. The runs again read as the run did where they are not given."""
 
-    def __init__(self, limit='"200ms"', results=None, base=BASE):
+    def __init__(self, limit='"200ms"', results=None, base=BASE, again=None, names=False):
         self.dir = tempfile.TemporaryDirectory()
         root = Path(self.dir.name)
         declaration = "[ci]\n" + (f"test_too_long = {limit}\n" if limit is not None else "")
         write(root, {"wf-agents.toml": declaration})
         write(root / "results", results or {})
         write(root / "base", base)
+        for n, files in enumerate(again if again is not None else [results or {}] * 2, 1):
+            write(root / "again" / str(n), files)
+        self.names = root / "names"
         self.args = [
             "--declaration", str(root / "wf-agents.toml"),
             "--results", str(root / "results"),
             "--base", str(root / "base"),
+            *(["--names", str(self.names)] if names else ["--again", str(root / "again")]),
         ]
 
     def said(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = gate.main(self.args)
+        self.written = {p.name: p.read_text(encoding="utf-8") for p in self.names.glob("*")}
         self.dir.cleanup()
         return code, out.getvalue(), err.getvalue()
 
@@ -120,7 +126,7 @@ class Cases(unittest.TestCase):
                     ("inner", "a", True, 200),
                     ("outer", "b", False, 300),
                     ("outer", "c", False, 300),
-                    ("outer", "d", False, 300),
+                    ("outer", "d", None, 300),
                     ("outer", "e", True, None),
                     ("src/x.test.ts", "f", True, 1000),
                 ],
@@ -163,14 +169,14 @@ class Judged(unittest.TestCase):
         }
         code, out, err = Run(results=results).said()
         self.assertEqual((code, err), (1, ""), out)
-        added = out.split("These tests the pull request adds took longer than the limit of 200 ms:\n")[1]
+        added = out.split("These tests the pull request adds took longer than the limit of 200 ms in all three readings:\n")[1]
         self.assertEqual(
             added.splitlines()[:4],
             [
-                "  tests::new_one (lower): 535 ms",
-                "  a view > saves it (src/view.test.ts): 400 ms",
-                "  a view > shows it (src/other.test.ts): 300 ms",
-                "  tests::moved_here (upper): 250 ms",
+                "  tests::new_one (lower)",
+                "  a view > saves it (src/view.test.ts)",
+                "  a view > shows it (src/other.test.ts)",
+                "  tests::moved_here (upper)",
             ],
         )
         for name in ["tests::fast_one (lower)", "a view > shows it (src/view.test.ts)", "a view > counts 2"]:
@@ -195,6 +201,71 @@ class Judged(unittest.TestCase):
         code, _, err = run.said()
         self.assertEqual(code, 2)
         self.assertIn("is no directory", err)
+
+
+# A run with one slow test the pull request adds, in the Rust tests of `lower`, at this many seconds.
+def slow(seconds="0.3", ended=None, unit="lower", name="tests::new_one"):
+    return {"test.xml": junit([(unit, name, seconds, ended)])}
+
+
+class Again(unittest.TestCase):
+    # The tests judged over the limit are written by the language that runs them again, and those the base holds or a
+    # nightly group holds are not; where none is, both files are empty. Fails where a slow page test is given to the
+    # Rust runner, whose missing reading would stop the gate.
+    def test_the_names_to_run_again_are_written_by_language(self):
+        results = {
+            "test.xml": junit([("lower", "tests::new_one", "0.5", None), ("lower", "tests::fast_one", "0.9", None)]),
+            "page tests.xml": junit([("src/view.test.ts", "a view > saves it", "0.4", None)]),
+        }
+        run = Run(results=results, names=True)
+        code, out, err = run.said()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(run.written, {"rust": "tests::new_one\n", "page": "a view > saves it\n"})
+        for none in [{"test.xml": junit([("lower", "tests::fast_one", "0.9", None)])}]:
+            run = Run(results=none, names=True)
+            self.assertEqual(run.said()[0], 0)
+            self.assertEqual(run.written, {"rust": "", "page": ""})
+
+    # Over the limit in the run and both runs again fails, naming the three times; one reading within it, in either run
+    # again, does not. Fails where a single slow reading holds a pull request back.
+    def test_only_three_readings_over_the_limit_fail(self):
+        code, out, _ = Run(results=slow("0.3"), again=[slow("0.25"), slow("0.21")]).said()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tests::new_one (lower): 300 ms in the run, then 250 ms, 210 ms", out)
+        for again in [[slow("0.1"), slow("0.3")], [slow("0.3"), slow("0.2")]]:
+            code, out, _ = Run(results=slow("0.3"), again=again).said()
+            self.assertEqual(code, 0, out)
+            self.assertIn("No test the pull request adds took longer than the limit in all three readings.", out)
+
+    # A test of the same name in another unit is no reading of this one, however it came out.
+    def test_a_test_of_the_name_in_another_unit_is_not_read(self):
+        both = {"test.xml": junit([
+            ("lower", "tests::new_one", "0.1", None),
+            ("upper", "tests::new_one", "9", "failure"),
+        ])}
+        code, out, _ = Run(results=slow("0.3"), again=[both, both]).said()
+        self.assertEqual(code, 0, out)
+
+    # A test that fails when run again fails the gate, though it took less than the limit.
+    def test_a_test_that_fails_when_run_again_fails(self):
+        code, out, _ = Run(results=slow("0.3"), again=[slow("0.3"), slow("0.1", "failure")]).said()
+        self.assertEqual(code, 1, out)
+        self.assertIn("failed when run again:\n  tests::new_one (lower)", out)
+
+    # A run again that did not run the test, skipped it, gave no time for it or gave no results stops the gate: a
+    # missing reading is taken for no pass.
+    def test_a_missing_reading_is_no_pass(self):
+        elsewhere = slow("0.1", unit="upper")
+        unread = "a run again gives no passed reading with a time of: tests::new_one (lower)"
+        for missing, why in [
+            (elsewhere, unread),
+            (slow("0.1", "skipped"), unread),
+            (slow(""), unread),
+            ({}, "the runs again cannot be read: "),
+        ]:
+            code, out, err = Run(results=slow("0.3"), again=[slow("0.3"), missing]).said()
+            self.assertEqual(code, 2, (missing, out, err))
+            self.assertIn(why, err, (missing, out))
 
 
 if __name__ == "__main__":
