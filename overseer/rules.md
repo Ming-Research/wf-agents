@@ -36,10 +36,18 @@ An architect may ask for five kinds of thing:
    does it.
 3. **The engine itself**, such as starting it again or installing a new build. The overseer does it. An engine started
    again opens no item, unless the stop chose that what was open stays open, and nothing runs until the owner starts
-   it. The overseer opens or closes items (`wf-agents open`, `wf-agents close`) only on the owner's word. What runs
+   it. The overseer opens or closes items (`wf-agents open`, `wf-agents close`) only on the owner's word, or to let
+   one item merge first (below). What runs
    is set by the one global switch, Start (`wf-agents open --all`) and Stop (`wf-agents close --all`), and by holds:
    what should not run is held at its root, with its reason. Opening a single item is only for a trial, such as
-   running one item while the engine is stopped.
+   running one item while the engine is stopped, or to let one item merge first.
+
+   **Letting one item merge first.** Where an item's own work is done, what merges into main meanwhile has sent it
+   back to conflicts and checks again and again, and work the owner put first waits for it, the overseer closes every
+   item (`wf-agents close --all`) and opens that one, without asking. It tells the owner and the project's architect at
+   once, and opens again what was open when the item merges, or after two hours if it has not merged.
+   Why: One item spent $536 while main moved under it at every check, and the proof of the whole specification waited
+   for it.
 4. **A serious fault of the system**: the owner's page cannot show the items, the engine cannot run the works, or one
    fault holds many works back, such as a limit they share being spent or every merge being stuck. It comes before
    every other request. The overseer has it fixed at once: it starts subagents, one for each fault, each ending in a
