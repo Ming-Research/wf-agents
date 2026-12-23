@@ -38,7 +38,7 @@ use crate::host::{Asking, Branch, Failed, Host, Measure, Named, test_names_on_on
 use crate::settings::Project;
 use service::Swap;
 
-pub use lock::Locking;
+pub use lock::{Locking, Turns};
 #[cfg(test)]
 pub(crate) use query::tables;
 pub use query::{Cancel, Limits, QUERY, Querying};
@@ -282,6 +282,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
                         input: &call.input,
                         locking: &locking,
                         may_change: may_change(&call),
+                        kept: &call.kept,
                     };
                     Ok::<_, String>(
                         answer(
@@ -591,6 +592,7 @@ struct Call<'a> {
     input: &'a str,
     locking: &'a Locking,
     may_change: bool,
+    kept: &'a work::Work,
 }
 
 /// When the call began, as the work's records say it: the time of the entry that recorded it. None where the records do
@@ -655,6 +657,7 @@ async fn answer(
                     words: &told.said.lock,
                     may_change: call.may_change,
                     asking,
+                    kept: call.kept,
                 };
                 match lock::update(call.locking, &update, &named, stop).await {
                     Err(failed) => return Answer::Result(fill(&told.said.could_not, &[("why", &failed.why)])),
@@ -886,6 +889,7 @@ pub(crate) mod tests {
             input,
             locking,
             may_change,
+            kept: &work::Work::default(),
         };
         let said = said();
         let told = Told {
@@ -1372,6 +1376,9 @@ pub(crate) mod tests {
             not_its_to_change: words("LOCK-NOT-ITS-TO-CHANGE"),
             none_declared: words("LOCK-NONE-DECLARED"),
             commit_named: words("LOCK-COMMIT-NAMED"),
+            testing_unfinished: words("LOCK-TESTING-UNFINISHED"),
+            restore_owed: words("LOCK-RESTORE-OWED {files}"),
+            restore_unlooked: words("LOCK-RESTORE-UNLOOKED"),
             not_on_branch: words("LOCK-NOT-ON-BRANCH {dir} {at} {branch}"),
             merging: words("LOCK-MERGING"),
             uncommitted: words("LOCK-UNCOMMITTED\n{changes}"),
@@ -1620,6 +1627,7 @@ pub(crate) mod tests {
             input: "",
             locking: &locking,
             may_change: true,
+            kept: &work::Work::default(),
         };
         let said = said();
         let told = Told {

@@ -19,6 +19,11 @@ unnamed = "Work {work}"
 # The commit of the lock files an agent's request for them makes, where the project's lock commands change them.
 lock = "Update the lock files"
 
+# The commit of an edit that was not committed, of a file that a round of a line that changes only the project's tests
+# changed outside them, kept before the file is put back; and the commit that puts such files back.
+kept_edit = "Keep the uncommitted edit of files outside the tests"
+restore = "Take back what a testing round changed outside the tests"
+
 # The two lines every commit of a work ends with, the agents' commits and the engine's alike, so that the item and the
 # work are found from a commit by `git log --grep='^Item: 36$'`. They follow the message after a blank line. Filled in
 # a run: `{item_number}` the item's number alone, without the `#` its other mentions have, which the host would link to

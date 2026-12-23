@@ -1,4 +1,4 @@
-//! What a round's end says of a change nobody explained and of what to restore a file from, on real repositories.
+//! What a round's end says of a change nobody explained, on real repositories.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ use super::{Repo, commit, run};
 use crate::git::{self, Place};
 use crate::programs::Git;
 use crate::protected::Looked;
-use crate::{expected, head, protected, tests_only};
+use crate::{expected, protected};
 
 const WORK: WorkNumber = WorkNumber(1);
 
@@ -175,110 +175,4 @@ async fn a_directory_in_the_place_of_a_file_is_read_as_git_writes_it() {
     run(&place.dir, &["add", "-A"]);
     let oracle = run(&place.dir, &["write-tree"]);
     assert_eq!(tree, Ok(Some(oracle)));
-}
-
-/// The work's head as the branch has it now.
-async fn work_head(place: &Place) -> Option<String> {
-    let branch = run(&place.dir, &["rev-parse", &place.reference()]);
-    head::read(&place.dir, branch, "main", None).await.unwrap()
-}
-
-/// What a run is told to restore `src/lib.rs` from, after another run's round, where the run's first round changed it
-/// and another cell then committed `file`.
-async fn named_after_another_cell_commits(file: &str) -> (String, Vec<tests_only::Outside>) {
-    let (repo, place) = started_on(&[]).await;
-    commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
-    let began = work_head(&place).await;
-    // The run's first round changes the file, and is sent back for it.
-    commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
-    // Another cell then builds on the file.
-    commits(
-        &place.dir,
-        file,
-        "pub fn greet() { println!() }\npub fn built_by_the_engineer() {}\n",
-    );
-    let now = work_head(&place).await;
-    let counted = tests_only::Counted {
-        round: now.clone(),
-        run: began.clone(),
-        sent_back: vec!["src/lib.rs".to_string()],
-    };
-    let tests = vec![":(glob)crates/**/tests/**".to_string()];
-    let look = tests_only::outside_in_run(&repo.project, &place, "main", &counted, now.as_deref(), &tests);
-    (began.expect("a head"), look.await.unwrap())
-}
-
-// What a send-back names to restore a file from does not take back another cell's commit to it: the run is told to take
-// back what it changed, not what the engineer did since. No one version holds the engineer's commit without the run's
-// change, so none is named. Fails where the object named is from before the other cell's commit.
-#[tokio::test]
-async fn a_file_another_cell_committed_to_is_named_with_no_content_to_restore() {
-    let (_, named) = named_after_another_cell_commits("src/lib.rs").await;
-    let found: Vec<_> = named
-        .iter()
-        .map(|file| (file.path.as_str(), file.from.as_deref()))
-        .collect();
-    assert_eq!(found, [("src/lib.rs", None)]);
-}
-
-// Where the other cell committed elsewhere, the content as the run began is still the one that clears the file.
-#[tokio::test]
-async fn a_file_only_the_run_committed_to_is_named_with_the_content_it_began_with() {
-    let (began, named) = named_after_another_cell_commits("src/other.rs").await;
-    let found: Vec<_> = named
-        .iter()
-        .map(|file| (file.path.as_str(), file.from.as_deref()))
-        .collect();
-    assert_eq!(found, [("src/lib.rs", Some(began.as_str()))]);
-}
-
-// Where a later main, which leaves the file alone, was merged in before the other cell committed elsewhere, only the run
-// changed the file, so a content to restore it from is still named, and it is the one the run began with. Git's content
-// of the file at the named object is the oracle. Fails where the merge of main counts as another commit to the file.
-#[tokio::test]
-async fn a_file_only_the_run_committed_to_is_named_with_a_content_past_a_later_main() {
-    let (repo, place) = started_on(&[]).await;
-    commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
-    let began = work_head(&place).await;
-    commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
-    commits(&repo.project.repo, "README.md", "Read me.\n");
-    run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
-    commits(&place.dir, "src/other.rs", "pub fn built_by_the_engineer() {}\n");
-    let now = work_head(&place).await;
-    let counted = tests_only::Counted {
-        round: now.clone(),
-        run: began,
-        sent_back: vec!["src/lib.rs".to_string()],
-    };
-    let tests = vec![":(glob)crates/**/tests/**".to_string()];
-    let look = tests_only::outside_in_run(&repo.project, &place, "main", &counted, now.as_deref(), &tests);
-    let named = look.await.unwrap();
-    let lib = named.iter().find(|file| file.path == "src/lib.rs").expect("named");
-    let from = lib.from.as_deref().expect("a content to restore from");
-    let restored = run(&place.dir, &["show", &format!("{from}:src/lib.rs")]);
-    assert_eq!(restored, "pub fn greet() {}");
-}
-
-// Where the other cell changed the file in the merge of main itself, as in resolving it, no content is named: the run's
-// start would take that back. Fails where only commits that are not merges are counted.
-#[tokio::test]
-async fn a_file_another_cell_changed_in_a_merge_is_named_with_no_content_to_restore() {
-    let (repo, place) = started_on(&[]).await;
-    commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
-    let began = work_head(&place).await;
-    commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
-    commits(&repo.project.repo, "README.md", "Read me.\n");
-    run(&place.dir, &["merge", "-q", "--no-commit", "--no-ff", "main"]);
-    commits(&place.dir, "src/lib.rs", "pub fn greet() { println!() }\n");
-    let now = work_head(&place).await;
-    let counted = tests_only::Counted {
-        round: now.clone(),
-        run: began,
-        sent_back: vec!["src/lib.rs".to_string()],
-    };
-    let tests = vec![":(glob)crates/**/tests/**".to_string()];
-    let look = tests_only::outside_in_run(&repo.project, &place, "main", &counted, now.as_deref(), &tests);
-    let named = look.await.unwrap();
-    let lib = named.iter().find(|file| file.path == "src/lib.rs").expect("named");
-    assert_eq!(lib.from, None);
 }

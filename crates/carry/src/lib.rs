@@ -74,6 +74,8 @@ pub mod projects;
 mod protected;
 mod reasons;
 pub mod refresh;
+mod restore;
+mod restoring;
 pub mod system;
 mod tests_only;
 mod tools;
@@ -398,7 +400,8 @@ fn parts<H: Host>(
         tag.to_string(),
         words,
     )
-    .declared_by(protecting);
+    .declared_by(protecting)
+    .taking_turns(lock.get().turns.clone());
     let acts = match look {
         Some(look) => acts.looking(look),
         None => acts,

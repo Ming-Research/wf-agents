@@ -1305,6 +1305,73 @@ fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
     }
 }
 
+// An act of a work that owes a restore runs nothing where the restore cannot be made, a merge being under way, and
+// makes it before it goes on once it can: no act reads or merges a branch that holds the refused change (git's own
+// list of the branch's files is the oracle). Fails where the act goes on either way with the file there.
+#[tokio::test]
+async fn an_act_takes_back_what_is_owed_before_it_runs_and_runs_nothing_where_it_cannot() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let began = run(&place.dir, &["rev-parse", "HEAD"]);
+    let agents = commit(&place.dir, "beside.txt", "beside the tests\n");
+    let refused = run(&place.dir, &["rev-parse", &format!("{agents}:beside.txt")]);
+    let mut round = round_of(acts_flow(), "merge", &agents);
+    let kept = Arc::make_mut(&mut round.kept);
+    let at = kept.tick();
+    kept.restores.push(work::Restore {
+        at,
+        run: RunId(3),
+        round: 1,
+        began: Some(began.clone()),
+        agents: Some(agents),
+        files: vec![work::RestoreFile {
+            path: "beside.txt".to_string(),
+            from: Some(began),
+            refused: Some(refused),
+        }],
+    });
+    commit(&repo.project.repo, "story.txt", "main's\n");
+    run(&place.dir, &["merge", "-q", "--no-commit", "--no-ff", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    let ran = async |number: u64| {
+        let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let mut given = round.clone();
+        given.run = RunId(number);
+        acts.give(given, RoundReply::new(WORK, RunId(number), to));
+        let mut made = false;
+        loop {
+            match told.recv().await.expect("the round ends") {
+                service::Message::HappenedAndKept { event, kept, .. } => {
+                    made |= matches!(
+                        event,
+                        engine::Event::RestoreCame {
+                            outcome: work::restores::Outcome::Made,
+                            ..
+                        }
+                    );
+                    kept.send(true).expect("the act waits for the answer");
+                }
+                service::Message::Happened {
+                    event: engine::Event::Failed { .. },
+                    ..
+                } => return (true, made),
+                service::Message::Happened {
+                    event: engine::Event::Returned { .. },
+                    ..
+                } => return (false, made),
+                _ => {}
+            }
+        }
+    };
+    assert_eq!(ran(5).await, (true, false), "the act failed, with nothing made");
+    assert_eq!(run(&place.dir, &["ls-files", "beside.txt"]), "beside.txt");
+    run(&place.dir, &["merge", "--abort"]);
+    assert!(ran(6).await.1, "the restore is made");
+    assert_eq!(run(&place.dir, &["ls-files", "beside.txt"]), "");
+}
+
 /// What the outside wrote while the round was under way, as the teller said it: each block and its content.
 fn written_from_outside(told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<(String, String)> {
     let mut written = Vec::new();

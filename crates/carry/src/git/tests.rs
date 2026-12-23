@@ -12,6 +12,7 @@ mod cut;
 mod follow;
 mod local_host;
 mod protected_changes;
+mod restoring;
 mod sent_back;
 mod short;
 pub(crate) mod starts;

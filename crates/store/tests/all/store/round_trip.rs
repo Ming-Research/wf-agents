@@ -760,7 +760,6 @@ fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_rea
         failure: Failure::Held,
         resets: None,
         hindrance: Some(kept),
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });

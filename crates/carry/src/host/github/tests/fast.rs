@@ -1251,6 +1251,7 @@ async fn tests_named_after_the_lock_files_run_on_the_commit_the_lock_step_made()
         words: &words,
         may_change: true,
         asking: hub.call(),
+        kept: &work::Work::default(),
     };
     let lock = Named {
         lock: true,

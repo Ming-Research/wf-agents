@@ -24,7 +24,8 @@ use crate::spoken;
 use work::timed::Asked;
 use work::{
     Ask, Back, BeganOn, Fill, Filled, ForkBegan, ForkPaid, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured,
-    Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Time, Timed, Work,
+    Merged, Moment, Pinged, Pulled, Ran, Restore, Restored, SaidSession, Session, ShortOfTime, Taken, Time, Timed,
+    Work,
 };
 use work::{Text, Unreadable};
 
@@ -458,6 +459,8 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::LeftBehind { .. }
         | Event::SaidSession { .. }
         | Event::BeganOn { .. }
+        | Event::RestoreKept { .. }
+        | Event::RestoreCame { .. }
         | Event::ForkBegan { .. }
         | Event::Forked { .. }
         | Event::ForkRead { .. }
@@ -638,7 +641,6 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     failure: Failure::Other,
                     resets: None,
                     hindrance: None,
-                    outside: Vec::new(),
                     spent,
                     stopped_after_ms: None,
                 },
@@ -714,7 +716,6 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             failure,
             resets,
             hindrance,
-            outside,
             stopped_after_ms,
             spent,
         } => {
@@ -751,7 +752,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         failure,
                         resets,
                         hindrance,
-                        outside,
+                        outside: Vec::new(),
                     }
                     .into(),
                 );
@@ -1248,6 +1249,43 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.began_on.push(BeganOn { at, run, round, head });
+        }
+        Event::RestoreKept {
+            run,
+            round,
+            began: on,
+            agents,
+            files,
+        } => {
+            if round == 0 || round > began(work, run) {
+                return Err(Refused::NoSuchRound { run, round });
+            }
+            let same = |r: &Restore| {
+                r.run == run && r.round == round && r.began == on && r.agents == agents && r.files == files
+            };
+            if work::restores::owed(work).iter().any(|r| same(r)) {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.restores.push(Restore {
+                at,
+                run,
+                round,
+                began: on,
+                agents,
+                files,
+            });
+        }
+        Event::RestoreCame { run, round, outcome } => {
+            let kept = work.restores.iter().rfind(|r| r.run == run && r.round == round);
+            let Some(of) = kept
+                .map(|r| r.at)
+                .filter(|of| work::restores::outcome(work, *of).is_none())
+            else {
+                return Ok(());
+            };
+            let at = work.tick();
+            work.restored.push(Restored { at, of, outcome });
         }
         Event::ForkBegan {
             run,
@@ -2177,6 +2215,13 @@ pub fn answered_by(flow: &Compiled, work: &Work, run: RunId, dealt_with: &[Block
         }
     }
     blocks
+}
+
+/// Whether the run is there only to reply to the owner's messages, as one begun while its work is held back
+/// (decision a-held-back-work-holds-an-answer-and-answers-messages).
+pub fn replies_only(flow: &Compiled, work: &Work, run: RunId) -> bool {
+    // default: told is none only for a run that never started, which has no rounds and so replies to nothing.
+    told(&flow.flow, &work.records, run).is_some_and(|told| told.held_back_for_messages)
 }
 
 /// What the next return of the run completes, as the deciding code reads it (`run::carried`): what the returns of the

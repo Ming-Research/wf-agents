@@ -675,8 +675,11 @@ fn build(
         tree: declaration.tree.clone(),
         judging: None,
         expected: declaration.expected().to_vec(),
+        tests: crate::tests_only::paths(&declaration).to_vec(),
     });
     let lock = Swap::new(tools::Locking::of(&declaration, &beside, settings));
+    // Kept by every later reading of the declaration, so that the carrier and the lock step share them.
+    let turns = lock.get().turns.clone();
     let clock = fixed.clock.clone();
     let words = fixed.words.clone();
     let query = fixed.query.clone();
@@ -790,7 +793,7 @@ fn build(
         name: name.to_string(),
         rounds,
         answers,
-        of: Of::following(project_cell, beside, of_cell, main, repository),
+        of: Of::following(project_cell, beside, of_cell, main, repository).taking_turns(turns),
         watch: ProjectWatch {
             project: name.to_string(),
             main: project.main.clone(),

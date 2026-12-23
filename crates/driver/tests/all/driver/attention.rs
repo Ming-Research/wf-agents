@@ -1144,7 +1144,6 @@ fn the_wait_every_work_shares_is_one_line_about_no_work_and_the_works_it_holds_g
             failure: decide::run::Failure::UsageLimit,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent,
             stopped_after_ms: None,
         },

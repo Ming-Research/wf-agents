@@ -366,7 +366,6 @@ impl Sim {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         });
@@ -392,7 +391,6 @@ impl Sim {
             failure,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         });

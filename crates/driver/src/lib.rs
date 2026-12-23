@@ -10810,7 +10810,6 @@ mod tests {
             failure: decide::run::Failure::Guarded,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: writers_spend(),
             stopped_after_ms: None,
         };

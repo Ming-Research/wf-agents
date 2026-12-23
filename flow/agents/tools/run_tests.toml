@@ -365,6 +365,9 @@ whole = "none, since the project declares no workflows: nothing can be run throu
 # any command is run, and nothing was changed.
 [lock]
 not_its_to_change = "Nothing was run: a cell that only reads or only changes tests does not change the work's branch, and the lock files are not tests."
+testing_unfinished = "Nothing was run: a testing round of this work was cut off and has not ended. Ask again."
+restore_owed = "Nothing was run: a testing round changed {files} outside the tests, which the engine has not put back yet. Ask again."
+restore_unlooked = "Nothing was run: the engine could not yet look for what a testing round changed outside the tests. Ask again."
 none_declared = "Nothing was run: the project declares no lock command. Say so in what you hand in."
 commit_named = "Nothing was run: the lock files follow the head of your branch, so no commit can be named. Ask again with none."
 not_on_branch = "Nothing was run: the worktree {dir} is on {at}, not on the work's branch {branch}, and the lock files are changed in a commit on that branch."

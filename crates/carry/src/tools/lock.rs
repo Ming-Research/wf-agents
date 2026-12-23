@@ -14,13 +14,15 @@
 //! agent, which owns the worktree, with what it left. Every refusal of the request itself is said before a command is
 //! run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex as Plain, PoisonError, Weak};
 
+use decide::RunId;
 use flow::agents::{Lock, LockWords, fill};
 use store::WorkNumber;
 use tokio::sync::Mutex;
+use work::Work;
 
 use crate::commit_lines::Whose;
 use crate::git::{self, With};
@@ -51,13 +53,21 @@ pub struct Locking {
 /// take its branch on from where they saw it, so two of them at once, as two requests of one return are, would take each
 /// other's checkout away; the steps of different works go on together.
 #[derive(Debug, Default)]
-pub struct Turns(Plain<BTreeMap<WorkNumber, Weak<Mutex<()>>>>);
+pub struct Turns {
+    steps: Plain<BTreeMap<WorkNumber, Weak<Mutex<()>>>>,
+    /// The rounds of a line that changes only the project's tests that this process has carried, each once it held its
+    /// work's turn.
+    carried: Plain<BTreeSet<(WorkNumber, RunId, usize)>>,
+    /// What each work's owed restores name, as the carrier last found it in this process: nothing owed, or the files,
+    /// none of which where they could not be looked for. No entry for a work it has not looked at.
+    owed: Plain<BTreeMap<WorkNumber, Option<Vec<String>>>>,
+}
 
 impl Turns {
     /// The turn of this work, the same one for as long as a step holds or waits for it.
-    fn of(&self, work: WorkNumber) -> Arc<Mutex<()>> {
+    pub(crate) fn of(&self, work: WorkNumber) -> Arc<Mutex<()>> {
         // default: a poisoned lock of the turns table is recovered, as an entry is whole or absent.
-        let mut turns = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut turns = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
         turns.retain(|_, turn| turn.strong_count() > 0);
         if let Some(turn) = turns.get(&work).and_then(Weak::upgrade) {
             return turn;
@@ -65,6 +75,30 @@ impl Turns {
         let turn = Arc::new(Mutex::new(()));
         turns.insert(work, Arc::downgrade(&turn));
         turn
+    }
+
+    /// Says that the round, which changes only tests, holds its work's turn in this process.
+    pub(crate) fn carries(&self, work: WorkNumber, run: RunId, round: usize) {
+        // default: a poisoned lock of the set is recovered, as an entry is whole or absent.
+        (self.carried.lock().unwrap_or_else(PoisonError::into_inner)).insert((work, run, round));
+    }
+
+    fn is_carried(&self, work: WorkNumber, run: RunId, round: usize) -> bool {
+        // default: as [`Turns::carries`].
+        (self.carried.lock().unwrap_or_else(PoisonError::into_inner)).contains(&(work, run, round))
+    }
+
+    /// Says what the work owes now: nothing, or a restore of these files, none where they could not be looked for.
+    pub(crate) fn owes(&self, work: WorkNumber, files: Option<Vec<String>>) {
+        // default: as [`Turns::carries`].
+        (self.owed.lock().unwrap_or_else(PoisonError::into_inner)).insert(work, files);
+    }
+
+    fn owed(&self, work: WorkNumber) -> Option<Option<Vec<String>>> {
+        // default: as [`Turns::carries`].
+        (self.owed.lock().unwrap_or_else(PoisonError::into_inner))
+            .get(&work)
+            .cloned()
     }
 }
 
@@ -122,6 +156,8 @@ pub(crate) struct Update<'a> {
     pub words: &'a LockWords,
     pub may_change: bool,
     pub asking: Asking,
+    /// The work as it was kept when the asking round was handed out.
+    pub kept: &'a Work,
 }
 
 /// Runs the lock commands for the request and commits the files they change, or says why it did not. An `Err` is a
@@ -140,6 +176,9 @@ pub(crate) async fn update(
         () = stop.told() => return Ok(Updated::Withdrawn),
     };
     if let Some(said) = refusal(locking, request, named).await? {
+        return Ok(Updated::Said(said));
+    }
+    if let Some(said) = not_while_a_testing_round_stands(locking, request) {
         return Ok(Updated::Said(said));
     }
     let place = request.branch.place;
@@ -184,6 +223,34 @@ pub(crate) async fn update(
         said = format!("{said}\n\n{}", fill(&words.untracked, &[("files", &untracked)]));
     }
     Ok(Updated::Standing { commit, said })
+}
+
+/// Why no commit is made while the work's branch may hold what a testing round changed outside the tests: a round that
+/// was cut off, whose records show it unended and which this process has not carried, or a restore that is owed. None
+/// where neither is so.
+fn not_while_a_testing_round_stands(locking: &Locking, request: &Update<'_>) -> Option<String> {
+    let (work, kept, words) = (request.branch.work, request.kept, request.words);
+    let cut_off = (kept.began_on.iter()).any(|b| {
+        !kept.back.contains_key(&(b.run, b.round))
+            && kept.records.run_unended(b.run)
+            && !locking.turns.is_carried(work, b.run, b.round)
+    });
+    if cut_off {
+        return Some(words.testing_unfinished.clone());
+    }
+    // default: where this process has looked at nothing, what is owed is what the records say.
+    let owed = locking.turns.owed(work).unwrap_or_else(|| {
+        let owed = work::restores::owed(kept);
+        (!owed.is_empty()).then(|| {
+            (owed.iter())
+                .flat_map(|restore| restore.files.iter().map(|file| file.path.clone()))
+                .collect()
+        })
+    });
+    owed.map(|files| match files.is_empty() {
+        true => words.restore_unlooked.clone(),
+        false => fill(&words.restore_owed, &[("files", &files.join(", "))]),
+    })
 }
 
 /// Why the request is refused, in the tool's words, before anything is run; none where it is not.
@@ -410,6 +477,7 @@ mod tests {
             words: &words,
             may_change,
             asking: Asking::Call(HaltId(1)),
+            kept: &Work::default(),
         };
         super::update(locking, &update, named, &mut Stop::never()).await
     }
@@ -433,12 +501,93 @@ mod tests {
             words: &words,
             may_change: true,
             asking: Asking::Call(HaltId(1)),
+            kept: &Work::default(),
         };
         super::update(locking, &update, &asking_for_the_lock(), stop).await
     }
 
     fn head(place: &Place) -> String {
         run(&place.dir, &["rev-parse", "HEAD"])
+    }
+
+    // While a testing round was cut off and not carried, or a restore is owed, nothing is committed and the refusal says
+    // why; once this process carries the round, or has found the restore made, the commands run. Fails where the lock
+    // step commits over what a testing round changed, or refuses once nothing stands.
+    #[tokio::test]
+    async fn nothing_is_committed_while_a_testing_round_is_cut_off_or_a_restore_is_owed() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let locking = locking(vec![entry("echo locked > Cargo.lock", &["Cargo.lock"])]);
+        let asked = async |kept: &Work| {
+            let branch = branch_of(&place);
+            let words = lock_said();
+            let update = Update {
+                project: &repo.project,
+                branch: &branch,
+                words: &words,
+                may_change: true,
+                asking: Asking::Call(HaltId(1)),
+                kept,
+            };
+            super::update(&locking, &update, &asking_for_the_lock(), &mut Stop::never())
+                .await
+                .unwrap()
+        };
+        let mut cut_off = Work {
+            began_on: vec![work::BeganOn {
+                at: decide::Seq(2),
+                run: RunId(7),
+                round: 1,
+                head: None,
+            }]
+            .into(),
+            ..Work::default()
+        };
+        cut_off.records.extend_rounds([decide::Round {
+            run: RunId(7),
+            at: decide::Seq(1),
+        }]);
+        let owed = Work {
+            restores: vec![work::restores::Restore {
+                at: decide::Seq(3),
+                run: RunId(7),
+                round: 1,
+                began: None,
+                agents: None,
+                files: vec![work::RestoreFile {
+                    path: "src/lib.rs".to_string(),
+                    from: None,
+                    refused: None,
+                }],
+            }]
+            .into(),
+            ..Work::default()
+        };
+        let before = head(&place);
+        assert_eq!(
+            asked(&cut_off).await,
+            Updated::Said("LOCK-TESTING-UNFINISHED".to_string())
+        );
+        assert_eq!(
+            asked(&owed).await,
+            Updated::Said("LOCK-RESTORE-OWED src/lib.rs".to_string())
+        );
+        // A restore of files that could not be looked for is owed as well, by what the records say and by what the
+        // carrier said.
+        let mut unlooked = owed.clone();
+        let mut restore = unlooked.restores.iter().next().expect("one is owed").clone();
+        restore.files.clear();
+        unlooked.restores = vec![restore].into();
+        let said = Updated::Said("LOCK-RESTORE-UNLOOKED".to_string());
+        assert_eq!(asked(&unlooked).await, said);
+        locking.turns.owes(WORK, Some(Vec::new()));
+        assert_eq!(asked(&Work::default()).await, said);
+        assert_eq!(head(&place), before);
+        locking.turns.carries(WORK, RunId(7), 1);
+        locking.turns.owes(WORK, None);
+        for kept in [&cut_off, &owed] {
+            assert!(matches!(asked(kept).await, Updated::Standing { .. }));
+        }
     }
 
     fn commits_since(place: &Place, before: &str) -> usize {
@@ -814,6 +963,7 @@ mod tests {
             words: &words,
             may_change: true,
             asking: Asking::Call(HaltId(1)),
+            kept: &Work::default(),
         };
         let named = asking_for_the_lock();
         let asked = super::update(&commands, &update, &named, &mut stop);
@@ -1109,6 +1259,7 @@ mod tests {
             words: &words,
             may_change: true,
             asking: Asking::Call(HaltId(1)),
+            kept: &Work::default(),
         };
         let files = declared_files(&commands.entries);
         let checkout = git::check_out(&repo.project, &place, git::checking(&place), &before)
@@ -1139,6 +1290,7 @@ mod tests {
             words: &words,
             may_change: true,
             asking: Asking::Call(HaltId(1)),
+            kept: &Work::default(),
         };
         let checkout = git::check_out(&again.project, &place, git::checking(&place), &before)
             .await

@@ -12,3 +12,12 @@ While a cell that may change the work waits for results, no read writes the bran
 A round of a line that changes only the project's tests is counted from the head of the work it began on, which the engine keeps before the round's program starts.
 - rejected: an agent proposed keeping the head each round of every cell that may change the work ended on, and counting the next round from it; the owner rejected it, because every such round would read the head, those that now read none too, and a failed round needs a rule of its own.
 - replaced: Counting a run's change from the latest version of the head the records hold was on main; the owner changed it, because while a cell waited for the results of calls what other cells committed was written as no version, and was counted as the run's.
+
+### decision what-a-testing-round-changes-outside-the-tests-the-engine-takes-back
+As a tests-only round of a work not cancelled ends, the engine puts back what it committed outside the tests in a commit of its own; while that is owed, only a reply to the owner runs.
+- replaced: Holding a run to the files its earlier rounds were sent back for, compared with what they were as the run began, was on main; the architect changed it for the owner, because a file another cell committed since was still named after the run had taken its own change back.
+- rejected: an agent proposed that the run still take its change back itself, judged by whether reverting its rounds' changes still changes the file; the architect rejected it for the owner, because lines another cell changed nearby stayed, and the refused change with them.
+
+### decision lock-commits-take-turns-with-testing-rounds
+The lock step and a tests-only round of one work take turns, so a commit of lock files is never taken for that round's change.
+- rejected: an agent proposed running both at once, the engine keeping each lock commit it makes and leaving it out when it takes changes back; the architect rejected it for the owner, because it needs a new kind of record kept for good and an exception to the rule for taking back.

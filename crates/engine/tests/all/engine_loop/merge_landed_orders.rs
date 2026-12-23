@@ -41,7 +41,6 @@ fn failed(run: RunId, failure: decide::run::Failure) -> Event {
         failure,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: spent(1),
         stopped_after_ms: None,
     }

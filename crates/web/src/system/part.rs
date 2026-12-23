@@ -2478,7 +2478,6 @@ mod tests {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -2621,7 +2620,6 @@ mod tests {
                 failure: decide::run::Failure::Other,
                 resets: None,
                 hindrance: None,
-                outside: Vec::new(),
                 spent: work::Spent::NOTHING,
                 stopped_after_ms: None,
             });

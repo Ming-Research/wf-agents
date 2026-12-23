@@ -134,7 +134,7 @@ use store::WorkNumber;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use work::{Fill, Measures, RanAs, RanOn, Spent, Time, Took, Why, Work};
+use work::{Back, Fill, Measures, RanAs, RanOn, Spent, Time, Took, Why, Work};
 
 use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
@@ -146,7 +146,7 @@ use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
 use crate::settings::{Programs, Project, Settings};
 use crate::{
-    account, acts, branch, expected, failure, follows, git, head, kept, protected, returns, session, system,
+    account, acts, branch, expected, failure, follows, git, head, kept, protected, restoring, returns, session, system,
     tests_only, tools,
 };
 use program::{Begin, NoReturnKind, Program, Registry, RoundStart};
@@ -212,6 +212,8 @@ struct Inner {
     /// What the owner said to each round given and not yet ended that its hook is to give it, by the round; one
     /// telling of a round, or its end, at a time, so that what waits for its hook is known.
     said: std::sync::Mutex<Tellings>,
+    /// The works whose rounds were stopped because the work was cancelled, whose branch is left as it is.
+    cancelled: std::sync::Mutex<BTreeSet<WorkNumber>>,
     /// What keeps the tokens of the accounts the rounds run under.
     tokens: Arc<dyn Tokens>,
 }
@@ -405,6 +407,8 @@ pub struct Of {
     /// The lock of the project's repository that its acts hold ([`crate::acts::Acts::repository`]), held while a
     /// worktree is named or taken away there.
     repository: Arc<tokio::sync::Mutex<()>>,
+    /// The turns of the works' steps, which the lock step of the project takes too ([`crate::tools::Locking`]).
+    turns: Arc<tools::Turns>,
 }
 
 impl Of {
@@ -444,7 +448,13 @@ impl Of {
             declared,
             main,
             repository,
+            turns: Arc::default(),
         }
+    }
+
+    /// The same, taking these turns of the works' steps, which the lock step of the project takes.
+    pub(crate) fn taking_turns(self, turns: Arc<tools::Turns>) -> Of {
+        Of { turns, ..self }
     }
 
     /// The project's settings as they are now.
@@ -467,6 +477,7 @@ impl Of {
             declared: Swap::pinned(self.declared()),
             main: Arc::new(move || main.clone()),
             repository: self.repository.clone(),
+            turns: self.turns.clone(),
         })
     }
 
@@ -520,6 +531,16 @@ impl Of {
             system::Begun::Form => flow::form::form(flow, &self.beside, line),
         }
     }
+}
+
+/// A round of a line that changes only the project's tests, from the time it holds its work's turn to the restore at
+/// its end.
+struct Testing {
+    /// The head of the work the round began on.
+    began: Option<String>,
+    _turn: tokio::sync::OwnedMutexGuard<()>,
+    /// What came of taking back what it changed outside the tests, once that was tried.
+    restored: Option<Result<Option<restoring::Made>, restoring::Unmade>>,
 }
 
 /// What came of running a round's program.
@@ -589,6 +610,7 @@ impl Agents {
                 in_work: std::sync::Mutex::new(BTreeMap::new()),
                 forks: std::sync::Mutex::new(BTreeMap::new()),
                 said: std::sync::Mutex::new(BTreeMap::new()),
+                cancelled: std::sync::Mutex::new(BTreeSet::new()),
                 tokens,
             }),
         }
@@ -636,6 +658,8 @@ impl Agents {
 impl Rounds for Agents {
     fn give(&self, round: Round, reply: RoundReply) {
         acts::prune(&self.inner.held, &round);
+        // A work given a round again was reopened.
+        self.inner.cancelled_works().remove(&round.work);
         let key = (round.work, round.run, round.number);
         let teller = reply.teller();
         let Some(mut stop) = self.inner.held.hold(key, reply) else {
@@ -644,33 +668,49 @@ impl Rounds for Agents {
         (self.inner.said.lock().expect("the tellings' lock")).insert(key, Arc::default());
         let inner = self.inner.clone();
         tokio::spawn(within_the_settings_in_force_now(inner.settings.clone(), async move {
-            let mut counted = None;
-            let carried = inner.carry(&round, &teller, &mut stop, &mut counted).await;
+            let mut testing = None;
+            let carried = inner.carry(&round, &teller, &mut stop, &mut testing).await;
             // What the owner said that the round's hook gave it is said before the round's end, so that the round
             // consumes it and its session is not given it again.
             inner.heard(&round, &teller).await;
-            // A round that failed has no return to send back: what its run changed outside the tests is kept with the
-            // failure instead.
-            let looked = match (&carried, &counted) {
-                // default: only what the failed round left is looked for; why it failed is told by the reply below.
-                (Ok(Carried::Failed(..)) | Err(_), Some(counted)) => inner.left_outside(&round, counted).await,
-                // default: a round that returned, was stopped, or was of another line keeps nothing with a failure.
-                _ => Ok(Vec::new()),
+            // A round that ended without being read, as one that failed or was stopped, has not taken back what it
+            // changed outside the tests yet.
+            if let Some(testing) = testing.as_mut()
+                && testing.restored.is_none()
+                && !inner.was_cancelled(round.work)
+            {
+                let began = testing.began.as_deref();
+                testing.restored = Some(inner.restore_after(&round, began, &teller).await);
+            }
+            let unmade = match testing.as_mut().and_then(|testing| testing.restored.take()) {
+                Some(Err(unmade)) => Some(unmade),
+                // default: a round of another line, or one with nothing left to take back, has nothing to say.
+                _ => None,
             };
-            // A look that cannot be made keeps no file, and the round's failure says so, as no file found would not.
-            let (outside, unlooked) = match looked {
-                Ok(outside) => (outside, String::new()),
-                Err(why) => {
-                    let said = "The files this run changed outside the project's tests could not be looked for";
-                    (Vec::new(), format!("\n{said}: {why}"))
-                }
+            // The lock step is told while the round still holds the work's turn, so that none runs between.
+            // default: a project that cannot be read has no lock step to tell, and the records keep the restore owed.
+            if let (Some(unmade), Ok(of)) = (&unmade, inner.of(&round.item)) {
+                of.turns.owes(round.work, Some(unmade.files.clone()));
+            }
+            drop(testing);
+            let paused = &round.flow.waits.paused;
+            let owed = unmade.as_ref().map(|unmade| unmade.said(paused));
+            // A round that failed for this alone says it once.
+            let with_owed = |why: String| match &owed {
+                Some(owed) if *owed != why => format!("{why}{}{owed}", paused.between),
+                _ => why,
             };
             match carried {
                 Ok(Carried::Came(came, spent)) => {
                     let Some(reply) = inner.held.take(key) else {
                         return;
                     };
-                    match inner.to_wait(&round, &spent) {
+                    let over = inner.to_wait(&round, &spent);
+                    match over
+                        .into_iter()
+                        .chain(owed.clone())
+                        .reduce(|first, then| format!("{first}{}{then}", paused.between))
+                    {
                         Some(why) => reply.ended_and_paused(*came, spent, why),
                         None => reply.ended(*came, spent),
                     }
@@ -683,13 +723,14 @@ impl Rounds for Agents {
                 Ok(Carried::Failed(why, failure, said, spent)) => match inner.held.fail(key) {
                     // Where the round took the work over its budget, the work is paused for that whatever the kind.
                     Some(Failing::Fail(reply)) => {
-                        let reply = reply.outside_tests(outside);
-                        let why = why + &unlooked;
                         // Told by what the program reported where the round was carried, as its kind is.
                         let resets = (failure == Failure::UsageLimit)
                             .then_some(said.resets)
                             .flatten()
                             .map(work::Time);
+                        // A restore that could not be made is part of why the round failed, and the work waits for it
+                        // whatever the kind of the failure.
+                        let why = with_owed(why);
                         match inner.to_wait(&round, &spent) {
                             Some(over) => {
                                 // The two reasons are joined in the project's words, as two reasons to wait are, the
@@ -697,7 +738,10 @@ impl Rounds for Agents {
                                 let pause = inner.failed_and_over(&round, &why, &over);
                                 reply.failed_and_paused(failure, resets, why, spent, pause);
                             }
-                            None => reply.failed_as(failure, resets, None, why, spent),
+                            None => match owed.clone() {
+                                Some(owed) => reply.failed_and_paused(failure, resets, why, spent, owed),
+                                None => reply.failed_as(failure, resets, None, why, spent),
+                            },
                         }
                     }
                     Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), spent),
@@ -705,9 +749,7 @@ impl Rounds for Agents {
                 },
                 // What a round took whose carrying failed, which may have been after its program ran, is not known.
                 Err(why) => match inner.held.fail(key) {
-                    Some(Failing::Fail(reply)) => {
-                        reply.outside_tests(outside).failed(why + &unlooked, Spent::not_known())
-                    }
+                    Some(Failing::Fail(reply)) => reply.failed(with_owed(why), Spent::not_known()),
                     Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::not_known()),
                     None => {}
                 },
@@ -717,6 +759,9 @@ impl Rounds for Agents {
 
     fn stop(&self, round: Round, reply: RoundReply) {
         acts::prune(&self.inner.held, &round);
+        if round.kept.records.cancelled().is_some() {
+            self.inner.cancelled_works().insert(round.work);
+        }
         let key = (round.work, round.run, round.number);
         if let Some((reply, here)) = self.inner.held.stopped(key, reply) {
             // Nothing here carries the round out; a program a process of the engine that ended left running for it
@@ -734,6 +779,7 @@ impl Rounds for Agents {
                 // round given here had it said as its carrying ended.
                 if !here {
                     inner.hook_gave(&round, &teller).await;
+                    inner.restore_stopped(&round, &teller).await;
                 }
                 match left {
                     Ok(()) => reply.ended(Came::hands_in(Vec::new()), spent),
@@ -1014,7 +1060,7 @@ impl Inner {
         round: &Round,
         teller: &Teller,
         stop: &mut Stop,
-        counted: &mut Option<tests_only::Counted>,
+        testing: &mut Option<Testing>,
     ) -> Result<Carried, String> {
         let (flow, work) = (&*round.flow, &*round.kept);
         let place = git::place(&self.data, &git::tag(&self.installation), round.work);
@@ -1096,8 +1142,58 @@ impl Inner {
             Ok(dir) => dir,
             Err(why) => return failed_before(begun.left(), why),
         };
+        // What a testing round of the work changed outside the tests and the engine has not taken back is taken back
+        // before this round's program starts, unless the round only replies to the owner. A round that changes only
+        // tests holds the work's turn from before the head it begins on is read until it has taken back its own.
+        let owes = !work::restores::owed(work).is_empty() && !engine::replies_only(flow, work, round.run);
+        let mut turn = None;
+        if round.cell.tests_only || owes {
+            let of_work = of.turns.of(round.work);
+            turn = tokio::select! {
+                held = of_work.lock_owned() => Some(held),
+                () = stop.told() => {
+                    // default: a round with no try left has taken nothing.
+                    let spent = begun.left().map_or(Spent::NOTHING, spent_of);
+                    return Ok(Carried::Stopped(spent));
+                }
+            };
+        }
+        // What is made here, which the records this round was handed out with do not hold, for the round to be told.
+        let mut settled = Vec::new();
+        if owes {
+            let project = of.project();
+            let main = of.main();
+            let declared = of.declared();
+            let restoring = restoring::Restoring {
+                project: &project,
+                place: &place,
+                main: &main,
+                tests: tests_only::paths(&declared.declaration),
+                whose: Whose {
+                    item: round.item.number,
+                    work: round.work,
+                },
+                teller,
+            };
+            match restoring.settle_owed(work).await {
+                Ok(made) => settled = made,
+                Err(unmade) => {
+                    of.turns.owes(round.work, Some(unmade.files.clone()));
+                    return failed_before(begun.left(), unmade.said(&flow.waits.paused)).or_else(|why| {
+                        Ok(Carried::Failed(
+                            why,
+                            Failure::Other,
+                            program::Fields::default(),
+                            Spent::NOTHING,
+                        ))
+                    });
+                }
+            }
+            of.turns.owes(round.work, None);
+        }
         // A round begun anew of a cell that takes main in takes it into the work's branch, at the first round of a run
-        // that was not entered for the results of calls ([`Inner::caught_up`]); one of a cell on a line that follows main has the work's directory moved to the head of main the run is to
+        // that was not entered for the results of calls ([`Inner::caught_up`]);
+        // one of a cell on a line that follows main has the work's directory moved to the head of main the run is to
         // see instead, with no merge, the work having no branch ([`follows`]). A try an engine that ended left goes on
         // as it stood.
         let with_main = WithMain::of(&round.cell);
@@ -1172,9 +1268,17 @@ impl Inner {
             }
             false => None,
         };
-        if round.cell.tests_only {
-            *counted = Some(tests_only::Counted::of(work, (round.run, round.number), round_start));
+        if round.cell.tests_only
+            && let Some(turn) = turn.take()
+        {
+            of.turns.carries(round.work, round.run, round.number);
+            *testing = Some(Testing {
+                began: round_start,
+                _turn: turn,
+                restored: None,
+            });
         }
+        drop(turn);
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -1269,6 +1373,10 @@ impl Inner {
                 // What the owner says to the round while it runs waits beside it, for the hook after the next use of a
                 // tool.
                 let words = words(&base);
+                // What the engine took back after an earlier round of the line that no send-back tells: of one that
+                // returned nothing, or made since this round was handed out.
+                let fault = &of.beside.sent_back.faults.not_a_test_restored;
+                let taken_back = taken_back(flow, work, line, fault, &settled);
                 let reminder = of.beside.after_compaction(&round.cell.tools);
                 let mut tried = false;
                 loop {
@@ -1297,7 +1405,10 @@ impl Inner {
                     keep_entered(&kept::entered_at(&base, n), &kept_entered).await?;
                     teller.ran_on(n, on.clone());
                     teller.filled(n, entered.fills.clone());
-                    let told = &entered.text;
+                    let told = &match taken_back.is_empty() {
+                        true => entered.text.clone(),
+                        false => format!("{}\n\n{}", entered.text, taken_back.join("\n")),
+                    };
                     keep_told(&base, n, &told_at, told).await?;
                     let (system, form) = begun_with()?;
                     let before = before_messages(&on, account::named(round.account.as_ref()), &system, &form);
@@ -1483,6 +1594,14 @@ impl Inner {
         // ([`kept_start`]), never the latest version of the head the records keep. While another cell that may change
         // the work waits for the results of its calls, the branch is read by none of the round's ends: what it holds is
         // that cell's, handed in by the run entered for its results.
+        // What the round changed outside the tests is taken back before the branch is read, so that what is read and
+        // looked at is the branch as it stands after.
+        if let Some(testing) = testing.as_mut()
+            && !self.was_cancelled(round.work)
+        {
+            let began = testing.began.as_deref();
+            testing.restored = Some(self.restore_after(round, began, teller).await);
+        }
         let committed = read_at_the_end(&of.project(), &place, &mut looking, round.cell.reads_only, teller).await;
         let had_result = stream.has_result();
         let read = stream.read(&of.beside.cost.program).map(|mut read| {
@@ -1552,8 +1671,18 @@ impl Inner {
                     Ok(committed) => committed,
                     Err(why) => return Ok(branch_unreadable(&why, read.spent)),
                 };
-                // The work's head as the round ended.
-                let ended = looking.head().map(str::to_string);
+                // A look that could not be made says nothing of what the round changed, which fails it rather than
+                // take its change as tests.
+                if let Some(Err(unmade)) = testing.as_ref().and_then(|testing| testing.restored.as_ref())
+                    && unmade.files.is_empty()
+                {
+                    return Ok(Carried::Failed(
+                        unmade.said(&flow.waits.paused),
+                        Failure::Other,
+                        program::Fields::default(),
+                        read.spent,
+                    ));
+                }
                 came.read = committed;
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong (`decide::run::carried`). A return that asks for calls completes nothing: what stood before it
@@ -1578,16 +1707,18 @@ impl Inner {
                 {
                     return Ok(branch_unreadable(&why, read.spent));
                 }
-                // default: a round of a line that may change more than its tests is counted from nothing.
-                let counted = counted.clone().unwrap_or_default();
-                let ends = (&counted, ended.as_deref());
+                let restored = testing.as_ref().and_then(|testing| testing.restored.as_ref());
+                let outside = match round.cell.tests_only {
+                    true => outside_tests(work, (round.run, round.number), restored),
+                    false => Vec::new(),
+                };
                 if let Err(why) = looks_at_the_end(
                     of,
                     &place,
                     (flow, &round.cell, round.kept.as_ref()),
                     &mut came,
                     (&reading.protected, &reading.expected),
-                    ends,
+                    outside,
                 )
                 .await
                 {
@@ -1612,24 +1743,67 @@ impl Inner {
         }
     }
 
-    /// What a failed round of a line that changes only the project's tests left changed outside them, as
-    /// [`tests_only::outside_in_run`] finds it from the branch as it now stands; or why the look cannot be made, which
-    /// the failure of the round says, the round having failed already.
-    async fn left_outside(&self, round: &Round, counted: &tests_only::Counted) -> Result<Vec<String>, String> {
-        let look = async {
-            let of = self.of(&round.item)?.frozen();
-            let place = git::place(&self.data, &git::tag(&self.installation), round.work);
-            let (project, main) = (of.project(), of.main());
-            // The round's agent may have rewritten the configuration before it failed, as every read of the branch
-            // allows for.
-            git::configuration(&project, &place).await?;
-            let now = head::now(&place, &main).await?;
-            let declared = of.declared();
-            let tests = tests_only::paths(&declared.declaration);
-            tests_only::outside_in_run(&project, &place, &main, counted, now.as_deref(), tests).await
+    /// The works whose rounds were stopped because the work was cancelled.
+    fn cancelled_works(&self) -> std::sync::MutexGuard<'_, BTreeSet<WorkNumber>> {
+        // default: a poisoned lock of the set is recovered, as an entry is whole or absent.
+        (self.cancelled.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn was_cancelled(&self, work: WorkNumber) -> bool {
+        self.cancelled_works().contains(&work)
+    }
+
+    /// Takes back what the round, which began on `began`, changed outside the project's tests.
+    async fn restore_after(
+        &self,
+        round: &Round,
+        began: Option<&str>,
+        teller: &Teller,
+    ) -> Result<Option<restoring::Made>, restoring::Unmade> {
+        let of = match self.of(&round.item) {
+            Ok(of) => of.frozen(),
+            Err(why) => {
+                return Err(restoring::Unmade {
+                    files: Vec::new(),
+                    agents: None,
+                    why,
+                });
+            }
         };
-        let found: Result<Vec<tests_only::Outside>, String> = look.await;
-        Ok(found?.into_iter().map(|file| file.path).collect())
+        let place = git::place(&self.data, &git::tag(&self.installation), round.work);
+        let (project, main, declared) = (of.project(), of.main(), of.declared());
+        let restoring = restoring::Restoring {
+            project: &project,
+            place: &place,
+            main: &main,
+            tests: tests_only::paths(&declared.declaration),
+            whose: Whose {
+                item: round.item.number,
+                work: round.work,
+            },
+            teller,
+        };
+        restoring.after(round.run, round.number, began).await
+    }
+
+    /// The restore of a round that is stopped with nothing carrying it out, whose work was not cancelled: from the head
+    /// it began on, where the records hold it. One that cannot be made is kept as owed.
+    async fn restore_stopped(&self, round: &Round, teller: &Teller) {
+        let began = (round.kept.began_on.iter()).find(|b| b.run == round.run && b.round == round.number);
+        let Some(began) = began else {
+            return;
+        };
+        if self.was_cancelled(round.work) {
+            return;
+        }
+        // default: a project that cannot be read has no branch to take back, and no round of the work can run on it.
+        let Ok(of) = self.of(&round.item) else {
+            return;
+        };
+        let _turn = of.turns.of(round.work).lock_owned().await;
+        if let Err(unmade) = self.restore_after(round, began.head.as_deref(), teller).await {
+            of.turns.owes(round.work, Some(unmade.files));
+        }
     }
 
     /// The program's command line for a start of it, `start`, as the program in use makes it, in the worktree `dir`,
@@ -3631,12 +3805,10 @@ pub(crate) async fn see_what_a_held_read_leaves(
 
 /// Where a round of a line that changes only the project's tests begins, kept with the work before its program is
 /// started (`work::began_on::start`): the head of the work as the branch stands, none where it holds no change of its
-/// own, read for the run's first round, for a round after a round of another run and for a round of a run that began
-/// before such entries were kept; or, for a round that follows a round of its own run with none of another run between
-/// them, what that round began on. A round the records hold the entry of already, as one given again after the engine
-/// ended, has it as it is kept, and so has a try the engine that ended left. A try with no entry, which a program
-/// begun before entries were kept would leave, has no head to be counted from, and is refused. Why where the branch
-/// could not be read, the engine did not keep it, or there is none to keep.
+/// own, read anew for each round that has no entry. A round the records hold the entry of already, as one given again
+/// after the engine ended, has it as it is kept, and so has a try the engine that ended left. A try with no entry, which
+/// a program begun before entries were kept would leave, has no head to be counted from, and is refused. Why where the
+/// branch could not be read, the engine did not keep it, or there is none to keep.
 async fn kept_start(
     of: &Of,
     place: &git::Place,
@@ -3647,14 +3819,13 @@ async fn kept_start(
     use work::began_on::{Start, start};
     let on = match (start(work, run, number), anew) {
         (Start::Kept(on), _) => return Ok(on),
-        (Start::Carry(on), true) => on,
         (Start::Read, true) => {
             if !refused_now {
                 git::configuration(&of.project(), place).await?;
             }
             head::now(place, &of.main()).await?
         }
-        (Start::Carry(_) | Start::Read, false) => {
+        (Start::Read, false) => {
             return Err("no record says which head of the work the round began on".to_string());
         }
     };
@@ -3667,8 +3838,8 @@ async fn kept_start(
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
 /// the work changes each file (`given`); the names of the design tree's entries the
-/// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
-/// head the round began on (`counted`) to the one it `ended` on; the commits of the branch not on main that are not by
+/// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, as the
+/// step that takes it back found it (`outside`); the commits of the branch not on main that are not by
 /// the installation's identity; and what the worktree holds uncommitted. `of` is the
 /// round's cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
 /// project protects, and each file of its expected values. Why where a look could not be
@@ -3679,7 +3850,7 @@ pub(crate) async fn looks_at_the_end(
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
     (given, given_expected): (Reasons<'_>, Reasons<'_>),
-    (counted, ended): (&tests_only::Counted, Option<&str>),
+    outside: Vec<Unmet>,
 ) -> Result<(), String> {
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
     // the project's expected values, and the look at the design tree's forms take the work's change from where the
@@ -3771,16 +3942,9 @@ pub(crate) async fn looks_at_the_end(
             came.found.push(Unmet::TreeForm { lines });
         }
     }
-    // Every return of a line that changes only the project's tests is held to what its run changed, one that asks for
-    // calls as well: taken, it ends the run, and the run entered for the results begins on the head it left.
-    if cell.tests_only {
-        let tests = tests_only::paths(&declared.declaration);
-        let outside = tests_only::outside_in_run(&of.project(), place, &of.main(), counted, ended, tests).await?;
-        (came.found).extend(outside.into_iter().map(|file| Unmet::NotATest {
-            path: file.path,
-            from: file.from,
-        }));
-    }
+    // Every return of a line that changes only the project's tests is sent back for what its round changed outside
+    // them, one that asks for calls as well ([`outside_tests`]).
+    came.found.extend(outside);
     // Every return of a line that may change the work is held to commits by the installation's identity, one that asks
     // for calls as well, since what it asks for may push them: each commit of the branch that main does not hold,
     // whoever made it and whenever (decision every-commit-is-by-the-installations-identity).
@@ -4391,6 +4555,100 @@ fn failed_before(left: Option<Left>, why: String) -> Result<Carried, String> {
     }
 }
 
+/// What a return of a round that changes only the project's tests is sent back for: each file the round changed outside
+/// them, which the engine took back or is to, as the restores the records hold of the round and the one just made name
+/// them, each with the commit that holds the round's version of it.
+fn outside_tests(
+    work: &Work,
+    (run, round): (RunId, usize),
+    restored: Option<&Result<Option<restoring::Made>, restoring::Unmade>>,
+) -> Vec<Unmet> {
+    use work::restores::{Outcome, outcome};
+    let mut files = BTreeMap::new();
+    for restore in work::restores::standing(work).filter(|r| r.run == run && r.round == round) {
+        if matches!(outcome(work, restore.at), Some(Outcome::Settled | Outcome::Nothing)) {
+            continue;
+        }
+        for file in &restore.files {
+            files.insert(file.path.clone(), restore.agents.clone());
+        }
+    }
+    match restored {
+        Some(Ok(Some(made))) => {
+            for path in &made.files {
+                files.insert(path.clone(), Some(made.agents.clone()));
+            }
+        }
+        Some(Err(unmade)) => {
+            for path in &unmade.files {
+                files.insert(path.clone(), unmade.agents.clone());
+            }
+        }
+        // default: a round with nothing to take back adds no file.
+        _ => {}
+    }
+    (files.into_iter())
+        .map(|(path, agents)| Unmet::NotATest {
+            path,
+            from: None,
+            agents,
+        })
+        .collect()
+}
+
+/// What a round of the line is told of the files the engine took back after an earlier round of the line that had no
+/// return of its own, as one that failed or was stopped, until a later round of the line returns, and of what was
+/// `settled` as this round began with a commit no send-back names: `fault`, the words a return is sent back with, for
+/// each file.
+fn taken_back(
+    flow: &flow::Compiled,
+    work: &Work,
+    line: &str,
+    fault: &str,
+    settled: &[restoring::CameOf],
+) -> Vec<String> {
+    use work::restores::{Outcome, outcome};
+    let on_line = |run: RunId| {
+        let started = work.records.started.iter().find(|s| s.run == run);
+        let cell = started.and_then(|s| flow.cells.iter().find(|c| c.id == s.cell));
+        cell.is_some_and(|c| c.line.as_deref() == Some(line))
+    };
+    let returned = |run: RunId, round: usize| {
+        !work.records.run_abandoned(run)
+            && matches!(work.back.get(&(run, round)).map(|b| &**b), Some(Back::Returned { .. }))
+    };
+    let mut files = BTreeMap::new();
+    for restore in work::restores::standing(work) {
+        let now = (settled.iter()).find(|s| s.run == restore.run && s.round == restore.round);
+        let (agents, paths): (Option<&String>, Vec<&String>) = match now.map(|s| &s.made) {
+            // Settled with nothing taken back.
+            Some(None) => continue,
+            Some(Some(made)) => (Some(&made.agents), made.files.iter().collect()),
+            None => (restore.agents.as_ref(), restore.files.iter().map(|f| &f.path).collect()),
+        };
+        // A commit the records did not name is one nobody has been told of.
+        let told = agents == restore.agents.as_ref()
+            && (returned(restore.run, restore.round)
+                || matches!(outcome(work, restore.at), Some(Outcome::Settled | Outcome::Nothing))
+                || work.back.in_order().any(|(&(run, round), _)| {
+                    on_line(run)
+                        && returned(run, round)
+                        && work::sessions::began_at(work, run, round).is_some_and(|at| at > restore.at)
+                }));
+        if told || !on_line(restore.run) {
+            continue;
+        }
+        if let Some(agents) = agents {
+            for path in paths {
+                files.insert(path.clone(), agents.clone());
+            }
+        }
+    }
+    (files.iter())
+        .map(|(path, agents)| flow::agents::fill(fault, &[("path", path), ("agents", agents)]))
+        .collect()
+}
+
 /// Whether a try of the round found its line's session lost, and began it again under its id: as the records say, once
 /// for the round.
 fn lost_in(work: &Work, line: &str, round: &Round) -> bool {
@@ -4591,7 +4849,6 @@ mod tests {
     use decide::{Pause, Returned, Round as Began, Seq};
     use service::{ForkAttempt, Token};
     use store::AccountAct;
-    use work::Back;
 
     use super::*;
 
@@ -5112,7 +5369,8 @@ mod tests {
     #[tokio::test]
     async fn a_round_the_work_holds_the_head_of_reads_nothing_and_one_the_work_does_not_keep_is_refused() {
         let repo = crate::git::tests::Repo::new("true");
-        let place = repo.place(WorkNumber(1));
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
+        let place = started.expect("the work starts").place;
         let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
@@ -5130,16 +5388,6 @@ mod tests {
         let kept = kept_start(&of, &place, (&work, RunId(7), 1), (true, false), &teller).await;
         assert_eq!(kept, Ok(Some("abc".to_string())), "the work's own entry");
         assert!(told.try_recv().is_err(), "nothing is said of a round the work holds");
-        // The round after it of the same run, nothing of another run between: it goes on from the same head, which is
-        // said, without a start of git on a place no work was started in.
-        work.records.push_rounds(decide::Round {
-            run: RunId(7),
-            at: Seq(5),
-        });
-        let carried = kept_start(&of, &place, (&work, RunId(7), 2), (true, false), &teller);
-        let (carried, said) = tokio::join!(carried, says_began_on(&mut told, true));
-        assert_eq!(carried, Ok(Some("abc".to_string())));
-        assert_eq!(said, (RunId(7), 2, Some("abc".to_string())));
         // The work does not keep it.
         let refused = kept_start(&of, &place, (&work, RunId(7), 2), (true, false), &teller);
         let (refused, _) = tokio::join!(refused, says_began_on(&mut told, false));
@@ -5432,7 +5680,7 @@ mod tests {
                 (&flow, &cell, &kept),
                 &mut came,
                 (&reasons, &BTreeMap::new()),
-                (&tests_only::Counted::default(), None),
+                Vec::new(),
             )
             .await
         };
@@ -5475,7 +5723,7 @@ mod tests {
         let nothing = BTreeMap::new();
         let asked = async |of: &Frozen| {
             let mut came = Came::default();
-            let ends = (&tests_only::Counted::default(), None);
+            let ends = Vec::new();
             let looked = looks_at_the_end(of, &place, (&flow, &cell, &kept), &mut came, (&reasons, &nothing), ends);
             looked.await.expect("the round's end looks");
             match came.engine.as_slice() {
@@ -5524,7 +5772,7 @@ mod tests {
         let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
         let nothing = BTreeMap::new();
         let found = async |cell: &flow::CellSpec, kept: &Work, mut came: Came| {
-            let ends = (&tests_only::Counted::default(), None);
+            let ends = Vec::new();
             let frozen = of.frozen();
             let looked = looks_at_the_end(
                 &frozen,
@@ -5577,7 +5825,7 @@ mod tests {
         };
         let kept = Work::default();
         let found = async |cell: &flow::CellSpec, mut came: Came| {
-            let ends = (&tests_only::Counted::default(), None);
+            let ends = Vec::new();
             let frozen = of.frozen();
             let nothing = BTreeMap::new();
             let given = (&nothing, &nothing);
@@ -10423,6 +10671,153 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             (0, true),
             "no report prices its call's model"
         );
+    }
+
+    // A round of a line of tests stopped with no carrying of it here has what it committed beside the tests looked for
+    // and its restore kept before the round ends; a cancelled work's round has nothing asked of it. The test answers
+    // that the restore is not kept, so that the branch stays as it is: putting files back is the restore's own tests.
+    // Fails where the stop asks for no restore, or a cancel asks for one. The harness cannot stop a round of a work
+    // that goes on, so no other test holds the stop of one.
+    #[tokio::test]
+    async fn a_stopped_round_of_a_line_of_tests_takes_back_what_it_committed_unless_its_work_is_cancelled() {
+        use crate::git::tests::{Repo, commit, run};
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::new("true");
+        let place = git::place(dir.path(), &git::tag(&Uuid::nil()), WorkNumber(3));
+        let worktree = place.dir.display().to_string();
+        run(
+            &repo.project.repo,
+            &["worktree", "add", "-q", "-b", &place.branch, &worktree, "main"],
+        );
+        let began = run(&place.dir, &["rev-parse", "HEAD"]);
+        commit(&place.dir, "beside.txt", "beside the tests\n");
+        let mut kept = left_work();
+        for round in [1, 2] {
+            kept.began_on.push(work::BeganOn {
+                at: Seq(6 + round as u64),
+                run: RunId(7),
+                round,
+                head: Some(began.clone()),
+            });
+        }
+        let (agents, round) = given_round_of(dir.path(), kept.clone());
+        let (of, _) = of_repo(&repo);
+        agents
+            .inner
+            .projects
+            .set(shared([("example".to_string(), Ok(of))].into()));
+        kept.records.push_cancels(Seq(9));
+        let mut cancelled = round.clone();
+        (cancelled.number, cancelled.kept) = (2, Arc::new(kept));
+
+        for (round, expected) in [(round, vec!["beside.txt".to_string()]), (cancelled, Vec::new())] {
+            let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+            let reply = RoundReply::new(round.work, round.run, to);
+            agents.stop(round, reply);
+            let mut asked = Vec::new();
+            loop {
+                let message = tokio::time::timeout(std::time::Duration::from_secs(10), heard.recv())
+                    .await
+                    .expect("the round ends")
+                    .expect("the channel is open");
+                match message {
+                    service::Message::HappenedAndKept { event, kept, .. } => {
+                        if let engine::Event::RestoreKept { files, .. } = event {
+                            asked.extend(files.into_iter().map(|file| file.path));
+                        }
+                        kept.send(false).expect("the carrier waits for the answer");
+                    }
+                    service::Message::Happened {
+                        event: engine::Event::Returned { .. },
+                        ..
+                    } => break,
+                    _ => {}
+                }
+            }
+            assert_eq!(asked, expected);
+        }
+    }
+
+    // A restore a person's change settled as the round began took nothing back, so the round is told of no file,
+    // though the records it was handed out with still hold the restore as owed. Fails where those records are told all
+    // the same.
+    #[test]
+    fn a_round_is_told_nothing_of_a_restore_a_persons_change_settled_as_it_began() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, round) = given_round_of(dir.path(), Work::default());
+        let cell = (round.flow.cells.iter())
+            .find(|cell| cell.line.is_some())
+            .expect("a cell on a line");
+        let line = cell.line.as_deref().expect("the cell was chosen for its line");
+        let mut work = Work {
+            restores: vec![work::restores::Restore {
+                at: Seq(3),
+                run: RunId(7),
+                round: 1,
+                began: None,
+                agents: Some("abc".to_string()),
+                files: vec![work::RestoreFile {
+                    path: "built.txt".to_string(),
+                    from: None,
+                    refused: None,
+                }],
+            }]
+            .into(),
+            ..Work::default()
+        };
+        work.records.push_started(decide::Started {
+            run: RunId(7),
+            cell: cell.id.clone(),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        let told = |settled: &[restoring::CameOf]| taken_back(&round.flow, &work, line, "{path}", settled);
+        assert_eq!(told(&[]), ["built.txt"]);
+        let settled = restoring::CameOf {
+            run: RunId(7),
+            round: 1,
+            made: None,
+        };
+        assert_eq!(told(&[settled]), Vec::<String>::new());
+    }
+
+    // A round of a line of tests holds its work's turn while it runs, from before the head it begins on is kept, so
+    // that no lock step commits beside it. Fails where the round takes no turn, or takes it only as it ends.
+    #[tokio::test]
+    async fn a_round_of_a_line_of_tests_holds_its_works_turn_as_it_begins() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::Repo::new("true");
+        let (agents, mut round) = given_round_of(dir.path(), Work::default());
+        round.cell.tests_only = true;
+        let (of, _) = of_repo(&repo);
+        let projects = [("example".to_string(), Ok(of))].into();
+        agents.inner.projects.set(shared(projects));
+        let place = git::place(&agents.inner.data, &git::tag(&agents.inner.installation), round.work);
+        git::start(&repo.project, &place, "main", "main", ())
+            .await
+            .expect("the work starts");
+        let of = agents.inner.of(&round.item).expect("the project is read");
+        let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let teller = RoundReply::new(round.work, round.run, to).teller();
+        let (mut stop, mut testing) = (Stop::never(), None);
+        let carried = agents.inner.carry(&round, &teller, &mut stop, &mut testing);
+        let looked = async {
+            loop {
+                let message = heard.recv().await.expect("the head is said before the round ends");
+                if let service::Message::HappenedAndKept { event, kept, .. } = message {
+                    let begins = matches!(event, engine::Event::BeganOn { .. });
+                    let held = of.turns.of(round.work).try_lock_owned().is_err();
+                    // The round goes no further than this: no program is started.
+                    kept.send(!begins).expect("the round waits for the answer");
+                    if begins {
+                        return held;
+                    }
+                }
+            }
+        };
+        let (_, held) = tokio::join!(carried, looked);
+        assert!(held, "the round does not hold its work's turn");
     }
 
     // A round this process gave, whose carrying ended and told what came of its try while its reply still waits, is

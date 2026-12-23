@@ -197,8 +197,6 @@ pub struct Fake {
     /// Whether the build's first call commits its file beside the project's tests and then fails, printing no result,
     /// and its later calls commit only a test.
     pub build_fails_once_committed: bool,
-    /// Whether that first call hands in a return that cannot be read, in place of failing.
-    pub build_garbles_once_committed: bool,
     /// Whether that first call also names in the repository's configuration a merge driver that leaves a file
     /// `driver-ran` in git's directory, and ends on a merge of a main that added its file too, before it fails.
     pub build_configures_once_committed: bool,
@@ -334,7 +332,6 @@ impl Default for Fake {
             review_leaves_an_edit: false,
             build_loses_its_branch: false,
             build_fails_once_committed: false,
-            build_garbles_once_committed: false,
             build_configures_once_committed: false,
             build_breaks_once_committed: false,
             build_rewrites_guide_once_sent_back: false,
@@ -427,6 +424,8 @@ pub enum On {
     /// The trial flow with the engineer's line changing only the project's tests, and the work's head, which what a
     /// run of the line changed is read from.
     Testing,
+    /// [`On::Testing`] with the plan on a line of its own that takes the owner's messages, as [`On::PlanWords`] has it.
+    TestingWords,
     /// The trial flow with the work's head as a datum, which a run of a line that may change the work hands in what it
     /// committed through, the line changing more than the project's tests.
     Head,
@@ -604,6 +603,7 @@ fn compiled(on: On) -> Compiled {
         | On::PlanExpectedSkipping
         | On::PlanProtected
         | On::Testing
+        | On::TestingWords
         | On::Entries
         | On::Head
         | On::Expected
@@ -664,7 +664,7 @@ fn compiled(on: On) -> Compiled {
             .files
             .insert(line.to_string(), "anew_at_limit = true\n".to_string());
     }
-    if let On::Testing = on {
+    if let On::Testing | On::TestingWords = on {
         let line = "lines/engineer.toml";
         assert!(
             source.files.contains_key(line),
@@ -672,7 +672,13 @@ fn compiled(on: On) -> Compiled {
         );
         source.files.insert(line.to_string(), "tests_only = true\n".to_string());
     }
-    if let On::Testing | On::Head | On::Expected | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on
+    if let On::Testing
+    | On::TestingWords
+    | On::Head
+    | On::Expected
+    | On::PlanExpected
+    | On::PlanExpectedSkipping
+    | On::PlanProtected = on
     {
         source.files.insert(
             "blocks/head.toml".to_string(),
@@ -744,7 +750,7 @@ fn compiled(on: On) -> Compiled {
     }
     // The plan is on a line of its own, as the research of the repository's flow is, so that a message to it is its own
     // and not the next round's of the build, which shares a line with no other cell of these tests.
-    if let On::PlanWords | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
+    if let On::TestingWords | On::PlanWords | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
         let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
         let line = "line = \"engineer\"";
         assert!(plan.contains(line), "the plan is on the engineer's line");
@@ -993,7 +999,7 @@ said_expected=''
 built() {{
     file=built.txt
     if [ '{beside_tests}' = yes ] && [ "$only_tests" = yes ]; then
-        git rm -q built.txt
+        git rm -q --ignore-unmatch built.txt
         file=crates/greeting/tests/built.rs
         mkdir -p crates/greeting/tests
     fi
@@ -1226,6 +1232,7 @@ case "$first" in
             if [ '{fails_committed}' = yes ] && [ ! -f "$log/died" ]; then
                 : > "$log/died"
                 built
+                leaves
                 if [ '{configures}' = yes ]; then
                     common=$(git rev-parse --path-format=absolute --git-common-dir)
                     r=$(dirname "$common")
@@ -1236,10 +1243,6 @@ case "$first" in
                     git config merge.fake.driver "touch '$common/driver-ran'"
                     git -c user.name=Fake -c user.email=fake@example.com merge -q --no-edit main
                     rm -f "$common/driver-ran"
-                fi
-                if [ '{garbles}' = yes ]; then
-                    printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1,"usage":{{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}},"structured_output":{{"outcome":3}}}}'
-                    exit 0
                 fi
                 if [ '{breaks}' = yes ]; then
                     marks=$(sed -n "s/.*printf x >> '\([^']*\.compacted\)'.*/\1/p" "$log/$n.args" | head -n 1)
@@ -1381,7 +1384,6 @@ fi
         review_leaves = yes(fake.review_leaves_an_edit),
         loses_branch = yes(fake.build_loses_its_branch),
         fails_committed = yes(fake.build_fails_once_committed),
-        garbles = yes(fake.build_garbles_once_committed),
         configures = yes(fake.build_configures_once_committed),
         breaks = yes(fake.build_breaks_once_committed),
         rewrites_guide = yes(fake.build_rewrites_guide_once_sent_back),

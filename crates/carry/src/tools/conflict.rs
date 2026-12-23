@@ -87,6 +87,7 @@ mod tests {
             input,
             locking: &locking,
             may_change: true,
+            kept: &work::Work::default(),
         };
         match answer(
             &host,

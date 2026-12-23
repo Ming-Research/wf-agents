@@ -621,7 +621,6 @@ fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_review
         failure: Failure::Passing,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: Spent::NOTHING,
         stopped_after_ms: None,
     });
@@ -835,7 +834,6 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
         failure: Failure::Passing,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: Spent::NOTHING,
         stopped_after_ms: None,
     });
@@ -898,7 +896,6 @@ fn a_conflict_the_check_leaves_to_the_look_adds_nothing_to_the_checks_count_of_s
         hindrance: None,
         spent: Spent::NOTHING,
         stopped_after_ms: None,
-        outside: Vec::new(),
     });
     w.hands_in("I2", &[("mergeable_found", None)], Vec::new());
     assert_eq!(w.round().1, "I1", "{:?}", w.decision());

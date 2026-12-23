@@ -21,7 +21,6 @@ fn failed_as(run: RunId, failure: Failure) -> Event {
         failure,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: spent(1),
         stopped_after_ms: None,
     }
@@ -230,7 +229,6 @@ fn a_round_that_failed_for_another_cause_pauses_the_work_with_a_sentence_and_the
         failure: Failure::Other,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: spent(1),
         stopped_after_ms: None,
     });
@@ -414,7 +412,6 @@ fn kept_as(run: RunId, hindrance: Hindrance) -> Event {
         resets: None,
         hindrance: Some(hindrance),
         spent: spent(1),
-        outside: Vec::new(),
         stopped_after_ms: None,
     }
 }

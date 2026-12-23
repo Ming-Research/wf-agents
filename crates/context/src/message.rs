@@ -1136,8 +1136,12 @@ impl Build<'_> {
             Unmet::Unexplained { path } => vec![("path", path.clone())],
             Unmet::Refused { path } => vec![("path", path.clone())],
             Unmet::UnexplainedExpected { path } => vec![("path", path.clone())],
-            Unmet::NotATest { path, from: None } => vec![("path", path.clone())],
-            Unmet::NotATest { path, from: Some(from) } => vec![("path", path.clone()), ("from", from.clone())],
+            Unmet::NotATest { path, from, agents } => {
+                let mut places = vec![("path", path.clone())];
+                places.extend(from.clone().map(|from| ("from", from)));
+                places.extend(agents.clone().map(|agents| ("agents", agents)));
+                places
+            }
             Unmet::NotByIdentity {
                 commit,
                 author,

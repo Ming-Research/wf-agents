@@ -417,7 +417,6 @@ impl S {
                 failure: decide::run::Failure::Other,
                 resets: None,
                 hindrance: None,
-                outside: Vec::new(),
                 stopped_after_ms: None,
                 spent: Spent {
                     context_tokens: Some(500),
@@ -597,7 +596,6 @@ impl S {
             failure,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent,
             stopped_after_ms: None,
         });
@@ -1494,7 +1492,6 @@ fn a_guarded_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
         failure: decide::run::Failure::Guarded,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });
@@ -1557,7 +1554,6 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
         failure: decide::run::Failure::Flagged,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });
@@ -1624,7 +1620,6 @@ fn a_codex_refusal_an_earlier_release_kept_as_an_unclassified_error_has_its_line
         failure: decide::run::Failure::Other,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });
@@ -1657,7 +1652,6 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
         failure: decide::run::Failure::Guarded,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });
@@ -1979,7 +1973,6 @@ fn a_guarded_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_ag
         failure: decide::run::Failure::Guarded,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });
@@ -2310,7 +2303,6 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         failure: decide::run::Failure::NoModel,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: Spent::NOTHING,
         stopped_after_ms: None,
     });
@@ -2346,7 +2338,6 @@ fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pa
             failure: decide::run::Failure::Guarded,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         });
@@ -3819,7 +3810,6 @@ fn the_wait_every_work_shares_stops_every_ping_until_a_check_finds_the_outside_w
         failure: decide::run::Failure::Offline,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: Spent::NOTHING,
         stopped_after_ms: None,
     };

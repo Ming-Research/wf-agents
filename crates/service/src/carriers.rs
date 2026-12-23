@@ -1813,8 +1813,6 @@ pub struct RoundReply {
     work: WorkNumber,
     run: RunId,
     to: mpsc::UnboundedSender<Message>,
-    /// The files a failed round's run changed outside the project's tests, which its failure keeps.
-    outside: Vec<String>,
 }
 
 /// The way to give a call its result, once.
@@ -1829,18 +1827,7 @@ impl RoundReply {
     /// The reply that says what came of it down this channel, as the loop makes it; whoever tests a carrier makes one
     /// to read what the carrier says.
     pub fn new(work: WorkNumber, run: RunId, to: mpsc::UnboundedSender<Message>) -> Self {
-        RoundReply {
-            work,
-            run,
-            to,
-            outside: Vec::new(),
-        }
-    }
-
-    /// The files the round's run changed outside the project's tests, for a failure said after this to keep them.
-    pub fn outside_tests(mut self, outside: Vec<String>) -> Self {
-        self.outside = outside;
-        self
+        RoundReply { work, run, to }
     }
 
     /// The way to say, while the round is under way, what each of its tries runs on and which session of its line it
@@ -1972,7 +1959,6 @@ impl RoundReply {
             failure,
             resets,
             hindrance,
-            outside: self.outside,
             spent,
             stopped_after_ms,
         };
@@ -2231,6 +2217,47 @@ impl Teller {
             return false;
         }
         // default: where the loop ends before it answers, the sender is dropped and the head was not kept.
+        kept.await.unwrap_or(false)
+    }
+
+    /// Keeps the restore of the files the round of this number changed outside the project's tests, before the branch
+    /// is touched; gives whether the work kept it now, which is waited for. One owed already as given is not kept
+    /// again and gives `false`, so the caller asks only for one the work does not hold yet.
+    pub async fn restore_kept(
+        &self,
+        run: RunId,
+        round: usize,
+        began: Option<String>,
+        agents: Option<String>,
+        files: Vec<work::RestoreFile>,
+    ) -> bool {
+        self.kept_and_waited(Event::RestoreKept {
+            run,
+            round,
+            began,
+            agents,
+            files,
+        })
+        .await
+    }
+
+    /// Keeps what came of the latest restore of the round; gives whether the work holds it.
+    pub async fn restore_came(&self, run: RunId, round: usize, outcome: work::restores::Outcome) -> bool {
+        self.kept_and_waited(Event::RestoreCame { run, round, outcome }).await
+    }
+
+    /// Says the event of the work and waits until it is kept; `false` where the work did not keep it.
+    async fn kept_and_waited(&self, event: Event) -> bool {
+        let (reply, kept) = oneshot::channel();
+        let message = Message::HappenedAndKept {
+            work: self.work,
+            event,
+            kept: reply,
+        };
+        if self.to.send(message).is_err() {
+            return false;
+        }
+        // default: where the loop ends before it answers, the sender is dropped and nothing was kept.
         kept.await.unwrap_or(false)
     }
 

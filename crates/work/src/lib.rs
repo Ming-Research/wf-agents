@@ -28,6 +28,7 @@ pub mod measured;
 pub mod observations;
 pub mod queried;
 pub mod remark;
+pub mod restores;
 pub mod sessions;
 pub mod talk;
 pub mod text;
@@ -47,6 +48,7 @@ pub use measured::{
 pub use observations::Observed;
 pub use queried::{Queried, QueryOutcome};
 pub use remark::Remark;
+pub use restores::{Restore, RestoreFile, Restored};
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
 pub use text::{HELD_RESULT_BYTES, Text, TextKey, TextSource, Unreadable};
@@ -143,6 +145,10 @@ pub struct Work {
     /// The head of the work each round of a line that changes only the project's tests began on, in order (module
     /// [`began_on`]).
     pub began_on: List<BeganOn>,
+    /// Each restore of files a round changed outside the project's tests that the engine is to make, and what came of
+    /// each, in order (module [`restores`]).
+    pub restores: List<Restore>,
+    pub restored: List<Restored>,
     /// Requests to cancel a pushed workflow, and the answers known for certain, keyed by request and whether answered.
     pub workflow_cancellations: Keyed<(WorkflowCancelKey, bool), WorkflowCancellation>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
@@ -307,6 +313,8 @@ macro_rules! own_lists {
             $w.paid,
             $w.fork_began,
             $w.began_on,
+            $w.restores,
+            $w.restored,
             $w.timed,
             $w.short_of_time,
             $w.pulls,
@@ -381,6 +389,8 @@ impl Work {
             paid,
             fork_began,
             began_on,
+            restores,
+            restored,
             workflow_cancellations,
             timed,
             short_of_time,
@@ -426,6 +436,8 @@ impl Work {
             paid: paid.clone(),
             fork_began: fork_began.clone(),
             began_on: began_on.clone(),
+            restores: restores.clone(),
+            restored: restored.clone(),
             workflow_cancellations: workflow_cancellations.clone(),
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
@@ -484,6 +496,8 @@ impl Work {
         hold(&mut self.paid, place, |e| e.at);
         hold(&mut self.fork_began, place, |e| e.at);
         hold(&mut self.began_on, place, |e| e.at);
+        hold(&mut self.restores, place, |e| e.at);
+        hold(&mut self.restored, place, |e| e.at);
         hold(&mut self.timed, place, |e| e.at);
         hold(&mut self.short_of_time, place, |e| e.at);
         hold(&mut self.pulls, place, |e| e.at);
@@ -523,6 +537,8 @@ impl Work {
             && self.paid.held_from() == 0
             && self.fork_began.held_from() == 0
             && self.began_on.held_from() == 0
+            && self.restores.held_from() == 0
+            && self.restored.held_from() == 0
             && self.timed.held_from() == 0
             && self.short_of_time.held_from() == 0
             && self.pulls.held_from() == 0
@@ -1151,8 +1167,8 @@ pub enum Back {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hindrance: Option<Hindrance>,
         /// Of a round of a line that changes only the project's tests that failed after its program started, the files
-        /// its run changed outside the tests as it failed, which the run's later rounds are held to
-        /// ([`began_on::sent_back_for`]). Failures kept before it was kept have none.
+        /// its run changed outside the tests as it failed.
+        /// Only failures kept before the engine took such files back name any.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         outside: Vec<String>,
     },

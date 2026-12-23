@@ -1077,6 +1077,13 @@ pub struct PausedWords {
     /// What joins two reasons the engine pauses a work for, or a reason and why its round failed, where one round gave
     /// both.
     pub between: String,
+    /// The files a testing round changed outside the tests could not be put back: `{files}` their paths, `{why}` the
+    /// cause. Empty in a flow kept before this sentence, where `failed` says it.
+    #[serde(default)]
+    pub restore_unmade: String,
+    /// The same, where the files could not be looked for.
+    #[serde(default)]
+    pub restore_unlooked: String,
     /// What happened to the work cannot have happened to it: `{what}` what was refused it and from where, `{why}` the
     /// cause.
     pub refused: String,
@@ -3059,6 +3066,8 @@ pub struct SentBackFaults {
     /// `{path}` a file that the run of a line that changes only the project's tests changed, and that is none of them.
     pub not_a_test: String,
     pub not_a_test_from: String,
+    /// `{path}` such a file that the engine put back, `{agents}` the commit that holds the version the run made of it.
+    pub not_a_test_restored: String,
     /// `{commit}` a commit of the work's branch, not on main, whose author, `{author}`, or committer, `{committer}`,
     /// is not the installation's identity, `{identity}`, each as git writes it.
     pub not_by_identity: String,
@@ -3796,6 +3805,12 @@ pub struct LockWords {
     pub none_declared: String,
     /// A commit is named, and the lock files follow the branch's head: nothing was run.
     pub commit_named: String,
+    /// A round of a line that changes only the tests was cut off and has not ended: nothing was run.
+    pub testing_unfinished: String,
+    /// A testing round changed files outside the tests that the engine has not put back yet, `{files}`: nothing was run.
+    pub restore_owed: String,
+    /// The same, where what it changed could not be looked for.
+    pub restore_unlooked: String,
     /// The worktree is not on the work's branch: nothing was run. `{dir}` the worktree, `{at}` where it is, `{branch}`
     /// the work's branch.
     pub not_on_branch: String,
@@ -4123,6 +4138,11 @@ pub struct Commits {
     pub work_line: String,
     /// The commit of the lock files an agent's request for them makes.
     pub lock: String,
+    /// The commit of an edit that was not committed, of a file a testing round changed outside the tests, before the file
+    /// is put back.
+    pub kept_edit: String,
+    /// The commit that puts back the files a testing round changed outside the tests.
+    pub restore: String,
 }
 
 /// The place in `item_line` that the engine fills with the item's number alone: no other text of the engine's writes an

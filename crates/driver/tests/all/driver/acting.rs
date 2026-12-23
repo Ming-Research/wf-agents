@@ -389,7 +389,6 @@ fn refused_for_safety(h: &mut H, work: WorkNumber, as_kind: bool) {
             failure,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent,
             stopped_after_ms: None,
         },

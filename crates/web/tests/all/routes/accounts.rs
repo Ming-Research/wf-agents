@@ -976,7 +976,6 @@ fn settings_reads_the_latest_failure_for_the_accounts_limit() {
         why: "The account reached its usage limit.".to_string(),
         resets: Some(resets),
         hindrance: None,
-        outside: Vec::new(),
         spent: Spent::NOTHING,
         stopped_after_ms: None,
     };

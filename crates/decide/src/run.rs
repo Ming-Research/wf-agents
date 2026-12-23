@@ -608,6 +608,9 @@ pub enum Unmet {
         /// names it. Reasons kept before it was kept have none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
+        /// The commit that holds the run's version of the file, where the engine put the file back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agents: Option<String>,
     },
     /// The work's branch, as the round left it, holds this commit, not on main, whose author or committer is not the
     /// installation's identity, `identity`, as git writes each (`Name <email>`): as the engine found it, looking at the
@@ -737,6 +740,7 @@ impl Unmet {
             Unmet::Unexplained { .. } => "unexplained",
             Unmet::Refused { .. } => "refused",
             Unmet::UnexplainedExpected { .. } => "unexplained_expected",
+            Unmet::NotATest { agents: Some(_), .. } => "not_a_test_restored",
             Unmet::NotATest { from: None, .. } => "not_a_test",
             Unmet::NotATest { from: Some(_), .. } => "not_a_test_from",
             Unmet::NotByIdentity { .. } => "not_by_identity",
@@ -822,13 +826,15 @@ impl Unmet {
             | Unmet::NotAnswerable { name }
             | Unmet::NotAnswered { name }
             | Unmet::TreeUnchanged { name, .. } => vec![text("name", name)],
-            Unmet::Unexplained { path }
-            | Unmet::Refused { path }
-            | Unmet::UnexplainedExpected { path }
-            | Unmet::NotATest { path, from: None } => {
+            Unmet::Unexplained { path } | Unmet::Refused { path } | Unmet::UnexplainedExpected { path } => {
                 vec![text("path", path)]
             }
-            Unmet::NotATest { path, from: Some(from) } => vec![text("path", path), text("from", from)],
+            Unmet::NotATest { path, from, agents } => {
+                let mut values = vec![text("path", path)];
+                values.extend(from.as_ref().map(|from| text("from", from)));
+                values.extend(agents.as_ref().map(|agents| text("agents", agents)));
+                values
+            }
             Unmet::NotByIdentity {
                 commit,
                 author,

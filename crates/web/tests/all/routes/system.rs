@@ -1003,7 +1003,6 @@ async fn the_charts_are_given_which_tokens_are_not_all_counted() {
         failure: decide::run::Failure::Other,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: engine::Spent {
             took,
             ..engine::Spent::NOTHING
@@ -2245,7 +2244,6 @@ fn system_keeps_the_wait_started_at_the_read_time() {
             failure: decide::run::Failure::Offline,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: engine::Spent::NOTHING,
             stopped_after_ms: None,
         },

@@ -351,6 +351,7 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
         tree: "design/".to_string(),
         judging: None,
         expected: Vec::new(),
+        tests: Vec::new(),
     };
     let work = work::Work::default();
     let tree = crate::acts::words().tree;

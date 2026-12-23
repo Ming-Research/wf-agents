@@ -436,6 +436,7 @@ impl Refresh {
             tree: declaration.tree.clone(),
             judging: Some(Judging(self.inputs.clone())),
             expected: declaration.expected().to_vec(),
+            tests: crate::tests_only::paths(declaration).to_vec(),
         });
         // The lock of the repository and the turns of the works' steps are the project's, and stay.
         let old = cells.locking.get();
@@ -720,6 +721,7 @@ mod tests {
                 tree: "old-tree/".to_string(),
                 judging: None,
                 expected: Vec::new(),
+                tests: Vec::new(),
             }),
             locking: Swap::new(Locking::none()),
             host: HostCells::GitHub(given.clone()),

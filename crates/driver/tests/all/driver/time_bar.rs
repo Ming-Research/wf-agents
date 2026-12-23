@@ -97,7 +97,6 @@ fn work_paused_writing(flow: &Compiled, writes: &[u64], paused: Option<(u64, u64
         failure: Failure::Other,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent: Spent::NOTHING,
         stopped_after_ms: None,
     };

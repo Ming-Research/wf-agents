@@ -26,7 +26,6 @@ pub(super) fn fails(h: &mut H, work: WorkNumber, failure: Failure, resets: Optio
         failure,
         resets,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     };
@@ -563,7 +562,6 @@ fn a_shared_failure_of_a_round_whose_work_was_cancelled_begins_no_wait() {
         failure: Failure::UsageLimit,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     };
@@ -649,7 +647,6 @@ fn a_fork_uses_the_latest_standing_failure_through_an_answer_a_retry_and_a_resta
             failure: Failure::UsageLimit,
             resets,
             hindrance: None,
-            outside: Vec::new(),
             spent: h.spent(),
             stopped_after_ms: None,
         };
@@ -1499,7 +1496,6 @@ fn what_kept_a_round_from_running_and_its_limit_are_read_by_a_query() {
             obstacle: decide::Obstacle::Limit,
             retry: None,
         }),
-        outside: Vec::new(),
         spent,
         stopped_after_ms: Some(100),
     };

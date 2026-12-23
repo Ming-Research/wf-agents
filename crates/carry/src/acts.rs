@@ -235,6 +235,9 @@ pub struct Protecting {
     pub judging: Option<crate::refresh::Judging>,
     /// The project's expected values (`[tests] expected` of its declaration).
     pub expected: Vec<String>,
+    /// The paths of the project's tests (`[tests] paths` of its declaration), which say what an owed restore of a
+    /// testing round takes back where its files could not be looked for.
+    pub tests: Vec<String>,
 }
 
 impl Protecting {
@@ -274,6 +277,8 @@ struct Inner<H> {
     line: line::Kept,
     /// What the declaration gives the acts, which a refresh of the declaration replaces.
     protecting: Arc<Swap<Protecting>>,
+    /// The turns of the works' steps, which the carrier and the lock step of the project take too.
+    turns: Arc<crate::tools::Turns>,
     /// What the rounds of the lots under way share.
     lots: lot::Lots,
     /// The look at the network to the host; none where no network reaches it.
@@ -306,6 +311,7 @@ impl<H: Host> Acts<H> {
                 lined: Notify::new(),
                 line: line::Kept::default(),
                 protecting: Swap::new(Protecting::default()),
+                turns: Arc::default(),
                 lots: lot::Lots::default(),
                 look: None,
                 known: changed::Known::default(),
@@ -325,6 +331,13 @@ impl<H: Host> Acts<H> {
     pub fn declared_by(self, protecting: Arc<Swap<Protecting>>) -> Self {
         let mut inner = Arc::into_inner(self.inner).expect("the acts are not shared yet");
         inner.protecting = protecting;
+        Acts { inner: Arc::new(inner) }
+    }
+
+    /// The same acts, taking these turns of the works' steps.
+    pub(crate) fn taking_turns(self, turns: Arc<crate::tools::Turns>) -> Self {
+        let mut inner = Arc::into_inner(self.inner).expect("the acts are not shared yet");
+        inner.turns = turns;
         Acts { inner: Arc::new(inner) }
     }
 
@@ -688,6 +701,32 @@ impl<H: Host> Inner<H> {
             paths: protecting.listed(),
         };
         let looking = || Looking::of(&round.flow, &round.kept, read_with.clone(), Some(round.run));
+        // What a testing round of the work changed outside the tests and the engine has not taken back is taken back
+        // before the act starts: no act reads or merges a branch that holds it.
+        if !work::restores::owed(&round.kept).is_empty() {
+            let of_work = self.turns.of(round.work);
+            let _turn = tokio::select! {
+                held = of_work.lock_owned() => held,
+                () = stop.told() => return Ok(Done::Stopped),
+            };
+            let main = self.host.kept_main();
+            let restoring = crate::restoring::Restoring {
+                project,
+                place: &place,
+                main: &main,
+                tests: &protecting.tests,
+                whose: crate::commit_lines::Whose {
+                    item: round.item.number,
+                    work: round.work,
+                },
+                teller,
+            };
+            let made = restoring.owed(&round.kept).await;
+            // The files named are what the lock step says it waits for, none once each is made.
+            self.turns
+                .owes(round.work, made.as_ref().err().map(|unmade| unmade.files.clone()));
+            made.map_err(|unmade| Failed::from(unmade.said(&round.flow.waits.paused)))?;
+        }
         // The round is told once the host has answered a request of the act.
         let host = Answering::new(self.host.clone(), teller.clone());
         match act {
@@ -2813,6 +2852,7 @@ pub(crate) mod tests {
             tree: "design/".to_string(),
             judging: None,
             expected: Vec::new(),
+            tests: Vec::new(),
         }
     }
 

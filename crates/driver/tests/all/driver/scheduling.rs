@@ -1056,7 +1056,6 @@ fn fails(h: &mut H, work: WorkNumber) {
         failure: decide::run::Failure::Other,
         resets: None,
         hindrance: None,
-        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     };

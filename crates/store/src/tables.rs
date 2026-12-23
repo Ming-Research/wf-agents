@@ -24,7 +24,8 @@ use work::timed::{
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, ForkPaid, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck,
     LotChecked, LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried,
-    QueryOutcome, Ran, RanAs, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
+    QueryOutcome, Ran, RanAs, RanOn, Remark, Restore, Restored, SaidSession, Session, Spent, Talked, Time, Timed, Took,
+    Work,
 };
 use work::{HELD_RESULT_BYTES, Text, TextKey};
 
@@ -1338,6 +1339,58 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
         },
     )?
     .into();
+    out.restores = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, run, round, began, agents, files FROM restores WHERE work = ?1 ORDER BY at",
+            End::at("restores"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                RunId(row.get(1)?),
+                row.get(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        },
+    )?
+    .into_iter()
+    .map(|(at, run, round, began, agents, files)| {
+        Ok::<_, Fault>(Restore {
+            at,
+            run,
+            round,
+            began,
+            agents,
+            files: parse("restores", &files)?,
+        })
+    })
+    .collect::<Result<Vec<Restore>, _>>()?
+    .into();
+    out.restored = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, of_at, outcome FROM restored WHERE work = ?1 ORDER BY at",
+            End::at("restored"),
+        ),
+        &values,
+        |row| Ok((Seq(row.get(0)?), Seq(row.get(1)?), row.get::<_, String>(2)?)),
+    )?
+    .into_iter()
+    .map(|(at, of, outcome)| {
+        Ok::<_, Fault>(Restored {
+            at,
+            of,
+            outcome: parse("restored", &outcome)?,
+        })
+    })
+    .collect::<Result<Vec<Restored>, _>>()?
+    .into();
     for (at, call, repository, run, state) in rows(
         db,
         query!(
@@ -2176,6 +2229,8 @@ pub(crate) fn save(
     let pinged = after("pinged", &held.pinged, &given.pinged, |p| p.at)?;
     let fork_began = after("fork_began", &held.fork_began, &given.fork_began, |f| f.at)?;
     let began_on = after("began_on", &held.began_on, &given.began_on, |b| b.at)?;
+    let restores = after("restores", &held.restores, &given.restores, |r| r.at)?;
+    let restored = after("restored", &held.restored, &given.restored, |r| r.at)?;
     let forked = after("forked", &held.forked, &given.forked, |f| f.at)?;
     let paid = after("fork_paid", &held.paid, &given.paid, |p| p.at)?;
     let pulls = after("pulls", &held.pulls, &given.pulls, |p| p.at)?;
@@ -2707,6 +2762,22 @@ pub(crate) fn save(
             db,
             "INSERT INTO began_on (work, at, run, round, head) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, b.at.0, b.run.0, b.round, b.head],
+        )?;
+    }
+    for r in restores {
+        let files = json("restores", &r.files)?;
+        execute(
+            db,
+            "INSERT INTO restores (work, at, run, round, began, agents, files) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![w, r.at.0, r.run.0, r.round, r.began, r.agents, files],
+        )?;
+    }
+    for r in restored {
+        let outcome = json("restored", &r.outcome)?;
+        execute(
+            db,
+            "INSERT INTO restored (work, at, of_at, outcome) VALUES (?1, ?2, ?3, ?4)",
+            params![w, r.at.0, r.of.0, outcome],
         )?;
     }
     for f in forked {

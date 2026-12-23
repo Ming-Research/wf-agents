@@ -121,9 +121,6 @@ pub enum Event {
         failure: Failure,
         resets: Option<Time>,
         hindrance: Option<Hindrance>,
-        /// Of a round of a line that changes only the project's tests that failed after its program started, the files
-        /// its run changed outside the tests as it failed.
-        outside: Vec<String>,
         /// The time limit, in milliseconds, at which the engine stopped the round, where it did.
         stopped_after_ms: Option<u64>,
         spent: Spent,
@@ -215,6 +212,23 @@ pub enum Event {
         run: RunId,
         round: usize,
         head: Option<String>,
+    },
+    /// The engine is to put these files back, which the round of this number of the run, of a line that changes only
+    /// the project's tests, changed outside them: kept before the work's branch is touched ([`work::Restore`]). Said
+    /// again as it was kept, it is kept once.
+    RestoreKept {
+        run: RunId,
+        round: usize,
+        began: Option<String>,
+        agents: Option<String>,
+        files: Vec<work::RestoreFile>,
+    },
+    /// This came of the latest restore kept of the round of this number of the run. Said again of a restore something came
+    /// of, nothing is kept.
+    RestoreCame {
+        run: RunId,
+        round: usize,
+        outcome: work::restores::Outcome,
     },
     /// A keep-warm ping of the session of this number of the line ended, having taken this, or failed for this
     /// reason, as [`Effect::Ping`] asked.
@@ -320,6 +334,7 @@ impl Event {
             | Event::Measured { run, .. }
             | Event::SaidSession { run, .. }
             | Event::BeganOn { run, .. }
+            | Event::RestoreKept { run, .. }
             | Event::Returned { run, .. }
             | Event::Failed { run, .. } => Some(*run),
             _ => None,

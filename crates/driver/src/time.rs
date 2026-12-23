@@ -2065,7 +2065,6 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -2119,7 +2118,6 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -2984,7 +2982,6 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -3389,7 +3386,6 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };

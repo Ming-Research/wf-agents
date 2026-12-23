@@ -31,6 +31,8 @@ fn rebuilt(work: &Work) -> Work {
         paid: work.paid.clone(),
         fork_began: work.fork_began.clone(),
         began_on: work.began_on.clone(),
+        restores: work.restores.clone(),
+        restored: work.restored.clone(),
         workflow_cancellations: work.workflow_cancellations.clone(),
         pulls: work.pulls.clone(),
         merges: work.merges.clone(),

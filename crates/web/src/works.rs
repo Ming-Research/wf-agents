@@ -7708,7 +7708,6 @@ pub(crate) mod tests {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: took(1_000 + n),
             stopped_after_ms: None,
         };
@@ -10599,6 +10598,7 @@ pub(crate) mod tests {
             given(UnmetOf::NotATest {
                 path: "src/lib.rs".into(),
                 from: None,
+                agents: None,
             })
             .expect("JSON"),
             serde_json::json!({ "key": "not_a_test", "values": [value("path", "src/lib.rs")] }),
@@ -11009,7 +11009,6 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -11604,7 +11603,6 @@ pub(crate) mod tests {
                 failure: Failure::Other,
                 resets: None,
                 hindrance: None,
-                outside: Vec::new(),
                 spent: work::Spent::NOTHING,
                 stopped_after_ms: None,
             };
@@ -11696,7 +11694,6 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -11874,7 +11871,6 @@ pub(crate) mod tests {
                 failure,
                 resets: None,
                 hindrance,
-                outside: Vec::new(),
                 spent: work::Spent::NOTHING,
                 stopped_after_ms: None,
             };
@@ -11960,7 +11956,6 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
-            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };
