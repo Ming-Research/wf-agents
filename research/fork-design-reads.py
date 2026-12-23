@@ -243,6 +243,22 @@ with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(("127
         print("history up to the cut in every request", all("FIRST-ANSWER" in json.dumps(r) for r in requests), flush=True)
         print("source session unchanged", original.read_bytes() == baseline, flush=True)
 
+    # Whether a reply of about the largest size the engine sends, 256 KiB, is echoed and sent to the model whole.
+    large = "".join(f"row {n:05} 正文\n" for n in range(15400))
+    directory = root / "large"
+    directory.mkdir()
+    requests.clear()
+    responses[:] = [tool("StructuredOutput", outcome={}),
+                    tool("StructuredOutput", tools={"read": [{"path": "a"}]}),
+                    tool("StructuredOutput", tools={"read": [{"path": "b"}]}),
+                    tool("StructuredOutput", outcome={"outputs": {"found": "final"}})]
+    sent_large = [sent[0], "a question", large, large]
+    events, code = run(directory, isolated, dict(env, CLAUDE_CODE_DISABLE_FILE_MENTIONS="1"), sent_large)
+    print(f"== large: exit {code}, requests {len(requests)}, bytes {len(large.encode())}", flush=True)
+    print("large echoes equal the sent texts", echoes(events) == [[s] for s in sent_large], flush=True)
+    whole = sum(1 for m in requests[-1]["messages"] for b in blocks(m["content"]) if b.get("text") == large)
+    print("large replies whole in the last request", whole, flush=True)
+
     # Whether a request reaches the model's endpoint where the program is killed as soon as its first report is read.
     for trial in range(10):
         directory = root / f"kill-{trial}"

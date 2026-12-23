@@ -196,10 +196,17 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
                     Some(said(tool, block.message(), &[("into", into)])),
                 ),
             };
+            let name = match forked.answer {
+                Some(_) => "unanswered_return",
+                None => "unanswered",
+            };
             said(
                 tool,
-                "unanswered",
+                name,
                 &[
+                    ("into", into),
+                    // default: only `unanswered_return` has a place for the return, and it is said where there is one.
+                    ("return", forked.answer.as_deref().unwrap_or_default()),
                     ("reason", &reason),
                     ("cost", &cost),
                     ("start", &start),
@@ -534,6 +541,7 @@ fn trial_stopped(tool: &Tool, stop: work::fork_tree::Stop) -> String {
     let reason = match stop.reason {
         Reason::Version => "tree_stop_version",
         Reason::Tools => "tree_stop_tools",
+        Reason::ToolCalled => "tree_stop_tool_called",
         Reason::Connectors => "tree_stop_connectors",
         Reason::Protocol => "tree_stop_protocol",
         Reason::Receipt => "tree_stop_receipt",
@@ -1263,6 +1271,31 @@ mod tests {
         }
     }
 
+    // A trial stopped as the program listed another tool and one stopped as the model called one say each its own
+    // cause. Fails where the two are told in one text.
+    #[test]
+    fn a_listed_tool_and_a_called_tool_are_told_apart() {
+        use work::fork_tree::{Reason, Stage, Stop};
+        let tool = tool();
+        let told = |reason| {
+            let stop = Stop {
+                stage: Stage::Question,
+                reason,
+            };
+            result(&tool, "found", &Ok(Err(interrupted(ForkEnd::Isolated(stop), None))))
+        };
+        let (listed, called) = (told(Reason::Tools), told(Reason::ToolCalled));
+        assert!(
+            listed.contains("did not report StructuredOutput as its only tool"),
+            "{listed}"
+        );
+        assert!(
+            called.contains("The model called a tool other than StructuredOutput."),
+            "{called}"
+        );
+        assert!(!called.contains("did not report"), "{called}");
+    }
+
     // Only the requested nonblank text from an outcome alone is an answer. A mixed return is refused even when it
     // includes that text, so the command line and the tool judge the same return the same way.
     #[test]
@@ -1361,7 +1394,15 @@ mod tests {
                 "{empty}"
             );
             assert!(empty.contains("The fork cost $1.2345."), "{empty}");
-            assert!(!empty.contains("Rejected text."), "{empty}");
+            // The return is given after the reason, as what the fork returned and not as the answer.
+            let (told, returned) = empty
+                .split_once("The fork's return, which is not an answer in `found`:\n")
+                .unwrap_or_else(|| panic!("no return is given: {empty}"));
+            assert_eq!(returned, answer);
+            assert!(
+                !told.contains("Rejected text.") && !empty.starts_with("found:"),
+                "{empty}"
+            );
             assert!(empty.contains("read 30% of the session"), "{empty}");
             assert!(!empty.contains("only") && !empty.contains("did not begin"), "{empty}");
         }

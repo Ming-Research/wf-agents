@@ -26,7 +26,8 @@ words = '''
 # what was measured of how the fork began, as `compacted` and `shorter` say it, each followed by a space, and empty
 # where neither holds, `{cache}` what its first request read, as `read`, `expired` or `unknown_cache` say it, and
 # `{cost}` followed by `unpriced` where what some of its calls cost is not known. `unanswered`: the same with a reason
-# where the block holds no answer. `compacted`: the program compacted the session before the fork's first call, so it went on
+# where the block holds no answer. `unanswered_return`: the same where the fork returned something all the same,
+# `{return}` that return whole, after the reason and the cost so that a cut result keeps them. `compacted`: the program compacted the session before the fork's first call, so it went on
 # from a summary of what the round held. `shorter`: the fork's first request held under half of what the round ended
 # with, `{first}` the tokens it held and `{held}` the tokens the round ended with. `read` and `expired`: `{share}` the
 # share of the session its first request read from the cache; `expired` where that is under half and the session's cache
@@ -49,6 +50,7 @@ unreadable = "No fork was asked: the request is not `{\"work\": n, \"run\": n, \
 no_work = "No fork was asked: there is no work {work}."
 answered = "{into}:\n{text}\n\nThe fork cost ${cost}. {start}{cache}"
 unanswered = "{reason}\n\nThe fork cost ${cost}. {start}{cache}"
+unanswered_return = "{reason}\n\nThe fork cost ${cost}. {start}{cache}\n\nThe fork's return, which is not an answer in `{into}`:\n{return}"
 resent = "{return}\n\nThe fork cost ${cost}. {start}{cache}"
 failed_cost = "{reason}\n\nThe fork cost ${cost}."
 retried = "First attempt: {first}\nSecond attempt: {second}"
@@ -115,6 +117,7 @@ tree_stage_final = "final answer validation"
 tree_stage_evidence = "evidence storage"
 tree_stop_version = "The CLI reported no version, or another than in the engine's rehearsal."
 tree_stop_tools = "The CLI did not report StructuredOutput as its only tool."
+tree_stop_tool_called = "The model called a tool other than StructuredOutput."
 tree_stop_connectors = "The CLI did not report an empty list of external servers."
 tree_stop_protocol = "The CLI sent an unexpected or unverifiable event."
 tree_stop_receipt = "The CLI acknowledged different text."

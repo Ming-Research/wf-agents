@@ -275,6 +275,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "tree_stage_evidence",
             "tree_stop_version",
             "tree_stop_tools",
+            "tree_stop_tool_called",
             "tree_stop_connectors",
             "tree_stop_protocol",
             "tree_stop_receipt",
@@ -320,6 +321,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "file_calls",
             "file_answer",
             "tools_return",
+            "unanswered_return",
             "no_earlier_round",
             "resend_project",
             "resend_flagged",
@@ -1305,6 +1307,10 @@ pub struct ForkWords {
     pub first: String,
     /// What follows its question: `{block}` the block of its return the answer is written in.
     pub into: String,
+    /// What follows that where the fork can have no tool run.
+    // default: the words of a round's flow version kept before it was given hold none, and no question is sent by them.
+    #[serde(default)]
+    pub no_tools: String,
 }
 
 /// Why the engine paused a work for its spending.

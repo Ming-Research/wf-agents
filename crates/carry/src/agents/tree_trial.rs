@@ -12,7 +12,8 @@ use super::*;
 use crate::tree::historical::{Historical, Refused};
 
 const REPLIES: usize = 24;
-const REPLY_BYTES: usize = 24 * 1024;
+// Above the design files one return asks for together, so that each is given whole.
+const REPLY_BYTES: usize = 256 * 1024;
 const JOURNAL_BYTES: u64 = 256 * 1024;
 const ANSWER_LIMIT: TrialStop = TrialStop {
     stage: Stage::Final,
@@ -895,6 +896,7 @@ async fn converse(
                         return Err(stop(match why {
                             ForkIsolation::Version => Reason::Version,
                             ForkIsolation::Tools => Reason::Tools,
+                            ForkIsolation::ToolCalled => Reason::ToolCalled,
                             ForkIsolation::Connectors => Reason::Connectors,
                             ForkIsolation::Protocol => Reason::Protocol,
                         }));
@@ -1050,10 +1052,16 @@ fn render_batch(
     requests: &[Request],
     texts: Vec<Result<String, Refused>>,
 ) -> (String, Vec<Part>) {
-    let share = REPLY_BYTES / requests.len().max(1);
     let mut parts = Vec::new();
     let mut reply = String::new();
-    for (request, text) in requests.iter().zip(texts) {
+    // The room the notices of the requests from each one on may take, which a file before them does not fill.
+    let mut rooms = vec![0; requests.len() + 1];
+    for (at, request) in requests.iter().enumerate().rev() {
+        rooms[at] = rooms[at + 1] + notice_room(tool, request);
+    }
+    // Whether a file's lines have been given in this reply.
+    let mut given = false;
+    for (at, (request, text)) in requests.iter().zip(texts).enumerate() {
         // default: An omitted starting line requests the first line.
         let from = request.from.unwrap_or(1);
         let mut part = Part {
@@ -1076,25 +1084,35 @@ fn render_batch(
                         .len()
                         .max(file_reply(tool, &request.path, from, last, None, "").len())
                         .max(file_reply(tool, &request.path, from, None, None, "").len());
-                    let limit = share.saturating_sub(wrapper);
-                    let mut body = String::new();
-                    for (number, line) in (from..).zip(lines) {
-                        if body.len() + line.len() > limit {
-                            if body.is_empty() && line.len() > REPLY_BYTES.saturating_sub(wrapper) {
-                                part.refusal = Some(Refusal::Size);
-                            } else {
-                                part.next = Some(number);
-                                if body.is_empty() {
-                                    part.refusal = Some(Refusal::Batch);
+                    let room = REPLY_BYTES.saturating_sub(reply.len() + rooms[at + 1]);
+                    let limit = room.saturating_sub(wrapper);
+                    let lines: Vec<&str> = lines.collect();
+                    let whole: usize = lines.iter().map(|line| line.len()).sum();
+                    // A file that a reply of its own holds is never cut: it is asked for again.
+                    if whole > limit && (given || wrapper + whole <= REPLY_BYTES) {
+                        part.next = Some(from);
+                        part.refusal = Some(Refusal::Batch);
+                    } else {
+                        let mut body = String::new();
+                        for (number, line) in (from..).zip(lines) {
+                            if body.len() + line.len() > limit {
+                                if body.is_empty() && line.len() > REPLY_BYTES.saturating_sub(wrapper) {
+                                    part.refusal = Some(Refusal::Size);
+                                } else {
+                                    part.next = Some(number);
+                                    if body.is_empty() {
+                                        part.refusal = Some(Refusal::Batch);
+                                    }
                                 }
+                                break;
                             }
-                            break;
+                            body.push_str(line);
+                            part.last = Some(number);
                         }
-                        body.push_str(line);
-                        part.last = Some(number);
-                    }
-                    if part.refusal.is_none() {
-                        reply.push_str(&file_reply(tool, &request.path, from, part.last, part.next, &body));
+                        if part.refusal.is_none() {
+                            given = true;
+                            reply.push_str(&file_reply(tool, &request.path, from, part.last, part.next, &body));
+                        }
                     }
                 }
             }
@@ -1108,23 +1126,46 @@ fn render_batch(
             }
         }
         if let Some(refused) = part.refusal {
-            let reason = match refused {
-                Refusal::Path => tool.texts["tree_path_refused"].clone(),
-                Refusal::Size => tool.texts["tree_size_refused"].clone(),
-                Refusal::Object => tool.texts["tree_object_refused"].clone(),
-                Refusal::Encoding => tool.texts["tree_encoding_refused"].clone(),
-                Refusal::Range => tool.texts["tree_range_refused"].clone(),
-                Refusal::Batch => flow::agents::fill(
-                    &tool.texts["tree_batch_refused"],
-                    &[("path", &request.path), ("line", &from.to_string())],
-                ),
-            };
-            reply.push_str(&reason);
-            reply.push('\n');
+            reply.push_str(&notice(tool, refused, &request.path, from));
         }
         parts.push(part);
     }
     (reply, parts)
+}
+
+/// What a reply says in place of a file it does not give.
+fn notice(tool: &flow::agents::Tool, refused: Refusal, path: &str, from: usize) -> String {
+    let mut reason = match refused {
+        Refusal::Path => tool.texts["tree_path_refused"].clone(),
+        Refusal::Size => tool.texts["tree_size_refused"].clone(),
+        Refusal::Object => tool.texts["tree_object_refused"].clone(),
+        Refusal::Encoding => tool.texts["tree_encoding_refused"].clone(),
+        Refusal::Range => tool.texts["tree_range_refused"].clone(),
+        Refusal::Batch => flow::agents::fill(
+            &tool.texts["tree_batch_refused"],
+            &[("path", path), ("line", &from.to_string())],
+        ),
+    };
+    reason.push('\n');
+    reason
+}
+
+/// The bytes the longest notice of the request may take.
+fn notice_room(tool: &flow::agents::Tool, request: &Request) -> usize {
+    [
+        Refusal::Path,
+        Refusal::Size,
+        Refusal::Object,
+        Refusal::Encoding,
+        Refusal::Range,
+        Refusal::Batch,
+    ]
+    .into_iter()
+    // default: An omitted starting line requests the first line.
+    .map(|refused| notice(tool, refused, &request.path, request.from.unwrap_or(1)).len())
+    .max()
+    // default: The list of notices is not empty.
+    .unwrap_or_default()
 }
 
 fn file_reply(
@@ -1187,8 +1228,33 @@ mod tests {
         assert_eq!(read_request(&many.to_string(), &form).unwrap_err(), Reason::Limit);
     }
 
+    // Seven files of the sizes a trial of the design tree asks for at once, some 135 KiB in all, are each given whole.
+    // Fails where the reply is shared out among them, which cuts each of them short.
     #[test]
-    fn a_full_batch_reserves_space_for_long_paths_and_continuations() {
+    fn files_that_one_reply_holds_are_each_given_whole() {
+        let agents = repo_flows::beside();
+        let tool = &agents.tools["fork"];
+        let sizes = [10, 6, 12, 38, 36, 21, 12];
+        let requests: Vec<_> = (0..sizes.len())
+            .map(|n| Request {
+                path: format!("design/{n}.md"),
+                from: None,
+            })
+            .collect();
+        let line = format!("{}\n", "x".repeat(511));
+        let texts: Vec<_> = sizes.iter().map(|kib| Ok(line.repeat(kib * 2))).collect();
+        let (reply, parts) = render_batch(tool, &requests, texts);
+        for (part, kib) in parts.iter().zip(sizes) {
+            assert_eq!((part.last, part.next, part.refusal), (Some(kib * 2), None, None));
+        }
+        assert_eq!(reply.matches(line.as_str()).count(), sizes.iter().sum::<usize>() * 2);
+    }
+
+    // A first file that fills a reply to its last bytes, or is longer than a reply, leaves room for what is said of each
+    // request after it: the reply keeps within its bound, past which the trial would be stopped. Fails where no room is
+    // set aside for the later requests.
+    #[test]
+    fn a_full_reply_keeps_room_for_what_it_says_of_the_later_requests() {
         let agents = repo_flows::beside();
         let tool = &agents.tools["fork"];
         let requests: Vec<_> = (0..8)
@@ -1199,29 +1265,59 @@ mod tests {
                     "b".repeat(166),
                     "c".repeat(165)
                 ),
-                from: Some(1),
+                from: None,
             })
             .collect();
         assert!(requests.iter().all(|request| request.path.len() == 511));
-        let line = format!("{}\n", "x".repeat(511));
-        let (reply, parts) = render_batch(tool, &requests, vec![Ok(line.repeat(6)); requests.len()]);
-        assert!(reply.len() <= REPLY_BYTES);
-        assert_eq!(parts.len(), requests.len());
-        for (part, request) in parts.iter().zip(requests) {
-            assert_eq!(part.path.as_deref(), Some(request.path.as_str()));
-            assert_eq!(
-                (part.from, part.last, part.next, part.refusal),
-                (1, Some(4), Some(5), None)
-            );
-            assert!(reply.contains(&file_reply(
-                tool,
-                &request.path,
-                1,
-                part.last,
-                part.next,
-                &line.repeat(4)
-            )));
+        let later = "y\n".repeat(4096);
+        for first in ["x\n".repeat((REPLY_BYTES - 1000) / 2), "x\n".repeat(REPLY_BYTES)] {
+            let texts = std::iter::once(Ok(first))
+                .chain((1..8).map(|_| Ok(later.clone())))
+                .collect();
+            let (reply, parts) = render_batch(tool, &requests, texts);
+            assert!(reply.len() <= REPLY_BYTES, "{}", reply.len());
+            assert_eq!(parts.len(), requests.len());
+            for (part, request) in parts.iter().zip(&requests) {
+                assert!(reply.contains(&request.path), "{:?}", part.refusal);
+            }
         }
+    }
+
+    // A file that does not fit after those before it, and that a reply of its own holds, is put off whole and given
+    // whole when asked for again; only a file longer than a reply is cut. Fails where a file that fits a reply is cut.
+    #[test]
+    fn a_file_that_does_not_fit_after_others_is_put_off_whole() {
+        let agents = repo_flows::beside();
+        let tool = &agents.tools["fork"];
+        let requests: Vec<_> = ["design/a.md", "design/b.md"]
+            .map(|path| Request {
+                path: path.into(),
+                from: None,
+            })
+            .into();
+        let text = "x\n".repeat(REPLY_BYTES * 3 / 8);
+        let (reply, parts) = render_batch(tool, &requests, vec![Ok(text.clone()), Ok(text.clone())]);
+        assert_eq!((parts[0].next, parts[0].refusal), (None, None));
+        assert_eq!(
+            (parts[1].last, parts[1].next, parts[1].refusal),
+            (None, Some(1), Some(Refusal::Batch))
+        );
+        assert!(
+            reply.contains("design/b.md · batch limit") && reply.contains("from line 1"),
+            "{reply:.200}"
+        );
+        let (reply, parts) = render_batch(tool, &requests[1..], vec![Ok(text.clone())]);
+        assert!(reply.contains(&text));
+        assert_eq!((parts[0].next, parts[0].refusal), (None, None));
+
+        // A line no reply holds is refused for its size.
+        let longer = format!("first\n{}\n", "x".repeat(REPLY_BYTES));
+        let request = Request {
+            path: "design/a.md".into(),
+            from: Some(2),
+        };
+        let (_, parts) = render_batch(tool, &[request], vec![Ok(longer)]);
+        assert_eq!((parts[0].next, parts[0].refusal), (None, Some(Refusal::Size)));
     }
 
     // A listing longer than one reply is read on from the line the reply names, to every name once; a line past the
@@ -1230,7 +1326,9 @@ mod tests {
     fn a_long_listing_is_read_on_from_the_line_it_names() {
         let agents = repo_flows::beside();
         let tool = &agents.tools["fork"];
-        let listing: Vec<_> = (0..1000).map(|n| format!("design/decisions/entry-{n:03}.md")).collect();
+        let listing: Vec<_> = (0..10_000)
+            .map(|n| format!("design/decisions/entry-{n:05}.md"))
+            .collect();
         let mut request = Request {
             path: "design/decisions/".into(),
             from: None,
@@ -1246,12 +1344,14 @@ mod tests {
             let Some(next) = parts[0].next else { break };
             request.from = Some(next);
         }
-        // A request alone takes the whole reply, so the listing of some 36 KiB takes two.
+        // A request alone takes the whole reply, so the listing of some 330 KiB takes two.
         assert_eq!(pages, 2);
-        for name in &listing {
-            assert_eq!(given.matches(name.as_str()).count(), 1, "{name}");
-        }
-        request.from = Some(1001);
+        let named: Vec<_> = given
+            .lines()
+            .filter(|line| line.starts_with("design/decisions/entry-"))
+            .collect();
+        assert_eq!(named, listing);
+        request.from = Some(10_001);
         let (_, parts) = render_batch(tool, std::slice::from_ref(&request), vec![Ok(listing.join("\n"))]);
         assert_eq!(parts[0].refusal, Some(Refusal::Range));
     }
@@ -1270,7 +1370,8 @@ mod tests {
             path: format!("design/{n}.md"),
             from: None,
         }));
-        let line = format!("{}\n", "x".repeat(2559));
+        // The line fits a reply of its own, but not beside what is said of the seven requests after it.
+        let line = format!("{}\n", "x".repeat(REPLY_BYTES - 1000));
         let text = format!("first\n{line}");
         let texts = std::iter::once(Ok(text.clone()))
             .chain((1..8).map(|_| Ok("short\n".into())))
@@ -1340,7 +1441,8 @@ mod tests {
         };
         journal.save().await.unwrap();
         let bytes = kept_bytes(&journal.path, JOURNAL_BYTES).await.unwrap();
-        assert!(bytes.len() > 4 * REPLY_BYTES);
+        // Every reply's eight parts are kept, each with its long path.
+        assert!(bytes.len() > REPLIES * 8 * 511);
         assert_eq!(serde_json::from_slice::<Reading>(&bytes).unwrap(), journal.reading);
     }
 

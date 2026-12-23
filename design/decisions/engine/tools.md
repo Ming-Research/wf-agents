@@ -57,8 +57,9 @@ A `fork` call with `preview` says without calling a model whether the round can 
 - rejected: an agent proposed a cost ceiling in the fork request, refused where the estimate passes it; the architect rejected it for the owner, because the asker would guess the ceiling before seeing the facts, and a wrong estimate would block or let through wrongly.
 
 ### decision a-fork-tool-failure-gives-only-known-facts
-A fork tool result with no answer gives what it knows: start, stage, recognized error, a file the engine could not keep and why, model calls, what the block lacks; says what is unknown; no raw output.
+A fork tool result with no answer gives known facts (start, stage, error, a file not kept, model calls, what is unknown) and, of a fork not isolated, the return it gave; no raw program output.
 - rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
+- replaced: Giving only the reason where the fork's return left the asked block empty was on main; the architect changed it for the owner, because the asker had paid for the return and could not see what it held.
 
 ### decision isolated-forks-read-the-design-tree-through-the-engine
 A same-project fork may ask the engine for ranges of original design files and lists of eligible paths, and its reading summary is available through query.

@@ -3353,9 +3353,10 @@ impl Inner {
             None => (
                 Some(of.beside.cost.fork.first.as_str()),
                 format!(
-                    "{}\n\n{}",
+                    "{}\n\n{} {}",
                     fork.question,
-                    flow::agents::fill(&of.beside.cost.fork.into, &[("block", fork.into.as_str())])
+                    flow::agents::fill(&of.beside.cost.fork.into, &[("block", fork.into.as_str())]),
+                    of.beside.cost.fork.no_tools
                 ),
             ),
         };
@@ -6553,10 +6554,11 @@ mod tests {
         let file = "design/decisions/a.md";
         std::fs::create_dir_all(repository.join("design/decisions")).expect("the design directory");
         let original = [
+            // Longer than one reply of the trial holds, so that it is cut after the third line and read on.
             "old-first",
-            &"x".repeat(6000),
+            &"x".repeat(140_000),
             "old-second",
-            &"y".repeat(7000),
+            &"y".repeat(130_000),
             "last 正文",
         ]
         .join("\n");
@@ -8153,7 +8155,10 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         // The question is followed by the flow's words that say where the answer is written.
         let into = flow::agents::fill(&carried.beside.cost.fork.into, &[("block", "found")]);
         assert!(into.contains("outputs.found"), "{into}");
-        assert_eq!(said, [first.clone(), format!("{}\n\n{into}", fork.question)]);
+        let no_tools = &carried.beside.cost.fork.no_tools;
+        assert!(no_tools.contains("`tools`"), "{no_tools}");
+        let question = format!("{}\n\n{into} {no_tools}", fork.question);
+        assert_eq!(said, [first.clone(), question.clone()]);
         assert_eq!(
             (
                 forked.took.uncached_tokens,
@@ -8225,10 +8230,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             let name = base.file_name().expect("a name").to_string_lossy().to_string();
             base.with_file_name(format!("{name}.fork.{n}.{what}"))
         };
-        assert_eq!(
-            std::fs::read_to_string(kept(1, "message.md")).expect("kept"),
-            format!("{}\n\n{into}", fork.question)
-        );
+        assert_eq!(std::fs::read_to_string(kept(1, "message.md")).expect("kept"), question);
         assert!(
             std::fs::read_to_string(kept(1, "answer"))
                 .expect("kept")

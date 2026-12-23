@@ -257,7 +257,10 @@ pub enum ForkExchange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForkIsolation {
     Version,
+    /// The program's start report listed a tool besides the return.
     Tools,
+    /// The model called a tool besides the return.
+    ToolCalled,
     Connectors,
     Protocol,
 }

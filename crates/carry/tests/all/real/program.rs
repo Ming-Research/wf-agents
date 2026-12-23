@@ -1163,7 +1163,7 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     assert_eq!(forked.after("--resume"), Some("stand-in-1"), "{:?}", forked.args);
     assert_eq!(
         forked.stdin,
-        "Why the build?\n\nWrite your answer in `outputs.code`. Where you have nothing to point out, say why there."
+        "Why the build?\n\nWrite your answer in `outputs.code`. Where you have nothing to point out, say why there. Nothing you ask for under `tools` is run: answer from what you already hold."
     );
     // A keep-warm ping of the line's session.
     let ping = {

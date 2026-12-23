@@ -96,7 +96,11 @@ pub enum Stage {
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     Version,
+    /// The program listed a tool besides the return as it started. A stop recorded before [`Reason::ToolCalled`] was
+    /// kept apart may be of either.
     Tools,
+    /// The model called a tool besides the return.
+    ToolCalled,
     Connectors,
     Protocol,
     Receipt,

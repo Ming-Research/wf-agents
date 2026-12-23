@@ -205,3 +205,14 @@ CLI recorded a session with a tool use against a stand-in, and the engine rehear
 `claude-opus-5-5`, not `claude-sonnet-4-6`, requests list that entry, a reserved placeholder for deferred tool
 loading; with `ENABLE_TOOL_SEARCH=false` none does. The engine sets that variable for an isolated fork, so the return
 stays the one tool the check allows. The research runs above used `claude-sonnet-4-6`, so they could not show it.
+
+## A reply of 256 KiB
+
+Does the installed CLI echo a reply of about the largest size the engine now sends, 256 KiB, and send it to the model
+whole? Reject the bound if an echo differs from the sent text or the next request does not hold the reply byte for byte.
+
+[Run](https://github.com/Ming-Research/wf-agents/actions/runs/51279288464), of the script at commit
+`69b2e608471f08414a3372f813c104a04a6f599f` with CLI 2.1.355 on Linux and macOS: two replies of 261,800 bytes each were
+echoed as sent, and the last request held both whole. The model was a stand-in, so this says nothing of what a model
+makes of a reply this long, or of its price.
+

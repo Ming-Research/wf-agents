@@ -72,9 +72,11 @@ stopped = "the ping did not end within {minutes} minutes, while the cache kept t
 
 # Programs that can send two messages send `first` before the question. It is the same for every fork of the round
 # so later forks can read the prompt cache. Only the question's answer is read. `into` follows the question for every
-# program and names the `{block}` the answer must be written in.
+# program and names the `{block}` the answer must be written in. `no_tools` follows it in a question whose fork can
+# have no tool run, which is every one but an isolated reading.
 [fork]
 first = """# A question follows
 
 The next message is a question. Until it comes, hand in the smallest return the format allows."""
 into = """Write your answer in `outputs.{block}`. Where you have nothing to point out, say why there."""
+no_tools = "Nothing you ask for under `tools` is run: answer from what you already hold."

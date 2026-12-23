@@ -184,6 +184,21 @@ async fn an_isolated_trial_takes_and_checks_the_start_report_of_every_turn() {
         panic!("one read reply: {:?}", reading.starts[0].replies);
     };
     assert!(reply.written && reply.acknowledged && reply.model_called);
+    // The trial reads by `tools`, so its question does not say that nothing asked there is run.
+    let asked: Vec<String> = files(&real.data)
+        .into_iter()
+        .filter(|(path, _)| {
+            path.to_string_lossy().ends_with(".message.md") && path.to_string_lossy().contains(".fork.")
+        })
+        .map(|(_, bytes)| String::from_utf8(bytes).expect("the question is text"))
+        .collect();
+    assert!(!asked.is_empty(), "no question was kept");
+    for question in asked {
+        assert!(
+            question.contains("What did you read?") && !question.contains("is run"),
+            "{question}"
+        );
+    }
 }
 
 /// Every file under `dir` with its bytes.

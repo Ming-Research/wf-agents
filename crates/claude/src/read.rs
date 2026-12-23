@@ -827,7 +827,7 @@ pub(crate) fn fork_exchange(line: &[u8]) -> Option<program::ForkExchange> {
                     .any(|b| b["type"] == "tool_use" && b["name"] != STRUCTURED_OUTPUT)
             }) =>
         {
-            Some(ForkExchange::Unsafe(ForkIsolation::Tools))
+            Some(ForkExchange::Unsafe(ForkIsolation::ToolCalled))
         }
         "result" => Some(ForkExchange::Return(
             // default: A result that does not establish success carries no trusted answer.
@@ -933,7 +933,7 @@ mod tests {
             exchange(&json!({
                 "type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}
             })),
-            Some(Unsafe(ForkIsolation::Tools))
+            Some(Unsafe(ForkIsolation::ToolCalled))
         );
     }
 
