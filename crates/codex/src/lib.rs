@@ -56,8 +56,12 @@ pub fn knows_model(model: &str) -> bool {
     numbered && parts.all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
 }
 
-/// The host and port a look at the network connects to: the host of `OPENAI_BASE_URL` where it is given, or else
-/// OpenAI's API.
+/// The variable that names the service's address where the installation keeps it for the programs. The program reads no
+/// variable of it, so a start is given it as the program's setting ([`start::address_arguments`]).
+pub const ADDRESS: &str = "OPENAI_BASE_URL";
+
+/// The host and port a look at the network connects to: the host of [`ADDRESS`] where it is given, or else OpenAI's
+/// API.
 pub fn host(base: Option<&str>) -> String {
     let named = base.and_then(|url| {
         // default: an address with no `://` is taken as the host part as it is written.
@@ -212,8 +216,12 @@ impl program::Program for Codex {
         None
     }
 
+    fn address_arguments(&self, env: &[(String, String)]) -> Vec<String> {
+        start::address_arguments(env)
+    }
+
     fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
-        host(env("OPENAI_BASE_URL").as_deref())
+        host(env(ADDRESS).as_deref())
     }
 
     fn models_start(&self) -> Start {

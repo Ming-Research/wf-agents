@@ -185,6 +185,9 @@ struct Inner {
     programs: Programs,
     data: PathBuf,
     installation: Uuid,
+    /// The engine's own environment, of which a start of a program is given what a round is ([`cli::environment`]): the
+    /// engine's, or a test's own.
+    engine: Vec<(String, String)>,
     /// The temporary directory the agents' program is let read, which holds the whole of each cut result a round is
     /// given ([`tools::files_dir`]): the machine's, or a test's own.
     temp: PathBuf,
@@ -600,6 +603,7 @@ impl Agents {
                 programs,
                 data,
                 installation,
+                engine: crate::programs::engine().to_vec(),
                 temp: std::env::temp_dir(),
                 // default: the program's words are taken from any project that is carried, and where none is carried no
                 // round runs, so the empty words are never used.
@@ -1824,18 +1828,20 @@ impl Inner {
         lines: &[(String, String)],
     ) -> Command {
         let mut command = crate::programs::command(purpose);
+        let env = cli::environment(
+            &self.settings_now().agents,
+            using.program.as_ref(),
+            &self.data,
+            self.engine.iter().cloned(),
+            &of.declared().declaration.environment,
+            &of.beside.refused.environment,
+            credential,
+        );
         command
+            .args(using.program.address_arguments(&env))
             .args(&start.args)
             .env_clear()
-            .envs(cli::environment(
-                &self.settings_now().agents,
-                using.program.as_ref(),
-                &self.data,
-                crate::programs::engine().iter().cloned(),
-                &of.declared().declaration.environment,
-                &of.beside.refused.environment,
-                credential,
-            ))
+            .envs(env)
             .current_dir(dir);
         command.envs(lines.iter().cloned());
         command
@@ -9690,6 +9696,51 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let key = (round.work, round.run, round.number);
         (agents.inner.said.lock().unwrap()).insert(key, Arc::default());
         (agents, round)
+    }
+
+    // Rounds, pings and forks take their command from one place, apart from the check of an account: where the
+    // installation keeps `OPENAI_BASE_URL` for the programs, Codex's setting of the address comes before the start's own
+    // arguments, and where it does not, the command has the start's alone. Fails where that command is not given the
+    // address, or is given one not kept. Nothing run.
+    #[test]
+    fn a_rounds_command_gives_codex_the_services_address_only_where_the_variable_is_kept() {
+        for kept in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut agents, round) = given_round_of(dir.path(), left_work());
+            let inner = Arc::get_mut(&mut agents.inner).expect("the carrier is not shared yet");
+            inner.engine = vec![("OPENAI_BASE_URL".to_string(), "http://127.0.0.1:1/v1".to_string())];
+            if kept {
+                let mut settings = (*inner.settings.get()).clone();
+                settings.agents.env.push("OPENAI_BASE_URL".to_string());
+                inner.settings.set(settings);
+            }
+            let using = Using {
+                program: Arc::new(codex::Codex),
+                command: "codex".to_string(),
+                warm_minutes: 0,
+            };
+            let start = program::Start {
+                args: vec!["exec".to_string()],
+                stdin: Vec::new(),
+                files: Vec::new(),
+                messages: 1,
+            };
+            let command = inner.started(
+                Purpose::Round(&using.command),
+                &using,
+                &start,
+                dir.path(),
+                &inner.of(&round.item).expect("the project is carried"),
+                &Credential::Token(Token::new("made-up".to_string())),
+                &[],
+            );
+            let given: Vec<_> = command.as_std().get_args().collect();
+            let expected: &[&str] = match kept {
+                true => &["-c", "openai_base_url=\"http://127.0.0.1:1/v1\"", "exec"],
+                false => &["exec"],
+            };
+            assert_eq!(given, expected, "kept: {kept}");
+        }
     }
 
     /// What the owner said to the round at this version of the line's owner messages, as the engine tells it.

@@ -303,7 +303,9 @@ work's first merge check starts:
   merges: set it before the work's check begins.
 
 A login account is run in the login directory of its own program, which is `logins/<name>/`, and removing it deletes
-that directory.
+that directory. A Codex login directory that holds a guide (`AGENTS.md`, `AGENTS.override.md`) or a file of hooks
+(`hooks.json`) is refused, as the program's own directory, `profile/`, is; Codex runs without the account's skills,
+plugins and connectors, its GitHub connector among them.
 
 ## The engine's GitHub App
 

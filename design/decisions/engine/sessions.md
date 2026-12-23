@@ -26,6 +26,11 @@ A session's system prompt is made as it starts, from the project's files as they
 - rejected: an agent proposed reading the guide and the constitution from main only, so that no work changes the rules of its own agents; the owner rejected it, because these files are protected and his to change, and when they are changed on a branch they are most likely meant to hold there.
 - replaced: The guide as a datum every agent cell watched, so that a session open when it changed was told of the change, was on main; the owner changed it, because the guide is part of the system prompt and not a block, and as a block it brought a series of faults.
 
+### decision the-address-is-emptied-from-the-programs-record
+As the engine starts, it empties the account's address in Claude's record in the program's directory, and keeps the account id.
+- rejected: an agent proposed giving every start made-up account identifiers so that the program finds no address; the architect rejected it for the owner, because every request would tell the service a false account id, with an effect on the account that is not known.
+- rejected: an agent proposed a relay of the engine's between the program and the service that strips the address; the architect rejected it for the owner, because every model call would pass a new part that holds the account's token and whose faults stop every work.
+
 ### decision a-fork-says-the-block-it-answers-in
 A fork is asked to write its answer in a text block of its session's return, saying there why it has nothing to point out; where it wrote none, the tool says why and the command line says so.
 - replaced: A fork asked with no block to write its answer in was on main; the owner changed it, because "say why where there is nothing to point out" had no place to be said, and two forks of one work returned only an empty list of what they dealt with.

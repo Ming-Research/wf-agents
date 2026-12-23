@@ -271,6 +271,10 @@ impl program::Program for Claude {
         account::settings_file_faults(directory)
     }
 
+    fn prepare_directory(&self, directory: &Path) -> Result<(), String> {
+        account::forget_address(directory)
+    }
+
     fn adding(&self, command: &str) -> String {
         format!(
             "Run `{command} {}` while the browser is signed in to that account, and paste the token it prints.",

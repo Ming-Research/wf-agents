@@ -99,6 +99,57 @@ pub fn settings_file_faults(profile: &Path) -> Vec<String> {
     faults
 }
 
+/// The file in the program's directory where it keeps the account it was signed in to, among much else of its own. Its
+/// format is the program's own and undocumented.
+const RECORD: &str = ".claude.json";
+
+/// Empties the address in the program's record of its account, which the program puts into every request of a session
+/// and no setting stops (research/program-additions.md); every other value, the account's id among them, and the file's
+/// mode stay. The new text goes through a file beside the record, renamed over it, so that the record is never half
+/// written. A record that is not there, or holds no address, is not written; why, where it cannot be read or written or
+/// is no JSON, and it is then left as it was.
+pub fn forget_address(directory: &Path) -> Result<(), String> {
+    let at = directory.join(RECORD);
+    let said = |e: &dyn std::fmt::Display| format!("{}: {e}", at.display());
+    let text = match std::fs::read(&at) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(said(&e)),
+    };
+    // What a parse error says holds the place and no text of the file, so no address reaches the log.
+    let mut record: Value = serde_json::from_slice(&text).map_err(|e| said(&e))?;
+    let address = record
+        .get_mut("oauthAccount")
+        .and_then(|account| account.get_mut("emailAddress"));
+    match address {
+        Some(address) if address != "" && !address.is_null() => *address = Value::from(""),
+        _ => return Ok(()),
+    }
+    let mode = std::fs::metadata(&at).map_err(|e| said(&e))?.permissions();
+    let beside = directory.join(format!("{RECORD}.wf-agents"));
+    let written = write_new(&beside, record.to_string().as_bytes(), mode).and_then(|()| std::fs::rename(&beside, &at));
+    if written.is_err() {
+        // default: the file beside may not have been made, and what failed is what is said.
+        let _ = std::fs::remove_file(&beside);
+    }
+    written.map_err(|e| said(&e))
+}
+
+/// Writes a file of this mode, which holds what of an account no one else may read: made for its owner alone before
+/// anything is in it, then given the mode.
+fn write_new(at: &Path, bytes: &[u8], mode: std::fs::Permissions) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(at)?;
+    file.set_permissions(mode)?;
+    file.write_all(bytes)
+}
+
 /// The window of the service's usage that an unused quota is lost at: its weekly one, which resets last.
 const LAPSING_WINDOW: &str = "seven_day";
 
@@ -239,6 +290,60 @@ mod tests {
             (false, true),
             "the window its own type names"
         );
+    }
+
+    // Only the address is emptied, and the record keeps its mode and leaves no file beside it. Fails where another
+    // value changes, the mode widens or the address stays. A few small files.
+    #[test]
+    fn the_address_is_emptied_and_nothing_else_of_the_record() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join(RECORD);
+        std::fs::write(
+            &at,
+            r#"{"n":1,"oauthAccount":{"accountUuid":"u","emailAddress":"made-up@example.com"}}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
+        forget_address(dir.path()).unwrap();
+        let is: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+        assert_eq!(
+            is,
+            serde_json::json!({"n": 1, "oauthAccount": {"accountUuid": "u", "emailAddress": ""}})
+        );
+        assert_eq!(std::fs::metadata(&at).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    // A record that is not there is not made, and one with no address, or an empty one, keeps its bytes. Fails where
+    // the program's file is written with nothing to take out. A few small files.
+    #[test]
+    fn a_record_with_no_address_is_not_written_and_an_absent_one_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join(RECORD);
+        forget_address(dir.path()).unwrap();
+        assert!(!at.exists());
+        for text in [
+            "{ \"n\" : 1 }",
+            r#"{ "oauthAccount" : {} }"#,
+            r#"{ "oauthAccount" : { "emailAddress" : "" } }"#,
+        ] {
+            std::fs::write(&at, text).unwrap();
+            forget_address(dir.path()).unwrap();
+            assert_eq!(std::fs::read_to_string(&at).unwrap(), text);
+        }
+    }
+
+    // A record that is no JSON is left byte for byte, and the reason names it. Fails where it is rewritten or passed
+    // over. One small file.
+    #[test]
+    fn a_record_that_is_no_json_is_left_and_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join(RECORD);
+        std::fs::write(&at, "{").unwrap();
+        let why = forget_address(dir.path()).expect_err("it cannot be read");
+        assert!(why.contains(RECORD), "{why}");
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), "{");
     }
 
     // Microseconds: a settings file that cannot be read, here a directory of its name, is one fault that names it, and

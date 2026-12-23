@@ -26,8 +26,11 @@ const HOOK_SECONDS: u32 = 30;
 pub const CONTEXT_CAP: u32 = 1_000_000;
 
 /// The arguments every start of the program is given, after `exec` and the start's own command: its stream as JSON,
-/// none of its directory's settings file or rules, no guide of the worktree's read by itself, nothing of the program's
-/// own variables, its API key among them, in what its model runs, and the sandbox of the line.
+/// none of its directory's settings file or rules, no guide of the worktree's read by itself, nothing the program adds to
+/// a session by itself, nothing of the program's own variables, its API key among them, in what its model runs, and the
+/// sandbox of the line. What it would add (research/program-additions.md): its list of the skills it finds
+/// (`skills.include_instructions`), the skills it ships with (`skills.bundled.enabled`), the installed plugins with
+/// their skills and hooks (`features.plugins`), and the account's connectors (`features.apps`).
 pub fn every(permissions: &Permissions) -> Vec<String> {
     let mut args = fixed();
     args.extend(sandbox(permissions));
@@ -51,7 +54,26 @@ fn fixed() -> Vec<String> {
         "-c".to_string(),
         format!("shell_environment_policy.exclude=[{exclude}]"),
     ]);
+    args.extend(
+        [
+            "skills.include_instructions=false",
+            "skills.bundled.enabled=false",
+            "features.plugins=false",
+            "features.apps=false",
+        ]
+        .into_iter()
+        .flat_map(|setting| ["-c".to_string(), setting.to_string()]),
+    );
     args
+}
+
+/// The arguments that give the program the service's address where the variables a start is given, `env`, name one
+/// ([`crate::ADDRESS`]): its setting `openai_base_url`, before the command, where `exec` and `app-server` both take it.
+pub fn address_arguments(env: &[(String, String)]) -> Vec<String> {
+    (env.iter().find(|(name, _)| name == crate::ADDRESS))
+        .map(|(_, address)| vec!["-c".to_string(), format!("openai_base_url={}", toml_string(address))])
+        // default: a start given no address has no argument of it, and the program calls its own service.
+        .unwrap_or_default()
 }
 
 /// The sandbox of a line: none for a line that writes, whose commits write the main repository's `.git`, which no
@@ -486,6 +508,20 @@ mod tests {
                 }),
             ),
         ]
+    }
+
+    // The program's setting is given where the start's variables name an address, as a TOML string that reads back as it,
+    // and no argument where they name none. Fails where a quote in the address ends the string, or an address is given
+    // with none named. Microseconds.
+    #[test]
+    fn the_address_is_given_as_the_programs_setting_only_where_the_start_is_given_one() {
+        let env = |name: &str, value: &str| vec![("PATH".into(), "/bin".into()), (name.to_string(), value.to_string())];
+        assert_eq!(address_arguments(&env("OTHER", "x")), Vec::<String>::new());
+        let address = "http://127.0.0.1:1/\"v1\"";
+        let given = address_arguments(&env("OPENAI_BASE_URL", address));
+        assert_eq!(given[0], "-c");
+        let read: toml::Table = toml::from_str(&given[1]).expect("TOML reads it");
+        assert_eq!(read["openai_base_url"].as_str(), Some(address));
     }
 
     // Each start uses its fixture list, based on t9 with a count alone for a compaction with no reminder.

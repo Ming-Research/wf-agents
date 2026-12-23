@@ -76,3 +76,25 @@ fn each_program_refuses_a_directory_that_gives_it_a_credential_of_no_account() {
     let faults = codex::Codex.directory_faults(dir.path());
     assert!(faults.len() == 1 && faults[0].contains("auth.json"), "{faults:?}");
 }
+
+// The program puts the address of its account record into every session, so the carriers leave it empty as they are
+// made, every other value as it was, and a record that cannot be read does not keep them from being made
+// (research/program-additions.md). The address is made up. Fails where the address stays, another value changes, or
+// an unreadable record stops the engine.
+#[test]
+fn the_carriers_leave_no_address_in_the_programs_account_record() {
+    let dir = with_settings("{}");
+    let record = carry::account::profile(dir.path()).join(".claude.json");
+    let was = r#"{"numStartups":3,"oauthAccount":{"accountUuid":"u-1","emailAddress":"made-up@example.com"}}"#;
+    std::fs::write(&record, was).expect("the record");
+    made_over(dir.path()).expect("the carriers are made");
+    let is: serde_json::Value = serde_json::from_slice(&std::fs::read(&record).expect("the record")).expect("JSON");
+    let now = serde_json::json!({"numStartups": 3, "oauthAccount": {"accountUuid": "u-1", "emailAddress": ""}});
+    assert_eq!(is, now);
+
+    let dir = with_settings("{}");
+    let record = carry::account::profile(dir.path()).join(".claude.json");
+    std::fs::write(&record, "{").expect("the record");
+    made_over(dir.path()).expect("the carriers are made");
+    assert_eq!(std::fs::read_to_string(&record).expect("the record"), "{");
+}

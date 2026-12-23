@@ -135,7 +135,10 @@ impl Check {
             )
         })?;
         Ok(Check {
-            network: Arc::new(failure::Look(program.clone())),
+            network: Arc::new(failure::Look {
+                program: program.clone(),
+                kept: settings.agents.env.clone(),
+            }),
             program,
             command: table.command.clone(),
             agents: settings.agents.clone(),
@@ -160,19 +163,21 @@ impl Check {
     /// directory.
     fn command(&self, start: &Start, credential: &Credential, purpose: Purpose<'_>) -> Command {
         let mut command = crate::programs::command(purpose);
+        let env = cli::environment(
+            &self.agents,
+            self.program.as_ref(),
+            &self.data,
+            self.engine.iter().cloned(),
+            // The program is run for no project's command, so no project's variables are given it.
+            &BTreeMap::new(),
+            &self.refused,
+            credential,
+        );
         command
+            .args(self.program.address_arguments(&env))
             .args(&start.args)
             .env_clear()
-            .envs(cli::environment(
-                &self.agents,
-                self.program.as_ref(),
-                &self.data,
-                self.engine.iter().cloned(),
-                // The program is run for no project's command, so no project's variables are given it.
-                &BTreeMap::new(),
-                &self.refused,
-                credential,
-            ))
+            .envs(env)
             .current_dir(&self.dir);
         command
     }
@@ -1104,6 +1109,35 @@ mod tests {
         assert!(why.ends_with("what?"), "{why}");
         assert_eq!(calls(dir.path()).len(), 1);
     }
+    // Codex takes its service's address from a setting and reads no variable of it, so a start where the installation
+    // keeps `OPENAI_BASE_URL` for the programs is given the setting before its command, and one where it does not is
+    // given none. Fails where the address does not reach the program, or one not kept does. A few milliseconds: a shell
+    // script run once a case.
+    #[tokio::test]
+    async fn codex_is_given_the_services_address_as_its_setting_where_the_variable_is_kept() {
+        for kept in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut check, logins) = check_codex(dir.path(), &answering(CODEX_ANSWERED));
+            check
+                .engine
+                .push(("OPENAI_BASE_URL".to_string(), "http://127.0.0.1:1/v1".to_string()));
+            if kept {
+                check.agents.env.push("OPENAI_BASE_URL".to_string());
+            }
+            std::fs::create_dir_all(logins.dir("plan")).unwrap();
+            std::fs::write(logins.dir("plan").join("auth.json"), "{}").unwrap();
+            assert_eq!(check.check(Some(login_account("plan"))).await.found, Found::Well);
+            // A login is two starts: the short request and the read of the usage.
+            let calls = calls(dir.path());
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            for call in &calls {
+                let given = call.starts_with("-c openai_base_url=\"http://127.0.0.1:1/v1\" ");
+                assert_eq!(given, kept, "{call}");
+                assert_eq!(call.contains("openai_base_url"), kept, "{call}");
+            }
+        }
+    }
+
     // Each takes a few milliseconds: a shell script run once or twice. A login not yet added is checked in its own
     // directory, made for the owner to sign in in: where it holds no sign-in, or holds a guide the program would read,
     // nothing is run and the check says why as a command line that cannot run; signed in and with no guide, the program

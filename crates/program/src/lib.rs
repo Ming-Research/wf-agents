@@ -749,13 +749,25 @@ pub trait Program: Send + Sync {
     fn credential(&self, variable: &str) -> bool;
     /// Every reason the program's own settings in its directory are wrong, each a sentence; none where they are right.
     fn directory_faults(&self, directory: &Path) -> Vec<String>;
+    /// Takes out of the program's own directory, `directory`, what it must be rid of before any start runs in it; why
+    /// where it cannot, the directory then left as it was. The engine calls it as it starts, before any program runs.
+    /// What the program writes there while the engine runs stays until its next start: emptying it before each start
+    /// would rewrite a file that another round's program may be writing.
+    fn prepare_directory(&self, _directory: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    /// The arguments, put before all of a start's own, that name the service's address to the program, from `env`, the
+    /// variables the start is given; none for a program that reads the address from those variables itself.
+    fn address_arguments(&self, _env: &[(String, String)]) -> Vec<String> {
+        Vec::new()
+    }
     /// The sentence the page shows under the form that adds an account: how the owner gets the token to paste, given
     /// the command the program is started by.
     fn adding(&self, command: &str) -> String;
     /// How long a token lasts from when it is added, in milliseconds; none where it has no end.
     fn token_life_ms(&self) -> Option<u64>;
-    /// The host and port of the agents' service, as the engine's environment `env` names it or else the program's own,
-    /// which a look at the network connects to.
+    /// The host and port of the agents' service, as the variables the program is given, `env`, name it or else the
+    /// program's own, which a look at the network connects to.
     fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String;
 
     /// How the owner signs the program in in a directory of an account's own, `command` being the command the program

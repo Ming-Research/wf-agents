@@ -21,16 +21,30 @@ use program::{Fields, Program};
 const LOOK_WAIT: Duration = Duration::from_secs(5);
 
 /// The look at the network to the agents' service, which the check of the outside takes while the agents' rounds wait
-/// for it (`carry::outside`): whether the service's host, as the program names it from the engine's environment,
-/// resolves and takes a connection within a few seconds. Looking costs no round and writes nothing in a session.
+/// for it (`carry::outside`): whether the service's host, as the program names it from the variables it is given of the
+/// engine's environment, resolves and takes a connection within a few seconds. Looking costs no round and writes nothing
+/// in a session.
 #[derive(Clone)]
-pub struct Look(pub Arc<dyn Program>);
+pub struct Look {
+    pub program: Arc<dyn Program>,
+    /// The names of the engine's variables the settings keep for the programs (`agents.env`): one the program is not
+    /// given names no host it calls.
+    pub kept: Vec<String>,
+}
+
+impl Look {
+    /// The `host:port` to look at, the engine's environment being `env`.
+    fn at(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
+        let given = |name: &str| self.kept.iter().any(|kept| kept == name).then(|| env(name)).flatten();
+        self.program.service(&given)
+    }
+}
 
 impl service::Network for Look {
     fn reached(&self) -> bool {
         // default: an unset or non-text environment variable is a setting that is not given, as the program's `service`
         // takes it.
-        reaches(&self.0.service(&|name| std::env::var(name).ok()))
+        reaches(&self.at(&|name| std::env::var(name).ok()))
     }
 }
 
@@ -186,6 +200,26 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    // The host looked at is the one the program calls: a variable of the engine's environment names it only where the
+    // settings keep it for the programs. Fails where a variable the program is not given moves the look, or one it is
+    // given does not. Microseconds, nothing reached.
+    #[test]
+    fn the_look_reads_an_address_variable_only_where_the_settings_keep_it() {
+        let env = |name: &str| name.ends_with("_BASE_URL").then(|| "http://127.0.0.1:9".to_string());
+        let programs: [(Arc<dyn Program>, &str, &str); 2] = [
+            (Arc::new(claude()), "ANTHROPIC_BASE_URL", "api.anthropic.com:443"),
+            (Arc::new(codex::Codex), "OPENAI_BASE_URL", "api.openai.com:443"),
+        ];
+        for (program, variable, own) in programs {
+            let look = |kept: &[&str]| Look {
+                program: program.clone(),
+                kept: kept.iter().map(|name| name.to_string()).collect(),
+            };
+            assert_eq!(look(&[]).at(&env), own, "{variable}");
+            assert_eq!(look(&[variable]).at(&env), "127.0.0.1:9", "{variable}");
+        }
+    }
 
     /// The program the tests' streams are of.
     fn claude() -> claude::Claude {

@@ -2796,6 +2796,7 @@ mod tests {
                 ("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING", "0"),
                 ("MAX_STRUCTURED_OUTPUT_RETRIES", "3"),
                 ("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1"),
+                ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1"),
                 ("CLAUDE_CONFIG_DIR", "/data/profile"),
                 ("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-secret"),
             ]
@@ -2885,6 +2886,7 @@ mod tests {
                 "CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING",
                 "MAX_STRUCTURED_OUTPUT_RETRIES",
                 "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+                "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
                 "RUSTUP_AUTO_INSTALL",
                 "CLAUDE_CONFIG_DIR",
                 "CLAUDE_CODE_OAUTH_TOKEN",

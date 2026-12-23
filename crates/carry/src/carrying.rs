@@ -178,6 +178,16 @@ impl Carrying {
         if !faults.is_empty() {
             return Err(faults.join("; "));
         }
+        // Before any program runs, what a program's own record would put into a session is taken out of it. What cannot
+        // be taken out is said and stops nothing: it is no reason to hold every work.
+        for program in settings.programs(programs.registered()) {
+            if let Err(why) = program.prepare_directory(&profile) {
+                engine_log::say!(
+                    "what the agents' program {} puts into its sessions by itself stays: {why}",
+                    program.name()
+                );
+            }
+        }
         let clock: Arc<dyn Clock> = Arc::new(service::SystemClock);
         // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
         let machines = Arc::new(Machines::new(clock.clone()).engine_only(settings.machines.engine_only.clone()));
