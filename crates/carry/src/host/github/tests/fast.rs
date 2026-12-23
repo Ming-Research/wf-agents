@@ -1777,6 +1777,7 @@ pub(super) fn measuring(config: &mut Config) {
         workflow: "measure.yml".to_string(),
         runners: vec!["14900k".to_string()],
         too_long: "1m".to_string(),
+        slice_rounds: None,
         sides: vec!["base".to_string(), "twin".to_string(), "head".to_string()],
         reference: "base".to_string(),
         twin: "twin".to_string(),
@@ -1909,7 +1910,7 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
         said,
         format!(
             "The measurement compare ran measure.yml on the commit {head}, whose change began from {began}, in 1 \
-             slice(s), to 6 rounds: every job of every slice passed.\n\n\
+             slice(s), 6 rounds run and 6 judged: every job of every slice passed.\n\n\
              It held the machine 14900k in 1 turn(s), 0 seconds in all, after waiting 0 seconds in all for them, and \
              timed on 1 core(s). It stopped because every piece ended.\n\n\
              `rps` is judged to 2 in a hundred of the reference's value, as the declaration gives it.\n\n\

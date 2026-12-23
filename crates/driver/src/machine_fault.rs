@@ -87,11 +87,12 @@ enum Came {
     Failed(Option<(String, String)>),
 }
 
-/// Judges the faults that stand in the readings of measurements of the works of one project, in the order of their
+/// Judges the faults that stand in the readings of measurements of the works of `project`, in the order of their
 /// machine, workflow, job and step. A failed job whose reading names no machine, no time or no step says where it failed
 /// nowhere, and is no part of any fault; neither is one created at or before the time `handled` says its place's fault
 /// was last handled, which whoever handled it has taken in.
 pub fn judge<'a>(
+    project: &str,
     works: impl Iterator<Item = (WorkNumber, &'a Work)>,
     handled: &[(MachineFaultKey, u64)],
 ) -> Vec<MachineFault> {
@@ -122,6 +123,7 @@ pub fn judge<'a>(
                     continue;
                 };
                 let key = MachineFaultKey {
+                    project: project.to_string(),
                     machine: machine.clone(),
                     workflow: reading.workflow.clone(),
                     job: job_name,

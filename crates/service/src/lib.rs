@@ -2918,7 +2918,10 @@ impl Service {
             }
             // What a request of `run_tests` is refused to place measurements on, which the store's observations say.
             let machine_faults = match asks_for_tests(&todo.effect) {
-                true => self.driver.machine_faults(todo.work).map_err(Fault::Driver)?,
+                true => self
+                    .driver
+                    .machine_faults(&self.carriers.engine_project, todo.work)
+                    .map_err(Fault::Driver)?,
                 false => Vec::new(),
             };
             // The turns measurements of this call took and no end was kept for, which the call, given again after a stop,

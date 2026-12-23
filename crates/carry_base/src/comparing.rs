@@ -16,8 +16,10 @@
 //! - A twin whose interval holds no 1 shows a bias: the distance from 1 of its interval's farther end is the margin
 //!   every comparison of its piece and metric must clear at that look. Where that interval also reaches beyond `1 - r`
 //!   to `1 + r`, the bias is more than the measurement is asked to tell, and there is no verdict.
-//! - A look follows each slice, after 6, 12, 24, 48, ... rounds: the first slice runs 6 rounds, the fewest an interval
-//!   at 95 in a hundred needs, and each later one as many rounds as all before it. Looking after every 6 rounds would
+//! - A look comes after 6, 12, 24, 48, ... rounds: the first takes 6 rounds, the fewest an interval at 95 in a hundred
+//!   needs, and each later one as many rounds as all before it. A slice is one run: it runs all the rounds its look
+//!   still owes, or at most `slice_rounds` of them where the declaration says, so that a look takes several slices. A
+//!   look is judged once its slices have run all its rounds, never on a part of them. Looking after every 6 rounds would
 //!   stop 13.8 comparisons in a hundred with no change as changed where the noise is large, over the 10 the research
 //!   allowed, and the doubling looks 9.8 (its question 2).
 //! - At a look, for each deciding comparison that goes on, with `b` the margin of its twin, 0 where the twin holds 1:
@@ -30,7 +32,10 @@
 //! - The time: the pieces still measured are taken by the rounds they need, the largest estimate of their deciding
 //!   comparisons that go on, the fewest first. Each is judged by the last look the time left allows it together with
 //!   the pieces before it that go on: it ends `Beyond` where 0.4 of its need is over that look, `Unresolved` where no
-//!   slice of them fits, and goes on otherwise; the pieces that go on are the next slice. So no piece ends that would
+//!   slice of them fits, and goes on otherwise; the pieces that go on are the next look. A look costs the part of its
+//!   slices that is not rounds, such as their preparation, once for each slice. Within a look, the first included, where
+//!   the slices it still owes, costed by those it has run, would not end in the time left, no further slice is asked
+//!   for, and what goes on ends `Unresolved` on the last look. So no piece ends that would
 //!   run beside the pieces that go on: ending the pieces that need the most first, or the pieces left in a step of
 //!   their own where their slice does not fit, ended pieces for the time of a piece that ended (the note's last
 //!   section). The estimate is rough: the rounds a comparison really needed were under half of it for up to 12.7 in a
@@ -39,7 +44,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// How many rounds the first slice runs: the fewest of which an interval at 95 in a hundred is had.
+/// How many rounds the first look takes: the fewest of which an interval at 95 in a hundred is had.
 pub const FIRST: u32 = 6;
 
 /// What part of its estimate a piece must need beyond what the time left allows for it to end before that time: the
@@ -83,6 +88,8 @@ pub struct Declared {
     pub twin: String,
     pub others: Vec<String>,
     pub metrics: Vec<Metric>,
+    /// The most rounds one slice runs, at least 1; none lets a slice run all the rounds of its look.
+    pub slice_rounds: Option<u32>,
 }
 
 /// What a slice's run gave: its rows, and how long its run took, in seconds.
@@ -150,14 +157,16 @@ pub struct Next {
 }
 
 /// What the slices run so far come to: every comparison, each followed by the twin's line of its piece and metric; the
-/// rounds of the last look; the next slice, none where every piece has ended; whether the time ran out, so that no
-/// slice runs on and the last look ended a piece `Unresolved`, as no slice of it fits in the time left (a piece ended
+/// rounds of the last look and the rounds that ran, more where a look is not complete; the next slice, none where every
+/// piece has ended or the time ran out; whether the time ran out, so that no slice runs on and the last look, or the
+/// look under way, ended a piece `Unresolved`, as what it still needs does not fit in the time left (a piece ended
 /// `Unresolved` at an earlier look does not count: the pieces that went on then ended by their own end); and how many
 /// deciding comparisons there are, with how many of them chance alone ends as changed at the first look.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Judged {
     pub comparisons: Vec<Comparison>,
     pub rounds: u32,
+    pub ran: u32,
     pub next: Option<Next>,
     pub time_ran_out: bool,
     pub deciding: usize,
@@ -359,9 +368,16 @@ pub fn estimate(logs: &[f64], resolution: f64) -> u32 {
     CAP
 }
 
-/// The rounds of the look after slice `k` (from 0): 6, 12, 24, ...
+/// The rounds that look `k` (from 0) takes in all, after which it is judged: 6, 12, 24, ...
 pub fn look(k: usize) -> u32 {
     FIRST << k.min(20)
+}
+
+/// How long the runs of these slices took, and of that, how long their rows did.
+fn spent(slices: &[&Slice]) -> (f64, f64) {
+    let seconds = slices.iter().map(|slice| slice.seconds).sum();
+    let took = slices.iter().flat_map(|slice| &slice.rows).map(|row| row.took).sum();
+    (seconds, took)
 }
 
 /// The values of one piece: for each side, each round's time and metric values.
@@ -472,7 +488,7 @@ fn largest_estimate<'a>(
 
 /// What the slices run so far come to, by the rule this module's opening states, for a measurement whose runs may take
 /// `too_long` seconds together. The slices are given in the order they ran, the first holding every piece; a piece's
-/// rows in a later slice are read only where the slice before named it.
+/// rows in a later look are read only where the look before left it going on. With no slice, the next is the first.
 pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
     let reference = declared.reference.as_str();
     let twin = declared.twin.as_str();
@@ -490,14 +506,35 @@ pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
     let mut twin_off: BTreeMap<(&str, usize), bool> = BTreeMap::new();
     // The rounds each piece ran to.
     let mut ran_to: BTreeMap<&str, u32> = BTreeMap::new();
-    let mut next = None;
+    // default: a measurement that declares no bound runs each look in one slice; a bound of 0 is refused as the
+    // declaration is read, and counts as 1 here.
+    let most = declared.slice_rounds.map_or(u32::MAX, |most| most.max(1));
+    let mut next = slices.is_empty().then(|| Next {
+        first: 1,
+        rounds: FIRST.min(most),
+        pieces: Vec::new(),
+        seconds: 0.0,
+    });
     let mut time_ran_out = false;
     let mut used = 0.0;
-    for (k, slice) in slices.iter().enumerate() {
+    // The look under way, the slices of it that ran, and the last round any slice ran.
+    let mut k = 0;
+    let mut under_way: Vec<&Slice> = Vec::new();
+    let mut ran = 0;
+    for slice in slices {
         let upto = look(k);
         used += slice.seconds;
-        time_ran_out = false;
-        for row in &slice.rows {
+        under_way.push(slice);
+        // default: a slice with no row ran no round.
+        ran = ran.max(slice.rows.iter().map(|row| row.round).max().unwrap_or(0));
+        if ran < upto {
+            continue;
+        }
+        k += 1;
+        let (seconds, took) = spent(&under_way);
+        // The part of each slice that is not its rounds.
+        let fixed = (seconds - took).max(0.0) / under_way.len() as f64;
+        for row in under_way.drain(..).flat_map(|slice| &slice.rows) {
             if measured.contains(row.piece.as_str()) && row.round <= upto {
                 let piece = pieces
                     .entry(row.piece.as_str())
@@ -552,9 +589,7 @@ pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
             next = None;
             continue;
         }
-        // The time: the slice's part that is not its rounds, and each piece's time a round.
-        let took: f64 = slice.rows.iter().map(|row| row.took).sum();
-        let fixed = (slice.seconds - took).max(0.0);
+        // The time: each slice's part that is not its rounds, and each piece's time a round.
         // default: a piece with no runs kept takes no time a round.
         let round_time = |name: &str| pieces.get(name).map_or(0.0, |piece| piece.round_time(upto));
         let left = too_long - used;
@@ -564,7 +599,7 @@ pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
             let per_round: f64 = measured.iter().map(|name| round_time(name)).sum();
             let (mut last, mut spent) = (upto, 0.0);
             while last <= CAP {
-                let cost = fixed + f64::from(last) * per_round;
+                let cost = f64::from(last.div_ceil(most)) * fixed + f64::from(last) * per_round;
                 if spent + cost > left {
                     break;
                 }
@@ -608,14 +643,41 @@ pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
         }
         measured = going;
         let per_round: f64 = measured.iter().map(|name| round_time(name)).sum();
-        let next_seconds = fixed + f64::from(upto) * per_round;
+        let rounds = upto.min(most);
         next = (!measured.is_empty()).then(|| Next {
             first: upto + 1,
-            rounds: upto,
+            rounds,
             pieces: measured.iter().map(|name| name.to_string()).collect(),
-            seconds: next_seconds,
+            seconds: fixed + f64::from(rounds) * per_round,
         });
         time_ran_out = next.is_none() && unresolved;
+    }
+    // A look not complete: the next slice goes on with it, where the slices it still owes, costed by those it has run,
+    // end in the time left.
+    if !under_way.is_empty() && !measured.is_empty() {
+        // default: no look before the first, which starts at round 0.
+        let before = k.checked_sub(1).map_or(0, look);
+        let owed = look(k) - ran;
+        let (seconds, took) = spent(&under_way);
+        let fixed = (seconds - took).max(0.0) / under_way.len() as f64;
+        // default: slices that ran no round of the look, as none does, would take no time a round.
+        let per_round = took / f64::from((ran - before).max(1));
+        let cost = f64::from(owed.div_ceil(most)) * fixed + f64::from(owed) * per_round;
+        if cost > too_long - used {
+            for s in standing.values_mut().filter(|s| s.state == State::Going) {
+                s.state = State::Unresolved;
+            }
+            next = None;
+            time_ran_out = true;
+        } else {
+            let rounds = owed.min(most);
+            next = Some(Next {
+                first: ran + 1,
+                rounds,
+                pieces: measured.iter().map(|name| name.to_string()).collect(),
+                seconds: fixed + f64::from(rounds) * per_round,
+            });
+        }
     }
     let mut comparisons = Vec::new();
     for (name, piece) in &pieces {
@@ -679,8 +741,9 @@ pub fn judge(declared: &Declared, slices: &[Slice], too_long: f64) -> Judged {
     let deciding = pieces.len() * deciding.len() * declared.others.len();
     Judged {
         comparisons,
-        // default: no slice run is no round run.
+        // default: no look complete is no round judged.
         rounds: ran_to.values().copied().max().unwrap_or(0),
+        ran,
         next,
         time_ran_out,
         deciding,

@@ -1668,6 +1668,23 @@ metrics = { rps = "requests/s" }
         said.contains("ci.measure.compare.runners: names at least one machine"),
         "{said}"
     );
+    let none = measure.replace("too_long = \"3h\"", "too_long = \"3h\"\nslice_rounds = 0");
+    let said = refused(fast, &format!("{full}{none}"));
+    assert!(
+        said.contains("ci.measure.compare.slice_rounds: a slice runs at least one round"),
+        "{said}"
+    );
+    // A metric named as one of the columns every measurement's file has would read that column as the metric.
+    for column in ["side", "round", "piece", "took"] {
+        let named = measure.replace("metrics = { ", &format!("metrics = {{ {column} = \"s\", "));
+        let said = refused(fast, &format!("{full}{named}"));
+        assert!(
+            said.contains(&format!(
+                "ci.measure.compare.metrics.{column}: is a column every measurement's file has"
+            )),
+            "{said}"
+        );
+    }
 }
 
 // A project that measures declares each measurement by its name beside the fast and the full workflow, which it must
@@ -1718,6 +1735,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         workflow: text_of("redis-bench.yml"),
         runners: vec![text_of("14900k")],
         too_long: text_of("3h"),
+        slice_rounds: None,
         sides: vec![text_of("base"), text_of("twin"), text_of("head")],
         reference: text_of("base"),
         twin: text_of("twin"),

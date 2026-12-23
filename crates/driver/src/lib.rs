@@ -7134,7 +7134,7 @@ impl Driver {
     }
 
     /// Says each machine fault that stands in the work's project's readings of measurements and was not said, in one
-    /// observation of the engine's own project for each ([`machine_fault::judge`]), and gives how many it said: what a
+    /// observation of that project for each ([`machine_fault::judge`]), and gives how many it said: what a
     /// slice of a measurement adds to the readings can make a step fail for a second work. A fault is said once while its
     /// observation is not handled, and again only for a failure after it was (the store keeps that, in one transaction
     /// with the observation). Where the store fails, the driver stops.
@@ -7148,7 +7148,9 @@ impl Driver {
         let project = held.item.project.clone();
         let words = held.flow.waits.observed.clone();
         let handled = self.handled_machine_faults()?;
-        let faults = machine_fault::judge(self.works_of(project.as_deref()), &handled);
+        // default: works of no project have no project to say it by, so the engine's project holds it.
+        let said_by = project.clone().unwrap_or_else(|| engine_project.to_string());
+        let faults = machine_fault::judge(&said_by, self.works_of(project.as_deref()), &handled);
         let mut added = 0;
         for fault in faults {
             let (title, text) = machine_fault::say(&words, &fault, &|run| {
@@ -7158,10 +7160,8 @@ impl Driver {
                 text,
                 title: Some(title),
                 tags: Vec::new(),
-                project: engine_project.to_string(),
-                // default: works of no project have no project to say it by, so the engine's project, the one the
-                // observation is added to, reports it.
-                reported_by: project.clone().unwrap_or_else(|| engine_project.to_string()),
+                project: said_by.clone(),
+                reported_by: said_by.clone(),
                 engine_work: None,
             };
             match self
@@ -7191,7 +7191,11 @@ impl Driver {
     /// What a request of `run_tests` of the work is refused to place on a machine for: each measurement under a machine
     /// fault of the work's project whose observation is not handled, as the readings and the store say it now. Where
     /// the store fails, the driver stops.
-    pub fn machine_faults(&mut self, work: WorkNumber) -> Result<Vec<machine_fault::NotPlaced>, Fault> {
+    pub fn machine_faults(
+        &mut self,
+        engine_project: &str,
+        work: WorkNumber,
+    ) -> Result<Vec<machine_fault::NotPlaced>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
@@ -7200,7 +7204,9 @@ impl Driver {
         };
         let project = held.item.project.clone();
         let handled = self.handled_machine_faults()?;
-        let faults = machine_fault::judge(self.works_of(project.as_deref()), &handled);
+        // default: as above, works of no project are the engine's project's.
+        let said_by = project.as_deref().unwrap_or(engine_project);
+        let faults = machine_fault::judge(said_by, self.works_of(project.as_deref()), &handled);
         if faults.is_empty() {
             return Ok(Vec::new());
         }

@@ -112,7 +112,8 @@ tests = ["nightly.yml"]
 
 # The measurements an agent may name to `run_tests`, each a table `[ci.measure.<name>]` named by the name the agent gives
 # it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. The
-# engine runs it in slices, each a run of the workflow of 6, 6, 12, 24, ... rounds, and after each judges every
+# engine runs it in slices, each a run of the workflow: the comparisons are judged after 6, 12, 24, ... rounds, so a
+# slice runs 6, 6, 12, 24, ... of them, or at most `slice_rounds`, declared by the measurement. It judges every
 # comparison of a side with the reference by the interval of their ratios, round by round, until each piece is told
 # apart or found within its resolution, or the time `too_long` gives is used. On a self-hosted runner the engine runs one
 # slice at a time on the machine, of whatever project names that runner, and each slice waits for its turn; on `github`

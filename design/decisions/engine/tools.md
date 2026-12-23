@@ -17,11 +17,16 @@ A request of `run_tests` may name measurements its project declares, with the in
 - replaced: One run of each measurement, of a count of rounds its workflow fixed or an agent set, its file given as written, was on main; the owner changed it, because three projects each had a count and a stop of their own, and one measurement took up to 115 minutes.
 
 ### decision a-measurement-stops-each-piece-by-the-interval-of-its-ratios
-A measurement's slices run 6, 6, 12, 24, ... rounds, and each piece ends by the 95% interval of each side's ratios to the reference, its twin's the control, or when `too_long` would pass.
+A measurement is judged after 6, 12, 24, ... rounds, and each piece ends by the 95% interval of each side's ratios to the reference, its twin's the control, or when `too_long` would pass.
 - rejected: an agent proposed ending a piece only where a side is told apart from the reference, or at `too_long`; the owner rejected it, because every piece the change leaves alone would then run to the limit.
 - rejected: an agent proposed a look after every 6 rounds; the owner rejected it, because with a spread of twice the resolution 13.8 in a hundred comparisons with no change stop as changed (data: `research/measurement-rounds-by-data.md`).
 - rejected: an agent proposed ending a comparison at the first look its twin's interval does not hold 1; the owner rejected it, because 3.0 to 12.3 in a hundred comparisons with no change then end with no conclusion by chance (data: `research/measurement-rounds-by-data.md`).
 - rejected: an agent proposed one level for all of a run's comparisons; the owner rejected it, because a first interval then needs 12 rounds and comparisons with no change take 2.04 times the rounds (data: `research/measurement-rounds-by-data.md`).
+
+### decision a-look-runs-in-slices-of-the-declared-rounds
+A measurement may declare `slice_rounds`, the most rounds one slice runs; a look then takes several slices and is judged only when all its rounds have run.
+- rejected: an agent proposed raising the project's job and total limits so that one run holds 6 rounds; the architect rejected it for the owner, because a run could hold the machine for hours and lose all of it on failure.
+- rejected: an agent proposed that each project's measure script stop at a deadline and return whole rounds; the architect rejected it for the owner, because every project's script would have to change.
 
 ### decision a-measurement-is-kept-as-a-run-and-the-turns-it-asked-for
 Each slice of a measurement is kept as a run with its jobs and base commit, and each turn it took on a machine as it was taken; the result says how long they held it and why it stopped.

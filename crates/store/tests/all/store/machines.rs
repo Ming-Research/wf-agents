@@ -476,6 +476,7 @@ fn a_file_before_the_failed_step_of_a_job_was_kept_is_migrated_and_then_keeps_a_
         engine_work: None,
     };
     let key = store::MachineFaultKey {
+        project: "one".to_string(),
         machine: "nuc".to_string(),
         workflow: "measure.yml".to_string(),
         job: "measure".to_string(),

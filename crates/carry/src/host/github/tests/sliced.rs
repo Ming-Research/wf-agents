@@ -675,7 +675,7 @@ async fn a_piece_that_goes_on_after_the_first_slice_is_measured_alone_in_the_nex
         .collect();
     assert_ne!(calls[0], calls[1], "each slice is a run of its own");
     assert!(
-        said.contains("in 2 slice(s), to 12 rounds: every job of every slice passed."),
+        said.contains("in 2 slice(s), 12 rounds run and 12 judged: every job of every slice passed."),
         "{said}"
     );
     assert!(said.contains("It held the machine 14900k in 2 turn(s), "), "{said}");
@@ -868,7 +868,7 @@ async fn a_later_slice_may_take_only_what_the_slices_before_it_left_of_the_measu
         ),
         "{said}"
     );
-    assert!(said.contains("in 2 slice(s), to 6 rounds"), "{said}");
+    assert!(said.contains("in 2 slice(s), 6 rounds run and 6 judged"), "{said}");
     let cancels = hub.github().cancels_at();
     let [(1001, cancelled)] = cancels.as_slice() else {
         panic!("expected one cancellation for the second slice, got {cancels:?}");
@@ -1155,7 +1155,7 @@ async fn replaying_a_completed_slice_does_not_take_the_turn_of_the_slice_still_r
     assert_eq!(hub.dispatched().len(), 2, "both existing workflows are reused");
     assert_eq!(readings.iter().map(|reading| reading.slice).collect::<Vec<_>>(), [0, 1]);
     assert!(
-        said.contains("to 12 rounds: every job of every slice passed."),
+        said.contains("12 rounds run and 12 judged: every job of every slice passed."),
         "{said}"
     );
     assert!(said.contains("in 2 turn(s)"), "{said}");
@@ -1401,8 +1401,8 @@ async fn a_piece_ended_for_time_says_the_rounds_its_estimate_needs_and_their_tim
     );
     assert!(
         said.contains(
-            "It stopped because a further slice would not end within the 0 seconds left of the 60 seconds its slices \
-             may take together."
+            "It stopped because the rounds the next judgment needs would not end within the 0 seconds left of the 60 \
+             seconds its slices may take together."
         ),
         "{said}"
     );
@@ -1438,6 +1438,138 @@ async fn a_reported_comparison_with_rounds_of_no_ratio_gives_its_medians_and_why
         said.contains(
             "- set, `rps`, head over base, 6 rounds: medians 161000.5 over 150000 requests/s; +7.33 to +7.33; higher\n"
         ),
+        "{said}"
+    );
+}
+
+/// `compare` with an hour for all its slices together, each of at most 2 rounds.
+fn in_twos(config: &mut Config) {
+    for_an_hour(config);
+    let ci = config.ci.as_mut().expect("a declaration");
+    ci.measure.get_mut("compare").expect("declared").slice_rounds = Some(2);
+}
+
+/// Has the runs of `compare` on the commit measure the first look in three slices of 2 rounds of `set`, whose head is
+/// told apart once all 6 ran: the first, whose job passed in this many seconds, and the two after it, whose jobs are
+/// `second` and pass.
+fn a_look_in_three_runs(hub: &Hub, head: &str, took: u64, second: Vec<Check>) {
+    let rows = |rounds| Some(("measurement", uploaded(&bench(rounds, &[("set", FASTER)]))));
+    hub.github().of_workflow_in_turn(
+        "measure.yml",
+        head,
+        vec![
+            (
+                vec![Check {
+                    took: Some(took),
+                    ..passed("bench")
+                }],
+                rows(1..=2),
+            ),
+            (second, rows(3..=4)),
+            (vec![passed("bench")], rows(5..=6)),
+        ],
+    );
+}
+
+// The engine starts again after the first slice of a look ended and the second was dispatched: the call, given again,
+// reads the first slice's run and follows the second's, dispatches the third once, and judges the 6 rounds of the three
+// runs, once. Fails where a run that was asked for is asked for again, where the slices after the restart ask for other
+// rounds, or where a part of the look is judged. Milliseconds alone; the one test of a look in several slices.
+#[tokio::test]
+async fn a_look_in_several_slices_given_again_between_two_dispatches_no_run_twice_and_is_judged_once() {
+    use super::{again, loads};
+
+    let hub = Hub::new().with(in_twos).sharing();
+    let head = hub.committed().await;
+    a_look_in_three_runs(&hub, &head, 4, vec![passed("bench")]);
+    hub.github().runs_go_on_after(1);
+    let asked = measured(&["compare"]);
+    let call = hub.call();
+    let (mut first, mut first_heard) = hosted(call, &[]);
+    tokio::select! {
+        said = hub.asked_as(&asked, call, &mut first) => panic!("the second slice is still running: {said}"),
+        () = again::asked_for(&hub, 2) => {}
+    }
+    let mut reports = loads::reports(&mut first_heard);
+    let taken = loads::taken_of(&mut reports);
+    let [_, second] = taken.as_slice() else {
+        panic!("one turn for each of the two dispatches: {taken:?}");
+    };
+    let ended: Vec<_> = loads::turns_of(&mut reports)
+        .into_iter()
+        .filter(|hold| hold.how == store::HoldEnd::Finished)
+        .collect();
+    hub.github().finish_runs();
+    hub.github().runs_go_on_after(usize::MAX);
+    let (stop, _heard) = hosted(call, &[]);
+    let mut stop = stop.turns_without_end(vec![second.clone()]).ended_turns(ended);
+    let said = hub.asked_as(&asked, call, &mut stop).await;
+    assert_eq!(slices_asked(&hub), ["1 2 ", "3 2 set", "5 2 set"]);
+    assert!(
+        said.contains("in 3 slice(s), 6 rounds run and 6 judged: every job of every slice passed."),
+        "{said}"
+    );
+    assert!(said.contains("It stopped because every piece ended."), "{said}");
+    assert_eq!(
+        said.matches("- set, `rps`, head over base, 6 rounds: ").count(),
+        1,
+        "{said}"
+    );
+    assert!(!said.contains("Nothing was judged"), "{said}");
+}
+
+// A first look whose slices cannot end in the time the slices may take together ran some rounds and judged none, and the
+// result says both and why it stopped. The first slice's job took 35 seconds of the minute, so the two slices still owed
+// would take over 60. Fails where the result says nothing of the rounds that ran, or that the measurement stopped for
+// another reason. Milliseconds alone.
+#[tokio::test]
+async fn a_first_look_stopped_for_time_says_the_rounds_that_ran_and_that_none_was_judged() {
+    let hub = Hub::new().with(|config| {
+        measuring(config);
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.measure.get_mut("compare").expect("declared").slice_rounds = Some(2);
+    });
+    let head = hub.committed().await;
+    a_look_in_three_runs(&hub, &head, 35, vec![passed("bench")]);
+    let call = hub.call();
+    let (mut stop, _heard) = hosted(call, &[]);
+    let said = hub.asked_as(&measured(&["compare"]), call, &mut stop).await;
+    assert_eq!(slices_asked(&hub), ["1 2 "]);
+    assert!(said.contains("in 1 slice(s), 2 rounds run and 0 judged: "), "{said}");
+    assert!(
+        said.contains("Nothing was judged: an interval needs 6 rounds, and 2 ran."),
+        "{said}"
+    );
+    assert!(
+        said.contains("It stopped because the rounds the next judgment needs would not end within the "),
+        "{said}"
+    );
+}
+
+// A first look whose later slice fails judged nothing, and the result says the rounds that ran, that none was judged and
+// which run stopped it. Fails where the rows of the slices before the failed one are judged or the run is not named.
+// Milliseconds alone.
+#[tokio::test]
+async fn a_first_look_whose_later_slice_fails_says_the_rounds_that_ran_and_which_run_stopped_it() {
+    let hub = Hub::new().with(in_twos);
+    let head = hub.committed().await;
+    a_look_in_three_runs(
+        &hub,
+        &head,
+        4,
+        vec![check("bench", Outcome::Failed("failure".to_string()))],
+    );
+    let call = hub.call();
+    let (mut stop, _heard) = hosted(call, &[]);
+    let said = hub.asked_as(&measured(&["compare"]), call, &mut stop).await;
+    assert_eq!(slices_asked(&hub), ["1 2 ", "3 2 set"]);
+    assert!(said.contains("in 2 slice(s), 2 rounds run and 0 judged: "), "{said}");
+    assert!(
+        said.contains("Nothing was judged: an interval needs 6 rounds, and 2 ran."),
+        "{said}"
+    );
+    assert!(
+        said.contains("It stopped because the run of slice 2 finished and a job of it did not pass."),
         "{said}"
     );
 }

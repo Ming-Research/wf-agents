@@ -22,11 +22,12 @@
 //!   tests of the run only those that did not pass, and each unit not built that no named test says.
 //! - a measurement: the workflow a measurement the project declares names (`ci.measure.<name>`), run for each
 //!   measurement a request names, on the commit, with the commit the work's change began from among its inputs where
-//!   the declaration puts it there. It is run in slices, each a run of 6, 6, 12, 24, ... rounds of the pieces still
-//!   measured; each reports a row for each round, piece and side as a CSV file, which the engine reads by the
-//!   measurement's contract (`metrics`), and after each slice the engine judges every comparison of a side with the
-//!   reference by the interval of their ratios (`comparing`), until each piece has ended or the time the declaration
-//!   gives the slices together is used. On a machine of the project's own, each slice waits for its turn (`machines`).
+//!   the declaration puts it there. It is run in slices, each a run of rounds of the pieces still measured, at most
+//!   `slice_rounds` of them where the declaration says; each reports a row for each round, piece and side as a CSV
+//!   file, which the engine reads by the measurement's contract (`metrics`). Once all the rounds of a look have run,
+//!   after 6, 12, 24, ... rounds, the engine judges every comparison of a side with the reference by the interval of
+//!   their ratios (`comparing`), until each piece has ended or the time the declaration gives the slices together is
+//!   used. On a machine of the project's own, each slice waits for its turn (`machines`).
 //! - full: the workflows that hold every job required to merge; the check before a merge runs them all together on the
 //!   commit to merge, each once, or twice where a job of its run did not pass with no failed test of its own to explain
 //!   it ([`to_run_again`]; where only the job that sums up the others did not pass, that job alone is run again in its
@@ -1522,7 +1523,7 @@ fn measure_reading(ran: &Ran<Table>, of: &Of<'_>, slice: u32) -> Reading {
     .normalised()
 }
 
-/// The file of a slice's run whose rows the measurement is judged by: none where its run did not finish with every job
+/// The file of a slice's run whose rows the engine keeps to judge: none where its run did not finish with every job
 /// passed, or its file could not be read, which ends the measurement at it.
 fn judged_table(ran: &Ran<Table>) -> Option<&Table> {
     match (how_ended(ran), &ran.results) {
@@ -1831,6 +1832,7 @@ impl Measuring<'_> {
                 .filter(|side| **side != declared.reference && **side != declared.twin)
                 .cloned()
                 .collect(),
+            slice_rounds: declared.slice_rounds,
             metrics: (declared.metrics.keys())
                 .map(|name| comparing::Metric {
                     name: name.clone(),
@@ -1881,7 +1883,8 @@ struct SliceEnd {
 enum Stopped {
     /// Every piece ended, and none at the last look for want of time for a further slice of it.
     Ended,
-    /// No piece goes on, and the last look ended one as a further slice of it would not end in the time left.
+    /// No piece goes on, and the last look, or the look under way, ended one as what it still needs would not end in the
+    /// time left.
     Time,
     /// A slice did not finish with every job passed, or gave no file the engine could read.
     Slice(SliceEnd),
@@ -2372,9 +2375,10 @@ impl<A: Api> GitHub<A> {
     }
 
     /// Runs the measurement on the commit, pushed already, in slices, and says what became of it; none where it was told
-    /// to stop. The first slice runs 6 rounds of every piece; after each, the comparisons are judged
-    /// ([`comparing::judge`]), and the next slice, as many rounds again of the pieces still measured, is asked for
-    /// where one goes on and the time its declaration lets the slices take together leaves room for it. A slice whose
+    /// to stop. After each slice the rows so far are judged ([`comparing::judge`]), which says the next slice to ask
+    /// for: the first runs rounds of every piece from 1, and a later one goes on with a look or starts the next with the
+    /// pieces still measured, where one goes on and the time the declaration lets the slices take together leaves room.
+    /// A slice whose
     /// run did not finish with every job passed, or whose file could not be read, ends the measurement, the comparisons
     /// as the slices before it left them. The engine started again finds each slice's run by its call, reads it again,
     /// and so asks for the same next slice: no run is asked for twice.
@@ -2399,12 +2403,20 @@ impl<A: Api> GitHub<A> {
         let mut ran: Vec<SliceRan> = Vec::new();
         let mut read: Vec<comparing::Slice> = Vec::new();
         let mut used = Duration::ZERO;
-        let mut asked = Slice {
-            first: 1,
-            rounds: comparing::FIRST,
-            pieces: Vec::new(),
-        };
-        let (judged, stopped) = loop {
+        let mut judged = comparing::judge(&rule, &read, limit.as_secs_f64());
+        let stopped = loop {
+            let Some(next) = &judged.next else {
+                break if judged.time_ran_out {
+                    Stopped::Time
+                } else {
+                    Stopped::Ended
+                };
+            };
+            let asked = Slice {
+                first: next.first,
+                rounds: next.rounds,
+                pieces: next.pieces.clone(),
+            };
             let number = ran.len() as u32;
             let left = limit.saturating_sub(used);
             let of = Of {
@@ -2433,30 +2445,13 @@ impl<A: Api> GitHub<A> {
                     unreadable,
                     allowed,
                 };
-                break (comparing::judge(&rule, &read, limit.as_secs_f64()), Stopped::Slice(end));
+                break Stopped::Slice(end);
             };
             read.push(comparing::Slice {
                 rows,
                 seconds: seconds as f64,
             });
-            let judged = comparing::judge(&rule, &read, limit.as_secs_f64());
-            match &judged.next {
-                Some(next) => {
-                    asked = Slice {
-                        first: next.first,
-                        rounds: next.rounds,
-                        pieces: next.pieces.clone(),
-                    };
-                }
-                None => {
-                    let stopped = if judged.time_ran_out {
-                        Stopped::Time
-                    } else {
-                        Stopped::Ended
-                    };
-                    break (judged, stopped);
-                }
-            }
+            judged = comparing::judge(&rule, &read, limit.as_secs_f64());
         };
         let ended = Ended {
             judged: &judged,
@@ -5945,7 +5940,7 @@ fn comparison_said(
 /// who set it; a line for each comparison and each twin's; how many comparisons ended as changed and how many chance
 /// gives; each slice's jobs, with how each ended, and beneath one that failed what its failed step printed;
 /// and last, what each slice measured: the count of the rows the engine keeps and where they are read, or, for a slice it
-/// judged nothing of, its file's lines as the file holds them, so that the bound of a result cuts them first.
+/// keeps no row of, its file's lines as the file holds them, so that the bound of a result cuts them first.
 fn measured(
     words: &ResultWords,
     said: &MeasurementWords,
@@ -5969,11 +5964,22 @@ fn measured(
             ("commit", request.commit),
             ("base", base),
             ("slices", &ran.len().to_string()),
+            ("ran", &judged.ran.to_string()),
             ("rounds", &judged.rounds.to_string()),
             ("came", came),
         ],
     );
-    let mut lines = vec![head, held_said(said, ran, ended)];
+    let mut lines = vec![head];
+    if judged.ran > 0 && judged.rounds == 0 {
+        lines.push(fill(
+            &said.none_judged,
+            &[
+                ("first", &comparing::FIRST.to_string()),
+                ("ran", &judged.ran.to_string()),
+            ],
+        ));
+    }
+    lines.push(held_said(said, ran, ended));
     let resolutions: Vec<String> = (ended.rule.metrics.iter())
         .filter_map(|metric| {
             let part = hundred(metric.resolution?);
@@ -6859,6 +6865,7 @@ mod deadline {
             workflow: "measure.yml".to_string(),
             runners: vec!["14900k".to_string()],
             too_long: "1m".to_string(),
+            slice_rounds: None,
             sides: Vec::new(),
             reference: String::new(),
             twin: String::new(),

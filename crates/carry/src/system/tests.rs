@@ -813,6 +813,7 @@ fn run_tests_is_told_of_measurements_only_where_the_project_declares_them_and_na
         workflow: "bench.yml".to_string(),
         runners: vec!["14900k".to_string()],
         too_long: "1h".to_string(),
+        slice_rounds: None,
         sides: vec!["base".to_string(), "twin".to_string(), "head".to_string()],
         reference: "base".to_string(),
         twin: "twin".to_string(),

@@ -6,6 +6,7 @@ fn declared(metrics: &[(&str, Option<f64>)]) -> Declared {
         reference: "base".to_string(),
         twin: "twin".to_string(),
         others: vec!["candidate".to_string()],
+        slice_rounds: None,
         metrics: (metrics.iter())
             .map(|(name, resolution)| Metric {
                 name: name.to_string(),
@@ -714,4 +715,143 @@ fn the_estimate_at_each_look_is_the_research_scripts() {
         looks += estimates.len();
     }
     assert!(looks >= 50, "{looks}");
+}
+
+/// The measurement of one deciding metric whose slices run at most 2 rounds each, so that a look takes several.
+fn sliced_in_twos() -> Declared {
+    Declared {
+        slice_rounds: Some(2),
+        ..declared(&[("total", Some(0.02))])
+    }
+}
+
+/// The slices of 2 rounds of the piece `a`, one after another from round 1, of these rounds, with these seconds beside
+/// their rounds.
+fn in_twos(rounds: &[(f64, f64)], beside: f64) -> Vec<Slice> {
+    (rounds.chunks(2).enumerate())
+        .map(|(at, two)| {
+            let mut slice = slice(runs("a", 1 + 2 * at as u32, two, 1));
+            slice.seconds += beside;
+            slice
+        })
+        .collect()
+}
+
+// Reference: the item's need that a look of more rounds than a slice may run takes several slices and is judged once,
+// on all its rounds. With slices of 2 rounds the first look is rounds 1 and 2, 3 and 4, 5 and 6: each slice asks for
+// the next two rounds of every piece, nothing is judged until the sixth is run, and the judgment is then the one of
+// one slice of the 6 rounds; the next look, 6 more rounds, is asked for 2 at a time. Fails where a part of a look is
+// judged, where a slice asks for more rounds than declared, or where the rows of earlier slices are dropped.
+#[test]
+fn a_look_of_more_rounds_than_a_slice_may_run_takes_several_slices_and_is_judged_once() {
+    let rule = sliced_in_twos();
+    let rounds = against_steady(NEEDS_12);
+    let first = judge(&rule, &[], AMPLE).next.expect("a first slice");
+    assert_eq!((first.first, first.rounds, first.pieces.len()), (1, 2, 0));
+    let slices = in_twos(&rounds, 0.0);
+    for ran in 1..3 {
+        let judged = judge(&rule, &slices[..ran], AMPLE);
+        assert_eq!(judged.comparisons, Vec::new(), "after {ran} slices");
+        assert_eq!((judged.rounds, judged.ran), (0, 2 * ran as u32));
+        let next = judged.next.expect("the look goes on");
+        assert_eq!((next.first, next.rounds), (1 + 2 * ran as u32, 2));
+        assert_eq!(next.pieces, ["a"]);
+    }
+    let judged = judge(&rule, &slices, AMPLE);
+    let whole = judge(
+        &declared(&[("total", Some(0.02))]),
+        &[slice(runs("a", 1, &rounds, 1))],
+        AMPLE,
+    );
+    assert_eq!(judged.comparisons, whole.comparisons);
+    assert_eq!((judged.rounds, judged.ran), (6, 6));
+    let next = judged.next.expect("the piece goes on");
+    assert_eq!((next.first, next.rounds), (7, 2));
+}
+
+// Reference: the item's need that what a slice takes beside its rounds is charged once for each slice of a look. Three
+// slices of 2 rounds, each 20 s beside 6 s of rounds, ran the first look; the next look of 6 rounds takes three more,
+// 60 s beside 18 s of rounds, which 50 s left does not hold and one slice of 6 rounds would, with 38 s. Fails where the
+// fixed part is charged once for the look.
+#[test]
+fn the_part_of_a_slice_that_is_not_rounds_is_charged_for_each_slice_of_a_look() {
+    let rounds = against_steady(NEEDS_12);
+    let mut whole = slice(runs("a", 1, &rounds, 1));
+    whole.seconds += 20.0;
+    let one = judge(&declared(&[("total", Some(0.02))]), &[whole], 38.0 + 50.0);
+    assert_eq!(one.next.expect("one slice of 6 rounds fits").seconds, 38.0);
+    let judged = judge(&sliced_in_twos(), &in_twos(&rounds, 20.0), 78.0 + 50.0);
+    assert_eq!(judged.next, None);
+    assert!(judged.time_ran_out);
+    assert_eq!(of(&judged, "a", "total", "candidate").state, State::Unresolved);
+}
+
+// Reference: the item's need that a first look whose slices cannot all end in the time asks for no further slice and
+// says the time ran out. After the first slice of 2 rounds, 6 s of rounds and 20 s beside them, the two slices of the
+// 4 rounds owed take 52 s. Fails where a slice is asked for that the look cannot end with, or where one that can is
+// not.
+#[test]
+fn a_first_look_whose_slices_cannot_end_in_the_time_asks_no_further_slice() {
+    let rule = sliced_in_twos();
+    let first = &in_twos(&against_steady(NEEDS_12), 20.0)[..1];
+    let fits = judge(&rule, first, 26.0 + 52.0).next.expect("the look fits");
+    assert_eq!((fits.first, fits.rounds, fits.seconds), (3, 2, 26.0));
+    let judged = judge(&rule, first, 26.0 + 51.0);
+    assert_eq!(judged.next, None);
+    assert!(judged.time_ran_out);
+    assert_eq!((judged.rounds, judged.ran), (0, 2));
+}
+
+// Reference: the item's need that a later look stopped part way for time leaves what went on undecided on the last look
+// it was judged at. The first look, three slices of 26 s, goes on; the next slice takes 86 s, so the 4 rounds still owed
+// do not end in the time left. Fails where the part of the look is judged, or where the comparison is left going on.
+#[test]
+fn a_later_look_stopped_part_way_for_time_ends_what_goes_on_unresolved_on_the_last_look() {
+    let rule = sliced_in_twos();
+    let mut slices = in_twos(&against_steady(NEEDS_12), 20.0);
+    let too_long = 78.0 + 90.0;
+    assert!(judge(&rule, &slices, too_long).next.is_some());
+    let mut slow = slice(runs("a", 7, &against_steady(NEEDS_12)[..2], 1));
+    slow.seconds += 80.0;
+    slices.push(slow);
+    let judged = judge(&rule, &slices, too_long);
+    assert_eq!(judged.next, None);
+    assert!(judged.time_ran_out);
+    let comparison = of(&judged, "a", "total", "candidate");
+    assert_eq!((comparison.state, comparison.rounds), (State::Unresolved, 6));
+    assert_eq!((judged.rounds, judged.ran), (6, 8));
+}
+
+// Reference: the item's need that a slice runs what its look still owes, at most `slice_rounds`, and that each run of a
+// look is charged its part that is not rounds. With slices of 4 rounds the first look is rounds 1 to 4 and 5 and 6, and
+// the second 7 to 10 and 11 and 12: two runs of each, so 6 rounds, each of 3 s, with 20 s beside each of two runs take
+// 58 s. Fails where a later slice of a look asks for `slice_rounds` rounds whatever it owes, or where a look's runs are
+// counted down to whole slices of `slice_rounds`.
+#[test]
+fn a_slice_runs_what_its_look_still_owes_where_that_is_fewer_than_a_slice_may_run() {
+    let rule = Declared {
+        slice_rounds: Some(4),
+        ..declared(&[("total", Some(0.02))])
+    };
+    let rounds = against_steady(NEEDS_12);
+    let run = |first: u32, rounds: &[(f64, f64)]| {
+        let mut slice = slice(runs("a", first, rounds, 1));
+        slice.seconds += 20.0;
+        slice
+    };
+    let asked = |slices: &[Slice], too_long: f64| {
+        (judge(&rule, slices, too_long).next).map(|next| (next.first, next.rounds, next.seconds))
+    };
+    assert_eq!(asked(&[], AMPLE), Some((1, 4, 0.0)));
+    let mut slices = vec![run(1, &rounds[..4])];
+    assert_eq!(asked(&slices, AMPLE), Some((5, 2, 26.0)));
+    slices.push(run(5, &rounds[4..]));
+    assert_eq!(asked(&slices, 58.0 + 58.0), Some((7, 4, 32.0)));
+    assert_eq!(
+        asked(&slices, 58.0 + 57.0),
+        None,
+        "two runs of 20 s and 6 rounds of 3 s"
+    );
+    slices.push(run(7, &rounds[..4]));
+    assert_eq!(asked(&slices, AMPLE), Some((11, 2, 26.0)));
 }

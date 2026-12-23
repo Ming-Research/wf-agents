@@ -843,7 +843,7 @@ async fn a_measurement_whose_cancel_never_takes_effect_says_its_turn_ended_with_
         text.contains("- get, `rps`, head over base, 6 rounds: medians 150000 over 150000 requests/s; -3.00 to +3.00; not yet told apart when the measurement stopped"),
         "the unresolved comparison retains only its earlier readings: {text}"
     );
-    assert!(text.contains("in 2 slice(s), to 6 rounds"), "{text}");
+    assert!(text.contains("in 2 slice(s), 6 rounds run and 6 judged"), "{text}");
     let mut said = reports(&mut heard);
     let turns = turns_of(&mut said);
     let [last] = turns.as_slice() else {

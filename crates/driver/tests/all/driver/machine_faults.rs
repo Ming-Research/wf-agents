@@ -1,5 +1,5 @@
 //! A step of a job that fails on a machine for several works, said to the architect once in an observation of the
-//! engine's own project and refused to the measurements that failed there until the observation is handled. The
+//! works' project and refused to the measurements that failed there until the observation is handled. The
 //! expectations come from the decision that states the rule: two different works failing at one step of one job on one
 //! machine, with no job of the workflow passing there since, are a fault of the place; one work failing again and again
 //! is not; a measurement whose latest job there passed is let go; and a fault is said again only for a failure after its
@@ -67,7 +67,7 @@ fn works_with(readings: Vec<(u64, Vec<Reading>)>) -> Vec<(WorkNumber, Work)> {
 }
 
 fn judged(works: &[(WorkNumber, Work)]) -> Vec<machine_fault::MachineFault> {
-    machine_fault::judge(works.iter().map(|(number, work)| (*number, work)), &[])
+    machine_fault::judge(PROJECT, works.iter().map(|(number, work)| (*number, work)), &[])
 }
 
 // Two different works failing at one step of one job of one workflow on one machine are a fault of that place, whichever
@@ -228,7 +228,7 @@ fn handle(h: &mut H, number: u64) {
 }
 
 // The whole chain from the readings the works leave: one work's failure says nothing and refuses nothing; a second
-// work's failure at the same step is said once, in one observation of the engine's own project that lists each failed job
+// work's failure at the same step is said once, in one observation of the works' project that lists each failed job
 // by its work, commit and run, and the measurements that failed there are refused the machine with that observation's
 // number; the same readings say nothing again; a measurement of another name that failed there before the observation
 // was handled joins the fault under the same observation; handling the observation lets the next request through, that
@@ -252,7 +252,7 @@ fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after
     assert_eq!(h.dm().note_machine_faults(now, ENGINE, a), Ok(0));
     assert_eq!(said(&h), []);
     assert_eq!(
-        h.dm().machine_faults(a),
+        h.dm().machine_faults(ENGINE, a),
         Ok(Vec::new()),
         "one work's failure refuses nothing"
     );
@@ -287,8 +287,14 @@ fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after
     ] {
         assert!(text.contains(part), "{part} is not in: {text}");
     }
-    let number = h.reader.engine_observations().expect("read")[0].number;
-    let refuses = |h: &mut H| h.dm().machine_faults(a).expect("the store answers");
+    let observation = h.reader.engine_observations().expect("read").remove(0);
+    assert_eq!(
+        observation.project.as_deref(),
+        Some(PROJECT),
+        "the works' project, whose architect takes it in"
+    );
+    let number = observation.number;
+    let refuses = |h: &mut H| h.dm().machine_faults(ENGINE, a).expect("the store answers");
     let refused = refuses(&mut h);
     let names: Vec<(&str, u64)> = refused.iter().map(|r| (r.measure.as_str(), r.observation)).collect();
     assert_eq!(names, [("compiler-compare", number), ("compute-regression", number)]);

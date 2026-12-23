@@ -144,8 +144,10 @@ no_run = "the work has no run {run}"
 no_given = "the work holds nothing that the round of run {run} was given"
 no_halt = "the work has no halt {halt}"
 
-# What the engine adds as an observation of the engine's own project, where there is no pause to say what happened to a
-# work that takes none, as one that had ended or whose round is being stopped: `{state}` of each text is what such a
+# What the engine adds as an observation: of the engine's own project, except a fault of `fault_title`, which is of
+# the project whose works failed (the engine's own only for works of no project). Where there is no pause to say what
+# happened to a work that takes none, as one that had ended or whose round is being stopped: `{state}` of each text is
+# what such a
 # work is, as `ended` or `stopping` says it, which follows "a work that"; `title` and `text` where what happened to it
 # was refused it, `{work}` the work, `{what}` as `[paused] refused` says it and `{why}` the cause as it says it;
 # `stray_title` and `stray_text` where the engine handed out something for it which it lacks, `{work}` the work,

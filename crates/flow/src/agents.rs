@@ -2168,6 +2168,10 @@ const MEASURED_NEEDED: [(&str, &str); 6] = [
     (MEASURED_PIECES, "the pieces the slice measures"),
 ];
 
+/// The columns every measurement's file has beside its metrics, which no metric may be named as: the side, the round and
+/// the piece a row is of, and the seconds it took by the clock.
+pub const MEASURED_COLUMNS: [&str; 4] = ["side", "round", "piece", "took"];
+
 /// The resolution of a metric: the part of the reference's value its comparisons tell, above 0 and under 1, as a
 /// declaration or a request writes it, such as `0.02` for 2 in a hundred. It is compared as the number it is: what reads
 /// one refuses one that is no number above 0 and under 1, so that none kept is NaN, and equality is an equivalence.
@@ -2204,8 +2208,9 @@ pub struct Placed<'a> {
 /// A measurement an agent may name to `run_tests` (`[ci.measure.<name>]` of the declaration): a workflow run by hand on
 /// its file on the main branch, given the inputs the declaration gives it and those of the inputs it leaves open that
 /// the agent sets, which uploads what it measured as a CSV file in an artifact. The engine runs it in slices, each a
-/// run of the workflow that runs some rounds of some pieces, and judges each piece after each slice by the interval of
-/// its ratios over the reference side (`carry::comparing`). The file has the columns `side`, `round`, `piece` and
+/// run of the workflow that runs some rounds of some pieces, and judges each piece once the rounds of a look have
+/// run, after 6, 12, 24, ... rounds, by the interval of its ratios over the reference side (`carry::comparing`). The
+/// file has the columns `side`, `round`, `piece` and
 /// `took` (the seconds the row took by the clock), then each metric: one row for each side, round and piece the slice
 /// ran. On a machine of the project's own, one measurement runs at a time, each slice taking its turn: on a machine the
 /// installation names engine-only the engine holds the machine for the slice, and on any other the step of its workflow
@@ -2226,6 +2231,11 @@ pub struct Measurement {
     /// end within what is left is not asked for, and a run not complete by then is cancelled and said so. The wait for
     /// the machine, and for a runner, is not counted.
     pub too_long: String,
+    /// The most rounds one slice runs, at least 1: the rounds of a look beyond it run in further slices before the look
+    /// is judged, so that a measurement whose rounds do not fit in one run of its workflow still ends with a conclusion.
+    /// None lets a slice run all the rounds of its look.
+    #[serde(default)]
+    pub slice_rounds: Option<u32>,
     /// The names its rows give the sides it compares, at least three: the reference, the twin and each side compared
     /// with them.
     pub sides: Vec<String>,
@@ -2332,6 +2342,16 @@ impl Measurement {
         }
         if let Err(why) = span(&self.too_long) {
             faults.push(format!("{key}.too_long: {why}"));
+        }
+        if self.slice_rounds == Some(0) {
+            faults.push(format!("{key}.slice_rounds: a slice runs at least one round"));
+        }
+        for column in MEASURED_COLUMNS {
+            if self.metrics.contains_key(column) {
+                faults.push(format!(
+                    "{key}.metrics.{column}: is a column every measurement's file has, so no metric takes its name"
+                ));
+            }
         }
         faults.extend(runners_faults(&format!("{key}.runners"), &self.runners));
         for (what, value) in [
@@ -3519,14 +3539,18 @@ fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
 /// What a result of `run_tests` says of a measurement it ran in slices: its slices and rounds, what it held of its
 /// machine and why it stopped, the resolution each deciding metric is judged by, each comparison and each twin's line,
 /// how many comparisons ended as changed against what chance gives, each slice's jobs, as `[result]` says jobs, and
-/// what each slice measured, the count of the rows kept or, for a slice not judged, the file it uploaded. `{...}` are
+/// what each slice measured, the count of the rows kept or, for a slice whose rows are not kept, the file it
+/// uploaded. `{...}` are
 /// filled in a run.
 #[derive(Clone, Debug, Deserialize)]
 pub struct MeasurementWords {
     /// What opens it: `{name}` the measurement, `{workflow}` its workflow, `{commit}` the commit measured, `{base}` the
-    /// commit the work's change began from, `{slices}` how many slices ran, `{rounds}` the most rounds a piece ran,
-    /// `{came}` how their jobs ended, one of the two following.
+    /// commit the work's change began from, `{slices}` how many slices ran, `{ran}` the rounds their runs gave,
+    /// `{rounds}` the most rounds a piece was judged on, `{came}` how their jobs ended, one of the two following.
     pub head: String,
+    /// Said after the head where rounds ran and no look was complete, so that nothing was judged: `{ran}` the rounds
+    /// that ran, `{first}` the rounds the first look takes.
+    pub none_judged: String,
     pub came_passed: String,
     pub came_failed: String,
     /// What it held of the machine it ran on, where it took a turn: `{machine}`, `{turns}` how many turns its slices
@@ -3559,8 +3583,8 @@ pub struct MeasurementWords {
     pub stopped: String,
     /// Every piece ended.
     pub end_every: String,
-    /// A further slice would not end in the time left: `{left}` that time, `{limit}` the time its slices may take
-    /// together.
+    /// The rounds the next judgment needs would not end in the time left: `{left}` that time, `{limit}` the time its
+    /// slices may take together.
     pub end_time: String,
     /// A slice's run ended the measurement: `{slice}` its number from 1, `{how}` one of the `how_` words.
     pub end_slice: String,

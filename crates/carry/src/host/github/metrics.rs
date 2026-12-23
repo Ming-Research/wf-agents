@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flow::agents::{Measurement, Slice};
+use flow::agents::{MEASURED_COLUMNS, Measurement, Slice};
 
 use super::api::File;
 use crate::comparing::Row;
@@ -42,9 +42,6 @@ pub(super) struct Asked<'a> {
     pub(super) slice: &'a Slice,
     pub(super) deciding: &'a [String],
 }
-
-/// The columns every file has besides its metrics.
-const COLUMNS: [&str; 4] = ["side", "round", "piece", "took"];
 
 /// How many places of one kind of fault are named; the rest are counted.
 const PLACES: usize = 5;
@@ -126,7 +123,11 @@ pub(super) fn read(files: &[File], measurement: &Measurement, asked: &Asked<'_>)
     }
     let metrics: Vec<&String> = measurement.metrics.keys().collect();
     let mut at_column = BTreeMap::new();
-    for column in COLUMNS.iter().copied().chain(metrics.iter().map(|m| m.as_str())) {
+    for column in MEASURED_COLUMNS
+        .iter()
+        .copied()
+        .chain(metrics.iter().map(|m| m.as_str()))
+    {
         match header.iter().position(|named| named == column) {
             Some(at) => {
                 at_column.insert(column, at);
@@ -144,7 +145,7 @@ pub(super) fn read(files: &[File], measurement: &Measurement, asked: &Asked<'_>)
     let last = asked.slice.first + asked.slice.rounds - 1;
     let named: BTreeSet<&str> = asked.slice.pieces.iter().map(String::as_str).collect();
     let others: Vec<usize> = (0..header.len())
-        .filter(|at| !COLUMNS.contains(&header[*at].as_str()))
+        .filter(|at| !MEASURED_COLUMNS.contains(&header[*at].as_str()))
         .collect();
     let mut rows = Vec::new();
     let mut cells = Vec::new();

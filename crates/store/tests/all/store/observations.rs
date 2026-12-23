@@ -1773,6 +1773,7 @@ fn a_machine_fault_is_said_once_while_it_stands_unhandled_and_again_only_for_a_f
     let (db, mut store, _) = with_an_item();
     let observations = Observations::open(&db.path).expect("the observations open");
     let key = |step: &str| MachineFaultKey {
+        project: "one".to_string(),
         machine: "nuc".to_string(),
         workflow: "measure.yml".to_string(),
         job: "measure".to_string(),
@@ -1847,6 +1848,65 @@ fn a_machine_fault_is_said_once_while_it_stands_unhandled_and_again_only_for_a_f
     assert_eq!(
         store.add_machine_fault_observation(&fault, Time(15_000), &key("Link"), 14_500),
         Ok(Some(4))
+    );
+}
+
+// Reference: the item's need that each project's architect handles the machine faults of its own measurements. A fault is
+// one project's: its observation is reported by that project, and the same machine, workflow, job and step in another
+// project's measurements is another fault. A row said before the observation was of the failing works' project, under
+// the engine's project and reported by the works', stays that project's handled fault. Fails where one project's
+// unhandled fault keeps another's from being said, where handling one project's answers another's failures, or where a
+// fault handled under the old form is said again.
+#[test]
+fn a_machine_fault_of_one_project_neither_keeps_back_nor_answers_another_projects_at_the_same_step() {
+    let (db, mut store, _) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let key = |project: &str| MachineFaultKey {
+        project: project.to_string(),
+        machine: "nuc".to_string(),
+        workflow: "measure.yml".to_string(),
+        job: "measure".to_string(),
+        step: "Prepare".to_string(),
+    };
+    // As the engine said it before: of its own project `engine`, reported by the works'.
+    let of = |project: &str| NewObservation {
+        project: "engine".to_string(),
+        reported_by: project.to_string(),
+        ..adding("The step failed for two works.")
+    };
+    let said = |store: &mut Store, project: &str, at: u64, failed_at: u64| {
+        store.add_machine_fault_observation(&of(project), Time(at), &key(project), failed_at)
+    };
+    assert_eq!(said(&mut store, "alpha", 10_000, 9_000), Ok(Some(1)));
+    assert_eq!(
+        said(&mut store, "beta", 11_000, 9_500),
+        Ok(Some(2)),
+        "alpha's stands, beta's is its own"
+    );
+    assert_eq!(
+        store.unhandled_machine_faults(),
+        Ok(vec![(key("alpha"), 1), (key("beta"), 2)]),
+        "each project is refused by its own observation"
+    );
+    assert_eq!(
+        observations.change("Handled.", &[(1, ObservationChange::Deleted)], Time(12_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        observations.change("Handled.", &[(2, ObservationChange::Deleted)], Time(20_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(
+        store.handled_machine_faults(),
+        Ok(vec![(key("alpha"), 12_000), (key("beta"), 20_000)]),
+        "each project's failures are counted from its own handling"
+    );
+    // Alpha's failure after alpha's was handled is said, though beta's was handled later.
+    assert_eq!(said(&mut store, "alpha", 21_000, 15_000), Ok(Some(3)));
+    assert_eq!(
+        said(&mut store, "beta", 21_000, 15_000),
+        Ok(None),
+        "beta's handling answered it"
     );
 }
 

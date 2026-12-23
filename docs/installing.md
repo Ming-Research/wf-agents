@@ -654,7 +654,11 @@ machine the settings do not name engine-only times on a machine that other jobs 
 runs it as its job-started hook, so that a job that starts while a measurement times waits in the hook; and the step
 of a measurement's workflow that times sources it and calls `wait_for_a_quiet_machine`, which takes the gate and waits
 for the jobs already running to end. The engine runs a measurement in slices, each a run of its workflow, until each
-piece is told apart or found within its resolution, and runs one slice at a time on the machine, of whatever project:
+piece is told apart or found within its resolution. A slice runs all the rounds of the next judgment (6, then as many
+again as before), or at most `slice_rounds` of them where the measurement declares it, so that a judgment takes several
+slices; a project whose rounds are long declares it so that each run ends within its job's limit. The engine judges once
+all the rounds of a judgment have run, never a part of them, and counts the part of a slice that is not rounds once for
+each slice when it asks whether the next judgment fits in `too_long`. It runs one slice at a time on the machine, of whatever project:
 each slice takes a turn of its own, so a measurement that waits can take the machine between two slices of another,
 and measurements do not wait for each other at the gate. On a shared machine, measurements of works linked to a
 confirmed failure on their project's main queue ahead of other measurements. Within each group, the oldest wait goes

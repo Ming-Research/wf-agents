@@ -155,13 +155,15 @@ step_over = "over its budget of"
 job_steps_title = "  Its steps:"
 job_step = "    - {name}: {how}{time}"
 
-# What a result says of a measurement, which the engine runs in slices: its slices and rounds, what it held of its machine
-# and why it stopped, the resolution each deciding metric is judged by, a line for each comparison and its twin's, how
-# many ended as changed against what chance gives, each slice's jobs, said as [result] says jobs, and last what each
-# slice wrote: the count of the rows the engine keeps, and where they are read, or, for a slice it judged nothing of, the
-# CSV file its run uploaded. `{...}` are filled in a run.
+# What a result says of a measurement, which the engine runs in slices: its slices and rounds, what it held of its
+# machine and why it stopped, the resolution each deciding metric is judged by, a line for each comparison and its
+# twin's, how many ended as changed against what chance gives, each slice's jobs, said as [result] says jobs, and last
+# what each slice wrote: the count of the rows the engine keeps, and where they are read, or, for a slice whose rows
+# it does not keep (its run did not finish with every job passed, or its file could not be read), the CSV file its run
+# uploaded. `{...}` are filled in a run.
 [measurement]
-head = "The measurement {name} ran {workflow} on the commit {commit}, whose change began from {base}, in {slices} slice(s), to {rounds} rounds: {came}."
+head = "The measurement {name} ran {workflow} on the commit {commit}, whose change began from {base}, in {slices} slice(s), {ran} rounds run and {rounds} judged: {came}."
+none_judged = "Nothing was judged: an interval needs {first} rounds, and {ran} ran."
 came_passed = "every job of every slice passed"
 came_failed = "not every job passed, as the jobs below say"
 # What it held of its machine, said after the head: `{machine}`, `{turns}`, `{waited}` and `{held}` the turns' waits and
@@ -182,7 +184,7 @@ runner_checks_none = ", none beside the run"
 runner_check_unreadable = "A check for other jobs in slice {slice} on {machine} could not be made because {why}."
 stopped = "It stopped because {end}."
 end_every = "every piece ended"
-end_time = "a further slice would not end within the {left} left of the {limit} its slices may take together"
+end_time = "the rounds the next judgment needs would not end within the {left} left of the {limit} its slices may take together"
 end_slice = "the run of slice {slice} {how}"
 how_job_failed = "finished and a job of it did not pass"
 how_cancelled = "was cancelled, and who cancelled it is not known"

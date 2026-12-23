@@ -1671,10 +1671,11 @@ CREATE TABLE reported_loops (
 );
 
 -- What the engine said in an observation of a machine's fault: the machine, the workflow, the job and the step of the job
--- that failed on that machine for at least two works, with no run of the same measurement passing there between a failure
--- and the newest of them, and the observation that said it. The engine adds no second observation of the same four while
--- the latest of them is not handled, and, while it is not handled, runs no measurement that failed at that step on that
--- machine again.
+-- that failed on that machine for at least two works of a project, with no run of the same measurement passing there
+-- between a failure and the newest of them, and the observation that said it. The project is the observation's
+-- `reported_by`. The engine adds no second observation of the same project and four while the latest of them is not
+-- handled, and, while it is not handled, runs no measurement of the project that failed at that step on that machine
+-- again.
 CREATE TABLE reported_machine_faults (
     machine TEXT NOT NULL,
     workflow TEXT NOT NULL,

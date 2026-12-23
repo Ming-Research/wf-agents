@@ -195,7 +195,9 @@ The engine judges a CI machine's load from its own waits, jobs and turns on no t
 - replaced: The history of every job's wait on the machine was on main; the owner changed it, because 95.8% of 927 jobs waited 1 s to 2 s, so the line stood at 2 s and 11 runs in one day were said that were no fault (data: `research/queue-wait-per-hour-measured.md`).
 
 ### decision a-step-failing-for-several-works-on-a-machine-is-said-once-and-refused
-The engine says once, in an observation, a step of a job that failed on a machine for two works, and keeps the measurements that failed there from that machine until the observation is handled.
+The engine says once, in an observation of the works' project, a step that failed on a machine for two of its works, and keeps the measurements that failed there off it until handled.
+- replaced: Saying it under the engine's project was on main; the architect changed it for the owner, because the project whose works failed could not take it in and resume its measurement.
+- rejected: an agent proposed keeping it under the engine's project and letting the failing project's architect take it in too; the architect rejected it for the owner, because one observation would have two handlers, by a special rule.
 - rejected: an agent proposed saying it once and running the measurements as before, with a line in the failed result; the owner rejected it, because every request would still run in vain for seconds to minutes and each work would still ask the owner once.
 - rejected: an agent proposed checking, as the engine starts, the tools the project declares by a probe job on each measurement machine; the owner rejected it, because the list and the prepare step would be kept twice and drift, it finds only what the list holds, and each start sends one more job.
 - rejected: an agent proposed telling a fault by the measurement's name, the same measurement failing at the same step for two works; the owner rejected it, because one machine fault would be said once for each name and each would need two works to fail first, so the records may reach none.

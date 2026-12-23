@@ -27,6 +27,6 @@ A save puts the settings file in force in the running engine in one step of its 
 - rejected: an agent proposed letting a save or a restart take away a project, a level or a program's table that works not ended use, their rounds then failing with a reason; the owner rejected it, because a wrong setting would stop every work that depends on it, seen only in the pause's reason.
 
 ### decision the-engines-own-project-is-a-required-setting
-The settings name, as `engine.project`, the project the engine's own observations are of; it has no default, and a start with it missing or naming no project of the settings is refused, saying which.
+`engine.project` names the project of the engine's observations, except a machine fault's, which is the works'; it has no default, and a start lacking it or naming no project is refused.
 - rejected: an agent proposed that the observation be of the project of the work it is for, which an architect passes on; the owner rejected it, because it is a fault of the engine, which items of the engine's project mend, and an observation cannot change its project.
 - rejected: an agent proposed the work's project where the setting is not given; the owner rejected it, because a missing value is refused and never defaulted silently.

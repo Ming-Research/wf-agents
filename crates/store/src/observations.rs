@@ -48,10 +48,13 @@ pub struct SlowStep {
     pub machine: String,
 }
 
-/// A step of a job that failed on a machine for several works, as the engine said it in an observation: the machine, the
-/// workflow, the job and the step. What is said of one is said once while its latest observation is not handled.
+/// A step of a job that failed on a machine for several works of a project, as the engine said it in an observation: the
+/// project, the machine, the workflow, the job and the step. What is said of one is said once while its latest
+/// observation is not handled.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MachineFaultKey {
+    /// The project whose works failed, which reports the observation.
+    pub project: String,
     pub machine: String,
     pub workflow: String,
     pub job: String,
@@ -891,8 +894,8 @@ impl Observations {
     }
 
     /// Adds an observation that says a step of a job failed on a machine for several works, and, in the same
-    /// transaction of the caller's, that it was said, unless the latest observation kept for this machine, workflow,
-    /// job and step is not handled yet, or is handled and no failure of the step was created after it was handled:
+    /// transaction of the caller's, that it was said, unless the latest observation kept for this project, machine,
+    /// workflow, job and step is not handled yet, or is handled and no failure of the step was created after it was handled:
     /// `failed_at` is when the newest failed job was created, in milliseconds since 1970. The engine says it once while
     /// whoever plans the work has not taken it in, and again only for a failure after it was: a job that failed while
     /// the observation stood, placed before it kept the measurement from the machine, is no probe of the fault once it
@@ -908,9 +911,9 @@ impl Observations {
             .query_row(
                 "SELECT r.observation, o.added_at FROM reported_machine_faults r
                  JOIN observations o ON o.number = r.observation
-                 WHERE r.machine = ?1 AND r.workflow = ?2 AND r.job = ?3 AND r.step = ?4
+                 WHERE r.machine = ?1 AND r.workflow = ?2 AND r.job = ?3 AND r.step = ?4 AND o.reported_by = ?5
                  ORDER BY r.observation DESC LIMIT 1",
-                params![key.machine, key.workflow, key.job, key.step],
+                params![key.machine, key.workflow, key.job, key.step, key.project],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
@@ -981,23 +984,25 @@ impl Observations {
         Ok(Some(number))
     }
 
-    /// Each machine, workflow, job and step of which a fault said was handled, with when the latest of them was, in
-    /// milliseconds since 1970.
+    /// Each project, machine, workflow, job and step of which a fault said was handled, with when the latest of them
+    /// was, in milliseconds since 1970.
     pub(crate) fn handled_machine_faults(db: &Connection) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {
         let mut query = db.prepare(
-            "SELECT r.machine, r.workflow, r.job, r.step, r.observation, o.added_at FROM reported_machine_faults r
-             JOIN observations o ON o.number = r.observation ORDER BY r.machine, r.workflow, r.job, r.step",
+            "SELECT o.reported_by, r.machine, r.workflow, r.job, r.step, r.observation, o.added_at
+             FROM reported_machine_faults r JOIN observations o ON o.number = r.observation
+             ORDER BY o.reported_by, r.machine, r.workflow, r.job, r.step",
         )?;
         let rows = query.query_map([], |row| {
             Ok((
                 MachineFaultKey {
-                    machine: row.get(0)?,
-                    workflow: row.get(1)?,
-                    job: row.get(2)?,
-                    step: row.get(3)?,
+                    project: row.get(0)?,
+                    machine: row.get(1)?,
+                    workflow: row.get(2)?,
+                    job: row.get(3)?,
+                    step: row.get(4)?,
                 },
-                row.get::<_, u64>(4)?,
-                row.get::<_, i64>(5)?,
+                row.get::<_, u64>(5)?,
+                row.get::<_, i64>(6)?,
             ))
         })?;
         let mut latest: BTreeMap<MachineFaultKey, i64> = BTreeMap::new();
@@ -1018,22 +1023,25 @@ impl Observations {
             .collect())
     }
 
-    /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
-    /// that observation's number.
+    /// Each project, machine, workflow, job and step the engine said a fault of whose latest observation is not handled,
+    /// with that observation's number.
     pub(crate) fn unhandled_machine_faults(db: &Connection) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {
         let mut query = db.prepare(
-            "SELECT machine, workflow, job, step, MAX(observation) FROM reported_machine_faults
-             GROUP BY machine, workflow, job, step ORDER BY machine, workflow, job, step",
+            "SELECT o.reported_by, r.machine, r.workflow, r.job, r.step, MAX(r.observation)
+             FROM reported_machine_faults r JOIN observations o ON o.number = r.observation
+             GROUP BY o.reported_by, r.machine, r.workflow, r.job, r.step
+             ORDER BY o.reported_by, r.machine, r.workflow, r.job, r.step",
         )?;
         let rows = query.query_map([], |row| {
             Ok((
                 MachineFaultKey {
-                    machine: row.get(0)?,
-                    workflow: row.get(1)?,
-                    job: row.get(2)?,
-                    step: row.get(3)?,
+                    project: row.get(0)?,
+                    machine: row.get(1)?,
+                    workflow: row.get(2)?,
+                    job: row.get(3)?,
+                    step: row.get(4)?,
                 },
-                row.get::<_, u64>(4)?,
+                row.get::<_, u64>(5)?,
             ))
         })?;
         let mut unhandled = Vec::new();
