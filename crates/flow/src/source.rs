@@ -554,9 +554,8 @@ pub struct BlockFile {
     pub interrupts: bool,
     /// Of a block a source outside the work writes, a new version of it is put into a round under way of a cell it
     /// runs, after the round's next use of a tool, as a message reaches its line as soon as it can: where the round
-    /// holds every earlier version, the work is not paused or the version is the owner's, and, of an agent's message,
-    /// its exchange is not at the limit. A block that leaves it out reaches a round under way only where it
-    /// `interrupts`, and else the cells it runs at their next round.
+    /// holds every earlier version and the work is not paused or the version is the owner's. A block that leaves it out
+    /// reaches a round under way only where it `interrupts`, and else the cells it runs at their next round.
     #[serde(default)]
     pub put_in: bool,
     /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of a text

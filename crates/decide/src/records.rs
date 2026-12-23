@@ -916,7 +916,7 @@ pub struct Exchange {
     pub recipient: String,
 }
 
-/// The first input withheld at one occurrence of the exchange limit.
+/// The first message that began no run of its own at one occurrence of the exchange limit.
 /// The work supplies the scope of the version, even after a change of cell.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ExchangeWait {

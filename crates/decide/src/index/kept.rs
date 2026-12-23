@@ -1162,6 +1162,7 @@ impl Kept {
             if !w.empty {
                 block.spoken = block.spoken.max(Some(w.at));
             }
+            block.of_agents |= w.exchange.is_some();
             let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
@@ -1214,7 +1215,7 @@ impl Kept {
             let s = r.started.at(start);
             // default: a run that no halt, version put in or telling names asked for and was given none.
             let did = index.did.get(&run).unwrap_or(&no_did);
-            named(&mut index.cells, &s.cell).took(r, s, r.finished.at(finish), at, did);
+            named(&mut index.cells, &s.cell).took(&index.blocks, r, s, r.finished.at(finish), at, did);
         }
         for l in r.let_go.tail_from(from[LET_GO]).iter() {
             named(&mut index.cells, &l.cell).let_go.push(l.at);

@@ -3780,12 +3780,12 @@ fn on_hold(h: &H, item: ItemNumber) -> bool {
     matches!(h.d().standing_of(item), Some(store::standing::ItemStanding::OnHold(_)))
 }
 
-/// The last tool result and the next agent message would enter the same cell.
-/// Letting either go first must leave the other limit in force.
-fn both_limits() -> (H, WorkNumber, ItemNumber, WorkNumber) {
+/// The writer at its limit of calls, a message of the architect's, at its exchange's limit, come since: the run its
+/// last result would begin pays for the message, so the calls are all the work waits for.
+fn calls_limit_with_a_message() -> (H, WorkNumber, ItemNumber, WorkNumber) {
     let mut h = H::with(vec![keeper(), super::starting::speaking(true)]);
-    // The calls that bring the work to both limits are each of a kind other tests check after it; here what follows
-    // them is checked after each, and the harness checks all the store holds as the test ends.
+    // The calls that bring the work to the limit are of a kind other tests check after each; here what follows them is
+    // checked after each, and the harness checks all the store holds as the test ends.
     h.checking = false;
     let (top, keeper) = root(&mut h);
     let (item, work) = h.add_let_on(NewItem {
@@ -3794,25 +3794,9 @@ fn both_limits() -> (H, WorkNumber, ItemNumber, WorkNumber) {
         ..new_item("Check the greeting", &[], "spoken")
     });
     h.set_architect_answers(true);
-    let send = |h: &mut H, n| {
-        let call = asks(h, keeper);
-        let batch = h.act_batch(
-            keeper,
-            call,
-            "Ask for a check.",
-            vec![BatchAct::Talk {
-                to: work::talk::Who::Line("main".into()),
-                item: Named::Item(item),
-                after: 0,
-                text: format!("Check {n}."),
-                wait: None,
-            }],
-        );
-        assert!(batch.made(), "{batch:?}");
-    };
-    send(&mut h, 1);
+    send(&mut h, keeper, item, 1);
     h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
-    send(&mut h, 2);
+    send(&mut h, keeper, item, 2);
     let read = || Came::works(vec!["main_agent_messages".into()], Vec::new());
     h.returns(work, read());
     h.on(work, wrote("request", Outsider::Person, None));
@@ -3822,60 +3806,83 @@ fn both_limits() -> (H, WorkNumber, ItemNumber, WorkNumber) {
         h.answer(work, calls_given(&todos)[0]);
     }
     assert!(at_a_cell_limit(&h, work));
-    send(&mut h, 3);
+    send(&mut h, keeper, item, 3);
     let Decision::Wait { on, .. } = h.decision(work) else {
-        panic!("two limits must stand")
+        panic!("the limit of calls must stand")
     };
-    assert_eq!(on.len(), 2, "{on:?}");
+    assert!(matches!(on.as_slice(), [Waited::Calls { .. }]), "{on:?}");
     h.checking = true;
     (h, keeper, item, work)
 }
 
-#[test]
-fn letting_the_writer_past_its_calls_cannot_let_the_architect_send_it_past_its_messages_limit() {
-    let (mut h, keeper, item, work) = both_limits();
-    let call = asks(&mut h, keeper);
+fn send(h: &mut H, keeper: WorkNumber, item: ItemNumber, n: u32) {
+    let call = asks(h, keeper);
     let batch = h.act_batch(
         keeper,
         call,
-        "Allow the last result.",
-        vec![BatchAct::GoOn {
+        "Ask for a check.",
+        vec![BatchAct::Talk {
+            to: work::talk::Who::Line("main".into()),
             item: Named::Item(item),
+            after: 0,
+            text: format!("Check {n}."),
+            wait: None,
         }],
     );
+    assert!(batch.made(), "{batch:?}");
+}
+
+#[test]
+fn letting_the_writer_past_its_calls_cannot_let_the_architect_send_it_past_its_messages_limit() {
+    use driver::owner::Ends;
+    let (mut h, keeper, item, work) = calls_limit_with_a_message();
+    // No exchange stands to be released, so a release cannot stand in for the leave past the calls.
+    let wait = decide::ExchangeWait {
+        pair: decide::Exchange {
+            sender: "architect".into(),
+            recipient: "main".into(),
+        },
+        version: last_written(&h, work),
+    };
+    let now = h.now();
+    let owner = work::Acted::by(Actor::Owner);
+    h.dm()
+        .happened_by(now, work, Some(&owner), Event::ReleaseExchange { wait })
+        .expect_err("no exchange is waited for");
+    assert!(at_a_cell_limit(&h, work));
+    let go_on = |h: &mut H, why| {
+        let call = asks(h, keeper);
+        h.act_batch(
+            keeper,
+            call,
+            why,
+            vec![BatchAct::GoOn {
+                item: Named::Item(item),
+            }],
+        )
+    };
+    let batch = go_on(&mut h, "Allow the last result.");
     assert!(batch.made(), "{batch:?}");
     let kept = h.d().work(work).unwrap();
     assert_eq!(kept.work.records.let_go.len(), 1);
     let run = kept.work.records.started_of(h.round(work).0).unwrap();
-    assert_eq!(run.basis[&BlockId::from("main_agent_messages")], None);
-    h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
-    assert!(matches!(h.decision(work), Decision::Wait { .. }));
-    assert!(!at_a_cell_limit(&h, work));
-    let call = asks(&mut h, keeper);
-    let batch = h.act_batch(
-        keeper,
-        call,
-        "Try again.",
-        vec![BatchAct::GoOn {
-            item: Named::Item(item),
-        }],
-    );
+    assert!(run.basis[&BlockId::from("main_agent_messages")].is_some());
+    let dealt = vec!["request".into(), "main_agent_messages".into()];
+    h.returns(work, Came::works(dealt, vec![handed("text", None)]));
+    for n in [4, 5] {
+        send(&mut h, keeper, item, n);
+        h.returns(work, Came::works(vec!["main_agent_messages".into()], Vec::new()));
+    }
+    send(&mut h, keeper, item, 6);
+    let batch = go_on(&mut h, "Try again.");
     assert!(!batch.made(), "{batch:?}");
-}
-
-#[test]
-fn releasing_the_exchange_cannot_release_the_same_writers_calls() {
-    use driver::owner::Ends;
-    let (mut h, keeper, item, work) = both_limits();
     let view = h.d().view(work).unwrap();
     let waits = h.d().waits_on_owner_at(work, &view, None, &h.d().at_once());
-    assert_eq!(waits.len(), 2, "{waits:?}");
-    let exchange = waits
-        .iter()
-        .find(|w| matches!(w.ends, Ends::ReleaseExchange { .. }))
-        .unwrap();
+    let [exchange] = waits.as_slice() else {
+        panic!("the exchange alone waits: {waits:?}")
+    };
     let Ends::ReleaseExchange { wait } = &exchange.ends else {
-        unreachable!()
+        panic!("{waits:?}")
     };
     for word in ["architect", "main", "owner or overseer", &wait.version.0.to_string()] {
         assert!(exchange.why.contains(word), "{}", exchange.why);
@@ -3884,26 +3891,7 @@ fn releasing_the_exchange_cannot_release_the_same_writers_calls() {
     assert!(h.d().architect_for_wait(kept, &exchange.ends).is_none());
     h.on_by(work, Event::ReleaseExchange { wait: wait.clone() }, &Actor::Owner);
     h.restart();
-    assert!(at_a_cell_limit(&h, work));
-    let view = h.d().view(work).unwrap();
-    let waits = h.d().waits_on_owner_at(work, &view, None, &h.d().at_once());
-    assert_eq!(waits.len(), 1);
-    assert!(matches!(waits[0].ends, Ends::LetGo { .. }));
-    let call = asks(&mut h, keeper);
-    let batch = h.act_batch(
-        keeper,
-        call,
-        "Allow the tool results.",
-        vec![BatchAct::GoOn {
-            item: Named::Item(item),
-        }],
-    );
-    assert!(batch.made(), "{batch:?}");
-    let records = &h.d().work(work).unwrap().work.records;
-    let run = records.started_of(h.round(work).0).unwrap();
-    assert_eq!(run.basis[&BlockId::from("main_agent_messages")], Some(wait.version));
-    assert_eq!(records.let_go.len(), 1);
-    assert_eq!(records.exchange_releases.len(), 1);
+    assert_eq!(h.round(work).1, "write");
 }
 
 /// How many moves in an order the item's changes hold.

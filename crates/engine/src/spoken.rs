@@ -386,8 +386,8 @@ pub(crate) fn addressed(
 /// the round under way of each cell it runs, through its carrier after the round's next use of a tool
 /// ([`Effect::Tell`]): of a line's input as the line is given it ([`render`]), of any other block as it was written. A
 /// round that does not hold the version before it is given none, so that a round never holds a later message without
-/// an earlier one; while the work is paused only the owner's messages are given; and an agent's message whose exchange
-/// is at its limit waits to be let go on ([`decide::exchange_at_limit`]).
+/// an earlier one; and while the work is paused only the owner's messages are given. The limit of an exchange withholds
+/// nothing from a round under way, which something else has paid for.
 pub(crate) fn put_in(
     flow: &Compiled,
     work: &Work,
@@ -415,9 +415,6 @@ pub(crate) fn put_in(
             continue;
         }
         let line = flow.flow.receivers(block).is_some();
-        if line && !owner && decide::exchange_at_limit(&flow.flow, &work.records, &cell.id, block, at) {
-            continue;
-        }
         let entry = match line {
             true => render(flow, work, block, at, Some(started.at)).map_err(Refused::Unreadable)?,
             false => written_content(work, block, at)?,

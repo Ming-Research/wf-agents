@@ -354,8 +354,8 @@ new session lacks it.
     from another agent to its line, since a question asked on what the cell was given may be answered or undone by what
     came after: the cell runs for that as for any input, is given the question, what it left undealt and the results it
     is owed, where all are in, and withdraws or asks it again. A message counts as having come after even where no run
-    of the cell was told one before, but only one the next round would be given: one beyond what a round is given, or
-    withheld by its exchange's limit, enters nothing until those before it are dealt with. What the cell was told when it asked and did not deal with, what only a later cell wrote, a judge's opinion of what the cell
+    of the cell was told one before, but only one the next round would be given: one beyond what a round is given
+    enters nothing until those before it are dealt with, and one at its exchange's limit enters nothing by itself. What the cell was told when it asked and did not deal with, what only a later cell wrote, a judge's opinion of what the cell
     wrote, and anything while no run of the cell was told the block (a question the engine asked of it ahead of its
     first run, with another cell's round, stands on no input of the cell's) do not enter it. While the cell is skipped
     it does not run to take the answer, so its question holds nothing: it stays, can be answered ahead, and says why its
@@ -441,8 +441,12 @@ new session lacks it.
     - A line whose cells cease to apply while it holds messages it accepted handles them before the work ends, in a
       cell of its own that changes no file (decision a-line-that-stops-applying-handles-its-messages-read-only).
     - Messages from one role to one line in a row, each delivered to a paid round with no other work of the line
-      between, stop at the receiving flow's limit of runs, and only the owner or the overseer lets that exchange on
-      (decisions every-way-round-has-a-limit and what-waits-for-a-person-is-the-owners).
+      between, stop at the receiving flow's limit of runs. Other work is any run that dealt with something else new to
+      the line, what a later cell sent it back for and what it asked tools for included. A message at the limit begins
+      no round of its own and releases no question; a round that anything else pays for, another sender's message
+      included, is given it. The walk goes on past it, and the work waits for it only where it would take the turn or
+      end, or where nothing else can go on: then only the owner or the overseer lets that exchange on (decisions
+      a-message-at-its-limit-starts-no-round-of-its-own and what-waits-for-a-person-is-the-owners).
     - The words the owner said to a cell before the conversation held them, its own `{cell}_words`, are read in the
       conversation in their order, with their writer, the cell they were said to and their answers. A work that moves
       to a flow with line data carries the owner's words not yet answered to the line of the cell they were said to,
@@ -450,7 +454,8 @@ new session lacks it.
     - While a round of the line is under way, each message to it, the owner's and other agents', is put into its
       session right after its next use of one of its program's own tools, as its title, header and words alone, so that
       it does not wait for the round's end (decision words-are-put-into-a-round-under-way); an agent's waits while the
-      work is paused or its exchange is at its limit, and counts toward that limit as one that began a run does. So is
+      work is paused, and counts toward its exchange's limit as one that began a run does, but the limit withholds it
+      from no round under way. So is
       the owner's answer to a question. A message that did not reach the round before it ended is still new to the
       line, and runs it again.
     - While the cell spoken to has no round under way and waits, for the results of calls or for the answer to a
@@ -547,7 +552,7 @@ new session lacks it.
 
 44. Two sides that each keep to their own come to the limit of the maker's rounds, and the owner rules (39). The limit
     counts one side's sends back in a row, and a pass of that side starts its count anew: sends back by different sides
-    do not add up (decision every-way-round-has-a-limit).
+    do not add up (decision every-way-round-has-a-limit). Another agent's message between them starts no count anew.
 
 ## The engineer flow, laid out by this design
 

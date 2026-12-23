@@ -1,7 +1,7 @@
 # Other agents' messages to the line: the architect's and other lines'. Each version is a reference to a message of the
 # item's conversation, and only the line it is addressed to receives it. It is put into a round of the line under way,
-# so that the line acts on it as soon as it can; it waits while the work is paused, and while its exchange is at the
-# limit. It is handled without a reply where the line does what it asks.
+# so that the line acts on it as soon as it can; it waits while the work is paused. At its exchange's limit it begins
+# no round of its own. It is handled without a reply where the line does what it asks.
 name = "{line}_agent_messages"
 from = "conversation"
 what = "New messages from other agents to {line}."

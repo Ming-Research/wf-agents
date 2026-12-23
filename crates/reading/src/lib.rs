@@ -499,7 +499,7 @@ impl<'a> Reading<'a> {
     }
 
     /// Whether a run that starts at this place for these reasons is a way round: something new runs it, and every new
-    /// version was written by a cell after it.
+    /// version was written by a cell after it or is other agents' messages.
     pub fn way_round(&self, flow: &Flow, i: usize, reasons: &[Reason], place: Seq) -> bool {
         let changed: Vec<&BlockId> = (reasons.iter())
             .filter_map(|r| match r {
@@ -507,7 +507,16 @@ impl<'a> Reading<'a> {
                 Reason::Results { .. } => None,
             })
             .collect();
-        !changed.is_empty() && changed.iter().all(|b| self.behind(flow, i, b, place))
+        !changed.is_empty()
+            && changed
+                .iter()
+                .all(|b| self.of_agents(b) || self.behind(flow, i, b, place))
+    }
+
+    /// Whether the block holds other agents' messages to a line, which neither goes forward nor sends a cell back: a
+    /// version of it was written with the two roles of an exchange.
+    fn of_agents(&self, block: &BlockId) -> bool {
+        (self.records.written.iter()).any(|w| w.block == *block && w.exchange.is_some())
     }
 
     /// Whether the condition of the cell at place `i` of the flow is met now: every key of it holds; with none it
@@ -607,7 +616,7 @@ impl Reading<'_> {
         let forward = |s: &Started| {
             s.because.iter().any(|c| match c {
                 Cause::NoRecord => true,
-                Cause::Changed { behind, .. } => !behind,
+                Cause::Changed { block, behind, .. } => !behind && !self.of_agents(block),
                 Cause::Results { .. } => false,
             })
         };

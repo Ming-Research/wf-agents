@@ -572,21 +572,384 @@ fn messages_put_into_rounds_under_way_count_toward_the_exchanges_limit_and_only_
     assert_eq!(started.basis[&BlockId::from("main_agent_messages")], Some(six));
 }
 
-// Design document `data-and-context`, 45: an agent's message whose exchange is at its limit is put into no round under
-// way, though the round holds every message before it: it waits, and reaches the writer's next run once the line's own
-// work, a new request here, has ended the exchange. Fails where the round under way is told the message.
+// Design document `data-and-context`, 45: the limit holds back only a run for messages alone, so a round under way
+// that a new request paid for is told a message of an exchange at its limit. Fails where the message waits for another
+// round.
 #[test]
-fn a_message_of_an_exchange_at_its_limit_is_put_into_no_round_under_way() {
+fn a_message_at_its_limit_is_put_into_a_round_paid_for_by_other_work() {
     let mut w = three_runs_of_an_exchange();
     let (effects, _) = w.person_writes("request");
     let run = writer_begun(&effects).expect("the request begins the writer");
-    let (effects, six) = w.on_and_place(from_other("Six."));
-    assert!(
-        !effects.iter().any(|e| matches!(e, Effect::Tell { .. })),
-        "the round under way was told: {effects:?}"
+    let (to, _) = told(&w.on(from_other("Six.")));
+    assert_eq!(to, run);
+}
+
+// Decision a-message-at-its-limit-starts-no-round-of-its-own: a message of another sender, under its limit, begins a
+// run, which is given the message at its limit queued before it too. Fails where the first blocks the second, or is
+// left out of the run.
+#[test]
+fn a_message_at_its_limit_rides_on_the_run_another_senders_message_begins() {
+    let mut w = three_runs_of_an_exchange();
+    assert_eq!(writer_begun(&w.on(from_other("Six."))), None);
+    let (effects, seven) = w.on_and_place(Event::Talked {
+        who: work::talk::Who::Architect,
+        to: work::talk::Who::Line("main".into()),
+        after: 0,
+        text: "Seven.".to_string(),
+    });
+    let run = writer_begun(&effects).expect("the architect's message begins the writer");
+    let started = w.work.records.started_of(run).expect("the run began");
+    assert_eq!(started.basis[&BlockId::from("main_agent_messages")], Some(seven));
+}
+
+/// [`held_after_writing`] with no held checker: a later cell, `check` on the line `other`, hands in `review`, which the
+/// writer watches, so that it can send the writer back.
+fn reviewed() -> Compiled {
+    let flow = "name = \"reviewed\"\norder = [\"write\", \"check\", \"merge\"]\n\
+                [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
+                 watches = [\"request\", \"review\", \"main_owner_messages\", \"main_agent_messages\"]\n\
+                 outputs = [\"text\"]\n[kinds]\nrequest = \"latest\"\nreview = \"latest\"\n\
+                 main_owner_messages = { new_entries = 3 }\nmain_agent_messages = { new_entries = 3 }\n";
+    let check = "title = \"Check\"\nkind = \"agent\"\nline = \"other\"\ntask = \"Check.\"\n\
+                 watches = [\"text\"]\noutputs = [\"review\"]\n[kinds]\ntext = \"latest\"\n";
+    let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"go\"]\n";
+    let files = [
+        ("lines/main.toml", ""),
+        ("lines/other.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/go.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/review.toml", "shown = true\n"),
+        (
+            "../data/of_a_line/owner_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/owner_messages.toml"),
+        ),
+        (
+            "../data/of_a_line/agent_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+        ),
+        ("../agents/acts/merge.toml", "ends_work = true\n"),
+    ];
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&[("write", write), ("check", check), ("merge", merge)]),
+        files: test_support::texts(&files),
+    };
+    compile(&source, &has(&["conversation"]))
+        .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)))
+}
+
+// Design document `data-and-context`, 45: messages count against the exchange's limit only in a row, with no other work
+// of the line between. Here the line does other work after each of three messages, a new request it asks a tool for
+// before it deals with it, so a fourth message begins a run. Fails where work that used a tool ends no row.
+#[test]
+fn work_of_the_line_that_used_a_tool_ends_the_exchanges_row() {
+    let mut w = W {
+        flow: held_after_writing(),
+        work: Work::default(),
+        clock: START,
+    };
+    let (effects, _) = w.person_writes("request");
+    let mut run = writer_begun(&effects).expect("the request begins the writer");
+    w.returns(run, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    for text in ["One.", "Two.", "Three."] {
+        run = writer_begun(&w.on(from_other(text))).unwrap_or_else(|| panic!("{text} begins no run"));
+        w.returns(
+            run,
+            Came::works(vec!["main_agent_messages".into()], vec![handed("text", None)]),
+        );
+        let (effects, _) = w.person_writes("request");
+        run = writer_begun(&effects).expect("the request begins the writer");
+        let call = calls_of(&w.returns(run, Came::asks(vec![tool("search")])))[0].0;
+        run = writer_begun(&w.done(call)).expect("the result goes on with the writer");
+        w.returns(run, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    }
+    let effects = w.on(from_other("Four."));
+    assert!(writer_begun(&effects).is_some(), "{:?}", w.decision());
+}
+
+// As the test above, the line's other work being what a later cell sent it back for. Fails where answering a review ends
+// no row.
+#[test]
+fn work_a_later_cell_sent_the_line_back_for_ends_the_exchanges_row() {
+    let mut w = W {
+        flow: reviewed(),
+        work: Work::default(),
+        clock: START,
+    };
+    let (effects, _) = w.person_writes("request");
+    let run = round(&effects).0;
+    let mut checking = round(&w.returns(run, Came::works(vec!["request".into()], vec![handed("text", None)]))).0;
+    w.returns(checking, Came::works(vec!["text".into()], vec![]));
+    for text in ["One.", "Two.", "Three."] {
+        let run = writer_begun(&w.on(from_other(text))).unwrap_or_else(|| panic!("{text} begins no run"));
+        let message = Came::works(vec!["main_agent_messages".into()], vec![handed("text", None)]);
+        checking = round(&w.returns(run, message)).0;
+        let fixing = round(&w.returns(checking, Came::works(vec!["text".into()], vec![handed("review", None)]))).0;
+        checking = round(&w.returns(fixing, Came::works(vec!["review".into()], vec![handed("text", None)]))).0;
+        w.returns(checking, Came::works(vec!["text".into()], vec![]));
+    }
+    let effects = w.on(from_other("Four."));
+    assert!(writer_begun(&effects).is_some(), "{:?}", w.decision());
+}
+
+/// A writer on the line `main`, then two cells of the line `other`, `check`, whose `review` can send the writer back,
+/// and `audit`, which runs on each text, and a merge that runs on what the audit hands in.
+fn audited(audit_requires: &str) -> Compiled {
+    let flow = "name = \"audited\"\norder = [\"write\", \"check\", \"audit\", \"merge\"]\n\
+                [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
+                 watches = [\"request\", \"review\", \"main_owner_messages\", \"main_agent_messages\"]\n\
+                 outputs = [\"text\"]\n[kinds]\nrequest = \"latest\"\nreview = \"latest\"\n\
+                 main_owner_messages = { new_entries = 3 }\nmain_agent_messages = { new_entries = 3 }\n";
+    let check = "title = \"Check\"\nkind = \"agent\"\nline = \"other\"\ntask = \"Check.\"\n\
+                 watches = [\"text\"]\noutputs = [\"review\", \"passed\"]\n[kinds]\ntext = \"latest\"\n";
+    let audit = format!(
+        "title = \"Audit\"\nkind = \"agent\"\nline = \"other\"\ntask = \"Audit.\"\n{audit_requires}\
+         watches = [\"text\"]\noutputs = [\"audited\"]\n[kinds]\ntext = \"latest\"\n"
     );
-    let effects = w.returns(run, Came::works(vec!["request".into()], vec![handed("text", None)]));
-    let next = writer_begun(&effects).expect("the message begins the writer's next run");
-    let started = w.work.records.started_of(next).expect("the run began");
-    assert_eq!(started.basis[&BlockId::from("main_agent_messages")], Some(six));
+    // Until the owner writes `go`, the work rests at the merge, waiting for the owner, and does not stall there.
+    let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nrequires = { go = \"yes\" }\n\
+                 watches = [\"audited\"]\n";
+    let files = [
+        ("lines/main.toml", ""),
+        ("lines/other.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/go.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/review.toml", "shown = true\n"),
+        ("blocks/passed.toml", "values = [\"yes\", \"no\"]\nshown = true\n"),
+        ("blocks/audited.toml", "shown = true\n"),
+        (
+            "../data/of_a_line/owner_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/owner_messages.toml"),
+        ),
+        (
+            "../data/of_a_line/agent_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+        ),
+        ("../agents/acts/merge.toml", "ends_work = true\n"),
+    ];
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&[("write", write), ("check", check), ("audit", &audit), ("merge", merge)]),
+        files: test_support::texts(&files),
+    };
+    compile(&source, &has(&["conversation"]))
+        .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)))
+}
+
+fn a_message_run() -> Came {
+    Came::works(vec!["main_agent_messages".into()], vec![handed("text", None)])
+}
+
+fn passes(passed: &str) -> Came {
+    Came::works(vec!["text".into()], vec![handed("passed", Some(passed))])
+}
+
+fn sends_back() -> Came {
+    Came::works(vec!["text".into()], vec![handed("review", None)])
+}
+
+/// The writer of [`audited`] after three runs for messages of the line `other`, each passed by both later cells but
+/// the last, whose check's round, the run given, is under way.
+fn three_message_runs_then_checking(audit_requires: &str) -> (W, RunId) {
+    let mut w = W {
+        flow: audited(audit_requires),
+        work: Work::default(),
+        clock: START,
+    };
+    let (effects, _) = w.person_writes("request");
+    let run = round(&effects).0;
+    let mut checking = round(&w.returns(run, Came::works(vec!["request".into()], vec![handed("text", None)]))).0;
+    for text in ["One.", "Two.", "Three."] {
+        let after = w.returns(checking, passes("yes"));
+        // No round follows the check's where the audit waits for the owner.
+        if !after.is_empty() {
+            w.returns(round(&after).0, Came::works(vec!["text".into()], vec![]));
+        }
+        let run = writer_begun(&w.on(from_other(text))).unwrap_or_else(|| panic!("{text} begins no run"));
+        checking = round(&w.returns(run, a_message_run())).0;
+    }
+    (w, checking)
+}
+
+// Decision a-message-at-its-limit-starts-no-round-of-its-own: the later cells with work to do run while a message
+// waits, the cell that ends the work does not, and the work then waits for the exchange at the writer, whose release
+// runs it. Fails where the work waits at the writer before the audit ran, or where the merge runs.
+#[test]
+fn a_message_at_its_limit_holds_the_work_only_before_it_would_end() {
+    let (mut w, checking) = three_message_runs_then_checking("");
+    w.on(from_other("Four."));
+    w.on(wrote("go", Outsider::Person, true, Some("yes")));
+    let auditing = round(&w.returns(checking, passes("yes")));
+    assert_eq!(auditing.1, "audit");
+    let audited = Came::works(vec!["text".into()], vec![handed("audited", None)]);
+    assert_eq!(w.returns(auditing.0, audited), []);
+    let decision = w.decision();
+    let decide::Decision::Wait { at, on } = &decision else {
+        panic!("the work does not wait: {decision:?}")
+    };
+    assert_eq!(at.as_str(), "write");
+    let [decide::Waited::Exchange { runs: 3, wait }] = on.as_slice() else {
+        panic!("{on:?}")
+    };
+    assert!(writer_begun(&w.on(Event::ReleaseExchange { wait: wait.clone() })).is_some());
+}
+
+// As the test above, where a later cell's precondition that only cells make hold would leave the work stalled: it
+// waits for the exchange, and the release is taken. Fails where the decision is a stall, which refuses the release.
+#[test]
+fn a_message_at_its_limit_is_waited_for_where_the_work_would_stall() {
+    let (mut w, checking) = three_message_runs_then_checking("requires = { passed = \"yes\" }\n");
+    w.on(from_other("Four."));
+    assert_eq!(w.returns(checking, passes("no")), []);
+    let (_, wait) = exchange_waited(&w).unwrap_or_else(|| panic!("{:?}", w.decision()));
+    assert!(writer_begun(&w.on(Event::ReleaseExchange { wait })).is_some());
+}
+
+// Decision a-message-at-its-limit-starts-no-round-of-its-own: the run a later cell's send-back begins is given the
+// message at its limit. Fails where it is left for a run of its own.
+#[test]
+fn a_run_the_writer_is_sent_back_for_is_given_the_message_at_its_limit() {
+    let (mut w, checking) = three_message_runs_then_checking("");
+    let (_, four) = w.on_and_place(from_other("Four."));
+    let run = writer_begun(&w.returns(checking, sends_back())).expect("the review runs the writer");
+    let started = w.work.records.started_of(run).expect("the run began");
+    assert_eq!(started.basis[&BlockId::from("main_agent_messages")], Some(four));
+}
+
+/// Sends the writer back from the check's round given until it waits at the send-back limit, another agent's message
+/// delivered during each round of the check where `messages` says so.
+fn sent_back_until_held(w: &mut W, mut checking: RunId, messages: bool) {
+    for n in 1..3 {
+        if messages {
+            w.on(from_other(&format!("Again {n}.")));
+        }
+        let run = writer_begun(&w.returns(checking, sends_back())).unwrap_or_else(|| panic!("send-back {n}"));
+        let dealt = vec!["review".into(), "main_agent_messages".into()];
+        checking = round(&w.returns(run, Came::works(dealt, vec![handed("text", None)]))).0;
+    }
+    w.returns(checking, sends_back());
+    let decision = w.decision();
+    assert!(
+        matches!(&decision, decide::Decision::Wait { on, .. }
+            if on.iter().any(|w| matches!(w, decide::Waited::Limit { runs: 3, .. }))),
+        "{decision:?}"
+    );
+}
+
+// Decision every-way-round-has-a-limit: another agent's message between a cell's send-backs starts their count no
+// anew, so a review that never passes stops the work. Fails where the writer runs on.
+#[test]
+fn messages_between_send_backs_leave_the_send_back_limit_counting() {
+    let mut w = W {
+        flow: audited(""),
+        work: Work::default(),
+        clock: START,
+    };
+    let (effects, _) = w.person_writes("request");
+    let run = round(&effects).0;
+    let checking = round(&w.returns(run, Came::works(vec!["request".into()], vec![handed("text", None)]))).0;
+    sent_back_until_held(&mut w, checking, true);
+}
+
+// As the test above, the first send-back's run also carrying a message at its limit. Fails where that run starts the
+// send-backs' count anew.
+#[test]
+fn a_send_back_run_carrying_a_message_at_its_limit_counts_as_a_send_back() {
+    let (mut w, checking) = three_message_runs_then_checking("");
+    w.on(from_other("Four."));
+    sent_back_until_held(&mut w, checking, false);
+}
+
+// Decision a-message-at-its-limit-starts-no-round-of-its-own: where a later cell waits for the owner, the work's wait
+// names the exchange too, so that it can be let go on there. Fails where only what that cell waits for is named.
+#[test]
+fn a_later_wait_for_the_owner_names_the_exchange_at_its_limit_too() {
+    let (mut w, checking) = three_message_runs_then_checking("requires = { go = \"yes\" }\n");
+    w.on(from_other("Four."));
+    assert_eq!(w.returns(checking, passes("yes")), []);
+    let decision = w.decision();
+    let decide::Decision::Wait { at, on } = &decision else {
+        panic!("the work does not wait: {decision:?}")
+    };
+    assert_eq!(at.as_str(), "audit");
+    let [
+        decide::Waited::Precondition { .. },
+        decide::Waited::Exchange { wait, .. },
+    ] = on.as_slice()
+    else {
+        panic!("{on:?}")
+    };
+    assert!(writer_begun(&w.on(Event::ReleaseExchange { wait: wait.clone() })).is_some());
+}
+
+// As the test above, where the later cell waits only for the result of its call, which comes by itself: the wait names
+// no exchange. Fails where every later wait names it.
+#[test]
+fn a_later_wait_for_a_result_names_no_exchange() {
+    let (mut w, checking) = three_message_runs_then_checking("");
+    w.on(from_other("Four."));
+    let auditing = round(&w.returns(checking, passes("yes"))).0;
+    w.returns(auditing, Came::asks(vec![tool("search")]));
+    let decision = w.decision();
+    assert!(
+        matches!(&decision, decide::Decision::Wait { at, on }
+            if at.as_str() == "audit" && matches!(on.as_slice(), [decide::Waited::Halt { .. }])),
+        "{decision:?}"
+    );
+}
+
+// Decision every-way-round-has-a-limit, and design document `data-and-context`, 45: a run that only asks for a tool is
+// no other work of the line, so messages the writer each uses a tool for before it deals with them still reach the limit
+// of three, a message put into the third's second round counting with it. Fails where the run a tool's result begins
+// ends the row, and a fourth message begins a run.
+#[test]
+fn messages_the_line_uses_a_tool_for_still_reach_the_exchanges_limit() {
+    let mut w = W {
+        flow: held_after_writing(),
+        work: Work::default(),
+        clock: START,
+    };
+    let (effects, _) = w.person_writes("request");
+    let run = writer_begun(&effects).expect("the request begins the writer");
+    w.returns(run, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    for text in ["One.", "Two.", "Three."] {
+        let run = writer_begun(&w.on(from_other(text))).unwrap_or_else(|| panic!("{text} begins no run"));
+        let call = calls_of(&w.returns(run, Came::asks(vec![tool("search")])))[0].0;
+        let run = writer_begun(&w.done(call)).expect("the result goes on with the writer");
+        if text == "Three." {
+            put_into(&mut w, run, "And.");
+        }
+        w.returns(run, a_message_run());
+    }
+    let effects = w.on(from_other("Four."));
+    assert_eq!(writer_begun(&effects), None, "a fourth run of the exchange began");
+    assert!(matches!(exchange_waited(&w), Some((3, _))), "{:?}", w.decision());
+}
+
+// Decision a-message-at-its-limit-starts-no-round-of-its-own: another sender's messages each begin a run, which carries
+// what waits at its limit, but such a run is no other work of the line: the first sender stays at its limit after each,
+// and the second reaches its own after three, so that two senders taking turns do not go on for ever. Fails where the
+// first sender's messages block the second's, or where either sender begins a run past its limit.
+#[test]
+fn two_senders_taking_turns_each_stop_at_their_limit() {
+    let mut w = three_runs_of_an_exchange();
+    assert_eq!(writer_begun(&w.on(from_other("Six."))), None);
+    let from_architect = |text: &str| Event::Talked {
+        who: work::talk::Who::Architect,
+        to: work::talk::Who::Line("main".into()),
+        after: 0,
+        text: text.to_string(),
+    };
+    for text in ["Seven.", "Eight.", "Nine."] {
+        let run = writer_begun(&w.on(from_architect(text))).unwrap_or_else(|| panic!("{text} begins no run"));
+        w.returns(run, a_message_run());
+        assert_eq!(writer_begun(&w.on(from_other(text))), None, "after {text}");
+    }
+    let effects = w.on(from_architect("Ten."));
+    assert_eq!(writer_begun(&effects), None, "a fourth run of the second sender began");
+    assert!(matches!(exchange_waited(&w), Some((3, _))), "{:?}", w.decision());
 }

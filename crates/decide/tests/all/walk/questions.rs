@@ -132,8 +132,8 @@ fn a_message_behind_what_a_round_is_given_runs_no_held_cell() {
     assert_eq!(reasons(&w.decide()).0, "research");
 }
 
-// A message withheld because its exchange is at the limit is told to no round, wherever it stands in the queue: behind a
-// message left undealt it releases nothing. Fails where it enters the held cell again for the same first message.
+// A message whose exchange is at the limit begins no run by itself: behind a message left undealt it releases nothing,
+// though the run another sender's message begins is told it too. Fails where it enters the held cell again for itself.
 #[test]
 fn a_withheld_message_behind_an_undealt_one_runs_no_held_cell() {
     let mut research = hearing_research();
@@ -151,17 +151,116 @@ fn a_withheld_message_behind_an_undealt_one_runs_no_held_cell() {
         w.finish_dealing("research", &["messages"], &[]);
     }
     w.questions("research", "which", true);
-    let given = w.architect_says("messages");
+    w.architect_says("messages");
     let withheld = w.agent_says("messages", "other");
-    let at_limit =
-        |w: &World, at| decide::exchange_at_limit(&w.flow, &w.records, &"research".into(), &"messages".into(), at);
-    assert!(at_limit(&w, withheld) && !at_limit(&w, given));
     assert_eq!(reasons(&w.decide()).0, "research");
     w.start("research");
     let told = w.records.started.iter().last().expect("the run").basis[&BlockId::from("messages")];
-    assert_eq!(told, Some(given));
+    assert_eq!(told, Some(withheld));
     w.finish_dealing("research", &[], &[]);
     assert_eq!(w.decide(), waits_for("research", "which"));
+    // A new message of the exchange at its limit releases nothing either.
+    w.agent_says("messages", "other");
+    assert_eq!(w.decide(), waits_for("research", "which"));
+}
+
+// The walk goes on past a message at its limit, but not to a cell that takes the turn: a run at rest of one is not
+// continued, and the work waits where the message does. Fails where the run goes on with the message unread.
+#[test]
+fn a_run_at_rest_of_a_cell_that_takes_the_turn_waits_for_a_message_at_its_limit() {
+    let mut research = hearing_research();
+    research.limit = 2;
+    let mut check = cell("check", &["plan"], &["verdict"]);
+    check.turn = true;
+    let mut w = World::with_gate(vec![research, check]);
+    w.answering("research answered");
+    w.written_outside("messages", "conversation");
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    for _ in 0..2 {
+        w.agent_says("messages", "other");
+        w.start("research");
+        w.finish_dealing("research", &["messages"], &[]);
+    }
+    let run = w.start("check");
+    w.returns("check");
+    assert_eq!(w.decide(), go_on("check", run));
+    w.agent_says("messages", "other");
+    let waits = w.decide();
+    assert!(
+        matches!(
+            &waits,
+            Decision::Wait { at, on } if at.as_str() == "research" && matches!(on.as_slice(), [Waited::Exchange { .. }])
+        ),
+        "{waits:?}"
+    );
+}
+
+// As the test above, of a cell that ends the work and takes no turn: its run at rest is not continued either. Fails
+// where only a cell that takes the turn is held.
+#[test]
+fn a_run_at_rest_of_a_cell_that_ends_the_work_waits_for_a_message_at_its_limit() {
+    let mut research = hearing_research();
+    research.limit = 2;
+    let mut merge = cell("merge", &["plan"], &["verdict"]);
+    merge.ends = true;
+    let mut w = World::new(vec![research, merge]);
+    w.answering("research answered");
+    w.written_outside("messages", "conversation");
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    for _ in 0..2 {
+        w.agent_says("messages", "other");
+        w.start("research");
+        w.finish_dealing("research", &["messages"], &[]);
+    }
+    let run = w.start("merge");
+    w.returns("merge");
+    assert_eq!(w.decide(), go_on("merge", run));
+    w.agent_says("messages", "other");
+    let waits = w.decide();
+    assert!(
+        matches!(
+            &waits,
+            Decision::Wait { at, on } if at.as_str() == "research" && matches!(on.as_slice(), [Waited::Exchange { .. }])
+        ),
+        "{waits:?}"
+    );
+}
+
+// Another agent's message between a review's send-backs neither starts their count anew nor makes the run it is new to
+// other than a way round, for the walk and for the independent reading. Fails where either of the two does.
+#[test]
+fn the_walk_and_the_reading_hold_a_send_back_limit_across_messages() {
+    let mut implement = cell("implement", &["plan", "opinions", "messages"], &["code"]);
+    implement.limit = 2;
+    implement.told_at_most = [("messages".into(), NonZeroU32::new(20).expect("twenty"))].into();
+    let mut w = World::with_gate(vec![implement, cell("review", &["code"], &["opinions"])]);
+    w.written_outside("messages", "conversation");
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.agent_says("messages", "other");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.agent_says("messages", "other");
+    assert_eq!(
+        w.decide(),
+        Decision::Wait {
+            at: "implement".into(),
+            on: vec![Waited::Limit {
+                runs: 2,
+                by: "review".into()
+            }],
+        }
+    );
+    let place = w.tick();
+    let reading = Reading::new(&w.flow, &w.records);
+    let reasons = reading.reasons(&w.flow.cells()[0], place);
+    assert!(reading.at_limit(&w.flow, 0, &reasons), "{reasons:?}");
 }
 
 /// Whether the walk enters the research, the independent reading giving the same reasons, and none where it waits.

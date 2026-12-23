@@ -3066,10 +3066,11 @@ fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() 
     );
 }
 
-// The limit is a number of paid deliveries, independent of the number of
-// entries in a delivery. The next sender's entry must not escape in its tail.
+// The limit is a number of paid deliveries, independent of the number of entries in a delivery. At the limit the
+// messages begin no run of their own: the other work goes on, and the next run the line has for something else is given
+// them.
 #[test]
-fn fresh_messages_stop_at_the_receiving_lines_limit_and_leave_the_owner_free_to_ask() {
+fn fresh_messages_stop_beginning_runs_at_the_receiving_lines_limit_and_ride_on_the_next() {
     use work::talk::Who;
     let (mut sim, review) = until("P1");
     tried(&mut sim, &review);
@@ -3085,27 +3086,20 @@ fn fresh_messages_stop_at_the_receiving_lines_limit_and_leave_the_owner_free_to_
         sim.tries(&run, 1, input.fills);
         sim.hands_in(&run, &[]);
     }
-    let decision = decide::decide(&sim.flow.flow, &sim.work.records);
-    assert!(sim.round().is_none(), "a fourth paid delivery began: {decision:?}");
-    let wait = format!("{decision:?}");
-    for part in ["Exchange", "architect", "engineer", "runs: 3"] {
-        assert!(wait.contains(part), "{wait}");
-    }
+    let other = sim.round().expect("the review of the plan against the tree goes on");
+    assert_eq!(other.cell.as_str(), "P2");
     sim.take(item_message(Who::Owner, "engineer", "What is waiting?"));
-    let run = sim.round().expect("owner messages can run");
-    let input = sim.enter(&run, true);
-    assert!(input.text.contains("What is waiting?"));
-    assert!(!input.text.contains("Request 10."));
-    sim.tries(&run, 1, input.fills);
-    sim.replies(run.run, "The next two requests.");
-    sim.hands_in(&run, &[]);
-    let resumed = sim.round().expect("the owner intervened");
-    let text = sim.enter(&resumed, true).text;
+    tried(&mut sim, &other);
+    sim.hands_in(&other, &[("tree_ok", "", Some("yes"))]);
+    let run = sim.round().expect("the owner's words run the line");
+    assert_eq!(sim.line(&run), "engineer");
+    let text = sim.enter(&run, true).text;
+    assert!(text.contains("What is waiting?"), "{text}");
     assert!(text.contains("Request 10.") && text.contains("Request 11."), "{text}");
 }
 
 #[test]
-fn a_second_sender_uses_its_own_allowance_without_releasing_the_first() {
+fn a_second_senders_message_begins_a_run_that_is_given_the_first_senders_too() {
     use work::talk::Who;
     let (mut sim, review) = until("P1");
     tried(&mut sim, &review);
@@ -3127,8 +3121,9 @@ fn a_second_sender_uses_its_own_allowance_without_releasing_the_first() {
     let run = sim.round().expect("the reviewer still has its allowance");
     let input = sim.enter(&run, true);
     assert!(input.text.contains("A different check."));
-    assert!(!input.text.contains("Beyond the allowance."), "{}", input.text);
+    assert!(input.text.contains("Beyond the allowance."), "{}", input.text);
     sim.tries(&run, 1, input.fills);
     sim.hands_in(&run, &[]);
-    assert!(sim.round().is_none());
+    let other = sim.round().expect("the review of the plan against the tree goes on");
+    assert_eq!(other.cell.as_str(), "P2");
 }

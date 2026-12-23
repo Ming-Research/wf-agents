@@ -310,6 +310,7 @@ impl Copies for BlockAt {
             empty,
             candidates,
             spoken: _,
+            of_agents: _,
         } = self;
         versions.copies() + people.copies() + value_changes.copies() + empty.copies() + candidates.copies()
     }
@@ -453,8 +454,16 @@ impl CellAt {
     /// returns were taken, after its last round ended, owed where no run of the cell that finished was given them, and
     /// whether it asked for none, which puts it in the list of those that did not. The runs of a cell are taken in in
     /// the order of their finishes.
-    fn took(&mut self, records: &Records, start: &Started, finish: &Finished, run: &RunAt, did: &RunDid) {
-        if start.because.iter().any(Cause::forward) {
+    fn took(
+        &mut self,
+        blocks: &BTreeMap<BlockId, BlockAt>,
+        records: &Records,
+        start: &Started,
+        finish: &Finished,
+        run: &RunAt,
+        did: &RunDid,
+    ) {
+        if start.because.iter().any(|cause| goes_forward(blocks, cause)) {
             self.forward.raise(finish.at, start.at);
         }
         let told = |block: &BlockId| told_of(records, start, did.put_in.all(), block, None);
@@ -568,6 +577,8 @@ struct BlockAt {
     /// The latest place a person or the outside wrote the block with something in it: of a cell's words, the owner's
     /// latest words, which read every reply of the cell before them ([`Records::bearing_on`]).
     spoken: Option<Seq>,
+    /// Whether it holds other agents' messages to a line: a version of it was written with the two roles of an exchange.
+    of_agents: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -761,6 +772,7 @@ impl Index {
         let mut blocks: BTreeMap<BlockId, Collected> = BTreeMap::new();
         for (i, w) in records.written.tail_from(0).iter().enumerate() {
             let collected = named(&mut blocks, &w.block);
+            collected.of_agents |= w.exchange.is_some();
             let version = VersionAt {
                 at: w.at,
                 write: WriteAt::Written(i),
@@ -788,6 +800,7 @@ impl Index {
                     mut versions,
                     mut people,
                     spoken,
+                    of_agents,
                 } = collected;
                 versions.sort_by_key(|(v, _)| v.at);
                 people.sort();
@@ -806,6 +819,7 @@ impl Index {
                     empty: empty.into(),
                     candidates: candidates.into(),
                     spoken,
+                    of_agents,
                 };
                 (block, at)
             })
@@ -836,6 +850,7 @@ impl Index {
                 // default: a run that no halt, version put in or telling names asked for and was given none.
                 let did = index.did.get(&f.run).unwrap_or(&no_did);
                 cell.took(
+                    &index.blocks,
                     records,
                     records.started.at(start),
                     records.finished.at(f.finish),
@@ -970,6 +985,16 @@ impl Index {
             }
         }
     }
+}
+
+fn of_agents(blocks: &BTreeMap<BlockId, BlockAt>, block: &BlockId) -> bool {
+    blocks.get(block).is_some_and(|b| b.of_agents)
+}
+
+/// Whether the reason of a run goes forward ([`Cause::forward`]) and so starts the rows of send-backs anew: another
+/// agent's message does not, or a message and a send-back would start each other's limits anew without end.
+fn goes_forward(blocks: &BTreeMap<BlockId, BlockAt>, cause: &Cause) -> bool {
+    cause.forward() && !matches!(cause, Cause::Changed { block, .. } if of_agents(blocks, block))
 }
 
 /// Whether the entries of a list are in the order of their places, each after the one before it.
@@ -1127,6 +1152,7 @@ impl PartialEq for BlockAt {
             && self.empty == other.empty
             && self.candidates == other.candidates
             && self.spoken == other.spoken
+            && self.of_agents == other.of_agents
     }
 }
 
@@ -1141,6 +1167,7 @@ struct Collected {
     versions: Vec<Placed>,
     people: Vec<Seq>,
     spoken: Option<Seq>,
+    of_agents: bool,
 }
 
 /// The entry of the cell, block or other name, made where it has none. The name is copied only then: the map's entry
@@ -1822,12 +1849,23 @@ impl<'a> Indexed<'a> {
         all.take(self.read_of(all, |at| *at)).last().copied()
     }
 
+    /// Whether the reason of a run goes forward, as [`goes_forward`] says.
+    pub(crate) fn goes_forward(&self, cause: &Cause) -> bool {
+        self.note();
+        goes_forward(&self.index.blocks, cause)
+    }
+
     /// The latest start of a run of the cell that finished and had a reason that goes forward.
     pub(crate) fn forward(&self, cell: &CellId) -> Option<Seq> {
         self.note();
         let kept = self.cell(cell).and_then(|c| c.forward.before(self.before));
         let supposed = (self.supposed_of(cell))
-            .filter(|s| s.start.because.iter().any(Cause::forward))
+            .filter(|s| {
+                s.start
+                    .because
+                    .iter()
+                    .any(|cause| goes_forward(&self.index.blocks, cause))
+            })
             .map(|s| s.start.at);
         kept.max(supposed)
     }

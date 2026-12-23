@@ -555,10 +555,20 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     // What only a source outside the work can make hold, of the cells passed, which holds back whatever the walk comes
     // to after them.
     let mut held: Vec<Waited> = Vec::new();
+    // The exchanges at their limit whose messages alone were new to the cells passed, with the first of those cells:
+    // the walk goes on past them, to work that does not wait for them.
+    let mut withheld: Option<(CellId, Vec<Waited>)> = None;
     for (i, cell) in cells.iter().enumerate() {
         // A cell that is skipped holds nothing, its questions included: nothing runs it to take the answer.
         if !walk.applies(i) {
             continue;
+        }
+        // Nothing takes the turn or ends the work while a message waits: the work waits where the message does.
+        if let Some(waiting) = &withheld
+            && (cell.turn || flow.ending().contains(&cell.id))
+            && walk.comes_to(i)
+        {
+            return waits_at(waiting, &held);
         }
         let (gates, outside) = walk.unmet(i);
         for waited in outside {
@@ -573,7 +583,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
                     on.push(waited.clone());
                 }
             }
-            walk.waiting(i, on)
+            with_withheld(walk.waiting(i, on), withheld.as_ref(), &held)
         };
         if let Some(run) = ix.open().find(|r| r.at_rest() && r.started.cell == cell.id) {
             let mut on = walk.open_calls(&run);
@@ -589,18 +599,35 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         // A question the cell waits for holds the work at the cell until it is answered, and the results of its calls
         // until they are in: the cell is entered meanwhile only for the owner turning to it, and no later cell runs.
         let (mut because, mut on) = walk.entering(i);
-        // Owner input and independent work can still run. No such run
-        // receives the withheld prefix, and it stays due until consumed.
-        let stopped = walk.exchange_wait(cell);
+        // The limit of an exchange holds back only a run for messages alone: one that anything else pays for is given
+        // them too.
+        let messages = flow.line_input(&cell.id, false);
+        let alone = because
+            .iter()
+            .all(|why| matches!(why, Cause::Changed { block, .. } if Some(block) == messages));
+        let stopped = alone.then(|| walk.exchange_wait(cell)).flatten();
         if stopped.is_some() {
-            let messages = flow.line_input(&cell.id, false);
-            because.retain(|why| !matches!(why, Cause::Changed { block,.. } if Some(block)==messages));
+            because.clear();
         }
         // A precondition that does not hold holds the work at its cell whether or not something new runs the cell: a
         // gate guards what comes after it as much as its own cell.
         on.extend(gates);
         if because.is_empty() {
-            on.extend(stopped);
+            match stopped {
+                // The message is all the cell has: the work waits for it here only where it would take the turn or
+                // end the work, or where nothing after it can go on.
+                Some(stopped) if on.is_empty() => {
+                    let (_, waits) = withheld.get_or_insert_with(|| (cell.id.clone(), Vec::new()));
+                    waits.push(stopped);
+                    if let Some(waiting) = &withheld
+                        && (cell.turn || flow.ending().contains(&cell.id))
+                    {
+                        return waits_at(waiting, &held);
+                    }
+                    continue;
+                }
+                stopped => on.extend(stopped),
+            }
             if on.is_empty() {
                 continue;
             }
@@ -608,7 +635,6 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         }
         on.extend(walk.at_limit(cell, &because));
         if !on.is_empty() || !held.is_empty() {
-            on.extend(stopped);
             return wait(on);
         }
         // A pause holds back the run, unless it is for the owner's words to the cell:
@@ -641,7 +667,44 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
             basis: walk.basis(cell),
         };
     }
-    walk.stalled_at_the_end()
+    match &withheld {
+        Some(waiting) => waits_at(waiting, &held),
+        None => walk.stalled_at_the_end(),
+    }
+}
+
+/// The work waiting, at the first cell passed with a message at its exchange's limit, for each such exchange to be let
+/// go on, and for what else holds it back.
+fn waits_at((at, waits): &(CellId, Vec<Waited>), held: &[Waited]) -> Decision {
+    let mut on = waits.clone();
+    on.extend(held.iter().filter(|waited| !waits.contains(waited)).cloned());
+    Decision::Wait { at: at.clone(), on }
+}
+
+/// A wait the walk came to after passing messages at their exchanges' limits, naming those exchanges too where a person
+/// or a source outside the work is waited for, so that they can be let go on; where it would be a stall, the messages
+/// are what can still move the work, and it waits for them. A wait that passes by itself, for a call, a slot, the turn or
+/// more to gather, is left as it is.
+fn with_withheld(decision: Decision, withheld: Option<&(CellId, Vec<Waited>)>, held: &[Waited]) -> Decision {
+    let Some(waiting) = withheld else {
+        return decision;
+    };
+    match decision {
+        Decision::Wait { at, mut on } => {
+            let by_itself = |waited: &Waited| {
+                matches!(
+                    waited,
+                    Waited::Halt { on: None, .. } | Waited::Turn(_) | Waited::Slot | Waited::Gathering { .. }
+                )
+            };
+            if !on.iter().all(by_itself) {
+                on.extend(waiting.1.iter().cloned());
+            }
+            Decision::Wait { at, on }
+        }
+        Decision::Stalled { .. } => waits_at(waiting, held),
+        other => other,
+    }
 }
 
 /// How [`stuck_blocks`] reads the work's questions, as they will stand once the return under check is taken.
@@ -1095,16 +1158,6 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
 /// This reads only the line, so choosing a receiver never needs to make a scheduling decision.
 pub fn reached(flow: &Flow, records: &Records, cells: &[CellId]) -> Option<CellId> {
     records.with_index(|index, _, _| Walk::new(flow, Indexed::new(records, index)).reached(cells))
-}
-
-/// Whether the message at this place of the line's input of agents' messages, `block`, waits for the exchange it
-/// belongs to to be let go on, its line's cell having reached its limit of runs in it; false of a cell the flow does
-/// not have, and of a version that is no agent's message.
-pub fn exchange_at_limit(flow: &Flow, records: &Records, cell: &CellId, block: &BlockId, at: Seq) -> bool {
-    records.with_index(|index, _, _| {
-        let walk = Walk::new(flow, Indexed::new(records, index));
-        (flow.place(cell)).is_some_and(|i| walk.exchange_at_limit(&flow.cells()[i], block, at))
-    })
 }
 
 /// Whether the cell's condition is met now, so that what runs it would run it; false of a cell the flow does not
@@ -2126,8 +2179,9 @@ impl<'a> Walk<'a> {
         (was, new)
     }
 
-    /// Read the finishes on one line backwards, including a supposed finish.
-    /// Count each batch just once per sender. A tool continuation is not progress.
+    /// Read the finishes on one line backwards, including a supposed finish: how many runs, up to the limit, the pair's
+    /// messages have reached in a row. The row ends at a run that dealt with other work of the line, of which only what
+    /// was put into its round counts.
     fn exchange_runs(&self, block: &BlockId, versions: Versions<'a>, pair: &crate::Exchange, limit: u32) -> u32 {
         let ix = self.ix();
         let released = ix.exchange_release(pair);
@@ -2166,15 +2220,13 @@ impl<'a> Walk<'a> {
                     let k = ix.first_from(versions, p.version);
                     p.block == *block && k < versions.count() && ix.raw(versions, k).exchange == Some(pair)
                 });
-            let mut continuation = false;
             let mut progress = false;
             let mut received = false;
             let mut intervened = false;
             for cause in &start.because {
                 match cause {
-                    Cause::Results { .. } => continuation = true,
+                    Cause::Results { .. } => {}
                     Cause::Changed { block: b, was, .. } if b == block => {
-                        continuation = true;
                         if consumed(b)
                             && let Some(through) = ix.told(&fin.run, b)
                         {
@@ -2187,20 +2239,16 @@ impl<'a> Walk<'a> {
                         }
                     }
                     Cause::Changed { block: b, .. } if owner(b) => intervened = true,
-                    Cause::Changed {
-                        block: b,
-                        behind: false,
-                        ..
-                    } if consumed(b) => progress = true,
+                    Cause::Changed { block: b, .. } if consumed(b) => progress = true,
                     _ => {}
                 }
             }
             if intervened {
                 break;
             }
-            // A run that began for progress of the line's own ends the exchange before it: only what was put into it
-            // counts.
-            if progress && !continuation {
+            // A run that dealt with other work of the line, asked for by a tool's result or sent back by a later cell
+            // as any, ends the row before it: only what was put into it counts.
+            if progress {
                 count += u32::from(put);
                 break;
             }
@@ -2209,59 +2257,46 @@ impl<'a> Walk<'a> {
         count
     }
 
-    /// Whether the exchange the agent's message at this place belongs to is at the cell's limit, so that the message
-    /// waits for the owner or the overseer to let the exchange go on, given to no round, not even one under way.
-    fn exchange_at_limit(&self, cell: &Cell, block: &BlockId, at: Seq) -> bool {
-        let ix = self.ix();
-        let Some(versions) = ix.block(block) else {
-            return false;
-        };
-        let k = ix.first_from(versions, at);
-        if k >= versions.count() {
-            return false;
-        }
-        let Some(pair) = ix.raw(versions, k).exchange else {
-            return false;
-        };
-        self.exchange_runs(block, versions, pair, cell.limit) >= cell.limit
-    }
-
-    /// The exclusive end of the prefix this cell may acquire. Split a batch
-    /// before a blocked sender, even if the earlier sender still has room.
-    fn prefix(&self, cell: &Cell, block: &BlockId, versions: Versions<'a>) -> (usize, Option<Waited>) {
+    /// The places among the versions of a line's input of those a round of the cell would be told: the earliest the
+    /// cell has not consumed, so many as its bound.
+    fn pending(&self, cell: &Cell, block: &BlockId, versions: Versions<'a>) -> std::ops::Range<usize> {
         let ix = self.ix();
         let start = match self.consumed(&cell.id, block) {
             Some(at) => ix.first_from(versions, at) + 1,
             None => 0,
         };
-        let end = (start + cell.told_at_most[block].get() as usize).min(versions.count());
-        if !self.flow.is_words(block) {
-            let mut counted = BTreeMap::new();
-            for k in start..end {
-                let v = ix.raw(versions, k);
-                let pair = v.exchange.expect("an agent message carries both roles");
-                let runs = *counted
-                    .entry(pair)
-                    .or_insert_with(|| self.exchange_runs(block, versions, pair, cell.limit));
-                if runs >= cell.limit {
-                    let wait = crate::ExchangeWait {
-                        pair: pair.clone(),
-                        version: v.at,
-                    };
-                    return (k, (k == start).then_some(Waited::Exchange { runs, wait }));
-                }
-            }
-        }
-        (end, None)
+        start..(start + cell.told_at_most[block].get() as usize).min(versions.count())
     }
 
+    /// The wait for the exchange of the first message a round of the cell would be told, where each of them belongs to
+    /// an exchange at the cell's limit, so that they alone begin no run; none where one of them does not, or there is
+    /// no agent's message to tell.
     fn exchange_wait(&self, cell: &Cell) -> Option<Waited> {
         let block = self.flow.line_input(&cell.id, false)?;
         let versions = self.ix().block(block)?;
         if !self.receives(&cell.id, block) {
             return None;
         }
-        self.prefix(cell, block, versions).1
+        let mut counted = BTreeMap::new();
+        let mut first = None;
+        for k in self.pending(cell, block, versions) {
+            let v = self.ix().raw(versions, k);
+            let pair = v.exchange.expect("an agent message carries both roles");
+            let runs = *counted
+                .entry(pair)
+                .or_insert_with(|| self.exchange_runs(block, versions, pair, cell.limit));
+            if runs < cell.limit {
+                return None;
+            }
+            first.get_or_insert_with(|| Waited::Exchange {
+                runs,
+                wait: crate::ExchangeWait {
+                    pair: pair.clone(),
+                    version: v.at,
+                },
+            });
+        }
+        first
     }
 
     /// The version the cell's run starts from, and is told of, of each block that runs it or that it may write: the
@@ -2277,10 +2312,7 @@ impl<'a> Walk<'a> {
                 }
                 // Each write is a fresh entry from outside. Take only the oldest pending prefix,
                 // without walking the rest of a long queue or repeating a completed delivery.
-                let (end, wait) = self.prefix(cell, b, versions);
-                if wait.is_some() {
-                    return None;
-                }
+                let end = self.pending(cell, b, versions).end;
                 return (end > 0).then(|| self.ix().raw(versions, end - 1).at);
             }
             let queued = cell.told_at_most.get(b).and_then(|most| {
@@ -2700,16 +2732,36 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether a run of the cell at this place would be told of a message of the line's queue later than `told`, the
-    /// latest a run of it was. A message beyond what one round is given, or withheld because its exchange is at the
-    /// limit, is given to no round until those before it are dealt with: a run entered for it would be told only what
-    /// the last one was.
+    /// latest a run of it was, that itself may begin one. A message beyond what one round is given is told to no round
+    /// until those before it are dealt with: a run entered for it would be told only what the last one was. One of an
+    /// exchange at its limit begins no run of its own.
     fn receives_past(&self, i: usize, block: &BlockId, told: Option<Seq>) -> bool {
         let cell = &self.flow.cells()[i];
         let Some(versions) = self.ix().block(block) else {
             return false;
         };
-        let (end, wait) = self.prefix(cell, block, versions);
-        wait.is_none() && end > 0 && Some(self.ix().raw(versions, end - 1).at) > told
+        let mut counted = BTreeMap::new();
+        self.pending(cell, block, versions).any(|k| {
+            let v = self.ix().raw(versions, k);
+            Some(v.at) > told
+                && (self.flow.is_words(block)
+                    || v.exchange.is_some_and(|pair| {
+                        *counted
+                            .entry(pair)
+                            .or_insert_with(|| self.exchange_runs(block, versions, pair, cell.limit))
+                            < cell.limit
+                    }))
+        })
+    }
+
+    /// Whether the walk, coming to the cell at this place, would do anything at it but pass it.
+    fn comes_to(&self, i: usize) -> bool {
+        let id = &self.flow.cells()[i].id;
+        let (because, on) = self.entering(i);
+        !because.is_empty()
+            || !on.is_empty()
+            || !self.unmet(i).0.is_empty()
+            || self.ix().open().any(|r| r.at_rest() && r.started.cell == *id)
     }
 
     /// The calls the cell at this place is owed the results of, in the order they were made, and those of them that
@@ -2975,7 +3027,7 @@ impl<'a> Walk<'a> {
     /// count since the owner last let the cell go on.
     fn at_limit(&self, cell: &Cell, because: &[Cause]) -> Option<Waited> {
         let let_go = self.ix().let_go(&cell.id);
-        if way_round(because)
+        if way_round(because, |cause| self.ix().goes_forward(cause))
             && let Some(waited) = self.sent_back_to_the_limit(cell, because, let_go)
         {
             return Some(waited);
@@ -3190,8 +3242,8 @@ pub fn asked_in_call_row(records: &Records, cell: &CellId) -> Vec<HaltId> {
     })
 }
 
-/// Whether a run for these reasons is a way round: something new runs it, and every new version was written by a cell
-/// after it.
-fn way_round(because: &[Cause]) -> bool {
-    because.iter().any(|c| matches!(c, Cause::Changed { .. })) && !because.iter().any(Cause::forward)
+/// Whether a run for these reasons is a way round: something new runs it, and no reason goes forward: every new
+/// version was written by a cell after it or is other agents' messages.
+fn way_round(because: &[Cause], goes_forward: impl Fn(&Cause) -> bool) -> bool {
+    because.iter().any(|c| matches!(c, Cause::Changed { .. })) && !because.iter().any(goes_forward)
 }

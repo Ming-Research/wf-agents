@@ -35,6 +35,11 @@ Five limits hold a work for a person: a sender's send-backs, a run's rejected re
 - replaced: Counting all of a cell's ways round together, whoever sent it back, was on main; the owner changed it, because a work stopped at five send-backs from three different reviews, each mended in one round (data: `research/send-back-per-judge-measured.md`).
 - rejected: an agent proposed four returns in a row as the limit of leaves; the architect rejected it for the owner, because it stops none of the loop that showed the fault, which changes shape after its third return (data: `research/leaves-limit-measured.md`).
 
+### decision a-message-at-its-limit-starts-no-round-of-its-own
+A message at its exchange's limit starts no round of its own; a round run anyway gets it, and it holds the work only before a turn or ending cell, or where nothing else can go on.
+- replaced: A limit that cut the line's message queue and kept messages out of rounds run or under way for other things was on main; the architect changed it for the owner, because a withheld message then cost a round of its own.
+- replaced: The work waiting at the receiving cell as soon as a message there was at its limit was on main; the architect changed it for the owner, because reviews and checks with work to do stopped for one message too many.
+
 ### decision the-limit-of-calls-is-the-line-of-the-cells-history
 A cell's consecutive runs that only ask for calls, with no verified progress or new request, are limited by its own or the flow's history, recorded with each return, or by the flow's limit until then.
 - replaced: Counting every run that only asked for calls toward the limit was on main; the architect changed it for the owner, because successful actions exhausted the limit while more of the same batch still blocked work.
