@@ -290,6 +290,7 @@ impl Inner {
             profile.path(),
             &of,
             credential,
+            profile.path(),
             &[],
         );
         command.envs(using.program.isolated_environment());

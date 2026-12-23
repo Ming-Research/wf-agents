@@ -263,8 +263,11 @@ struct Inner<H> {
     /// What the acts write, as `agents/acts/` beside the flows says.
     words: Words,
     data: PathBuf,
-    /// The installation's part of the names of the works' branches and worktrees.
+    /// The installation's part of the names of the works' branches, worktrees and temporary directories.
     tag: String,
+    /// The temporary directory in which each work has its own ([`crate::tools::work_dir`]): the machine's, or a
+    /// test's own.
+    temp: PathBuf,
     /// Held while an act, the watch of main or a call of the tool `run_tests` works in the repository; the tools and the
     /// forks of the agents are given it ([`Acts::repository`]).
     repository: Arc<Mutex<()>>,
@@ -305,6 +308,7 @@ impl<H: Host> Acts<H> {
                 words,
                 data,
                 tag,
+                temp: std::env::temp_dir(),
                 repository: Arc::new(Mutex::new(())),
                 held: Held::new(),
                 merged: Notify::new(),
@@ -1032,7 +1036,7 @@ impl<H: Host> Inner<H> {
     }
 
     /// Lets go of what the acts made for the work, which has ended, holding the repository: the host lets go of what it
-    /// holds for it, and its worktrees are taken away. Tried once: what fails is said, and is not tried again unseen.
+    /// holds for it, and its worktrees and temporary directory are taken away. Tried once: what fails is said, and is not tried again unseen.
     async fn release(&self, release: &Release) -> Result<(), String> {
         let place = git::place(&self.data, &self.tag, release.work);
         let name = name(&release.flow, &release.kept, release.work, &self.project.commits)?;
@@ -1056,7 +1060,8 @@ impl<H: Host> Inner<H> {
             _ => Ended::Unmerged,
         };
         self.host.end(&branch, ended).await?;
-        git::remove(&self.project, &place).await
+        git::remove(&self.project, &place).await?;
+        crate::tools::remove_work_dir(&crate::tools::work_dir(&self.temp, &self.tag, release.work)).await
     }
 }
 

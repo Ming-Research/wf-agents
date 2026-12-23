@@ -267,6 +267,7 @@ impl Inner {
             &rehearsal.work,
             planned.of,
             planned.credential,
+            root.path(),
             &[],
         );
         keep_out(&mut command, using.program.as_ref(), &rehearsal);

@@ -34,13 +34,19 @@ async fn a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may
     assert!(plan.of("Plan") && review.of("Review"));
 
     // Every round is given what the flows' words say agents may do, turned into the program's own flags, with the
-    // work's worktree and the engine's own temporary directory written as absolute paths without a trailing slash, and the arguments that isolate the program
+    // work's worktree and the work's own temporary directory written as absolute paths without a trailing slash, and the arguments that isolate the program
     // from the owner's tools and settings: the settings hold no argument. Each is what the installation's arguments gave
     // before they were the engine's. Every round is refused the agents' program the installation names, which here is
-    // the fake program's path and no other name. Reference: the installation's former arguments.
-    let temp = std::env::temp_dir();
-    let temp = temp.to_string_lossy();
-    let temp = temp.trim_end_matches('/');
+    // the fake program's path and no other name. Reference: the installation's former arguments. The temporary
+    // directory is the work's own, under the machine's by the installation's tag, which the worktree's name ends with,
+    // and the program is given it as `TMPDIR`, made before it starts.
+    let installed = real.place(work).dir;
+    let tag = (installed.to_string_lossy().rsplit('-').next())
+        .expect("the worktree's name ends with the tag")
+        .to_string();
+    let temp = std::env::temp_dir().join(format!("wf-{tag}")).join(work.0.to_string());
+    let temp = temp.to_string_lossy().into_owned();
+    let temp = temp.as_str();
     let program = format!(
         "Bash({} *)",
         real.settings
@@ -55,6 +61,7 @@ async fn a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may
             panic!("the worktree and the temporary directory: {:?}", call.args)
         };
         assert_eq!(temp_dir, temp);
+        assert_eq!(call.temp, temp, "its `TMPDIR`, there as it began");
         assert!(worktree.starts_with('/') && !worktree.ends_with('/'), "{worktree}");
         assert_eq!(
             std::fs::canonicalize(worktree).expect("the worktree"),

@@ -187,8 +187,9 @@ impl Words {
 
 /// The variables of the engine's environment the programs the engine starts are always given: what a program needs to
 /// find its tools, its home and its language. Nothing else of the engine's environment reaches them, unless the
-/// settings name it. The agents' program is the one exception for `HOME`: [`environment`] gives it the engine's own
-/// home, never this one (decision agents-have-a-home-of-their-own).
+/// settings name it. The agents' program is the exception for `HOME`: [`environment`] gives it the engine's own home,
+/// never this one (decision agents-have-a-home-of-their-own); and for `TMPDIR`: a start for a work is given the work's
+/// own temporary directory in place of the engine's.
 pub const KEPT: [&str; 7] = ["PATH", "HOME", "USER", "LANG", "TMPDIR", "TERM", "SHELL"];
 
 /// The variable that holds a program's home directory.

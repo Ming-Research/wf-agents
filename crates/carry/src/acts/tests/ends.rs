@@ -189,6 +189,26 @@ async fn a_cancelled_work_has_what_the_host_holds_closed_and_its_worktree_taken_
     run(&repo.project.repo, &["rev-parse", "--verify", &place.reference()]);
 }
 
+// A work that ends is left no temporary directory, and another work's stays. Fails where the release leaves what the
+// work's agents wrote, or takes away more than the work's own directory.
+#[tokio::test]
+async fn a_works_release_removes_its_temporary_directory_and_no_other_works() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let temp = tempfile::tempdir().unwrap();
+    let [ended, other] = [WORK, WorkNumber(2)].map(|work| crate::tools::work_dir(temp.path(), TAG, work));
+    for dir in [&ended, &other] {
+        std::fs::create_dir_all(dir.join("results")).unwrap();
+        std::fs::write(dir.join("fix.py"), "x").unwrap();
+    }
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let mut acts = acts(&repo, Fake::new(&main));
+    Arc::get_mut(&mut acts.inner).expect("not shared yet").temp = temp.path().to_path_buf();
+    acts.inner.release(&release(End::Cancelled)).await.expect("it lets go");
+    assert!(!ended.exists());
+    assert!(other.join("fix.py").is_file());
+}
+
 #[tokio::test]
 async fn completion_release_preserves_an_ignored_draft() {
     let repo = Repo::new("true");

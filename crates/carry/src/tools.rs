@@ -414,11 +414,34 @@ fn left_out_of(words: &flow::agents::Results, filed: bool, size: usize, file: &s
 /// How many days a file of a cut result is kept after it was last written ([`sweep`]).
 pub const KEPT_DAYS: u64 = 7;
 
-/// Where the whole results of a work are kept for its agent to read: a directory of the temporary directory, which the
-/// agents' command line is let read, and never of a worktree, so that nothing of it can be committed. The
-/// installation's tag keeps two installations of a machine apart.
+/// The directory in a work's temporary directory that holds the whole results written for its agent to read.
+const RESULTS: &str = "results";
+
+/// Where the works' temporary directories are, under the machine's temporary directory. The installation's tag keeps
+/// two installations of a machine apart. The name is short, since a unix socket's path under it is limited.
+pub fn works_dir(temp: &Path, tag: &str) -> PathBuf {
+    temp.join(format!("wf-{tag}"))
+}
+
+/// The temporary directory of one work, which its agents' programs are given as `TMPDIR` and may edit: no other
+/// work's agents are given it, and it is removed as the work ends. Never in a worktree, so that nothing of it can be
+/// committed.
+pub fn work_dir(temp: &Path, tag: &str, work: WorkNumber) -> PathBuf {
+    works_dir(temp, tag).join(work.0.to_string())
+}
+
+/// Where the whole results of a work are kept for its agent to read, in the work's temporary directory.
 pub fn files_dir(temp: &Path, tag: &str, work: WorkNumber) -> PathBuf {
-    temp.join(format!("wf-agents-{tag}-results")).join(work.0.to_string())
+    work_dir(temp, tag, work).join(RESULTS)
+}
+
+/// Removes a work's temporary directory and all it holds, not following a link; one that is not there is passed.
+pub async fn remove_work_dir(dir: &Path) -> Result<(), String> {
+    match tokio::fs::remove_dir_all(dir).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
 }
 
 /// The file the whole result of a call is kept in.
@@ -518,8 +541,9 @@ async fn write_wholes(dir: &Path, wholes: Vec<(PathBuf, Cow<'_, str>)>) -> Resul
     Ok(())
 }
 
-/// Removes, from `root` (the directory [`files_dir`] puts each work's directory in), each file written more than
-/// [`KEPT_DAYS`] days before `now`, and each work's directory left empty. What cannot be removed is left.
+/// Removes, from the results of each work under `root` ([`works_dir`]), each file written more than [`KEPT_DAYS`]
+/// days before `now`. No directory is removed, since a work's is its agents' `TMPDIR` until the work ends, and what
+/// its agents wrote there is left to them. What cannot be removed is left.
 pub async fn sweep(root: &Path, now: std::time::SystemTime) {
     let old = std::time::Duration::from_secs(KEPT_DAYS * 24 * 3600);
     // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is left
@@ -532,7 +556,7 @@ pub async fn sweep(root: &Path, now: std::time::SystemTime) {
     while let Ok(Some(work)) = works.next_entry().await {
         // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
         // left to the next sweep, as its doc says.
-        let Ok(mut files) = tokio::fs::read_dir(work.path()).await else {
+        let Ok(mut files) = tokio::fs::read_dir(work.path().join(RESULTS)).await else {
             continue;
         };
         // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
@@ -545,10 +569,6 @@ pub async fn sweep(root: &Path, now: std::time::SystemTime) {
                 let _ = tokio::fs::remove_file(file.path()).await;
             }
         }
-        // Fails where a file is left, which is what keeps it.
-        // default: it is a best-effort removal of old copies of results, and what cannot be listed, read or removed is
-        // left to the next sweep, as its doc says.
-        let _ = tokio::fs::remove_dir(work.path()).await;
     }
 }
 
@@ -1339,24 +1359,24 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_sweep_removes_the_files_older_than_the_days_they_are_kept_and_the_directories_left_empty() {
+    async fn the_sweep_removes_old_result_files_and_no_works_directory_nor_an_agents_own_file() {
         let temp = tempfile::tempdir().unwrap();
-        let old = files_dir(temp.path(), TAG, WorkNumber(1));
-        let young = files_dir(temp.path(), TAG, WorkNumber(2));
-        for dir in [&old, &young] {
-            std::fs::create_dir_all(dir).unwrap();
-            std::fs::write(dir.join("1.txt"), "x").unwrap();
-        }
-        let root = old.parent().unwrap();
+        let results = files_dir(temp.path(), TAG, WorkNumber(1));
+        let own = work_dir(temp.path(), TAG, WorkNumber(1)).join("fix.py");
+        let empty = work_dir(temp.path(), TAG, WorkNumber(2));
+        std::fs::create_dir_all(&results).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(results.join("1.txt"), "x").unwrap();
+        std::fs::write(&own, "x").unwrap();
+        let root = works_dir(temp.path(), TAG);
         let now = std::time::SystemTime::now();
-        sweep(root, now).await;
-        assert!(
-            old.join("1.txt").is_file() && young.join("1.txt").is_file(),
-            "young files stay"
-        );
+        sweep(&root, now).await;
+        assert!(results.join("1.txt").is_file(), "young files stay");
         let later = now + std::time::Duration::from_secs((KEPT_DAYS + 1) * 24 * 3600);
-        sweep(root, later).await;
-        assert!(!old.exists() && !young.exists());
+        sweep(&root, later).await;
+        assert!(!results.join("1.txt").exists(), "an old result goes");
+        assert!(own.is_file(), "what an agent wrote stays");
+        assert!(empty.is_dir(), "a work's directory stays, empty or not");
     }
 
     /// What the tools say, in words of the shape the files beside the flows give them and unlike what they say, so that

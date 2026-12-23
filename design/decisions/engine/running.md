@@ -82,6 +82,12 @@ The agents' program keeps settings and sessions in `profile/`, deleting none; a 
 The agents' program runs as the engine's own system user, and nothing the engine does keeps it out of the data directory; only the program's own rules do.
 - rejected: an agent proposed another system user for the agents, or else refusing the data directory to their file tools by path and dropping the shell commands that read files; the owner rejected it, because an agent works in its own worktree, and only some harmless commands were to be allowed.
 
+### decision each-works-agents-have-a-temporary-directory-of-their-own
+A work's agents get its own `TMPDIR`, holding their result files, and edit rights to it, not the system's; it goes as the work ends, but a writing line's shell can still write the shared `/tmp`.
+- replaced: Giving every agent the engine's `TMPDIR` and the whole system temporary directory to edit was on main; the architect changed it for the owner, because a work wrote over another's helper scripts.
+- rejected: an agent proposed also refusing, in the hook before a command, one that names a `/tmp/` path; the architect rejected it for the owner, because it adds a kind of refusal and a quoted path passes it.
+- rejected: an agent proposed an OS sandbox that keeps agents from the shared `/tmp` and the engine's files; the architect rejected it for the owner, because it rests on a deprecated macOS feature.
+
 ### decision each-launch-of-the-engine-is-kept-with-what-it-ran-on
 Each time the engine runs on a store, a launch is kept with its program, the text of the settings it read and the version of each flow, then each later application of settings, and how it ended.
 - replaced: The program's commit printed once to the log, with no settings kept, was on main; the owner changed it, because after a fault the owner could not tell which code or which limit was running, and wrongly recorded costs could only be mended by guessing.

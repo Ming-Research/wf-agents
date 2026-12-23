@@ -189,8 +189,8 @@ struct Inner {
     /// The engine's own environment, of which a start of a program is given what a round is ([`cli::environment`]): the
     /// engine's, or a test's own.
     engine: Vec<(String, String)>,
-    /// The temporary directory the agents' program is let read, which holds the whole of each cut result a round is
-    /// given ([`tools::files_dir`]): the machine's, or a test's own.
+    /// The temporary directory in which each work has its own ([`tools::work_dir`]), which its agents' programs are
+    /// given and which holds the whole of each cut result a round is given: the machine's, or a test's own.
     temp: PathBuf,
     /// The engine's own program, which the hook before a use of a tool runs; an install puts the next one in its place.
     executable: String,
@@ -1026,10 +1026,25 @@ impl Inner {
             .collect()
     }
 
-    /// What the program is let run for a round of the cell, of the project.
-    fn permissions(&self, of: &Of, cell: &flow::CellSpec, worktree: &Path) -> Permissions {
+    /// The work's own temporary directory ([`tools::work_dir`]).
+    fn work_temp(&self, work: WorkNumber) -> PathBuf {
+        tools::work_dir(&self.temp, &git::tag(&self.installation), work)
+    }
+
+    /// The work's own temporary directory, made where it is not there, so that a program can be started with it.
+    async fn made_temp(&self, work: WorkNumber) -> Result<PathBuf, String> {
+        let dir = self.work_temp(work);
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(dir)
+    }
+
+    /// What the program is let run for a round of the cell, of the project, in the work.
+    fn permissions(&self, of: &Of, cell: &flow::CellSpec, worktree: &Path, work: WorkNumber) -> Permissions {
         let refused = permissions::refused_commands(&of.beside, &of.declared().declaration, &self.commands());
-        Permissions::of(cell.reads_only, &of.beside.allowed.may, worktree, &self.temp, &refused)
+        let temp = self.work_temp(work);
+        Permissions::of(cell.reads_only, &of.beside.allowed.may, worktree, &temp, &refused)
     }
 
     /// What the hook before a use of a tool refuses a round of a line of the project, and says.
@@ -1069,7 +1084,7 @@ impl Inner {
         let Ok(dir) = git::worktree(&place) else {
             return false;
         };
-        let permissions = self.permissions(&of, cell, &dir);
+        let permissions = self.permissions(&of, cell, &dir, work);
         let session = session::session(self.installation, work, line, number);
         system::changed(&self.data, session, |what| {
             of.begins_with(flow, cell, &permissions, &dir, what)
@@ -1314,7 +1329,7 @@ impl Inner {
                 .await
                 .map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        let permissions = self.permissions(of, &round.cell, &dir);
+        let permissions = self.permissions(of, &round.cell, &dir, round.work);
         // One program at a time in a line's session: a keep-warm ping of the line under way ends first, so that what its
         // session holds and cost is worked out with the ping in.
         let lock = self.lock(round.work, line);
@@ -1373,9 +1388,8 @@ impl Inner {
                 // the agent of this round alone; and the version each call of `version` gave, as a message gives a
                 // version.
                 let files = tools::files_dir(&self.temp, &git::tag(&self.installation), round.work);
-                if let Some(root) = files.parent() {
-                    tools::sweep(root, std::time::SystemTime::now()).await;
-                }
+                let root = tools::works_dir(&self.temp, &git::tag(&self.installation));
+                tools::sweep(&root, std::time::SystemTime::now()).await;
                 let results = calls_given(flow, &of.beside, work, &needs, &files).await?;
                 let told = main.as_ref().and_then(CaughtUp::told);
                 // What the round is given in place of the names a block's lines write, where they name entries of the
@@ -1458,6 +1472,7 @@ impl Inner {
                         message: told,
                     });
                     write_files(&start.files).await?;
+                    let temp = self.made_temp(round.work).await?;
                     let command = self.started(
                         Purpose::Round(&using.command),
                         &using,
@@ -1465,6 +1480,7 @@ impl Inner {
                         &dir,
                         of,
                         &credential,
+                        &temp,
                         &commit_lines::environment(
                             &self.data,
                             &of.project().commits,
@@ -1841,8 +1857,9 @@ impl Inner {
     /// given the environment every start of every program is given ([`cli::environment`]): the program's own
     /// variables, its directory, the credential of the account it runs under (the engine's directory and its token, or
     /// its login directory), the variables its project's declaration names and those
-    /// every agent's program has beside the flows; and `lines` added to it, which give its git the hook that ends each
-    /// commit with the item and the work ([`commit_lines::environment`]).
+    /// every agent's program has beside the flows; `temp` as `TMPDIR` in place of the engine's, the work's own
+    /// temporary directory or, of an isolated trial, a private one; and `lines` added to it, which give its git the
+    /// hook that ends each commit with the item and the work ([`commit_lines::environment`]).
     #[expect(clippy::too_many_arguments, reason = "each is a part of the command line's start")]
     fn started(
         &self,
@@ -1852,6 +1869,7 @@ impl Inner {
         dir: &Path,
         of: &Of,
         credential: &Credential,
+        temp: &Path,
         lines: &[(String, String)],
     ) -> Command {
         let mut command = crate::programs::command(purpose);
@@ -1869,6 +1887,7 @@ impl Inner {
             .args(&start.args)
             .env_clear()
             .envs(env)
+            .env("TMPDIR", temp)
             .current_dir(dir);
         command.envs(lines.iter().cloned());
         command
@@ -2492,6 +2511,7 @@ impl Inner {
             message: &said.message,
         });
         write_files(&start.files).await.map_err(failed)?;
+        let temp = self.made_temp(ping.work).await.map_err(failed)?;
         let command = self.started(
             Purpose::Round(&using.command),
             &using,
@@ -2499,6 +2519,7 @@ impl Inner {
             &dir,
             &of,
             &credential,
+            &temp,
             &[],
         );
         let message = start.stdin;
@@ -2735,7 +2756,13 @@ impl Inner {
             on: last.on.clone(),
             system: began(system::Begun::System)?,
             form: began(system::Begun::Form)?,
-            permissions: Permissions::of(reads_only, &of.beside.allowed.may, &worktree, &self.temp, &refused),
+            permissions: Permissions::of(
+                reads_only,
+                &of.beside.allowed.may,
+                &worktree,
+                &self.work_temp(number),
+                &refused,
+            ),
             guard: self.guard(of, reads_only),
         })
     }
@@ -3070,12 +3097,6 @@ impl Inner {
                 fork.resend.is_none().then_some(fork.into.as_str()),
             )
             .await?;
-        // The round's message named the files that hold its results whole. Restore the cut results the work held
-        // when the fork was requested. A result of `version` needs the compiled flow, which the fork is not given.
-        if trial.is_none() {
-            let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
-            tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
-        }
         // A resent message is read here, before anything is spent on it.
         let sent = match &fork.resend {
             Some(resend) => {
@@ -3113,25 +3134,23 @@ impl Inner {
                     "The fork was given up before its turn.", ForkPreparation::GivenUp,
                 )),
             };
+            // The work's temporary directory, which its end removed, is made again for this fork, and taken away with
+            // what stands in, so that an ended work is left none.
+            stand_in = Some(StandIn {
+                project: (*of.project()).clone(),
+                repository: of.repository.clone(),
+                place: place.clone(),
+                temp: self.work_temp(fork.work),
+                work: fork.work,
+                holding: Some((holding.take(), at_place)),
+                gone: false,
+            });
             git::configuration(&of.project(), &place).await.map_err(checkout)?;
             // A worktree of an ended work whose checkout was cut is no worktree to run in: it is taken away, and a
             // checkout is made in its place. The worktree of a work that goes on was made whole by its start.
             git::clear_unfinished(&of.project(), &place.dir)
                 .await
                 .map_err(checkout)?;
-            let standing = !place.dir.exists()
-                || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"])
-                    .await
-                    .map_err(checkout)?
-                    .ok;
-            stand_in = standing.then(|| StandIn {
-                project: (*of.project()).clone(),
-                repository: of.repository.clone(),
-                place: place.clone(),
-                work: fork.work,
-                holding: Some((holding.take(), at_place)),
-                gone: false,
-            });
             if !place.dir.exists() {
                 git::stand_in(&of.project(), &place, held).await.map_err(|why| {
                     checkout(format!(
@@ -3139,6 +3158,12 @@ impl Inner {
                     ))
                 })?;
             }
+        }
+        // The round's message named the files that hold its results whole. Restore the cut results the work held
+        // when the fork was requested. A result of `version` needs the compiled flow, which the fork is not given.
+        if trial.is_none() {
+            let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
+            tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
         }
         // At the session's end the last return or successful ping refreshed the cache. At an earlier round the
         // next call could read that prompt only if the cache still held it.
@@ -3361,6 +3386,8 @@ impl Inner {
         write_files_kept(&start.files)
             .await
             .map_err(KeptFailed::before_start(ForkFile::StartFiles))?;
+        let temp = (self.made_temp(fork.work).await)
+            .map_err(|why| ForkFailed::before_start(why, ForkPreparation::WorktreeUnavailable))?;
         let command = self.started(
             Purpose::Round(&using.command),
             &using,
@@ -3368,6 +3395,7 @@ impl Inner {
             dir,
             &of,
             credential,
+            &temp,
             &[],
         );
         let messages = start.messages;
@@ -3766,12 +3794,14 @@ struct Forking {
     left: usize,
 }
 
-/// A checkout at an ended work's worktree's place that a fork ran in: taken away once the fork is done with it, or,
-/// where the fork is given up before, as it is dropped; the work held until it is.
+/// What a fork of an ended work stands in: a checkout at its worktree's place and the work's temporary directory,
+/// taken away once the fork is done with them, or, where the fork is given up before, as it is dropped; the work held
+/// until they are.
 struct StandIn {
     project: Project,
     repository: Arc<tokio::sync::Mutex<()>>,
     place: git::Place,
+    temp: PathBuf,
     work: WorkNumber,
     /// The fork's turn in its line, and at the work's place.
     holding: Option<Holding>,
@@ -3786,7 +3816,7 @@ type Holding = (
 impl StandIn {
     /// Takes the checkout away, then lets the work go; given up halfway, its drop takes it away again.
     async fn take_away(&mut self) {
-        removed(&self.project, &self.repository, &self.place, self.work).await;
+        removed(&self.project, &self.repository, &self.place, &self.temp, self.work).await;
         self.gone = true;
         self.holding = None;
     }
@@ -3802,15 +3832,16 @@ impl Drop for StandIn {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let (project, repository, place, work, holding) = (
+        let (project, repository, place, temp, work, holding) = (
             self.project.clone(),
             self.repository.clone(),
             self.place.clone(),
+            self.temp.clone(),
             self.work,
             self.holding.take(),
         );
         runtime.spawn(async move {
-            removed(&project, &repository, &place, work).await;
+            removed(&project, &repository, &place, &temp, work).await;
             drop(holding);
         });
     }
@@ -4107,10 +4138,16 @@ pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, Str
     Ok(vec![Unmet::Uncommitted { changes }])
 }
 
-/// Takes away the checkout at the place a fork of the work ran in, holding the repository, saying where it cannot; one
-/// already gone is passed, and one a start of the reopened work has since checked the work's branch out in is the
-/// work's worktree, and stays. The repository is held so that no start attaches it between the look and the removal.
-async fn removed(project: &Project, repository: &tokio::sync::Mutex<()>, place: &git::Place, work: WorkNumber) {
+/// Takes away the checkout at the place a fork of the work ran in and the work's temporary directory, holding the
+/// repository, saying where it cannot; one already gone is passed, and where a start of the reopened work has since
+/// checked the work's branch out there, that is the work's worktree, and it and the directory stay. The repository is held so that no start attaches it between the look and the removal.
+async fn removed(
+    project: &Project,
+    repository: &tokio::sync::Mutex<()>,
+    place: &git::Place,
+    temp: &Path,
+    work: WorkNumber,
+) {
     let _held = repository.lock().await;
     let attached = git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await;
     // default: a checkout that cannot be asked, as one that is gone, is not on a branch.
@@ -4119,6 +4156,9 @@ async fn removed(project: &Project, repository: &tokio::sync::Mutex<()>, place: 
     }
     if let Err(why) = git::remove(project, place).await {
         engine_log::say!("The checkout {work} was forked in could not be taken away: {why}");
+    }
+    if let Err(why) = tools::remove_work_dir(temp).await {
+        engine_log::say!("The temporary directory of {work} could not be removed: {why}");
     }
 }
 
@@ -5367,8 +5407,10 @@ mod tests {
                     .find(|c| c.id.as_str() == id)
                     .expect("a task on the same line");
                 let read = id == only;
-                let rules = agents.inner.permissions(&of, cell, &dir);
+                let rules = agents.inner.permissions(&of, cell, &dir, WorkNumber(1));
                 assert_eq!(rules.reads_only, read, "{id}");
+                let works = tools::works_dir(&std::env::temp_dir(), &git::tag(&Uuid::nil()));
+                assert_eq!(Path::new(&rules.temp_dir), works.join("1"), "{id}");
                 assert_eq!(cell.tests_only, !read && testing, "{id}");
                 let claude = claude::permissions::Permissions::from(&rules).arguments();
                 for refused in ["Edit", "Write", "Bash(git commit *)"] {
@@ -6290,8 +6332,8 @@ mod tests {
     ];
 
     /// The stand-in program of the fork tests in this directory: it keeps its arguments, where it ran and what it found
-    /// there, the token, the directory and the git transports' variable it was given, and what it was sent on its
-    /// input, waits while a file `hold` is in the directory, prints `stream`, and, where a file `hang` is in the
+    /// there, the token, the directory and the git transports' variable it was given, its `TMPDIR` where that is a
+    /// directory as it starts, and what it was sent on its input, waits while a file `hold` is in the directory, prints `stream`, and, where a file `hang` is in the
     /// directory, waits thirty seconds after it.
     fn write_program(data: &Path, stream: &[&str]) -> PathBuf {
         let program = data.join("program.sh");
@@ -6302,6 +6344,7 @@ mod tests {
              printf '%s' \"$CLAUDE_CONFIG_DIR\" > '{0}/directory'\n\
              printf '%s' \"${{HOME-unset}}\" > '{0}/home'\n\
              printf '%s' \"${{GIT_ALLOW_PROTOCOL-unset}}\" > '{0}/protocol'\ncat > '{0}/input'\n\
+             if [ -d \"${{TMPDIR-}}\" ]; then printf '%s' \"$TMPDIR\" > '{0}/tmpdir'; fi\n\
              while [ -f '{0}/hold' ]; do sleep 0.02; done\n\
              if [ -f '{0}/leave' ]; then sleep 30 >/dev/null 2>&1 & echo $! > '{0}/left'; fi\n{printed}\
              if [ -f '{0}/hang' ]; then sleep 30 >/dev/null 2>&1; fi\n",
@@ -6380,7 +6423,7 @@ mod tests {
             service::Tokens::keep(&tokens, name, &Token::new(secret.to_string())).expect("kept");
         }
         let in_use = Programs::new(registered);
-        let agents = Agents::with_clock(
+        let mut agents = Agents::with_clock(
             settings,
             in_use,
             data.to_path_buf(),
@@ -6389,6 +6432,13 @@ mod tests {
             Arc::new(tokens),
             Arc::new(service::TokioClock::new(work::Time(10_000_000))),
         );
+        // The works' temporary directories are the test's own, not the machine's, where another test's fork of an ended
+        // work of the same number would take one away.
+        let temp = data.join("temp");
+        std::fs::create_dir_all(&temp).expect("the temporary directory");
+        Arc::get_mut(&mut agents.inner)
+            .expect("the carrier is not shared yet")
+            .temp = temp;
         keep_fork_session(data, WorkNumber(3));
         let place = git::place(data, &git::tag(&Uuid::nil()), WorkNumber(3));
         std::fs::create_dir_all(&place.dir).expect("the worktree");
@@ -6640,6 +6690,27 @@ result() {
         let (stop, replies) = stopped_trial(r#"["StructuredOutput","Read"]"#, &then).await;
         assert_eq!(stop.reason, work::fork_tree::Reason::Tools);
         assert!(replies.is_empty() && !marker.exists());
+    }
+
+    // A trial runs in a directory of its own, so one of an ended work takes no turn at the place of the work's worktree
+    // and takes nothing away there. Fails where it waits for that place, which the test holds. About as long as the
+    // trial above that stops on the tool.
+    #[tokio::test]
+    async fn an_isolated_trial_of_an_ended_work_takes_no_turn_at_its_worktrees_place() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, mut fork, _) = isolated(data.path());
+        fork.ended = true;
+        controlled(data.path(), r#"["StructuredOutput","Read"]"#, UNTIL_QUESTION);
+        let _held = agents.inner.place_lock(fork.work).lock_owned().await;
+        let stopped = tokio::time::timeout(std::time::Duration::from_secs(20), agents.inner.fork(&fork)).await;
+        let failed = stopped
+            .expect("the trial waits for no place")
+            .expect_err("the trial stops");
+        assert!(
+            matches!(failed.diagnostic.attempt, service::ForkAttempt::Started(_)),
+            "{}",
+            failed.why
+        );
     }
 
     /// A program that, in the rehearsal, does what `mode` says is refused for `refusal` before the fork's program starts,
@@ -7122,12 +7193,8 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
     async fn a_fork_writes_the_files_of_its_rounds_cut_results() {
         let dir = tempfile::tempdir().expect("a directory");
         let data = std::path::absolute(dir.path()).expect("absolute");
-        let (mut agents, _repo, mut fork) = forking(&data);
-        // The fork's files are written in a temporary directory of the test's own, not the machine's.
+        let (agents, _repo, mut fork) = forking(&data);
         let temp = data.join("temp");
-        Arc::get_mut(&mut agents.inner)
-            .expect("the carrier is not shared yet")
-            .temp = temp.clone();
         let [first, repeated, failed, target, other] = [70_703, 70_701, 70_704, 70_702, 70_705].map(HaltId);
         let mut kept = fork_records();
         let on = kept.ran[0].on.clone();
@@ -7298,6 +7365,12 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(
             std::fs::read_to_string(data.join("home")).expect("its home"),
             data.join("home").display().to_string()
+        );
+        // Its `TMPDIR` is the work's own directory, there as it starts.
+        let own = tools::work_dir(&data.join("temp"), &git::tag(&Uuid::nil()), fork.work);
+        assert_eq!(
+            std::fs::read_to_string(data.join("tmpdir")).expect("its `TMPDIR`, a directory as it started"),
+            own.display().to_string()
         );
         // It is given the variable the flows give every agent's program, which has git refuse every transport.
         assert_eq!(
@@ -8451,7 +8524,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
     }
 
     // The fork's cleanup after a start of the reopened work took its checkout up: the checkout is the work's worktree now,
-    // and stays. Under a second: a repository on disk; no other test cleans up after such a start.
+    // and stays, with the work's temporary directory. Under a second: a repository on disk; no other test cleans up after such a start.
     #[tokio::test]
     async fn a_fork_leaves_the_checkout_a_start_has_attached_to_the_works_branch() {
         use crate::git::tests::{Repo, run};
@@ -8460,8 +8533,10 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let place = repo.place(work);
         let started = git::start(&repo.project, &place, "main", "main", ()).await;
         started.expect("the work starts");
-        removed(&repo.project, &tokio::sync::Mutex::new(()), &place, work).await;
+        let temp = tempfile::tempdir().expect("a directory");
+        removed(&repo.project, &tokio::sync::Mutex::new(()), &place, temp.path(), work).await;
         assert_eq!(run(&place.dir, &["symbolic-ref", "HEAD"]), place.reference());
+        assert!(temp.path().is_dir(), "the reopened work's directory stays");
     }
 
     #[tokio::test]
@@ -8492,6 +8567,22 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
 
     fn repository_of(agents: &Agents, fork: &Fork) -> Arc<tokio::sync::Mutex<()>> {
         agents.inner.of(&fork.item).expect("the project").repository.clone()
+    }
+
+    // A fork of an ended work, whose end removed its temporary directory, is given one and leaves none behind. Fails
+    // where the fork's directory stays with no work to remove it. About a hundred milliseconds, one fork of a stand-in.
+    #[tokio::test]
+    async fn a_fork_of_an_ended_work_leaves_it_no_temporary_directory() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork, _place) = ended_with_its_branch(&data);
+        agents.inner.fork(&fork).await.expect("the fork answers");
+        let own = tools::work_dir(&data.join("temp"), &git::tag(&Uuid::nil()), fork.work);
+        assert_eq!(
+            std::fs::read_to_string(data.join("tmpdir")).expect("its `TMPDIR`, a directory as it started"),
+            own.display().to_string()
+        );
+        assert!(!own.exists());
     }
 
     // A fork of an ended work names its checkout holding the repository: none is made while another holds it. Fails
@@ -10069,7 +10160,15 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 dir.path(),
                 &inner.of(&round.item).expect("the project is carried"),
                 &Credential::Token(Token::new("made-up".to_string())),
+                &dir.path().join("temp"),
                 &[],
+            );
+            let temp = dir.path().join("temp");
+            let set = command.as_std().get_envs().find(|(name, _)| *name == "TMPDIR");
+            assert_eq!(
+                set.and_then(|(_, value)| value),
+                Some(temp.as_os_str()),
+                "not the engine's"
             );
             let given: Vec<_> = command.as_std().get_args().collect();
             let expected: &[&str] = match kept {
@@ -10301,6 +10400,12 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(
             std::fs::read_to_string(data.join("home")).expect("its home"),
             data.join("home").display().to_string()
+        );
+        // Its `TMPDIR` is the work's own directory, there as it starts.
+        let own = tools::work_dir(&data.join("temp"), &git::tag(&Uuid::nil()), fork.work);
+        assert_eq!(
+            std::fs::read_to_string(data.join("tmpdir")).expect("its `TMPDIR`, a directory as it started"),
+            own.display().to_string()
         );
         // The ping is given the variable the flows give every agent's program, as a round is.
         assert_eq!(

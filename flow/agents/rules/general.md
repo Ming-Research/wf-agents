@@ -8,8 +8,9 @@
 - Only a task to optimize performance or investigate or fix a slowdown warrants new performance measurements, regardless of method or machine. Measure only its target where existing evidence falls short. Set precision by the decision, never to force more runs. Reserve a machine only for necessary hardware or isolation. In other work use existing evidence, including engine and CI timings. Challenge contrary plans and reviews. Report newly found slowdowns for separate work.
 - To test a cause, remove it and check the effect. If a change fails to move its target, revert it and find out why before trying another.
 - Save nothing in the command-line program's own memory.
-- Describe work in plain engineering language, as ordinary technical documentation does: say what was done and why. Do not use adversarial metaphors or phrasing: a model's safety check may misread them and stop the work.
-- Builds, tests and checks run through `run_tests`. Never run heavy work on this machine (compiling, type checking, building, test suites, benchmarks, measurements), even when it looks quicker. Commands that finish in seconds without loading the processors are fine.
+- Describe work in plain engineering language: say what was done and why. Do not use adversarial metaphors or phrasing: a model's safety check may misread them and stop the work.
+- Builds, tests and checks run through `run_tests`. Never run heavy work on this machine (compiling, type checking, building, test suites, benchmarks, measurements). Commands that finish in seconds without loading the processors are fine.
+- Write temporary files under `$TMPDIR`, not the shared `/tmp`.
 - Stop only processes you started, using the process id you kept when you started them. Never stop a process by name or pattern: other sessions and the system's own services run the same commands.
 - Do not wait within a round: do not sleep, poll or watch a run, and leave nothing in the background waiting for something outside. If something must be waited for, give it to the engine in your return.
 - Subagents only do chores within this round, such as reading documents or searching code. Start at most `agents.subagents.most` of them, each on a model no larger than your own. They never stand in for an engineer, a reviewer or another cell's agent.

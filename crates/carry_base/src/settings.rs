@@ -488,7 +488,8 @@ pub struct Agents {
     /// highest level can run at it; with none, the top level.
     pub highest_level: Option<String>,
     /// The names of the variables of the engine's environment the program is given beside those it is always given
-    /// (`PATH`, `USER`, `LANG` and `LC_*`, `TMPDIR`, `TERM`, `SHELL`; its `HOME` is the engine's own, empty). The
+    /// (`PATH`, `USER`, `LANG` and `LC_*`, `TMPDIR`, `TERM`, `SHELL`; its `HOME` is the engine's own, empty, and a work's
+    /// start is given the work's own `TMPDIR`). The
     /// carrier's own variables, `HOME` and the ones `gh` takes a login from among them, are refused, and so is a
     /// credential a program takes above an account's token, an API key among them: the program runs under no
     /// credential but the owner's accounts. Each is checked against every program the settings name, so that another

@@ -452,6 +452,8 @@ pub struct Call {
     pub stdin: String,
     /// The directory it ran in.
     pub dir: PathBuf,
+    /// Its `TMPDIR`, where that was a directory as it began; else empty.
+    pub temp: String,
     /// Whether a call before it was still running as it began.
     pub overlapped: bool,
 }
@@ -950,6 +952,7 @@ printf '%s' "${{HOME-unset}}" > "$log/$n.home"
 printf '%s' "${{CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-}}" > "$log/$n.scrub"
 printf '%s' "${{RUSTUP_AUTO_INSTALL-unset}}" > "$log/$n.rustup"
 printf '%s' "${{GIT_ALLOW_PROTOCOL-unset}}" > "$log/$n.protocol"
+[ -d "${{TMPDIR-}}" ] && printf '%s' "$TMPDIR" > "$log/$n.tmpdir"
 prev=''
 settings=''
 resume=''
@@ -2166,6 +2169,7 @@ impl Real {
                     args: args.lines().map(str::to_string).collect(),
                     stdin: text.unwrap_or_default().to_string(),
                     dir: PathBuf::from(read(n, "pwd").unwrap_or_default().trim_end()),
+                    temp: read(n, "tmpdir").unwrap_or_default(),
                     overlapped: self.calls.join(format!("{n}.overlap")).exists(),
                 })
             })
