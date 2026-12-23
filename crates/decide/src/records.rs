@@ -883,7 +883,7 @@ pub struct Questioned {
     pub at: Seq,
 }
 
-/// The owner's answer to a version of a question: the option taken, counted from one, and why, where the owner said.
+/// The answer to a version of a question: the option taken, counted from one, and why, where whoever answered said.
 /// The last answer to a question's latest version is its answer; one to an earlier version answers it no more.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answered {

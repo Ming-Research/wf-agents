@@ -163,8 +163,8 @@ pub enum Event {
     /// What the owner said or answered reached the round of this run that is under way, after a use of one of its
     /// program's own tools: these versions, which the engine gave its carrier to tell the round ([`Effect::Tell`]), are put into it.
     SaidToRound { run: RunId, versions: Vec<(BlockId, Seq)> },
-    /// The owner answers this version of the question, by its number among the versions of its cell's questions,
-    /// taking this option, counted from one, and nothing else (design document `data-and-context`, 30). An answer to a
+    /// Answers this version of the question, by its number among the versions of its cell's questions, taking this
+    /// option, counted from one (design document `data-and-context`, 30). An answer to a
     /// version that is not the question's latest is refused ([`Refused::NotTheLatest`]), and so is one taking the
     /// option the latest version is answered with already ([`Refused::AlreadyAnswered`]).
     Answer {

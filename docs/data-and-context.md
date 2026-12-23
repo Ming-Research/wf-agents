@@ -314,7 +314,7 @@ new session lacks it.
     Which of them is in charge is decided before both: the cell that decides hands in the answer, and that answer is a
     condition of its own next round as it is of the other cell's. From then on only the cell in charge runs, and the
     way forks right where the two cells stand, not after one of them. A later cell on the line of the one in charge may
-    write such data too, under the same condition, as the questions' cell brings the plan to an option the owner took.
+    write such data too, under the same condition, as the questions' cell brings the plan to the option taken.
 
 28. What another cell says to whoever is in charge is a dialogue (36), which each cell that may be in charge watches;
     the flow's condition says which of them acts on it. An agent is never left to choose where to write by who is in
@@ -324,7 +324,7 @@ new session lacks it.
 
 29. A round is told the line of the cell that wrote each version, and never the cell. Of a version a person wrote, it is
     told who the work kept for it: the owner, the architect (who writes for the owner), or a session by its name, and
-    that none was kept where none was.
+    that none was kept where none was. So is what is put into a round under way to have it hand in what it has.
 
 ## Questions to the owner
 
@@ -332,8 +332,8 @@ new session lacks it.
     question asks for a choice and says whether the work waits for the answer (principle a-question-is-a-choice). The
     choices of a plan are put to the owner by the cell the flow has for it on the line that wrote the plan, once the
     plan's reviews passed it; a study asks where its conclusion turns on a choice; any other cell asks only what the
-    standard in the words every asking cell is given allows. The owner's answer is the option taken and nothing else,
-    written as the next version of that datum. A version that asks, whoever wrote it, is new to no cell: an answer is
+    standard in the words every asking cell is given allows. An answer is the option taken, with, marked as why, the
+    reason whoever answered gave, written as the next version of that datum. A version that asks, whoever wrote it, is new to no cell: an answer is
     new to the cells that watch the questions it answers, the cell whose questions they are and the one that took charge
     from it (28), and the one that acts follows the option taken. A session reopened is filled with the answer as with
     any datum.

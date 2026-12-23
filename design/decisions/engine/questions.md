@@ -1,10 +1,14 @@
 # Questions and answers
 
-What the engine keeps of the questions put to the owner and of his answers, and what the engine itself asks the owner.
+What the engine keeps of the questions put to the owner and of their answers, and what the engine itself asks the owner.
 
 ### decision question-handoffs-follow-the-question-version
 An early handoff applies when the same question version begins to block work, with a new judgment when the version or the authority it rests on changes.
 - rejected: an agent proposed confirming a handoff only once its question blocks the work; the architect rejected it for the owner, because an already handed-over version would need another check at the merge gate.
+
+### decision an-answer-carries-its-reason
+An answer is given to agents as the option taken and, marked as why, the answerer's reason where one was given.
+- replaced: An answer giving only the option taken, its reason kept in the records alone, was on main; the architect changed it for the owner, because an agent could not tell why it was chosen.
 
 ### decision a-cell-that-asks-has-its-own-questions
 Each cell that may ask has a datum of its own, `{cell}_questions`, which it writes and it or another cell of its line watches; answers are versions of it, given to every agent cell.
@@ -42,7 +46,7 @@ A question says whether its cell waits: one that waits holds the work until answ
 - replaced: Another agent's message to a line waiting until the question was answered was on main; the architect changed it for the owner, because a message asking to make the question not waited for then reached no round.
 
 ### decision a-question-is-written-under-its-name
-A cell names each question it asks: written again under that name, it is asked again; given by its name with a reason, it is withdrawn unless the owner answered it; one it does not write stands.
+A cell names each question it asks: written again under that name, it is asked again; given by its name with a reason, it is withdrawn unless it is answered; one it does not write stands.
 - replaced: A cell withdrawing a question the owner had answered, by its name and a reason, was on main; the owner changed it, because what the owner settled by answering must not be erased by a cell in one line.
 - rejected: an agent proposed handing in all of a cell's questions again each time, with an unchanged one kept by its number; the owner rejected it, because a question left out was then withdrawn, and a rewritten one lost its answer.
 - rejected: an agent proposed that the engine number each question and tell the cell the number in its next message; the owner rejected it, because nothing in the return that asks could then point to the question.
@@ -54,7 +58,7 @@ A question is an entry in its cell's questions, not in a text: a text the cell w
 - rejected: an agent proposed that a question name the block and the section it belongs to; the owner rejected it, because only a text embeds a question, and the text refers to the question anyway, so no reference both ways is needed.
 
 ### decision the-check-holds-a-protected-change-until-the-owner-lets-it-merge
-Each protected change merges by the owner's yes to a question the engine asks and recommends, holding nothing at a round's end; a held temporary file is never asked about and never passes the check.
+Each protected change merges by a yes to a question the engine asks and recommends, holding nothing at a round's end; a held temporary file is never asked about and never passes the check.
 - replaced: Nothing stopping a change to the protected paths was on main; the owner changed it, because such a change should wait for his yes before the merge, as one more question waited for like the others.
 - rejected: the owner proposed a cell of its own that checks a change to the protected paths; the owner rejected it, because the engine asking a question about it needs no cell of its own.
 - replaced: The question asked when a round changed protected files, holding the work until the owner answered, was on main; the owner changed it, because the check holds to the change he let merge and a later change is asked about again, so a stop midway only made the work wait.

@@ -450,6 +450,9 @@ of each part.
     round before it that reached its session, run with the model and effort the round ran with. The asker is not given the message; it
     is given the fork's whole return, with no block to name. It cannot be asked of a session's first round, nor of a
     program that forks only at the session's end.
+    A fork keeps its session's program, model and form of return, whether it is asked a question or sent a message
+    again. So it shows how words read and what the agent would choose or do, not that it fills a changed form of return
+    right the first time: only a real round of a session begun after the change is installed shows that.
     A cell of the engineer flow or of the study flow asks the same by the tool `fork`, of any work, one that goes on, as
     the architect's work does, as well as one that has ended: a fork of a work that has not ended begins at the round's
     last message, reads nothing a round or a ping writes after it, and so holds nothing of its session's line, while the
@@ -517,8 +520,8 @@ of each part.
     guess itself not told; and once more, what else it was given bore on it. Only a guess its answers bear out leads
     to a change. A fork from the same moment is then given the changed words and asked the same questions, and the
     words change again until it reads them as the cell means. Only then is the round given to a fork from the same
-    moment as it would now read it, and it hands in the round's return again: the change stands where that return
-    does what the cell means. In work 11, of three guesses at why an answer to the owner was put off for three
+    moment as it would now read it, and it writes what it would hand in: the change stands where that does what the
+    cell means. In work 11, of three guesses at why an answer to the owner was put off for three
     rounds, the fork bore out two and showed the third wrong, which would have changed words that were not at fault.
 
 28. What is read of each round is read where it shows: its inputs on the round's panel, as they were sent, and in its

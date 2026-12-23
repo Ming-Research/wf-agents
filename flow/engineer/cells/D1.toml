@@ -14,7 +14,7 @@ problem. Check any fact that would change the direction before you rely on it, a
 
 Write the plan: `plan_owner`, `plan_agent` and `acceptance`. In `plan_owner` say also what it leaves out. If the
 solution conflicts with the design tree, do not bend it: say there what it goes against and why. Settle from the facts
-what they settle, decide the rest, and keep the plan to each option the owner took.
+what they settle, decide the rest, and keep the plan to each option taken.
 
 If the solution is too large for one work and splits into parts that can each be merged on their own, ask the
 owner in a question named `split` that waits, listing the parts in order.
@@ -55,8 +55,8 @@ better_found = """Consider the approach in `better_found`: change the plan to it
 plan_review = """Go through each point in `plan_review`: change the plan only where the point applies, or say why not, and answer in `plan_review`."""
 tree_review = """Go through each point in `tree_review`: change the plan only where the point applies, or say why not, and answer in `tree_review`."""
 plan_doubts = """Go through each point in `plan_doubts`: change the plan only where the point applies, or say why not, and answer in `plan_doubts`."""
-r1_questions = """The owner has answered a question in `r1_questions`, either with an option other than the one it recommended or one that was waiting: update the plan to match."""
-d1_questions = """The owner has answered one of your questions in `d1_questions`, either with an option other than the one you recommended or one you were waiting for: update the plan to match."""
+r1_questions = """A question in `r1_questions` is answered, either with an option other than the one it recommended or one that was waiting: update the plan to match."""
+d1_questions = """One of your questions in `d1_questions` is answered, either with an option other than the one you recommended or one you were waiting for: update the plan to match."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
 # questions and the research's questions are shared with every agent.

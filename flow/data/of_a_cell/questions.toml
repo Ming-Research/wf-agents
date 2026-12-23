@@ -1,20 +1,20 @@
-# The questions a cell asks the owner and the owner's answers: a datum of each cell that may ask, which it writes and
+# The questions a cell asks the owner and their answers: a datum of each cell that may ask, which it writes and
 # watches (design document `data-and-context`, 30). Its versions are the engine's: a question as the run that asks it,
 # asks it anew or withdraws it finishes, or as the engine asks it, what it finds of a work in the questions of the cell
 # its flow names, and the question a test of an answer names, in the words the test gives, in the questions of the cell
-# the test names as a run that wrote a block the test reads finishes (34), each new to no cell; an answer as the owner
-# answers a version of a question, new to the cells that watch the datum only where it changes the option the work
+# the test names as a run that wrote a block the test reads finishes (34), each new to no cell; an answer as a version
+# of a question is answered, new to the cells that watch the datum only where it changes the option the work
 # goes by. A cell that writes it in `outputs` asks the owner: `words` is told to
 # it, after the list of what it returns, with `words_if_marked` after them where it has a block it hands in every time,
 # and `[shape]` is what the form of its line holds it to.
 name = "{cell}_questions"
-what = "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen."
+what = "The questions the cell asks the owner, each under its name, and their answers; a heading says who answered. Each answer names the question, the version answered, the option chosen and any reason."
 from = "answer"
 shown = true
 # Each version is an entry beside those before it, and replaces none: a question asked, asked anew or withdrawn, and
 # an answer.
 records_entries = true
-# The owner's answer turns to the cell at once: it stops a round under way of a later cell, enters the cell where it
+# An answer turns to the cell at once: it stops a round under way of a later cell, enters the cell where it
 # waits for its calls or for the answer, and is answered while the work is paused.
 interrupts = true
 words = '''
@@ -52,9 +52,9 @@ properties = { withdraw = { type = "string" }, why = { type = "string" } }
 required = ["withdraw", "why"]
 additionalProperties = false
 
-# What the engine writes of each version. An answer, as the owner answers a version of a question: `{question}` its
-# name, `{version}` the version answered, `{option}` the option's number, `{does}` and `{follows}` the option's. A
-# question asked: `{question}` its name, `{version}` its version, `{ask}` what it asks, `{options}` each option as
+# What the engine writes of each version. An answer, as a version of a question is answered: `{question}` its
+# name, `{version}` the version answered, `{option}` the option's number, `{does}` and `{follows}` the option's, and
+# `why` after it where whoever answered gave a reason, `{why}` the reason. A question asked: `{question}` its name, `{version}` its version, `{ask}` what it asks, `{options}` each option as
 # `option` says it, with `{option}` its number, `{recommends}` the option it recommends as `recommends` says it, where
 # it recommends one, and `{waits}` whether its cell waits for the answer, as `waits` or `goes_on` says it; asked anew,
 # `{was}` the version it replaces. A question withdrawn: `{version}` the version that withdraws it, `{was}` the version

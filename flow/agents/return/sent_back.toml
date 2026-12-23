@@ -56,7 +56,7 @@ unchanged_not_written = "`{block}` is named in `meaning_unchanged`, but this ret
 # A question the return writes that is not its cell's own: another cell's, or one the engine asked.
 question_taken = "`{name}` is the name of a question this cell did not ask: give a question of yours a name of its own."
 no_such_question = "No standing question `{name}` to withdraw. To ask, give `name`, `ask`, `options`, `recommends` and `waits`. Otherwise omit this entry."
-question_answered = "`{name}` is withdrawn, but the owner has answered it: a question the owner has answered stays."
+question_answered = "`{name}` is withdrawn, but it is answered: an answered question stays."
 question_twice = "`{name}` is written twice among the questions this return asks."
 not_an_option = "The question `{name}` recommends none of its options: `recommends` counts them from 1."
 # Of a return read while a cell had words of its own: one that named them in `dealt_with` and wrote no answer in them,
@@ -96,7 +96,7 @@ uncommitted = "The worktree holds what is not committed, untracked files include
 merging = "A merge is under way in the worktree and is not committed:\n{changes}\nFinish the merge and commit it, or take it back."
 # Of a return read before the design tree had no gate of its own: a question, `{name}`, marked `tree`, whose answer the
 # work's change had not written into the tree.
-tree_unchanged = "`{name}` is marked `tree` and has the owner's answer, but the work's change against main changes nothing in the design tree: write the option taken into the tree, as its rules say."
+tree_unchanged = "`{name}` is marked `tree` and is answered, but the work's change against main changes nothing in the design tree: write the option taken into the tree, as its rules say."
 # A line, `{line}`, of a block whose file says `names_tree_entries`, that is not written as the tree's format
 # (`agents/tree.toml`) refers to an entry, or that names one the design tree at the head of the work's branch does not
 # hold.

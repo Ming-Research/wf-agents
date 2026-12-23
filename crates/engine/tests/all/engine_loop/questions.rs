@@ -425,7 +425,7 @@ fn any_answer_to_a_question_that_waits_runs_the_asking_cell_again_by_a_version_o
     assert_eq!(cell, "research");
     let (because, _) = start_of(&w, run);
     assert_eq!(because, vec![changed("research_questions", None, false)]);
-    // The answer is the option taken and nothing else, kept for the version it answers, by the records' place of it.
+    // An answer given without a reason is the option taken alone, kept for the version it answers, by the records' place of it.
     let asked = w.work.records.questions.last().expect("the question is kept").at;
     let answer = w.work.records.answers.last().expect("the answer is kept");
     assert_eq!((answer.version, answer.option, answer.why.as_deref()), (asked, 1, None));

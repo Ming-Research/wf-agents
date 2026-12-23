@@ -62,14 +62,14 @@
           "waiting",
           "answered"
         ],
-        "what": "Whether the owner has answered every question of the work that stands: `answered` once each is answered, or when none stands; `waiting` while one is not.",
+        "what": "Whether every question of the work that stands is answered: `answered` once each is, or when none stands; `waiting` while one is not.",
         "writes": [
           [
             "answered",
             [
               {
                 "piece": "text",
-                "text": "Every question of the work has the owner's answer."
+                "text": "Every question of the work is answered."
               }
             ]
           ],
@@ -78,7 +78,7 @@
             [
               {
                 "piece": "text",
-                "text": "The work waits for the owner's answer to "
+                "text": "The work waits for an answer to "
               },
               {
                 "name": "questions",
@@ -462,7 +462,7 @@
           "tests": []
         },
         "values": null,
-        "what": "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen.",
+        "what": "The questions the cell asks the owner, each under its name, and their answers; a heading says who answered. Each answer names the question, the version answered, the option chosen and any reason.",
         "writes": [
           [
             "text",
@@ -1505,7 +1505,7 @@
           "tests": []
         },
         "values": null,
-        "what": "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen.",
+        "what": "The questions the cell asks the owner, each under its name, and their answers; a heading says who answered. Each answer names the question, the version answered, the option chosen and any reason.",
         "writes": [
           [
             "text",
@@ -2306,7 +2306,7 @@
           "tests": []
         },
         "values": null,
-        "what": "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen.",
+        "what": "The questions the cell asks the owner, each under its name, and their answers; a heading says who answered. Each answer names the question, the version answered, the option chosen and any reason.",
         "writes": [
           [
             "text",
@@ -2585,7 +2585,7 @@
           "tests": []
         },
         "values": null,
-        "what": "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen.",
+        "what": "The questions the cell asks the owner, each under its name, and their answers; a heading says who answered. Each answer names the question, the version answered, the option chosen and any reason.",
         "writes": [
           [
             "text",
@@ -2864,7 +2864,7 @@
           "tests": []
         },
         "values": null,
-        "what": "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen.",
+        "what": "The questions the cell asks the owner, each under its name, and their answers; a heading says who answered. Each answer names the question, the version answered, the option chosen and any reason.",
         "writes": [
           [
             "text",
@@ -4257,7 +4257,7 @@
         "requires": [],
         "takesMain": false,
         "takesTurn": false,
-        "task": "Research how to do what the item asks. Read the design tree as its rules say, beyond `tree_entries`, for what the\nresearch reaches. Where the plan reaches entries that `tree_entries` does not name, hand in `tree_entries` again, the\nwhole list. Check that what the item says is true, where it can be seen. For a fault it reports, see the fault happen\nwhere it really shows, such as in the program on its own data, and find its root cause. A cause read from the code, or a\ntest in a stand-in, such as a mock or a simulation of where it shows, has not seen it. For something it asks for, check\nthat it is not there already. If it is still not true after looking as far as the tools reach, ask the owner how to go\non, in a question that waits. Commit a test with the project's tests, and anything else you make in\n`project.research`. If the design itself is at fault, say so.\n\nDecide `deep_needed`.\nIf yes, stop researching, write `found`, and answer new points with what is known and what remains open.\nIf no, write the plan (`plan_owner`, `plan_agent` and `acceptance`) and no `found`. Research every approach that could\nwork, and decide. Keep the plan to each option the owner took. If the solution conflicts with the design tree, do not\nbend it: say in `plan_owner` what it goes against and why. Before handing in, ask yourself where the plan is most likely\nwrong, and check that point.\n",
+        "task": "Research how to do what the item asks. Read the design tree as its rules say, beyond `tree_entries`, for what the\nresearch reaches. Where the plan reaches entries that `tree_entries` does not name, hand in `tree_entries` again, the\nwhole list. Check that what the item says is true, where it can be seen. For a fault it reports, see the fault happen\nwhere it really shows, such as in the program on its own data, and find its root cause. A cause read from the code, or a\ntest in a stand-in, such as a mock or a simulation of where it shows, has not seen it. For something it asks for, check\nthat it is not there already. If it is still not true after looking as far as the tools reach, ask the owner how to go\non, in a question that waits. Commit a test with the project's tests, and anything else you make in\n`project.research`. If the design itself is at fault, say so.\n\nDecide `deep_needed`.\nIf yes, stop researching, write `found`, and answer new points with what is known and what remains open.\nIf no, write the plan (`plan_owner`, `plan_agent` and `acceptance`) and no `found`. Research every approach that could\nwork, and decide. Keep the plan to each option taken. If the solution conflicts with the design tree, do not\nbend it: say in `plan_owner` what it goes against and why. Before handing in, ask yourself where the plan is most likely\nwrong, and check that point.\n",
         "taskFile": null,
         "title": "Initial research",
         "tools": [
@@ -4308,7 +4308,7 @@
             "blocks": [
               "r1_questions"
             ],
-            "do": "The owner has answered one of your questions in `r1_questions`, either with an option other than the one you recommended or one you were waiting for: update the plan to match.",
+            "do": "One of your questions in `r1_questions` is answered, either with an option other than the one you recommended or one you were waiting for: update the plan to match.",
             "name": "r1_questions"
           },
           {
@@ -4620,7 +4620,7 @@
         "requires": [],
         "takesMain": true,
         "takesTurn": false,
-        "task": "Research what `found` left open, and work out how to do what `background` asks. Read the design tree as its rules say,\nbeyond `tree_entries`, for what the research reaches, and read the code yourself. Where the plan reaches entries that\n`tree_entries` does not name, hand in `tree_entries` again, the whole list. Treat `found` as a hypothesis to check. Use\nwhat the research left in `project.research` instead of running it again, and commit anything you make there. Find\nout the facts left open, try the approaches worth trying, and analyse a fault in the design itself as a design\nproblem. Check any fact that would change the direction before you rely on it, and weigh the upkeep the solution adds.\n\nWrite the plan: `plan_owner`, `plan_agent` and `acceptance`. In `plan_owner` say also what it leaves out. If the\nsolution conflicts with the design tree, do not bend it: say there what it goes against and why. Settle from the facts\nwhat they settle, decide the rest, and keep the plan to each option the owner took.\n\nIf the solution is too large for one work and splits into parts that can each be merged on their own, ask the\nowner in a question named `split` that waits, listing the parts in order.\n",
+        "task": "Research what `found` left open, and work out how to do what `background` asks. Read the design tree as its rules say,\nbeyond `tree_entries`, for what the research reaches, and read the code yourself. Where the plan reaches entries that\n`tree_entries` does not name, hand in `tree_entries` again, the whole list. Treat `found` as a hypothesis to check. Use\nwhat the research left in `project.research` instead of running it again, and commit anything you make there. Find\nout the facts left open, try the approaches worth trying, and analyse a fault in the design itself as a design\nproblem. Check any fact that would change the direction before you rely on it, and weigh the upkeep the solution adds.\n\nWrite the plan: `plan_owner`, `plan_agent` and `acceptance`. In `plan_owner` say also what it leaves out. If the\nsolution conflicts with the design tree, do not bend it: say there what it goes against and why. Settle from the facts\nwhat they settle, decide the rest, and keep the plan to each option taken.\n\nIf the solution is too large for one work and splits into parts that can each be merged on their own, ask the\nowner in a question named `split` that waits, listing the parts in order.\n",
         "taskFile": null,
         "title": "Deep research",
         "tools": [
@@ -4678,14 +4678,14 @@
             "blocks": [
               "r1_questions"
             ],
-            "do": "The owner has answered a question in `r1_questions`, either with an option other than the one it recommended or one that was waiting: update the plan to match.",
+            "do": "A question in `r1_questions` is answered, either with an option other than the one it recommended or one that was waiting: update the plan to match.",
             "name": "r1_questions"
           },
           {
             "blocks": [
               "d1_questions"
             ],
-            "do": "The owner has answered one of your questions in `d1_questions`, either with an option other than the one you recommended or one you were waiting for: update the plan to match.",
+            "do": "One of your questions in `d1_questions` is answered, either with an option other than the one you recommended or one you were waiting for: update the plan to match.",
             "name": "d1_questions"
           },
           {
@@ -4974,7 +4974,7 @@
         "requires": [],
         "takesMain": false,
         "takesTurn": false,
-        "task": "You review the plan in a session of your own. You did not write it, so look for what its writer cannot see. Read the\ncode the plan changes. The plan is `plan_owner`, `plan_agent` and `acceptance`.\n\nJudge it only by what it was made for (what `background` asks) and by the repository's rules, on each of these points:\n1. Whether it does what `background` asks, no less and no more; where `background` says how the owner wants a thing\n   done, whether the plan does it that way; and, if there was deep research, whether it settles what `found` left to it.\n2. Its design, by the engineering rules: the responsibilities, interfaces and representations it touches, one place\n   for each thing, and nothing that no current work needs.\n3. The acceptance: whether each condition can be decided, whether a wrong result would fail it, and whether together\n   they cover what `background` asks.\n4. The choices between approaches that would each work, but for those the owner made: one taken wrongly; one that\n   matters and that `plan_owner` does not tell of; one told of that a fact settles.\n\nIn the why of `plan_ok`, answer each point by its number: none, or what you found. Write everything the writer must deal\nwith in `plan_review`, all at once. If `plan_ok` is yes, leave `plan_review` out of your return. Leave out anything you\nare not sure is better.\n",
+        "task": "You review the plan in a session of your own. You did not write it, so look for what its writer cannot see. Read the\ncode the plan changes. The plan is `plan_owner`, `plan_agent` and `acceptance`.\n\nJudge it only by what it was made for (what `background` asks) and by the repository's rules, on each of these points:\n1. Whether it does what `background` asks, no less and no more; where `background` says how the owner wants a thing\n   done, whether the plan does it that way; and, if there was deep research, whether it settles what `found` left to it.\n2. Its design, by the engineering rules: the responsibilities, interfaces and representations it touches, one place\n   for each thing, and nothing that no current work needs.\n3. The acceptance: whether each condition can be decided, whether a wrong result would fail it, and whether together\n   they cover what `background` asks.\n4. The choices between approaches that would each work, but for those an answer or the owner already made: one taken wrongly; one that\n   matters and that `plan_owner` does not tell of; one told of that a fact settles.\n\nIn the why of `plan_ok`, answer each point by its number: none, or what you found. Write everything the writer must deal\nwith in `plan_review`, all at once. If `plan_ok` is yes, leave `plan_review` out of your return. Leave out anything you\nare not sure is better.\n",
         "taskFile": null,
         "title": "Design review",
         "tools": [
@@ -5353,7 +5353,7 @@
             "blocks": [
               "q1_questions"
             ],
-            "do": "The owner answered one of your questions with an option other than the one you recommended, or one you waited for: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything.",
+            "do": "One of your questions is answered with an option other than the one you recommended, or one you waited for: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything.",
             "name": "q1_questions"
           },
           {
@@ -5572,14 +5572,14 @@
             "blocks": [
               "q1_questions"
             ],
-            "do": "The owner answered a question in `q1_questions` with an option other than the one it recommends, or one that waited: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything.",
+            "do": "A question in `q1_questions` is answered with an option other than the one it recommends, or one that waited: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything.",
             "name": "q1_questions"
           },
           {
             "blocks": [
               "q2_questions"
             ],
-            "do": "The owner answered one of your questions with an option other than the one you recommended, or one you waited for: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything.",
+            "do": "One of your questions is answered with an option other than the one you recommended, or one you waited for: where the plan still makes that choice, bring it to the option taken, `tree_entries` included where it reaches further, and say in `plan_owner` what the option goes against in the design tree, if anything.",
             "name": "q2_questions"
           },
           {
@@ -5824,7 +5824,7 @@
         "requires": [],
         "takesMain": true,
         "takesTurn": false,
-        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes\nfor your last commit. Hand in `title` with your first `code` and whenever what the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nIf main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists\non, or have the owner rule on it. For an ordinary submission, if what the item asks needs no change, ask the owner.\n",
+        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option taken, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes\nfor your last commit. Hand in `title` with your first `code` and whenever what the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nIf main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists\non, or have the owner rule on it. For an ordinary submission, if what the item asks needs no change, ask the owner.\n",
         "taskFile": null,
         "title": "Implement",
         "tools": [
@@ -5898,7 +5898,7 @@
             "blocks": [
               "i1_questions"
             ],
-            "do": "The owner has answered one of your questions in `i1_questions`, either with an option other than the one you recommended or one you were waiting for: follow the option the owner took.",
+            "do": "One of your questions in `i1_questions` is answered, either with an option other than the one you recommended or one you were waiting for: follow the option taken.",
             "name": "i1_questions"
           },
           {
@@ -6665,7 +6665,7 @@
         "requires": [],
         "takesMain": false,
         "takesTurn": false,
-        "task": "For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence\nas the deliverable. Judge the conclusion and evidence against the design tree. Report any applicable question you did not check.\n\nReview the change in `code` against the design tree, in a session of your own. Read the whole change with the\ncommand given with `head`, and read in full each file of decisions whose topic the change touches. Judge the code and\nthe tests only for these questions.\n\n1. Does the change go against a principle or a decision of the tree, where no question asked the owner about that\n   change?\n2. For each line the change adds to the tree, which answer of the owner's or sentence of `background` made that choice,\n   and what makes it costly to take back? Is each such choice that the tree's rules record written, faithfully, by the\n   option taken or else recommended; and does every other change of the tree mend an entry the change made untrue?\n3. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?\n\nIn the why of `design_ok`, answer each question by its number: what you checked and what you found. For an ordinary change, a question you did\nnot check is a point: say what must be shown. Write every point in `design_review` at once. Leave out preferences: the\nengineer fixes nearly everything a review raises, so a wrong point makes good code worse. If `design_ok` is yes, leave\n`design_review` out of your return.\n",
+        "task": "For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence\nas the deliverable. Judge the conclusion and evidence against the design tree. Report any applicable question you did not check.\n\nReview the change in `code` against the design tree, in a session of your own. Read the whole change with the\ncommand given with `head`, and read in full each file of decisions whose topic the change touches. Judge the code and\nthe tests only for these questions.\n\n1. Does the change go against a principle or a decision of the tree, where no question asked the owner about that\n   change?\n2. For each line the change adds to the tree, which answered question or sentence of `background` made that choice,\n   and what makes it costly to take back? Is each such choice that the tree's rules record written, faithfully, by the\n   option taken or else recommended; and does every other change of the tree mend an entry the change made untrue?\n3. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?\n\nIn the why of `design_ok`, answer each question by its number: what you checked and what you found. For an ordinary change, a question you did\nnot check is a point: say what must be shown. Write every point in `design_review` at once. Leave out preferences: the\nengineer fixes nearly everything a review raises, so a wrong point makes good code worse. If `design_ok` is yes, leave\n`design_review` out of your return.\n",
         "taskFile": null,
         "title": "Design tree review of the change",
         "tools": [

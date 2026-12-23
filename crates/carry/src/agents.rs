@@ -2212,7 +2212,13 @@ impl Inner {
             Err(why) => return failed(why),
         };
         let said = match self.of(&round.item) {
-            Ok(of) => said(&of.beside, &told),
+            Ok(of) => {
+                // default: a telling that puts no version into the round names no writer, as there is none to name.
+                let by = told.versions.first().map_or_else(String::new, |(block, at)| {
+                    context::written_by(&round.flow, &of.beside, &round.kept, block, *at)
+                });
+                said(&of.beside, &told, &by)
+            }
             Err(why) => return failed(why),
         };
         let key = (round.work, round.run, round.number);
@@ -4855,14 +4861,15 @@ fn words(base: &Path) -> Words {
 
 /// What a round under way is told, as the message's file words it: of a message to its line, in the words of `said`,
 /// the message as the line is given it, which says what to do with it; or, for a round told to hand in what it has for
-/// the owner turning to a cell before its own, in the words of `hurried`.
-fn said(beside: &Beside, told: &Telling) -> String {
+/// the owner turning to a cell before its own, in the words of `hurried`, which name who wrote the version (`by`).
+fn said(beside: &Beside, told: &Telling, by: &str) -> String {
     let message = &beside.message;
     let number = told.number.to_string();
     let places = [
         ("entry", told.entry.as_str()),
         ("block", told.block.as_str()),
         ("number", number.as_str()),
+        ("by", by),
     ];
     let text = if told.hurry { &message.hurried } else { &message.said };
     flow::agents::fill(text, &places)
@@ -5140,9 +5147,9 @@ mod tests {
         };
         let heading = "## `deep_researcher_owner_messages`, version 2, said while this round is running\n\n\
                        Message 4, from owner to deep_researcher. Reply now.\n\nShorter, please.";
-        let own = said(&beside, &telling(false));
+        let own = said(&beside, &telling(false), "");
         assert_eq!(own, heading);
-        let hurried = said(&beside, &telling(true));
+        let hurried = said(&beside, &telling(true), "");
         assert!(hurried.starts_with(heading), "{hurried}");
         assert!(hurried.contains("hand in what you have now"), "{hurried}");
         assert!(!hurried.contains("your answer"), "{hurried}");
@@ -10105,6 +10112,61 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             .collect()
     }
 
+    // An answer put into a round under way, to have it hand in what it has, names who answered, as a heading of the
+    // answer does. Fails where the round is told the answer alone, or as the owner's where the architect gave it.
+    #[tokio::test]
+    async fn an_answer_put_into_a_round_under_way_names_who_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let block: BlockId = "r1_questions".into();
+        let mut work = Work::default();
+        work.records.push_answers(decide::Answered {
+            question: "naming".to_string(),
+            version: Seq(0),
+            option: 2,
+            why: None,
+            at: Seq(1),
+        });
+        work.records.push_written(decide::Written {
+            block: block.clone(),
+            by: decide::Outsider::Outside,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            exchange: None,
+            at: Seq(2),
+        });
+        work.moments.push(work::Moment {
+            from: Seq(1),
+            at: work::Time(0),
+            launch: None,
+            applied: None,
+        });
+        work.acted.insert(
+            Seq(1),
+            work::Acted::by(work::Actor::Architect {
+                project: "example".to_string(),
+                work: 1,
+                run: RunId(1),
+                call: decide::HaltId(1),
+            }),
+        );
+        let (agents, round) = given_round_of(dir.path(), work);
+        let files = words_of(&agents, &round);
+        let answer = Telling {
+            entry: "`naming`, version 1, answered:\n- option 2, The full name: Longer".to_string(),
+            block: block.clone(),
+            number: 2,
+            versions: vec![(block, Seq(2))],
+            hurry: true,
+        };
+        agents.inner.tell(&round, answer).await;
+        let told = waiting_for_hook(&files);
+        let heading =
+            "## `r1_questions`, version 2, written by the architect of `example`, said while this round is running\n\n";
+        assert!(told.starts_with(heading), "{told}");
+    }
+
     // What the owner says to a round under way is put where the round's hook gives it, in the words of `said`; what the
     // hook gave before a later telling is counted as given, what still waits for the hook as the round ends is taken
     // back and stays new to the cell, only what was given is said to have reached the round, and nothing is put once
@@ -10119,7 +10181,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         agents.inner.tell(&round, telling_at(10, "Keep it to one table.")).await;
         assert_eq!(
             waiting_for_hook(&files),
-            said(&beside, &telling_at(10, "Keep it to one table."))
+            said(&beside, &telling_at(10, "Keep it to one table."), "")
         );
         // The hook gives it, moving it aside as its command does; then the owner says more, which waits.
         let delivered = PathBuf::from(format!("{}.1.json", files.given.display()));
@@ -10127,7 +10189,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         agents.inner.tell(&round, telling_at(12, "And name the table.")).await;
         assert_eq!(
             waiting_for_hook(&files),
-            said(&beside, &telling_at(12, "And name the table.")),
+            said(&beside, &telling_at(12, "And name the table."), ""),
             "the later words wait for the hook, alone"
         );
         // The round's program ends before its hook gives the later words.
@@ -10159,8 +10221,8 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         agents.inner.tell(&round, telling_at(22, "Shorter still.")).await;
         let both = format!(
             "{}\n\n{}",
-            said(&beside, &telling_at(20, "Keep it short.")),
-            said(&beside, &telling_at(22, "Shorter still."))
+            said(&beside, &telling_at(20, "Keep it short."), ""),
+            said(&beside, &telling_at(22, "Shorter still."), "")
         );
         assert_eq!(waiting_for_hook(&files), both);
     }

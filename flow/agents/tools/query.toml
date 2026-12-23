@@ -40,7 +40,7 @@ new_request_is_progress = true
 [texts]
 unreadable = "The request is not read: ask as `{\"sql\": \"...\"}`."
 error = "The query failed: {why}"
-timeout = "The query ran longer than {ms} milliseconds, or was withdrawn, and was stopped."
+timeout = "The query ran longer than {ms} milliseconds and was stopped."
 unavailable = "The store could not be read; ask again."
 row_too_long = "A row of the query is over {bytes} bytes, and is not given: ask for fewer or shorter columns, or part of a value with `substr`."
 too_big = "A value, read or made by the query, is over {bytes} bytes. A stored value is read only in parts, with `part(table, column, rowid, from, length)`."

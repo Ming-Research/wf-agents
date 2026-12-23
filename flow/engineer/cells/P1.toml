@@ -16,7 +16,7 @@ Judge it only by what it was made for (what `background` asks) and by the reposi
    for each thing, and nothing that no current work needs.
 3. The acceptance: whether each condition can be decided, whether a wrong result would fail it, and whether together
    they cover what `background` asks.
-4. The choices between approaches that would each work, but for those the owner made: one taken wrongly; one that
+4. The choices between approaches that would each work, but for those an answer or the owner already made: one taken wrongly; one that
    matters and that `plan_owner` does not tell of; one told of that a fact settles.
 
 In the why of `plan_ok`, answer each point by its number: none, or what you found. Write everything the writer must deal

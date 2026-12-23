@@ -8,18 +8,18 @@
 //! the flow names none; and the question each test of an answer names, as a run finishes having written a block the
 //! test reads, of the cell the test names, in the words the test gives, which nothing withdraws (`of_tests`). Each
 //! version is also a version of the cell's questions, in the words of their file, written as changing nothing, so that
-//! an ask is new to no cell. The owner answers a version of a question with an option, and nothing else: the answer is
-//! kept, and is the next version of the same questions, which changes their meaning where it answers the question as
-//! last asked with another option than the one the work goes by, and so runs the cells that watch them; one that takes
-//! the option the work goes by for the first time is kept as a version that changes nothing. An answer that adds
-//! nothing is refused and kept nowhere: one to a version that is not the question's latest, and one that takes again
-//! the option the latest version is answered with. The work goes by the option last taken on the question's latest
-//! version, else by the one it recommends; by none while the cell waits for the answer, so that any answer to such a
-//! question runs the cell.
+//! an ask is new to no cell. A version of a question is answered with an option, and a reason where whoever answers
+//! gives one, which the agents are given with the answer: the answer is kept, and is the next version of the same
+//! questions, which changes their meaning where it answers the question as last asked with another option than the one
+//! the work goes by, and so runs the cells that watch them; one that takes the option the work goes by for the first
+//! time is kept as a version that changes nothing. An answer that adds nothing is refused and kept nowhere: one to a
+//! version that is not the question's latest, and one that takes again the option the latest version is answered with.
+//! The work goes by the option last taken on the question's latest version, else by the one it recommends; by none
+//! while the cell waits for the answer, so that any answer to such a question runs the cell.
 //!
-//! The block of a flow whose source is [`ASKED`] says whether every question that stands has the owner's answer to its
-//! latest version: [`ANSWERED`] where each has, or none stands, [`WAITING`] while one has not. The engine writes it
-//! as a question is asked, asked anew or withdrawn and as the owner answers, where it does not say so already, so that
+//! The block of a flow whose source is [`ASKED`] says whether the latest version of every question that stands is
+//! answered: [`ANSWERED`] where each has, or none stands, [`WAITING`] while one has not. The engine writes it
+//! as a question is asked, asked anew or withdrawn and as one is answered, where it does not say so already, so that
 //! a cell that requires it, as the merge's check does, waits while a question stands unanswered.
 
 use std::collections::BTreeMap;
@@ -422,7 +422,7 @@ pub(crate) fn answer(
         question: question.clone(),
         version: place,
         option,
-        why,
+        why: why.clone(),
         at,
     });
     if let Some(block) = questions_of(flow, &cell) {
@@ -431,6 +431,7 @@ pub(crate) fn answer(
             version,
             option,
             way: &way,
+            why: why.as_deref(),
         };
         let content = answered.words(&flow.blocks[block].writes);
         write(work, block, content, goes_by != Some(option));
@@ -445,11 +446,14 @@ struct Said<'a> {
     version: u64,
     option: u64,
     way: &'a Way,
+    /// The reason whoever answered gave.
+    why: Option<&'a str>,
 }
 
 impl Said<'_> {
     /// The words of the block's `writes` for an answer, `text`, with `{question}` the question's name, `{version}` the
-    /// version answered, by its number, `{option}` the option's number, and `{does}` and `{follows}` the option's.
+    /// version answered, by its number, `{option}` the option's number, and `{does}` and `{follows}` the option's;
+    /// followed by `why` with `{why}` the reason, where whoever answered gave one that is not blank.
     fn words(&self, writes: &flow::Texts) -> String {
         let (version, option) = (self.version.to_string(), self.option.to_string());
         let places = [
@@ -459,7 +463,11 @@ impl Said<'_> {
             ("does", self.way.does.as_str()),
             ("follows", self.way.follows.as_str()),
         ];
-        fill(writes.must(Entry::Text.key()), &places)
+        let mut words = fill(writes.must(Entry::Text.key()), &places);
+        if let Some(why) = self.why.filter(|why| !why.trim().is_empty()) {
+            words.push_str(&fill(writes.must(Entry::Why.key()), &[("why", why)]));
+        }
+        words
     }
 }
 

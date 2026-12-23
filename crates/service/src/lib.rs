@@ -2726,7 +2726,7 @@ impl Service {
                 question,
                 version,
                 option,
-                // The owner's answer is the option and nothing else (principle a-question-is-a-choice).
+                // This act takes the option alone: no reason comes by it.
                 why: None,
             },
             Act::AnswerItemQuestion {

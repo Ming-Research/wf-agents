@@ -6,7 +6,7 @@ line = "engineer"
 takes_main = true
 task = '''
 Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond
-`tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or
+`tree_entries`, for what the change touches. For each question put to the owner, follow the option taken, or
 else the one it recommends. Write into the design tree each choice that a question of the work asks about and that its
 rules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.
 
@@ -60,7 +60,7 @@ outputs = [
 [do]
 plan = """Look at what changed in the plan since the version you last built from (all of it, if you have built from none), and bring the code up to date with it."""
 plan_doubts = """Judge the writer's answer. Write `plan_doubts` only for a doubt that still stands; otherwise name it in `dealt_with` and write nothing."""
-i1_questions = """The owner has answered one of your questions in `i1_questions`, either with an option other than the one you recommended or one you were waiting for: follow the option the owner took."""
+i1_questions = """One of your questions in `i1_questions` is answered, either with an option other than the one you recommended or one you were waiting for: follow the option taken."""
 review = """Answer each point in `review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 test_review = """Answer each point in `test_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 design_review = """Answer each point in `design_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""

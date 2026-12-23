@@ -1,17 +1,17 @@
-# Whether the owner has answered every question of the work that stands: the engine writes it as a question is asked,
-# asked anew or withdrawn and as the owner answers, so that a cell that requires `answered` waits while one stands
+# Whether every question of the work that stands is answered: the engine writes it as a question is asked,
+# asked anew or withdrawn and as one is answered, so that a cell that requires `answered` waits while one stands
 # unanswered. Before any question is asked it is `answered`.
-what = "Whether the owner has answered every question of the work that stands: `answered` once each is answered, or when none stands; `waiting` while one is not."
+what = "Whether every question of the work that stands is answered: `answered` once each is, or when none stands; `waiting` while one is not."
 values = ["waiting", "answered"]
 default = "answered"
 from = "asked"
-# Only the owner's answers change it: a cell that requires it waits on the owner.
+# Only an answer changes it: a cell that requires it waits on the owner's side.
 changed_by = "owner"
 shown = true
 
 # What the engine writes with each value: `{questions}` the names of the questions without an answer, with `between`
 # between two.
 [writes]
-answered = "Every question of the work has the owner's answer."
-waiting = "The work waits for the owner's answer to {questions}."
+answered = "Every question of the work is answered."
+waiting = "The work waits for an answer to {questions}."
 between = ", "

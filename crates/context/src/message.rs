@@ -613,7 +613,7 @@ pub(crate) struct WholeWords<'a> {
 }
 
 impl<'a> WholeWords<'a> {
-    fn of(given: &'a flow::agents::Given) -> Self {
+    pub(crate) fn of(given: &'a flow::agents::Given) -> Self {
         Self {
             latest: &given.latest.text,
             choice: &given.choice,
@@ -626,7 +626,7 @@ impl<'a> WholeWords<'a> {
     }
 
     /// Who wrote a version, in the words a heading of it says it in: nothing where nobody is told.
-    fn by(&self, by: &By) -> String {
+    pub(crate) fn by(&self, by: &By) -> String {
         match by {
             By::Line(line) => self.by_line.replace("{line}", line),
             By::Owner => self.by_owner.to_string(),

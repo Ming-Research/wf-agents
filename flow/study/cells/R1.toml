@@ -21,7 +21,7 @@ must_write = ["conclusion"]
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]
 background = """Look at what changed since the version you last worked from (all of it, if you have worked from none), and update the conclusion for it."""
-r1_questions = """The owner has answered one of your questions in `r1_questions`, either with an option other than the one you recommended or one you were waiting for: update the conclusion to match."""
+r1_questions = """One of your questions in `r1_questions` is answered, either with an option other than the one you recommended or one you were waiting for: update the conclusion to match."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
 # questions are shared with every agent.

@@ -63,8 +63,8 @@ Every work's plan is reviewed before it is built, for its design and against the
 Why: A small change left unreviewed can break what matters, and the damage is not small (a judgment, with no case behind it). A fix of a few lines that ran the flow alone took an hour and more with the waiting; what answers that is joining small things into one work, not leaving out the review.
 
 ### principle a-question-is-a-choice
-What is asked of a person is a question of yes or no, or a choice of one or more among options, with the answer its asker recommends. The answer is the option taken and nothing else: why, where the owner wants to say it, is said in the owner's words to the cell.
-Why: A question in free words cannot be answered quickly, and words given with an answer, taken as part of it, could not be told from what the owner says to the cell.
+What is asked of a person is a question of yes or no, or a choice of one or more among options, with the answer its asker recommends. The answer is the option taken; the answerer's reason comes with it, marked as why, and anything else wanted is said in words to the cell.
+Why: A question in free words cannot be answered quickly, and words taken as part of an answer could not be told from words said to the cell, so the reason is marked. Without it an agent cannot tell how far the choice reaches.
 
 ### principle a-question-says-first-what-to-decide
 A question an agent puts to the owner says in its first sentence what is to be decided and what it affects, uses no inner names, gives what follows from each option and a recommendation, and keeps its details behind a link; it is short, and is opened only where it is not understood.

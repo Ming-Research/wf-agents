@@ -610,6 +610,16 @@ pub fn version_of(flow: &Compiled, work: &Work, block: &BlockId, at: Seq) -> Res
     })
 }
 
+/// Who wrote the version of the block written at this place, in the words a heading says it in,
+/// for what is put into a round outside a message's headings: nothing where nobody is told, as of a line's input, whose
+/// entry names its sender.
+pub fn written_by(flow: &Compiled, words: &Agents, work: &Work, block: &BlockId, at: Seq) -> String {
+    // default: what is put into a round is a version the records hold; where they hold none, no writer is known to say.
+    decide::version_view(&work.records, block, at).map_or_else(String::new, |of| {
+        message::WholeWords::of(&words.given).by(&by(flow, work, block, &of))
+    })
+}
+
 /// The calls whose results the rounds of the run up to the one of this number are given, in the order they are given,
 /// each once: those each round was given, but a round that failed, which the next gives again; and those of the round
 /// itself. The round is sent those its session lacks ([`enter`]), and a fork of it may read the files of those cut.

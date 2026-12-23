@@ -835,6 +835,12 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
         "the work waits for the answer at R1, the question running no cell"
     );
 
+    sim.acting(work::Actor::Architect {
+        project: "wf-agents".to_string(),
+        work: 1,
+        run: decide::RunId(1),
+        call: HaltId(1),
+    });
     sim.take(Event::Answer {
         question: "naming".to_string(),
         version: 1,
@@ -864,6 +870,12 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
     assert!(
         given_with_its_question(&entered.text),
         "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    let architect = support::beside().given.by_architect.replace("{project}", "wf-agents");
+    assert!(
+        entered.text.contains(&architect),
+        "the answer's heading names who answered: {}",
         test_support::cut(&entered.text, 2_000)
     );
     sim.tries(&round, 1, entered.fills);
@@ -904,6 +916,37 @@ fn each_question_and_each_answer_is_a_version_of_the_asking_cell_s_questions_giv
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
+}
+
+// An answer given with a reason carries it in the version, after the option, as why it was taken; a blank reason is
+// none. Fails where the reason is left out, or where a blank one is carried.
+#[test]
+fn an_answer_carries_the_reason_of_whoever_answered() {
+    for (why, added) in [
+        (Some("It reads better."), "\nWhy: It reads better."),
+        (Some("  "), ""),
+        (None, ""),
+    ] {
+        let (mut sim, round) = until("R1");
+        tried(&mut sim, &round);
+        let came = Came {
+            said: Box::new(Said {
+                questions: vec![naming()],
+                ..Said::default()
+            }),
+            ..Came::default()
+        };
+        sim.returns(&round, came, 0);
+        sim.take(Event::Answer {
+            question: "naming".to_string(),
+            version: 1,
+            option: 2,
+            why: why.map(str::to_string),
+        });
+        let at = *sim.versions("r1_questions").last().expect("the answer is a version");
+        let expected = format!("`naming`, version 1, answered:\n- option 2, The full name: Longer{added}");
+        assert_eq!(&*sim.content("r1_questions", at), expected.as_str(), "{why:?}");
+    }
 }
 
 /// Who may have written what a person does: each, with how a round is told the heading of a version it wrote, as the
