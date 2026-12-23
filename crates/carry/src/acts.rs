@@ -2324,7 +2324,7 @@ async fn looked_at(host: Arc<dyn service::Network>) -> Result<bool, String> {
 pub(crate) mod tests {
     use super::*;
     use crate::git::Place;
-    use crate::git::tests::{Repo, appears, commit, marking, run};
+    use crate::git::tests::{Repo, appears, commit, marking, run, started_and_listed};
     use crate::host::fake::{Asked, Fake};
     use crate::host::{Local, Named, Verdict};
 
@@ -3425,8 +3425,8 @@ pub(crate) mod tests {
 
     // A work's start holds the repository until git names its worktree, and not while the files are written: what waits
     // for the repository behind it is given it before the worktree is whole, and the start ends while that holds it.
-    // Fails where the files are written holding the repository. The waiter's look is one synchronous call on the
-    // runtime's one thread, so the start cannot take the worktree's lock away while it is made.
+    // Fails where the files are written holding the repository. The look runs after the start in each poll, so it takes
+    // the repository in the poll where the start waits for git's reset, and the worktree is still locked then.
     #[tokio::test]
     async fn a_start_writes_the_worktrees_files_without_the_repository() {
         let repo = Repo::new("true");
@@ -3434,11 +3434,7 @@ pub(crate) mod tests {
         let (place, host) = (repo.place(WORK), Fake::new(&main));
         let (branched, lock, stop) = (branch(&place), Mutex::new(()), Stop::never());
         let starting = start(&repo.project, &host, &branched, &lock, &stop);
-        let other = async {
-            let held = lock.lock().await;
-            (held, run(&repo.project.repo, &["worktree", "list", "--porcelain"]))
-        };
-        let (started, (_held, listed)) = tokio::join!(starting, other);
+        let (started, listed) = started_and_listed(starting, &lock, &repo.project.repo).await;
         started.expect("the work starts");
         assert!(listed.contains("locked initializing"), "{listed}");
         assert_whole(&repo, &place.dir);
@@ -3452,11 +3448,7 @@ pub(crate) mod tests {
         let (place, host) = (repo.place(WORK), Fake::new(&main));
         let (lock, stop) = (Mutex::new(()), Stop::never());
         let placing = make_place(&repo.project, &host, &place, &lock, &stop);
-        let other = async {
-            let held = lock.lock().await;
-            (held, run(&repo.project.repo, &["worktree", "list", "--porcelain"]))
-        };
-        let (placed, (_held, listed)) = tokio::join!(placing, other);
+        let (placed, listed) = started_and_listed(placing, &lock, &repo.project.repo).await;
         placed.expect("the directory is made");
         assert!(listed.contains("locked initializing"), "{listed}");
         assert_whole(&repo, &place.dir);

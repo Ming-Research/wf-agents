@@ -8741,7 +8741,8 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 tokio::task::yield_now().await;
             }
         };
-        let (forked, listed) = tokio::join!(asked, waiter);
+        // The fork is polled first, so the waiter looks in the poll where the fork waits on git after letting go.
+        let (forked, listed) = tokio::join!(biased; asked, waiter);
         forked.expect("the fork answers");
         assert!(listed.contains("locked initializing"), "{listed}");
     }

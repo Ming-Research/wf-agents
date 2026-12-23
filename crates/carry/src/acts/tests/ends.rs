@@ -8,7 +8,7 @@ use store::{First, Item, ItemNumber};
 use work::Time;
 
 use super::*;
-use crate::git::tests::{Repo, TAG, commit, run, write_ignored};
+use crate::git::tests::{Repo, TAG, commit, run, started_and_listed, write_ignored};
 use crate::host::fake::{Asked, Fake, Told};
 use crate::host::{Ended, Verdict};
 
@@ -2064,12 +2064,8 @@ async fn a_start_of_a_reopened_work_writes_and_reopens_without_the_repository() 
         continues: None,
     };
     let starting = start(&repo.project, &host, &branched, &lock, &stop);
-    let other = async {
-        let held = lock.lock().await;
-        (held, run(&repo.project.repo, &["worktree", "list", "--porcelain"]))
-    };
-    let both = async { tokio::join!(starting, other) };
-    let (started, (_held, listed)) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+    let both = started_and_listed(starting, &lock, &repo.project.repo);
+    let (started, listed) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
         .await
         .expect("the start ends while another holds the repository");
     assert!(started.expect("the work starts").kept);

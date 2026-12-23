@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use flow::agents::fill;
 use store::WorkNumber;
+use tokio::sync::Mutex;
 
 use super::*;
 
@@ -60,6 +61,23 @@ pub(crate) fn run(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim_end().to_string()
+}
+
+/// Runs `starting` with a look at the repository's worktrees, which takes `lock` and then lists them. The look is polled
+/// after `starting` on every poll, so it takes `lock` in the poll where `starting` waits on git after letting `lock` go.
+/// Git unlocks a worktree only after its files are written, so the listing still shows `locked initializing`. Gives what
+/// `starting` gives, and the listing.
+pub(crate) async fn started_and_listed<T>(
+    starting: impl Future<Output = T>,
+    lock: &Mutex<()>,
+    repo: &Path,
+) -> (T, String) {
+    let other = async {
+        let held = lock.lock().await;
+        (held, run(repo, &["worktree", "list", "--porcelain"]))
+    };
+    let (started, (_held, listed)) = tokio::join!(biased; starting, other);
+    (started, listed)
 }
 
 /// Runs git in the directory, which may fail, and says whether it passed and what it said on its standard error.
