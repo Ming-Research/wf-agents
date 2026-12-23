@@ -28,6 +28,10 @@ const SCRIPT: &str = "#!/bin/sh\n\
 # Written by the engine at its start, for the git of the agents' rounds: it ends each commit message with the\n\
 # lines that name its item and its work.\n\
 [ -n \"$WF_ITEM_LINE\" ] && [ -n \"$WF_WORK_LINE\" ] || exit 0\n\
+# A message that does not end its last line, as a merge's by `-m`, would take the lines into that line's paragraph\n\
+# with an older git, so it is ended first, by the shell's own commands, with no program started.\n\
+line=; while IFS= read -r line; do :; done < \"$1\"\n\
+[ -z \"$line\" ] || echo >> \"$1\"\n\
 exec git interpret-trailers --in-place --if-exists replace \\\n\
   --trailer \"$WF_ITEM_LINE\" --trailer \"$WF_WORK_LINE\" \"$1\"\n";
 

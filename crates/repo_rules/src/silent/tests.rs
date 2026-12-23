@@ -689,11 +689,12 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
         "crates/wf-agents/build_support/commit.rs",
         "crates/store/build_support/migrations.rs",
         "crates/carry/src/host.rs",
-        // The four guards' own code is read as any code is: a change that only tests may make cannot reach it.
+        // The guards' own code is read as any code is: a change that only tests may make cannot reach it.
         "crates/repo_rules/src/silent.rs",
         "crates/repo_rules/src/names.rs",
         "crates/repo_rules/src/third_party.rs",
         "crates/repo_rules/src/test_programs.rs",
+        "crates/repo_rules/src/file_names.rs",
     ] {
         assert!(relative.iter().any(|p| p == read), "{read} is not read by the guard");
     }
@@ -705,6 +706,7 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
         "crates/repo_rules/src/names/tests.rs",
         "crates/repo_rules/src/third_party/tests.rs",
         "crates/repo_rules/src/test_programs/tests.rs",
+        "crates/repo_rules/src/file_names/tests.rs",
         "crates/carry/src/host/tests/fake.rs",
         "crates/wf-agents/tests/all/check.rs",
         "crates/carry/src/host/github/tests.rs",

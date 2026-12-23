@@ -14,6 +14,7 @@ import {
 } from '../../works/words';
 import type { ProgramFacts, ProgramModels } from '../api';
 import { ViewTable } from '../parts';
+import { FormInput } from './controls';
 import { SessionLimit } from './KeyTable';
 import { highestAt } from './levels';
 import { type Changeable, keyText, problem, type SectionProps } from './model';
@@ -141,7 +142,7 @@ function PriceBox({ c, value, wrong, onChange }: {
   else if (value === c.value) title = c.key;
   else title = SETTINGS_CONTROL_WORDS.inTheFile(c.value === '' ? SETTINGS_CONTROL_WORDS.nothing : c.value, c.key);
   return (
-    <input
+    <FormInput
       className={`field mono price-box${unsaved}`}
       aria-label={c.key}
       aria-invalid={wrong !== null}
@@ -149,7 +150,7 @@ function PriceBox({ c, value, wrong, onChange }: {
       inputMode="decimal"
       placeholder={given ? WORDS.toGive : undefined}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onText={onChange}
     />
   );
 }

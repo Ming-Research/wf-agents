@@ -3,7 +3,7 @@
 // control. Each marks itself where the value it holds is not the file's, in the one look of what is not saved yet, and
 // says on pointing what the file holds.
 
-import { type ReactNode, useState } from 'react';
+import { type ComponentProps, type ReactNode, useState } from 'react';
 
 import { read, write } from '../../kept';
 import { MINUS, PLUS, Switch } from '../../parts';
@@ -114,6 +114,12 @@ export function SelectBox({ c, value, options, onChange }: {
   );
 }
 
+/// The text input of the Settings view, every box of it: what is typed is given to `onText`, which writes it through the
+/// view's form or keeps it until it joins the form. The guard of text fields lets this input alone take text in the view.
+export function FormInput({ onText, ...props }: Omit<ComponentProps<'input'>, 'onChange'> & { onText: (text: string) => void }) {
+  return <input {...props} onChange={(e) => onText(e.target.value)} />;
+}
+
 /// A box to type a value in: a `short` one is as wide as a number of a dozen figures, any other as wide as the room it stands in.
 export function TextBox({ c, value, short, title, placeholder, onChange }: {
   c: Changeable;
@@ -125,7 +131,7 @@ export function TextBox({ c, value, short, title, placeholder, onChange }: {
   onChange: (value: string) => void;
 }) {
   return (
-    <input
+    <FormInput
       className={unsavedClass(short === true ? 'field mono text-box text-box-short' : 'field mono text-box', c, value)}
       aria-label={c.key}
       // default: a box whose own words are not given says what the file holds beside the key.
@@ -133,7 +139,7 @@ export function TextBox({ c, value, short, title, placeholder, onChange }: {
       placeholder={placeholder}
       inputMode={c.change.kind === 'count' ? 'numeric' : undefined}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onText={onChange}
     />
   );
 }
@@ -198,13 +204,13 @@ export function NameTags({ c, value, onChange }: { c: Changeable; value: string;
         </button>
       ) : (
         <>
-          <input
+          <FormInput
             className="field mono"
             aria-label={words.nameToAdd(c.key)}
             // default: a box that opens at the owner's press is the one to type in.
             autoFocus
             value={typed}
-            onChange={(e) => type(e.target.value)}
+            onText={type}
             onKeyDown={(e) => {
               if (e.key === 'Enter') add();
               if (e.key === 'Escape') type(null);

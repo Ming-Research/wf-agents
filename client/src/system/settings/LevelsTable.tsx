@@ -6,6 +6,7 @@
 import { SETTINGS_CONTROL_WORDS, SETTINGS_LEVEL_WORDS as WORDS } from '../../works/words';
 import type { LevelSpent } from '../api';
 import { ViewTable } from '../parts';
+import { FormInput } from './controls';
 import { SessionLimit } from './KeyTable';
 import { groupsOf, highestAt, itemsOff, rangeOf, type Reach, roundsOff, runsAt } from './levels';
 import { type Changeable, keyText, problem, type SectionProps } from './model';
@@ -128,12 +129,12 @@ export function LevelsTable({ page, keys, valueOf, set, week, named }: SectionPr
             </td>
             <td className="muted dimmable">
               {description !== undefined && (
-                <input
+                <FormInput
                   className={said === description.value ? 'field desc-box' : 'field desc-box unsaved'}
                   aria-label={description.key}
                   title={said === description.value ? said : SETTINGS_CONTROL_WORDS.inTheFile(description.value, description.key)}
                   value={said}
-                  onChange={(e) => set(description.key, e.target.value)}
+                  onText={(text) => set(description.key, text)}
                 />
               )}
             </td>

@@ -1,8 +1,12 @@
-name: Run every Rust test
+name: Run the Rust tests
 description: >-
-  Runs the workspace's Rust tests with cargo-nextest as the full workflow does, writing nextest's JUnit at
-  `target/nextest/ci/junit.xml`, for the full workflow's job `test` and the fast workflow's `all-rust-tests`.
+  Runs Rust tests with cargo-nextest as the full workflow does, writing nextest's JUnit at
+  `target/nextest/ci/junit.xml`, for the full workflow's job `test`, the fast workflow's `all-rust-tests` and the
+  action `oldest-git`.
 inputs:
+  packages:
+    description: The packages to test, as cargo takes them; empty for the whole workspace
+    default: ''
   skip:
     description: The filterset of the tests of the nightly groups the change leaves out; empty for none
     default: ''
@@ -14,6 +18,7 @@ runs:
   steps:
     - shell: bash
       env:
+        PACKAGES: ${{ inputs.packages }}
         RUST_SKIP: ${{ inputs.skip }}
         TEST_STOP: ${{ inputs.test_stop }}
       run: |
@@ -27,5 +32,6 @@ runs:
         rm -f target/nextest/ci/junit.xml
         skip=()
         [ -z "$RUST_SKIP" ] || skip=(-E "$RUST_SKIP")
-        cargo nextest run --workspace --locked --cargo-profile ci --profile ci --config-file "$config" --no-fail-fast \
+        read -ra packages <<< "${PACKAGES:---workspace}"
+        cargo nextest run "${packages[@]}" --locked --cargo-profile ci --profile ci --config-file "$config" --no-fail-fast \
           "${skip[@]}"

@@ -2,6 +2,7 @@
 // typed or picked in, and what the engine runs with, in a table of their own, and what is wrong with the values typed.
 
 import { SETTINGS_CONTROL_WORDS } from '../../works/words';
+import { FormInput } from './controls';
 import type { Changeable } from './model';
 
 /// An empty limit leaves the session or the model's compaction policy alone.
@@ -14,7 +15,7 @@ export function SessionLimit({ c, value, wrong, hint, help, onChange }: {
   onChange: (value: string) => void;
 }) {
   return (
-    <input
+    <FormInput
       className={`field session-limit${value === c.value ? '' : ' unsaved'}`}
       aria-label={c.key}
       aria-invalid={wrong !== null}
@@ -23,7 +24,7 @@ export function SessionLimit({ c, value, wrong, hint, help, onChange }: {
       // default: explain the setting when there is no error to show.
       title={wrong ?? (c.running === null ? help : `${SETTINGS_CONTROL_WORDS.notInForce(c.running)} ${help}`)}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onText={onChange}
     />
   );
 }
@@ -78,7 +79,7 @@ export function ValueBox({ c, value, choices, title, onChange }: {
     );
   }
   return (
-    <input
+    <FormInput
       className={value === c.value ? 'field mono' : 'field mono unsaved'}
       aria-label={c.key}
       title={title}
@@ -86,7 +87,7 @@ export function ValueBox({ c, value, choices, title, onChange }: {
         c.change.kind === 'count' ? 'numeric' : c.change.kind === 'price' || c.change.kind === 'dollars' ? 'decimal' : undefined
       }
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onText={onChange}
     />
   );
 }

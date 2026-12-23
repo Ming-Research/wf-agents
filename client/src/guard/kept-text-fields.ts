@@ -1,36 +1,21 @@
 // The rule of the page's guard of text fields (`page-sources.test.ts` runs it on every source of `client/src` that is not
 // a test): a native text input, a textarea or an editable element belongs to a draft control (principle
 // typed-words-are-kept), so that what the owner types is kept. It finds an element that takes text where no draft control
-// or kept Settings field stands. Properties spread into an element, in an object or a condition, are followed to the
-// attribute they may set.
+// stands, nor `FormInput`, the one input of the Settings view, whose text goes into the view's form; and a `FormInput`
+// outside that view, where nothing would keep its text. Properties spread into an element, in an object or a condition,
+// are followed to the attribute they may set.
 
 import ts from 'typescript';
 
 import { decodeJsxText } from './jsx-entities';
 import { type Finding, type MakeRule, unparenthesized } from './syntax-tree';
 
-// These fields write through the Settings form or keep their own input before it joins that form.
-const settings: Record<string, Record<string, string>> = {
-  'AccountsSection.tsx': {
-    Accounts: 'onChange={(e) => typeName(e.target.value)}',
-    CeilingBox: 'onChange={(e) => onCeiling(e.target.value)}',
-  },
-  'KeyTable.tsx': {
-    SessionLimit: 'onChange={(e) => onChange(e.target.value)}',
-    ValueBox: 'onChange={(e) => onChange(e.target.value)}',
-  },
-  'LevelsTable.tsx': { LevelsTable: 'onChange={(e) => set(description.key, e.target.value)}' },
-  'ProgramLevels.tsx': {
-    ModelPick: 'onChange={(e) => onChange(e.target.value)}',
-    PriceBox: 'onChange={(e) => onChange(e.target.value)}',
-  },
-  'ProjectsSection.tsx': { AddedRow: 'onChange={(e) => setAdded(a.id, field, e.target.value)}' },
-  'controls.tsx': { TextBox: 'onChange={(e) => onChange(e.target.value)}', NameTags: 'onChange={(e) => type(e.target.value)}' },
-};
-
 const nonText = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']);
-const settingsPath = /(?:^|\/)client\/src\/system\/settings\/([^/]+)$/;
-const message = 'Use a draft field for text that the owner can edit';
+const settingsPath = /(?:^|\/)client\/src\/system\/settings\//;
+const controlsPath = /(?:^|\/)client\/src\/system\/settings\/controls\.tsx$/;
+const draftMessage = 'Use a draft field for text that the owner can edit';
+const settingsMessage = 'Use `FormInput` for text of the Settings view';
+const outsideMessage = '`FormInput` is the input of the Settings view, whose form keeps its text: use a draft field here';
 
 type Member = ts.JsxAttributeLike | ts.ObjectLiteralElementLike;
 
@@ -131,7 +116,7 @@ export const keptTextFields: MakeRule = (source) => {
     visit(node) {
       if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return;
       const attributes = node.attributes.properties;
-      const report = (): void => {
+      const report = (message = draftMessage): void => {
         const pos = node.getStart(source.file);
         findings.push({ line: source.lineOf(pos), pos, message });
       };
@@ -145,6 +130,11 @@ export const keptTextFields: MakeRule = (source) => {
       }
 
       const name = ts.isIdentifier(node.tagName) ? node.tagName.text : undefined;
+      const inSettings = settingsPath.test(source.path);
+      if (name === 'FormInput' && !inSettings) {
+        report(outsideMessage);
+        return;
+      }
       if (name !== 'input' && name !== 'textarea') return;
       if (name === 'input' && properties(attributes, 'type', true).every((setting) => {
         const type = literal(setting);
@@ -156,7 +146,6 @@ export const keptTextFields: MakeRule = (source) => {
       const owner = above?.name?.text;
       const changes = properties(attributes, 'onChange', true);
       const change = changes.length === 1 ? changes[0] : undefined;
-      const settingsFile = settingsPath.exec(source.path)?.[1];
       const handler = change === undefined || change === unknown ? undefined : change.getText(source.file);
       if (source.path.endsWith('/client/src/console/draft-fields.tsx') || source.path === 'client/src/console/draft-fields.tsx') {
         if (owner === (name === 'input' ? 'DraftInput' : 'DraftTextarea') && handler === 'onChange={(e) => draft.type(e.target.value)}' && !used.has(owner)) {
@@ -164,12 +153,12 @@ export const keptTextFields: MakeRule = (source) => {
           return;
         }
       }
-      if (name === 'input' && settingsFile !== undefined && typeof owner === 'string' && !used.has(owner) &&
-          handler !== undefined && settings[settingsFile]?.[owner] === handler) {
+      if (name === 'input' && controlsPath.test(source.path) && owner === 'FormInput' && !used.has(owner) &&
+          handler === 'onChange={(e) => onText(e.target.value)}') {
         used.add(owner);
         return;
       }
-      report();
+      report(inSettings ? settingsMessage : draftMessage);
     },
     finish: () => findings,
   };

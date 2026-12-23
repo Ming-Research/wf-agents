@@ -15,7 +15,8 @@ The engine needs git 2.43 or newer on the machine it runs on: it reads what a fe
 `git fetch --porcelain` prints, and it compares a protected file's change across main with `git merge-file
 --object-id`, which older gits do not know. The engine does not look at git's version as it starts; with a git older
 than 2.41 each fetch from GitHub fails, saying that git 2.41 or newer is needed, and with 2.41 or 2.42 the look at a
-protected file whose change main has moved fails, saying git's words.
+protected file whose change main has moved fails, saying git's words. The full workflow tests the engine's crates
+that run git, `carry` and `carry_base`, on git 2.43.0.
 
 The `PATH` the engine gives the agents' programs must give `python3` 3.11 or later, which scripts the agents run need;
 the one macOS keeps at `/usr/bin/python3` is older.

@@ -138,8 +138,8 @@ of each part.
    guard. Every file and function in scope is checked. The page guard reports the first error from TypeScript's parser
    with its line. The page's `typecheck` and `lint` apply additional grammar checks to the sources each covers. Both
    checks omit `.jsx`, which the guard reads.
-   The checks of the four guards of the repository (defaults, names, third-party crates
-   and test programs) are the non-test code of the crate `repo_rules`, which no test path names, so a change that
+   The checks of the guards of the repository (defaults, names, third-party crates,
+   test programs and file names) are the non-test code of the crate `repo_rules`, which no test path names, so a change that
    only tests may make cannot change a guard; its `tests.rs` files run each check on the repository and on small
    samples, and the engine's own test `names` gives the guard of names what the engine declares. The silent test,
    `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, checks the default reasons, and runs
@@ -281,8 +281,11 @@ of each part.
    files, as the engine relies on them. This layer is the one to catch a wrong belief about an outside program: the
    form of its output, what git does, a workflow's jobs and results. Such a fault gets a test with the program itself
    where CI can run it, and otherwise with what the program really printed, never with an imitation written from the
-   belief that was wrong. The real git tests run on the runner image's git, which follows git's latest release, and no
-   job runs the minimum git that `docs/installing.md` names.
+   belief that was wrong. The real git tests run on the runner image's git, which follows git's latest release, and the
+   job `oldest-git` of the full workflow, which a fast request may name, runs those of `carry` and `carry_base` again on
+   the minimum git that `docs/installing.md` names, but those of the reftable format, which that git does not have.
+   To read a change under `flow/` whole, a fast request names the check `flow-texts`, which writes the text each cell of
+   each flow is sent, with the program of the commit, into the artifact `flow-texts`.
 
 7. **The program whole.** The command runs as a command over a data directory of its own, its agents, acts and tools
    following a script, and the interface's routes are asked as the page asks them, over the engine's loop. This layer

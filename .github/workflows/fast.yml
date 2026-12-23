@@ -4,7 +4,9 @@ name: fast
 # being written, when it names tests or checks. It runs only when the engine asks, by hand, on the commit it gives, and
 # runs only what it is asked for and what the project lists to run beside it: it compiles and runs the tests named, and
 # runs the lint only when it is named, as while what the full CI's lint found is being fixed. Where the request names
-# `all-rust-tests` or `all-page-tests`, it runs every test of that kind as the full workflow does for the change. What it runs beside the
+# `all-rust-tests` or `all-page-tests`, it runs every test of that kind as the full workflow does for the change; where it
+# names `oldest-git`, the tests of the engine's crates that run git on the oldest git it takes; and where it names
+# `flow-texts`, it writes the texts each cell of the flows is sent, in the artifact `flow-texts`. What it runs beside the
 # tests named are the tests the groups of `.config/nightly.toml` list under `requests`, the guards that read every
 # source: a Rust one where a Rust test is named, a page one where a page test is named, so that what a work breaks in
 # them is found while it is written and not at the check before a merge. Every other check is the full workflow's (ci.yml), which the check before a merge runs. It has no job named as a check the
@@ -78,6 +80,13 @@ on:
 
 permissions:
   contents: read
+
+# A download from GitHub that receives under 1000 bytes a second for 30 seconds is given up by git, so that the
+# retries of actions/checkout, three tries of the fetch, take over, and a stalled connection does not hold a job to
+# its limit.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
 
 # No concurrency group: every run is asked for on main, and each is a request an agent waits for, which another
 # request must not cancel.
@@ -290,6 +299,95 @@ jobs:
         with:
           name: test-results-all-page-tests
           path: ${{ runner.temp }}/all-page-results
+          if-no-files-found: ignore
+
+  # The engine's crates that run git, tested on the oldest git it takes, as the full workflow's job `oldest-git` does for
+  # this change, where the request names it.
+  oldest-git:
+    if: ${{ contains(fromJSON(inputs.checks || '[]'), 'oldest-git') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Supply the actions for a commit that predates them
+        if: hashFiles('.github/actions/hosted/action.yml') == '' || hashFiles('.github/actions/oldest-git/action.yml') == ''
+        env:
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          if [[ ! -f .github/actions/hosted/action.yml ]]; then
+            git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+          fi
+          # `oldest-git` gives `rust-tests` an input that an older one does not take, so the two come from one commit.
+          if [[ ! -f .github/actions/oldest-git/action.yml ]]; then
+            git restore --source=FETCH_HEAD --worktree -- :/.github/actions/oldest-git :/.github/actions/rust-tests
+          fi
+      - uses: ./.github/actions/hosted
+        with:
+          role: test
+      - name: Say which groups of the nightly tests the change leaves out
+        id: groups
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ inputs.commit }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD" > "$RUNNER_TEMP/compare.json" || rm -f "$RUNNER_TEMP/compare.json"
+          python3 -I .config/nightly_groups.py skip --compare "$RUNNER_TEMP/compare.json" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/oldest-git
+        with:
+          skip: ${{ steps.groups.outputs.rust_skip }}
+          test_stop: ${{ inputs.test_stop }}
+
+  # The whole text each cell of each flow is sent, written by the program of the commit, for whoever approves a change to
+  # the flows: run only where the request names it. It builds the program optimized, as writing the texts with the test
+  # build takes longer than the build; measured at 424 s for the job (research/ci-oldest-git-and-flow-texts-measured.md).
+  flow-texts:
+    if: ${{ contains(fromJSON(inputs.checks || '[]'), 'flow-texts') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Supply the setup action for a commit that predates it
+        if: hashFiles('.github/actions/hosted/action.yml') == ''
+        env:
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+      - uses: ./.github/actions/hosted
+        with:
+          role: test
+      - name: Build the page
+        run: python3 -I ci/fast_lint.py --page-for page
+      - name: Build the program
+        env:
+          CARGO_PROFILE_CI_OPT_LEVEL: '3'
+        run: cargo build --locked --profile ci -p wf-agents
+      # Every flow is written though one before it failed, so that one run says every failure.
+      - name: Write the texts each cell is sent
+        run: |
+          failed=0
+          for flow in flow/*/flow.toml; do
+            dir=${flow%/flow.toml}
+            target/ci/wf-agents flow situations "$dir" --out "$RUNNER_TEMP/flow-texts/${dir#flow/}" --project . \
+              || { echo "The texts of the flow $dir could not be written."; failed=1; }
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: flow-texts
+          path: ${{ runner.temp }}/flow-texts
           if-no-files-found: ignore
 
   test:

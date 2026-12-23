@@ -309,21 +309,24 @@ async fn an_unchecked_merge_uses_the_main_rename_setting_to_report_a_conflict() 
     let dir = &repo.project.repo;
     run(dir, &["mv", "greeting.txt", "renamed.txt"]);
     run(dir, &["commit", "-qm", "Rename greeting"]);
+    let main = run(dir, &["rev-parse", "HEAD"]);
     include_on_main(&mut repo, "[merge]\n\trenames = false\n");
+    // The reference is git's own merge: an older git, such as 2.43, does not take `merge.renames` and merges by the
+    // rename, and the engine does what git does.
     let direct = direct_merge(&repo, &work);
+    let merged = merge_unchecked(&repo, &place).await;
 
-    let why = super::failed(
-        merge_unchecked(&repo, &place)
-            .await
-            .expect_err("the greeting conflicts"),
-    );
-
-    assert!(why.contains("modify/delete") && why.contains("greeting.txt"), "{why}");
-    assert_conflicts_as_direct(&why, &direct);
-    assert_eq!(
-        std::fs::read_to_string(repo.project.repo.join("renamed.txt")).unwrap(),
-        "Hello.\n"
-    );
+    let dir = &repo.project.repo;
+    if direct.passed {
+        let merged = merged.expect("Git's own merge passed");
+        assert_merge_parents(dir, &merged, &main, &work);
+        assert_eq!(run(dir, &["rev-parse", "HEAD^{tree}"]), direct.tree());
+    } else {
+        let why = super::failed(merged.expect_err("the greeting conflicts"));
+        assert!(why.contains("modify/delete") && why.contains("greeting.txt"), "{why}");
+        assert_conflicts_as_direct(&why, &direct);
+        assert_eq!(std::fs::read_to_string(dir.join("renamed.txt")).unwrap(), "Hello.\n");
+    }
     assert_eq!(worktrees(&repo), 2);
 }
 

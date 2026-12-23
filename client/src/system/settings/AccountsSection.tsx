@@ -17,6 +17,7 @@ import {
   useSystemSource,
 } from '../api';
 import { ViewTable } from '../parts';
+import { FormInput } from './controls';
 import { Problems } from './KeyTable';
 import { ceilingKey, ceilingPercent, ceilingWindows, type Draft, message, savedCeiling } from './model';
 
@@ -298,13 +299,13 @@ export function Accounts({ reading, drafts, problems, onCeiling }: {
           <tr className="account-form">
             <td />
             <td>
-              <input
+              <FormInput
                 id="account-name"
                 className="field mono"
                 aria-label={WORDS.nameLabel}
                 placeholder={WORDS.namePlaceholder}
                 value={name}
-                onChange={(e) => typeName(e.target.value)}
+                onText={typeName}
               />
             </td>
             <td>
@@ -634,7 +635,7 @@ function CeilingBox({ account, window, named, typed, onCeiling }: {
   return (
     <span className="account-ceiling">
       {named && <span className="muted">{usageWindowName(window)} </span>}
-      <input
+      <FormInput
         className={typed === null ? 'field mono' : 'field mono unsaved'}
         inputMode="decimal"
         aria-label={WORDS.ceilingLabel(account.name, window)}
@@ -642,7 +643,7 @@ function CeilingBox({ account, window, named, typed, onCeiling }: {
         title={wrong ? WORDS.ceilingRange : WORDS.ceilingTitle(account.name, window)}
         placeholder={WORDS.noCeiling}
         value={value}
-        onChange={(e) => onCeiling(e.target.value)}
+        onText={onCeiling}
       />
       {' %'}
     </span>

@@ -658,6 +658,25 @@ describe('the scan of the sources', () => {
       .map((line) => `${path}:${line}: Use a draft field for text that the owner can edit`));
   });
 
+  it('lets the Settings view take text through `FormInput` alone, and no other view use it', () => {
+    const controls = `export function FormInput({ onText, ...props }) {
+  return <input {...props} onChange={(e) => onText(e.target.value)} />;
+}
+export const Other = () => <input onChange={(e) => onText(e.target.value)} />;
+`;
+    const found = scanExamples({
+      'client/src/system/settings/controls.tsx': controls,
+      'client/src/system/settings/Section.tsx':
+        'export const S = () => <FormInput onText={set} />;\nexport const T = () => <input onChange={(e) => set(e.target.value)} />;\n',
+      'client/src/parts.tsx': 'export const P = () => <FormInput onText={set} />;\n',
+    }).drafts;
+    expect(found).toEqual([
+      'client/src/system/settings/controls.tsx:4: Use `FormInput` for text of the Settings view',
+      'client/src/system/settings/Section.tsx:2: Use `FormInput` for text of the Settings view',
+      'client/src/parts.tsx:1: `FormInput` is the input of the Settings view, whose form keeps its text: use a draft field here',
+    ]);
+  });
+
   it('gives the path and line of text outside the catalogue', () => {
     const found = scanExamples({ 'client/src/heading.tsx': 'export const title = (\n  <h1>Show changes</h1>\n);\n' });
     expect(found.words).toEqual([

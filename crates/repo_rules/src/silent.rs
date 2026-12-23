@@ -1233,9 +1233,9 @@ fn declared_tests(declaration: &str) -> Result<Vec<String>, String> {
 /// or has no pathspec to give.
 #[expect(
     clippy::disallowed_methods,
-    reason = "the crate's checks run only in the engine's tests, so a git that hangs here holds a test and never the engine; the crate is built on `carry_base`, beneath the entry in `carry` (decision the-checks-of-the-four-guards-are-the-code-of-a-crate-outside-the-test-paths)"
+    reason = "the crate's checks run only in the engine's tests, so a git that hangs here holds a test and never the engine; the crate is built on `carry_base`, beneath the entry in `carry` (decision the-checks-of-the-guards-are-the-code-of-a-crate-outside-the-test-paths)"
 )]
-fn tracked(root: &Path, specs: &[String]) -> Vec<PathBuf> {
+pub(crate) fn tracked(root: &Path, specs: &[String]) -> Vec<PathBuf> {
     assert!(
         !specs.is_empty(),
         "git ls-files with no pathspec lists every file; the guard gives it one"

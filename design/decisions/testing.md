@@ -7,6 +7,10 @@ The tests of the groups in `.config/nightly.toml` run every week on main and bef
 - replaced: Running every test before every merge was on main; the owner changed it, because the tests' time grew too fast with nothing before the merge to stop a slow test being added, and a test that is slow and needed all the same can run at night.
 - rejected: an agent proposed marking each test itself (`#[ignore]`, a vitest tag) with a second table from group to paths; the owner rejected it, because nextest's filtersets cannot see why a test is ignored, so the table must be kept in step, and an ignored test is not run when named.
 
+### decision the-oldest-git-is-tested-before-every-merge
+The full workflow runs the tests of `carry` and `carry_base` on the minimum git that `docs/installing.md` names, before every merge.
+- replaced: Running the git tests only on the runner image's git was on main; the architect changed it for the owner, because the minimum rested on reading git's source alone (data: `research/ci-oldest-git-and-flow-texts-measured.md`).
+
 ### decision the-guards-of-defaults-run-beside-a-fast-request-that-names-a-test-of-their-kind
 A fast request that names a Rust or a page test also runs the guard of defaults of its kind, listed under `requests` in `.config/nightly.toml`; the engine says each unnamed test that failed.
 - replaced: A fast request running only the tests and checks it names was on main; the architect changed it for the owner, because the mistake is found during the work, so the extra round at the merge check goes away, at about 1.2 or 1.5 seconds a request (up to about 17 seconds a work).
@@ -96,8 +100,8 @@ Test paths: `tests.rs` files and `tests/` directories under `crates/`, `flow/` t
 - rejected: an agent proposed counting the runners' configuration as tests; the owner rejected it, because a change to which tests run would then reach the merge without the owner's yes, these files being unprotected.
 - rejected: an agent proposed taking the two new entries back out of `[tests].paths`, so these files stay out of the test paths; the owner rejected it, because a line that changes only tests must be able to change these tests, or a change to them is sent back.
 
-### decision the-checks-of-the-four-guards-are-the-code-of-a-crate-outside-the-test-paths
-The checks of the four guards are non-test code of the crate `repo_rules`, a dev-dependency of the engine; its `tests.rs` files run them, and the engine's test gives the names check its vocabulary.
+### decision the-checks-of-the-guards-are-the-code-of-a-crate-outside-the-test-paths
+The guards' checks are non-test code of the crate `repo_rules`, a dev-dependency of the engine; its `tests.rs` files run them, and the engine's test gives the names check its vocabulary.
 - replaced: The checks of the four guards as code in test files, under the test paths, was on main; the owner changed it, because a line that changes only tests could then change what judges the code, and the party checked could loosen its own check unseen.
 - rejected: an agent proposed keeping the guard files (`silent`, `names`, `third_party`, `test_programs`) in the test paths; the owner rejected it, because a change to a guard's logic would then be found only by its own tests and the merge check.
 

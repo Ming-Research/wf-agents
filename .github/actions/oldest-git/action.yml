@@ -1,0 +1,40 @@
+name: Test the engine on the oldest git
+description: >-
+  Puts git 2.43.0, the oldest the engine takes (docs/installing.md), in place of the image's, and runs the tests of
+  the crates of the engine that run git, `carry` and `carry_base`, but those of the reftable format, which that git
+  does not have. For the job `oldest-git` of the full workflow and of the fast one.
+inputs:
+  skip:
+    description: The filterset of the tests of the nightly groups the change leaves out; empty for none
+    default: ''
+  test_stop:
+    description: How long one test may run before it is stopped, in whole seconds; empty for no stop
+    default: ''
+runs:
+  using: composite
+  steps:
+    # Ubuntu's own build of 2.43.0, over the newer git the image carries.
+    - shell: bash
+      run: |
+        sudo apt-get update -qq
+        version=$(apt-cache madison git | awk '$3 ~ /^1:2\.43\.0-/ { print $3; exit }')
+        [ -n "$version" ] || { echo "Ubuntu offers no git 2.43.0."; apt-cache madison git; exit 1; }
+        sudo apt-get install -y -qq --allow-downgrades "git=$version" "git-man=$version"
+        git --version
+        [ "$(git --version)" = "git version 2.43.0" ] || { echo "The git on the path is not 2.43.0."; exit 1; }
+    - shell: bash
+      run: python3 -I ci/fast_lint.py --page-for page
+    # One filterset, the two conditions joined: nextest runs what any of several filtersets matches.
+    - id: filter
+      shell: bash
+      env:
+        RUST_SKIP: ${{ inputs.skip }}
+      run: |
+        filter='not test(reftable)'
+        [ -z "$RUST_SKIP" ] || filter="($RUST_SKIP) & $filter"
+        echo "filter=$filter" >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/rust-tests
+      with:
+        packages: -p carry -p carry_base
+        skip: ${{ steps.filter.outputs.filter }}
+        test_stop: ${{ inputs.test_stop }}

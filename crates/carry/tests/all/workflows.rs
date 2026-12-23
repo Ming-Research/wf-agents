@@ -792,6 +792,7 @@ fn the_full_workflow_keeps_the_checks_a_merge_waits_for() {
         "page-tests",
         "lint",
         "test",
+        "oldest-git",
         "limit-again",
         "check",
     ] {
@@ -799,7 +800,7 @@ fn the_full_workflow_keeps_the_checks_a_merge_waits_for() {
     }
     let check = under(&jobs, "check").join("\n");
     assert!(
-        check.contains("needs: [scope, tree, page, page-tests, lint, test, limit-again]"),
+        check.contains("needs: [scope, tree, page, page-tests, lint, test, oldest-git, limit-again]"),
         "{check}"
     );
     assert!(check.contains("if: ${{ always() &&"), "{check}");
@@ -812,7 +813,7 @@ fn the_full_workflow_keeps_the_checks_a_merge_waits_for() {
     }
     let tests = under(&jobs, "page-tests");
     assert!(tests.contains(&"    name: page tests"), "{tests:?}");
-    for job in ["page", "page-tests", "lint", "test"] {
+    for job in ["page", "page-tests", "lint", "test", "oldest-git"] {
         let lines = under(&jobs, job);
         let condition = lines
             .iter()
@@ -977,8 +978,8 @@ fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywh
     let dir = tempfile::tempdir().unwrap();
     let gh = dir.path().join("gh.sh");
     std::fs::write(&gh, "gh() { return 1; }\n").unwrap();
-    let run = |scope: &str, tree: &str, code: [&str; 4], tree_only: &str| {
-        let [page, tests, lint, test] = code;
+    let run = |scope: &str, tree: &str, code: [&str; 5], tree_only: &str| {
+        let [page, tests, lint, test, oldest] = code;
         let env = [
             ("SCOPE", scope),
             ("TREE", tree),
@@ -986,6 +987,7 @@ fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywh
             ("PAGE_TESTS", tests),
             ("LINT", lint),
             ("TEST", test),
+            ("OLDEST_GIT", oldest),
             ("TREE_ONLY", tree_only),
             ("BASH_ENV", gh.to_str().unwrap()),
             ("GITHUB_REPOSITORY", "owner/repository"),
@@ -995,8 +997,8 @@ fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywh
         ];
         try_script(&found[0], dir.path(), &env).0.success()
     };
-    let ok = ["success"; 4];
-    let skipped = ["skipped"; 4];
+    let ok = ["success"; 5];
+    let skipped = ["skipped"; 5];
     assert!(run("success", "success", ok, "false"), "a run of the whole code passes");
     assert!(
         run("success", "success", skipped, "true"),
@@ -1021,7 +1023,7 @@ fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywh
         !run(
             "success",
             "success",
-            ["success", "cancelled", "success", "success"],
+            ["success", "cancelled", "success", "success", "success"],
             "true"
         ),
         "a job of the code cancelled, though only the tree changed"
@@ -1030,10 +1032,19 @@ fn check_passes_a_run_of_only_the_design_tree_and_is_red_for_a_job_not_run_anywh
         !run(
             "success",
             "success",
-            ["success", "success", "failure", "success"],
+            ["success", "success", "failure", "success", "success"],
             "false"
         ),
         "a job of the code failed"
+    );
+    assert!(
+        !run(
+            "success",
+            "success",
+            ["success", "success", "success", "success", "failure"],
+            "false"
+        ),
+        "the oldest git's job failed"
     );
 }
 
@@ -1083,6 +1094,7 @@ fn check_lists_the_jobs_that_did_not_pass_and_leaves_out_those_not_run_for_a_cha
             ("PAGE_TESTS", others),
             ("LINT", others),
             ("TEST", "failure"),
+            ("OLDEST_GIT", others),
             ("TREE_ONLY", tree_only),
             ("BASH_ENV", gh.to_str().unwrap()),
             ("GITHUB_REPOSITORY", "owner/repository"),
@@ -1171,6 +1183,7 @@ fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor
         ("page-tests", &guard),
         ("lint", &guard),
         ("test", &guard),
+        ("oldest-git", &guard),
         ("check", &check),
         (
             "limit-again",
@@ -1247,7 +1260,7 @@ fn each_workflow_the_engine_runs_takes_a_commit_a_call_and_a_machine_and_names_i
     }
     let jobs = workflow("ci.yml");
     let jobs = block(&jobs, "jobs");
-    for job in ["scope", "tree", "page", "page-tests"] {
+    for job in ["scope", "tree", "page", "page-tests", "oldest-git"] {
         assert!(
             under(&jobs, job)
                 .iter()
@@ -1429,9 +1442,9 @@ fn every_test_of_a_run_is_reported_as_junit_in_the_artifact_test_results() {
         "{test}"
     );
     let check = under(&jobs, "check").join("\n");
-    assert!(check.contains("actions/upload-artifact/merge@"), "{check}");
+    assert!(!check.contains("actions/upload-artifact/merge@"), "{check}");
     assert!(
-        check.contains("name: test-results") && check.contains("pattern: junit-*"),
+        check.contains("name: test-results") && check.contains("path: ${{ runner.temp }}/test-results"),
         "{check}"
     );
     let fast = workflow("fast.yml");
@@ -2762,6 +2775,8 @@ fn every_script_of_the_workflows_parses() {
         ("work-builds.yml", 1),
         ("../actions/hosted/action.yml", 4),
         ("../actions/rust-workspace-lint/action.yml", 1),
+        ("../actions/rust-tests/action.yml", 1),
+        ("../actions/oldest-git/action.yml", 3),
     ];
     for (file, least) in counts {
         let found = scripts(&workflow(file), file, false).unwrap_or_else(|e| panic!("{e}"));
@@ -3791,6 +3806,7 @@ fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands
             ("PAGE_TESTS", "success"),
             ("LINT", "failure"),
             ("TEST", "failure"),
+            ("OLDEST_GIT", "success"),
             ("TREE_ONLY", "false"),
             ("BASH_ENV", gh.to_str().unwrap()),
             ("GITHUB_REPOSITORY", "owner/repository"),
@@ -3806,6 +3822,409 @@ fn check_names_the_jobs_that_did_not_pass_whether_or_not_the_callers_name_stands
             .unwrap_or_default();
         assert_eq!(line, format!("Did not pass: {shown}."), "jobs named {prefix:?}…");
     }
+}
+
+// A download that stalls is given up by git and tried again by actions/checkout: both workflows set git's low-speed
+// limit for every job, and `scope`'s checkout fetches everything in its one fetch, which the action tries again, where a
+// sparse or filtered one would download the files in `git checkout`, which it does not.
+#[test]
+fn every_job_gives_up_a_stalled_download_and_scope_downloads_only_in_the_fetch_that_is_tried_again() {
+    for file in ["ci.yml", "fast.yml"] {
+        let text = workflow(file);
+        let env = block(&text, "env");
+        for want in ["GIT_HTTP_LOW_SPEED_LIMIT: 1000", "GIT_HTTP_LOW_SPEED_TIME: 30"] {
+            assert!(env.iter().any(|l| l.trim() == want), "{file}: no {want} in {env:?}");
+        }
+    }
+    let text = workflow("ci.yml");
+    let jobs = block(&text, "jobs");
+    let scope = under(&jobs, "scope").join("\n");
+    assert!(
+        !scope.contains("sparse-checkout") && !scope.contains("filter:"),
+        "{scope}"
+    );
+}
+
+// A job whose checkout failed or was cancelled judged nothing of the change, and `check` says which of the two: by the
+// step of the job that runs actions/checkout, which GitHub names by the action.
+#[test]
+fn check_says_a_job_could_not_download_the_code_where_its_checkout_did_not_end_well() {
+    let found = script_of("ci.yml", "red=false");
+    let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh.sh");
+    std::fs::write(
+        &gh,
+        r#"gh() {
+  local filter=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --jq ]; then filter=$2; fi
+    shift
+  done
+  if [ -n "$filter" ]; then jq -r "$filter" "$RUNNER_TEMP/jobs.json"; else echo "log line"; fi
+}
+"#,
+    )
+    .unwrap();
+    let step = |conclusion: &str| {
+        format!(
+            r#"{{"name":"Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1","conclusion":"{conclusion}"}}"#
+        )
+    };
+    let jobs = format!(
+        r#"{{"jobs":[
+        {{"id":1,"name":"scope","conclusion":"cancelled","steps":[{}]}},
+        {{"id":2,"name":"tree","conclusion":"failure","steps":[{}]}},
+        {{"id":3,"name":"test","conclusion":"failure","steps":[{},{{"name":"Test","conclusion":"failure"}}]}}]}}"#,
+        step("cancelled"),
+        step("failure"),
+        step("success")
+    );
+    std::fs::write(dir.path().join("jobs.json"), jobs).unwrap();
+    let env = [
+        ("SCOPE", "cancelled"),
+        ("TREE", "failure"),
+        ("PAGE", "success"),
+        ("PAGE_TESTS", "success"),
+        ("LINT", "success"),
+        ("TEST", "failure"),
+        ("OLDEST_GIT", "success"),
+        ("TREE_ONLY", "false"),
+        ("BASH_ENV", gh.to_str().unwrap()),
+        ("GITHUB_REPOSITORY", "owner/repository"),
+        ("GITHUB_RUN_ID", "1"),
+        ("GITHUB_RUN_ATTEMPT", "1"),
+        ("RUNNER_TEMP", dir.path().to_str().unwrap()),
+    ];
+    let (status, said) = try_script(&found, dir.path(), &env);
+    assert!(!status.success(), "{said}");
+    let of_download: Vec<&str> = (said.lines())
+        .filter(|l| l.contains("download") && !l.starts_with("##"))
+        .collect();
+    assert_eq!(
+        of_download,
+        [
+            "The job scope was stopped while downloading the code.",
+            "The job tree could not download the code, after the retries of the checkout; this is no fault of the change.",
+        ],
+        "{said}"
+    );
+}
+
+// The job `oldest-git` of each workflow runs one action, which puts the git that docs/installing.md names as the minimum
+// in place of the image's and tests the engine's crates that run git; it uploads no results, so that the engine reads it
+// by its name and runs it again alone, as a check the declaration names.
+#[test]
+fn the_oldest_git_is_tested_by_one_action_in_both_workflows_and_no_job_of_it_uploads_results() {
+    let declaration: toml::Table = read(&root().join("wf-agents.toml")).parse().expect("a declaration");
+    let declared = declaration["ci"]["fast"]["checks"].as_array().expect("named checks");
+    assert!(declared.iter().any(|check| check.as_str() == Some("oldest-git")));
+    for file in ["ci.yml", "fast.yml"] {
+        let text = workflow(file);
+        let job = under(&block(&text, "jobs"), "oldest-git").join("\n");
+        assert!(job.contains("uses: ./.github/actions/oldest-git"), "{file}: {job}");
+        assert!(job.contains("test_stop: ${{ inputs.test_stop }}"), "{file}: {job}");
+        assert!(!job.contains("actions/upload-artifact"), "{file}: {job}");
+    }
+    let fast = workflow("fast.yml");
+    let job = under(&block(&fast, "jobs"), "oldest-git").join("\n");
+    assert!(
+        job.contains("if: ${{ contains(fromJSON(inputs.checks || '[]'), 'oldest-git') }}"),
+        "{job}"
+    );
+    let action = read(&root().join(".github/actions/oldest-git/action.yml"));
+    let installing = read(&root().join("docs/installing.md"));
+    assert!(installing.contains("needs git 2.43 or newer"), "{installing}");
+    assert!(
+        action.contains(r"/^1:2\.43\.0-/") && action.contains(r#"= "git version 2.43.0""#),
+        "{action}"
+    );
+    assert!(action.contains("packages: -p carry -p carry_base"), "{action}");
+}
+
+// A commit from before the action `oldest-git` has an older `rust-tests`, which takes no packages and would test the
+// whole workspace: the job takes both from the workflow's commit, and a commit that has the action keeps its own.
+#[test]
+fn a_commit_without_the_oldest_gits_action_takes_it_and_the_tests_action_from_the_workflows_commit() {
+    let write = |repository: &Path, action: &str, content: &str| {
+        let dir = repository.join(".github/actions").join(action);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("action.yml"), content).unwrap();
+    };
+    let commit = |repository: &Path, actions: &[(&str, &str)]| {
+        for (action, content) in actions {
+            write(repository, action, content);
+        }
+        git_in(repository, &["add", "."]);
+        git_in(repository, &["commit", "-qm", "Actions"]);
+        git_in(repository, &["rev-parse", "HEAD"])
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let origin = dir.path().join("origin");
+    std::fs::create_dir(&origin).unwrap();
+    git_in(&origin, &["init", "-q"]);
+    let old = commit(&origin, &[("hosted", "old"), ("rust-tests", "old")]);
+    let own = commit(&origin, &[("oldest-git", "own"), ("rust-tests", "own")]);
+    let new = [("hosted", "new"), ("rust-tests", "new"), ("oldest-git", "new")];
+    let workflow_commit = commit(&origin, &new);
+    let supply = |file: &str| {
+        let found: Vec<String> = workflow_scripts(file)
+            .into_iter()
+            .map(|(_, script)| script)
+            .filter(|script| script.contains("oldest-git") && script.contains("git restore"))
+            .collect();
+        assert_eq!(found.len(), 1, "{file}");
+        found[0].clone()
+    };
+    // The two workflows' scripts are the same, so one is run.
+    let script = supply("ci.yml");
+    assert_eq!(script, supply("fast.yml"));
+    for (at, rust_tests, oldest_git) in [(&old, "new", "new"), (&own, "own", "own")] {
+        let checkout = dir.path().join(oldest_git);
+        git_in(dir.path(), &["clone", "-q", "origin", checkout.to_str().unwrap()]);
+        git_in(&checkout, &["checkout", "-q", at]);
+        run_script(&script, &checkout, &[("WORKFLOW", &workflow_commit)]);
+        let had = |action: &str| read(&checkout.join(".github/actions").join(action).join("action.yml"));
+        assert_eq!(had("hosted"), "old", "{oldest_git}");
+        assert_eq!(had("rust-tests"), rust_tests, "{oldest_git}");
+        assert_eq!(had("oldest-git"), oldest_git, "{oldest_git}");
+    }
+}
+
+// The filter the action gives leaves the reftable tests out and, where `scope` left groups out, those too: the two are
+// one filterset, as nextest runs what any of several matches.
+#[test]
+fn the_oldest_gits_tests_leave_out_the_reftable_tests_and_the_groups_left_out() {
+    let action = root().join(".github/actions/oldest-git/action.yml");
+    let filter = (scripts(&read(&action), "oldest-git/action.yml", false).unwrap_or_else(|e| panic!("{e}")))
+        .into_iter()
+        .map(|(_, script)| script)
+        .find(|script| script.contains("filter="))
+        .expect("the step that writes the filter");
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("output");
+    let given = |skip: &str| {
+        std::fs::write(&output, "").unwrap();
+        let env = [("RUST_SKIP", skip), ("GITHUB_OUTPUT", output.to_str().unwrap())];
+        run_script(&filter, dir.path(), &env);
+        read(&output)
+    };
+    assert_eq!(given(""), "filter=not test(reftable)\n");
+    assert_eq!(given("not test(a)"), "filter=(not test(a)) & not test(reftable)\n");
+    // The action of the tests takes the packages given in place of the whole workspace.
+    let calls = dir.path().join("calls");
+    let cargo = dir.path().join("cargo.sh");
+    std::fs::write(&cargo, format!("cargo() {{ echo \"$*\" >> '{}'; }}\n", calls.display())).unwrap();
+    let env = [
+        ("BASH_ENV", cargo.to_str().unwrap()),
+        ("PACKAGES", "-p carry -p carry_base"),
+        ("TEST_STOP", ""),
+        ("RUST_SKIP", "not test(reftable)"),
+    ];
+    run_script(&rust_tests_script(), dir.path(), &env);
+    let called = read(&calls);
+    assert!(
+        called.starts_with("nextest run -p carry -p carry_base --locked") && !called.contains("--workspace"),
+        "{called}"
+    );
+    assert!(called.trim_end().ends_with("-E not test(reftable)"), "{called}");
+}
+
+// The results of the run are those of the latest attempt's jobs, by the ids of their artifacts: every upload of an
+// artifact of results in the jobs that `check` needs has an id that a job output gives, and `check` reads that output.
+#[test]
+fn every_artifact_of_results_reaches_check_by_the_id_its_job_outputs() {
+    let text = workflow("ci.yml");
+    let jobs = block(&text, "jobs");
+    let check = under(&jobs, "check").join("\n");
+    let mut uploads = 0;
+    for job in children(&jobs) {
+        let lines = under(&jobs, &job);
+        for (at, line) in lines.iter().enumerate() {
+            let Some(artifact) = line.trim().strip_prefix("name: junit-") else {
+                continue;
+            };
+            let step = (lines[..at].iter().rev())
+                .take_while(|l| !l.trim_start().starts_with("- uses:"))
+                .find_map(|l| l.trim().strip_prefix("id: "))
+                .unwrap_or_else(|| panic!("{job}: the upload of junit-{artifact} has no id"));
+            let output = format!("      {step}: ${{{{ steps.{step}.outputs.artifact-id }}}}");
+            assert!(
+                lines.contains(&output.as_str()),
+                "{job}: no output for junit-{artifact}"
+            );
+            let read = format!("needs.{job}.outputs.{step} ");
+            assert!(check.contains(&read), "check does not read {read}");
+            uploads += 1;
+        }
+    }
+    assert_eq!(uploads, 6, "the uploads of results");
+}
+
+/// A directory holding, for each artifact, the zip `<id>.src.zip` of one file, and `tools.sh`, the start of a bash
+/// script given as `BASH_ENV` under which `gh api .../artifacts/<id>/zip` prints that zip, `git` answers a commit and an
+/// empty archive, and `python3` writes its arguments, one a line, to `$RUNNER_TEMP/python-args`.
+fn artifacts(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (id, file) in files {
+        let made = Command::new("python3")
+            .args([
+                "-c",
+                "import sys, zipfile; zipfile.ZipFile(sys.argv[1], 'w').writestr(sys.argv[2], sys.argv[3])",
+            ])
+            .arg(dir.path().join(format!("{id}.src.zip")))
+            .args([file, id])
+            .status()
+            .expect("python3 starts");
+        assert!(made.success());
+    }
+    std::fs::write(
+        dir.path().join("tools.sh"),
+        r#"gh() {
+  local url="" id
+  for url; do :; done
+  id=${url%/zip}
+  cat "$SOURCES/${id##*/}.src.zip"
+}
+git() {
+  case "$1" in
+    rev-parse) echo abc ;;
+    archive) tar -cf - -T /dev/null ;;
+  esac
+}
+python3() { printf '%s\n' "$@" > "$RUNNER_TEMP/python-args"; }
+"#,
+    )
+    .unwrap();
+    dir
+}
+
+/// Runs a step's script with the tools of `artifacts` in place of the programs, with `$RUNNER_TEMP` the directory
+/// `name` under theirs; returns whether it ended well, what it printed and that directory.
+fn run_with_artifacts(script: &str, dir: &Path, name: &str, env: &[(&str, &str)]) -> (bool, String, PathBuf) {
+    let temp = dir.join(name);
+    std::fs::create_dir_all(&temp).unwrap();
+    let tools = dir.join("tools.sh");
+    let mut given = vec![
+        ("BASH_ENV", tools.to_str().unwrap()),
+        ("GITHUB_REPOSITORY", "owner/repository"),
+        ("GITHUB_OUTPUT", "/dev/null"),
+        ("RUNNER_TEMP", temp.to_str().unwrap()),
+        ("SOURCES", dir.to_str().unwrap()),
+    ];
+    given.extend_from_slice(env);
+    let (status, said) = try_script(script, &temp, &given);
+    (status.success(), said, temp)
+}
+
+// The step of `check` that gathers the results downloads the artifacts of the ids its jobs gave and no other, whatever
+// the ids, and fails where a job that always has results to give passed and gave none.
+#[test]
+fn check_gathers_the_artifacts_of_the_ids_given_and_fails_where_a_passed_job_gave_none() {
+    let script = script_of("ci.yml", "passed and gave no results");
+    let dir = artifacts(&[("7", "page tests.xml"), ("8", "test.xml")]);
+    let gather = |name: &str, passed: &str, ids: &[(&str, &str)]| {
+        let mut env: Vec<(&str, &str)> = vec![
+            ("TREE", "skipped"),
+            ("PAGE_TESTS", "skipped"),
+            ("TEST", "skipped"),
+            ("TREE_RESULTS", ""),
+            ("PAGE_RESULTS", ""),
+            ("PAGE_TESTS_RESULTS", ""),
+            ("PAGE_NIGHTLY", ""),
+            ("TEST_RESULTS", ""),
+            ("TEST_NIGHTLY", ""),
+        ];
+        env.extend(passed.split_whitespace().map(|job| (job, "success")));
+        env.extend_from_slice(ids);
+        run_with_artifacts(&script, dir.path(), name, &env)
+    };
+    let ids = [("PAGE_TESTS_RESULTS", "7"), ("TEST_RESULTS", "8")];
+    let (ok, said, temp) = gather("given", "PAGE_TESTS TEST", &ids);
+    assert!(ok, "{said}");
+    let results = temp.join("test-results");
+    assert_eq!(read(&results.join("page tests.xml")), "7");
+    assert_eq!(read(&results.join("test.xml")), "8");
+    for (job, name) in [("TREE", "tree"), ("PAGE_TESTS", "page tests"), ("TEST", "test")] {
+        let (ok, said, _) = gather(job, job, &[]);
+        let want = format!("The job {name} passed and gave no results.");
+        assert!(!ok && said.contains(&want), "{job}: {said}");
+    }
+    let (ok, said, _) = gather("none passed", "", &[]);
+    assert!(ok, "a job that did not pass may give none: {said}");
+}
+
+// A run keeps every attempt's artifacts under one name, so no job of the full workflow takes one by its name: the runs
+// again of the limit for one test read the results by the ids their jobs gave, and `check` reads the runs again by the
+// ids `limit-again` gives, each under a name of its own.
+#[test]
+fn the_runs_again_of_a_slow_test_are_given_and_read_by_the_ids_of_the_latest_attempt() {
+    let text = workflow("ci.yml");
+    assert!(!text.contains("gh run download"), "a download by name");
+    let jobs = block(&text, "jobs");
+    let again = under(&jobs, "limit-again").join("\n");
+    let check = under(&jobs, "check").join("\n");
+    for n in ["1", "2"] {
+        let given = format!("reading_{n}: ${{{{ steps.reading.outputs.reading_{n} }}}}");
+        assert!(again.contains(&given), "{again}");
+        let taken = format!("READING_{n}: ${{{{ needs.limit-again.outputs.reading_{n} }}}}");
+        assert!(check.contains(&taken), "{check}");
+    }
+    for job in ["page-tests", "test"] {
+        for output in ["results", "nightly_list"] {
+            let taken = format!("${{{{ needs.{job}.outputs.{output} }}}}");
+            assert!(again.contains(&taken), "{again}");
+        }
+    }
+}
+
+// The steps that run only on a pull request put what they download where the limit's script is told to read it: the
+// results of the jobs for the names to run again, and for the verdict each run again in a directory of its number; a run
+// again that gave no id is said, and has no directory.
+#[test]
+fn the_steps_of_the_limit_put_the_artifacts_of_the_ids_where_the_gate_reads_them() {
+    let dir = artifacts(&[("7", "page tests.xml"), ("8", "test.xml"), ("9", "junit.xml")]);
+    let given = |temp: &Path, option: &str| {
+        let said = read(&temp.join("python-args"));
+        let mut lines = said.lines();
+        lines
+            .find(|line| *line == option)
+            .unwrap_or_else(|| panic!("no {option}: {said}"));
+        PathBuf::from(lines.next().expect("the option's value"))
+    };
+
+    let names = script_of("ci.yml", r#"--names "$RUNNER_TEMP/limit/names""#);
+    let (ok, said, temp) = run_with_artifacts(&names, dir.path(), "names", &[("RESULTS", "7 8")]);
+    assert!(ok, "{said}");
+    let results = given(&temp, "--results");
+    assert_eq!(read(&results.join("page tests.xml")), "7");
+    assert_eq!(read(&results.join("test.xml")), "8");
+
+    let verdict = script_of("ci.yml", r#"--again "$RUNNER_TEMP/limit/again""#);
+    let ids = [("READING_1", "9"), ("READING_2", "")];
+    let (ok, said, temp) = run_with_artifacts(&verdict, dir.path(), "verdict", &ids);
+    assert!(ok && said.contains("No results of the run again 2."), "{said}");
+    assert_eq!(given(&temp, "--results"), temp.join("test-results"));
+    let again = given(&temp, "--again");
+    assert_eq!(read(&again.join("1/junit.xml")), "9");
+    assert!(!again.join("2").exists());
+}
+
+// The fast check `flow-texts` runs where a request names it, and only there, and uploads what it writes.
+#[test]
+fn the_texts_of_the_flows_are_written_by_a_named_fast_check() {
+    let declaration: toml::Table = read(&root().join("wf-agents.toml")).parse().expect("a declaration");
+    let declared = declaration["ci"]["fast"]["checks"].as_array().expect("named checks");
+    assert!(declared.iter().any(|check| check.as_str() == Some("flow-texts")));
+    let fast = workflow("fast.yml");
+    let job = under(&block(&fast, "jobs"), "flow-texts").join("\n");
+    assert!(
+        job.contains("if: ${{ contains(fromJSON(inputs.checks || '[]'), 'flow-texts') }}"),
+        "{job}"
+    );
+    assert!(job.contains("ref: ${{ inputs.commit }}"), "{job}");
+    assert!(job.contains("flow situations"), "{job}");
+    assert!(job.contains("name: flow-texts"), "{job}");
+    assert!(!workflow("ci.yml").contains("flow situations"));
 }
 
 // The script that reads the groups has its own cases, run here: where a group is kept or left out for a change, the

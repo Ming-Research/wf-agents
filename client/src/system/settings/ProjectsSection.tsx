@@ -8,7 +8,7 @@ import { Button, Checkbox, CROSS, TICK } from '../../parts';
 import { SETTINGS_PROJECT_WORDS as words } from '../../works/words';
 import type { ProjectSettings } from '../api';
 import { ViewTable } from '../parts';
-import { EXCLAIM, Mark, Stroke, TextBox } from './controls';
+import { EXCLAIM, FormInput, Mark, Stroke, TextBox } from './controls';
 import { Problems } from './KeyTable';
 import {
   type Added,
@@ -179,12 +179,12 @@ function AddedRow({ added: a, at, machines, setAdded, dropProject }: {
   dropProject: SectionProps['dropProject'];
 }) {
   const box = (field: 'name' | 'repo' | 'main' | 'repository', label: string, placeholder: string) => (
-    <input
+    <FormInput
       className={a[field] === '' ? 'field mono' : 'field mono unsaved'}
       aria-label={words.newBox(at, label)}
       placeholder={placeholder}
       value={a[field]}
-      onChange={(e) => setAdded(a.id, field, e.target.value)}
+      onText={(text) => setAdded(a.id, field, text)}
     />
   );
   return (

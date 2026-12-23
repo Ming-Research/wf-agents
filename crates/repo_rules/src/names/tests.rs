@@ -122,6 +122,52 @@ fn a_regular_expression_in_the_pages_code_opens_no_text_and_a_division_is_none()
     assert_eq!(texts, [("x${}", 2), ("after", 4), ("yes", 5), ("no", 5)]);
 }
 
+// ECMAScript, "Line Terminators": a line feed, a carriage return, U+2028 and U+2029 each end a line. A comment ends at
+// any of them, so what follows it is code.
+#[test]
+fn a_comment_in_the_pages_code_ends_at_each_line_terminator() {
+    for end in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        let text = format!("// a comment{end}const a = current('seen');\n");
+        assert_eq!(texts_of_page(&text), ["seen"], "{end:?}");
+    }
+}
+
+// A string literal ends unclosed at a line feed or a carriage return, but may hold U+2028 and U+2029 (ECMAScript 2019),
+// and a `\` before a carriage return and line feed continues it.
+#[test]
+fn a_string_in_the_pages_code_ends_unclosed_at_a_carriage_return_and_may_hold_a_line_separator() {
+    assert_eq!(texts_of_page("'open\rconst b = current('seen');\n"), ["seen"]);
+    assert_eq!(texts_of_page("const a = 'x\u{2028}y';\n"), ["x\u{2028}y"]);
+    assert_eq!(texts_of_page("const a = 'x\\\r\ny';\n"), ["x\r\ny"]);
+}
+
+// A regular expression holds no line terminator, so a `/` not closed before one is no expression.
+#[test]
+fn a_regular_expression_in_the_pages_code_does_not_go_on_past_a_line_terminator() {
+    for end in ["\r", "\u{2028}", "\u{2029}"] {
+        let text = format!("const a = (/x{end}f('seen') /y;\n");
+        assert_eq!(texts_of_page(&text), ["seen"], "{end:?}");
+    }
+}
+
+#[test]
+fn an_import_after_each_line_terminator_is_read() {
+    for end in ["\n", "\r", "\u{2028}", "\u{2029}"] {
+        assert_eq!(
+            imports(&format!("// a note{end}import {{ a }} from './mock';\n")),
+            ["./mock"],
+            "{end:?}"
+        );
+    }
+}
+
+/// The texts of the literals the scan of names reads in a source of the page's code, in order.
+fn texts_of_page(source: &str) -> Vec<String> {
+    (Scanner::scan(source, false).literals.into_iter())
+        .map(|literal| literal.text)
+        .collect()
+}
+
 #[test]
 fn a_flow_gives_its_own_name_beside_those_of_its_cells_lines_groups_and_blocks() {
     let source = flow::Source {

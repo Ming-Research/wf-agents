@@ -72,6 +72,13 @@ on:
 permissions:
   contents: read
 
+# A download from GitHub that receives under 1000 bytes a second for 30 seconds is given up by git, so that the
+# retries of actions/checkout, three tries of the fetch, take over, and a stalled connection does not hold a job to
+# its limit.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
+
 # Making a pull request ready for review again makes its older run pointless; every run an engine asked for by hand is
 # kept, and a merge waits for it.
 concurrency:
@@ -83,8 +90,8 @@ jobs:
   # renames, is under design/. Then the jobs that compile and test the code have nothing to judge, and only `tree` and
   # `check` run. Where it cannot tell (the files cannot be read, or there are 300 of them, which is as many as GitHub
   # lists), it says the change is not only the tree's and every job runs. It also says which groups of the nightly tests
-  # the change leaves out, as its last step says. It builds nothing and reads no checkout but the file of the groups, so
-  # it needs no Rust toolchain.
+  # the change leaves out, as its last step says. It builds nothing and reads of its checkout only the file of the
+  # groups and its script, so it needs no Rust toolchain.
   scope:
     runs-on: ubuntu-24.04
     # Not for a work's branch of this repository, whose run is skipped as a whole, as `check` is; a fork's pull request
@@ -105,12 +112,12 @@ jobs:
       BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'main' }}
       HEAD: ${{ inputs.commit || github.event.pull_request.head.sha }}
     steps:
-      # Only the file that names the groups of the nightly tests and the script that reads it.
+      # A whole checkout of one commit, though only the file of the groups and its script are read: a sparse one fetches
+      # the files' contents in `git checkout`, which the action does not try again as it does the fetch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The commit an engine's request gives; for a pull request or a call, empty, which is the commit of the event.
           ref: ${{ inputs.commit }}
-          sparse-checkout: .config
           persist-credentials: false
       # No file is left where the request failed, and the next step then says the change is not only the tree's. The
       # nightly run asks for none: it has no change, and every job runs.
@@ -155,6 +162,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    # The id of each artifact of results this attempt of the job uploaded, which `check` gathers; so for every job.
+    outputs:
+      results: ${{ steps.results.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -244,6 +254,7 @@ jobs:
             printf '<testsuites>%s<testsuite name="%s"/></testsuites>\n' "$properties" "$JOB" > "$RESULTS"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: results
         if: ${{ !cancelled() }}
         with:
           name: junit-tree
@@ -258,6 +269,8 @@ jobs:
     # Only a change outside the design tree needs this job. The engine dispatches its own branches.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     timeout-minutes: 10
+    outputs:
+      results: ${{ steps.results.outputs.artifact-id }}
     defaults:
       run:
         working-directory: client
@@ -310,6 +323,7 @@ jobs:
             printf '<testsuites><testsuite name="%s"><error message="the step %s of the job failed"/></testsuite></testsuites>\n' "$JOB" "$failed" > "$RESULTS"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: results
         if: ${{ !cancelled() }}
         with:
           name: junit-page
@@ -325,6 +339,9 @@ jobs:
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     # The nightly run does not limit the time of the tests of its groups, but for the job's own bound.
     timeout-minutes: ${{ inputs.nightly && 120 || 10 }}
+    outputs:
+      results: ${{ steps.results.outputs.artifact-id }}
+      nightly_list: ${{ steps.nightly_list.outputs.artifact-id }}
     defaults:
       run:
         working-directory: client
@@ -404,12 +421,14 @@ jobs:
             fi
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: results
         if: ${{ !cancelled() }}
         with:
           name: junit-page-tests
           path: ${{ runner.temp }}/page tests.xml
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: nightly_list
         if: ${{ !cancelled() }}
         with:
           name: junit-nightly-page
@@ -456,6 +475,9 @@ jobs:
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     # The nightly run does not limit the time of the tests of its groups, but for the job's own bound.
     timeout-minutes: ${{ inputs.nightly && 120 || 15 }}
+    outputs:
+      results: ${{ steps.results.outputs.artifact-id }}
+      nightly_list: ${{ steps.nightly_list.outputs.artifact-id }}
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -566,18 +588,58 @@ jobs:
             fi
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: results
         if: ${{ !cancelled() }}
         with:
           name: junit-test
           path: ${{ runner.temp }}/test.xml
           if-no-files-found: ignore
-      # The tests of the nightly groups, for the engine, in the artifact the merge in `check` makes of them all (`junit-*`).
+      # The tests of the nightly groups, for the engine, in the artifact `check` makes of the jobs' results.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: nightly_list
         if: ${{ !cancelled() }}
         with:
           name: junit-nightly-rust
           path: ${{ runner.temp }}/rust-nightly-tests.txt
           if-no-files-found: ignore
+
+  # The tests of the engine's crates that run git, on the oldest git the engine takes (docs/installing.md), which the
+  # other jobs' image does not have. It uploads no results: the job `test` reports the same tests, and the engine, which
+  # reads this job by its name, runs it again alone where it is red (`ci.fast.checks` of wf-agents.toml).
+  oldest-git:
+    needs: scope
+    runs-on: ubuntu-24.04
+    # As for `page`.
+    if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
+    # As for `test`.
+    timeout-minutes: ${{ inputs.nightly && 120 || 15 }}
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Supply the actions for a commit that predates them
+        if: hashFiles('.github/actions/hosted/action.yml') == '' || hashFiles('.github/actions/oldest-git/action.yml') == ''
+        env:
+          WORKFLOW: ${{ github.workflow_sha }}
+        run: |
+          git fetch --depth=1 --no-tags origin "$WORKFLOW"
+          if [[ ! -f .github/actions/hosted/action.yml ]]; then
+            git restore --source=FETCH_HEAD --worktree -- :/.github/actions/hosted
+          fi
+          # `oldest-git` gives `rust-tests` an input that an older one does not take, so the two come from one commit.
+          if [[ ! -f .github/actions/oldest-git/action.yml ]]; then
+            git restore --source=FETCH_HEAD --worktree -- :/.github/actions/oldest-git :/.github/actions/rust-tests
+          fi
+      - uses: ./.github/actions/hosted
+        with:
+          role: test
+      - uses: ./.github/actions/oldest-git
+        with:
+          skip: ${{ needs.scope.outputs.rust_skip }}
+          test_stop: ${{ inputs.test_stop }}
 
   # The tests a pull request adds that the run says are over the limit for one test are run twice more, each time on a
   # runner of its own, so that the three readings the gate of `check` judges are of three runs, as the engine's check
@@ -597,6 +659,10 @@ jobs:
       fail-fast: false
       matrix:
         reading: [1, 2]
+    # Each reading's artifact id, under a name of its own, as the matrix's jobs share their outputs.
+    outputs:
+      reading_1: ${{ steps.reading.outputs.reading_1 }}
+      reading_2: ${{ steps.reading.outputs.reading_2 }}
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -609,12 +675,18 @@ jobs:
         id: names
         env:
           GH_TOKEN: ${{ github.token }}
+          RESULTS: >-
+            ${{ needs.page-tests.outputs.results }} ${{ needs.page-tests.outputs.nightly_list }}
+            ${{ needs.test.outputs.results }} ${{ needs.test.outputs.nightly_list }}
         run: |
           set -o pipefail
           base=$(git rev-parse --verify 'HEAD^1') || { echo "The commit the run is based on cannot be read."; exit 1; }
           mkdir -p "$RUNNER_TEMP/limit/base" "$RUNNER_TEMP/limit/results"
           git archive "$base" -- Cargo.toml crates client | tar -x -C "$RUNNER_TEMP/limit/base"
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'junit-*' --dir "$RUNNER_TEMP/limit/results"
+          for id in $RESULTS; do
+            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            unzip -q "$RUNNER_TEMP/$id.zip" -d "$RUNNER_TEMP/limit/results"
+          done
           python3 -I ci/new_test_limit.py --declaration wf-agents.toml --results "$RUNNER_TEMP/limit/results" \
             --base "$RUNNER_TEMP/limit/base" --names "$RUNNER_TEMP/limit/names"
           for kind in rust page; do
@@ -642,13 +714,21 @@ jobs:
           python3 -I ci/fast_page_tests.py --tests "$RUNNER_TEMP/limit/names/page" --results "$RUNNER_TEMP/limit/reading/page" \
             --root client || echo "The command ended with $?; the gate reads what it reported."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         if: ${{ !cancelled() }}
         with:
           name: limit-reading-${{ matrix.reading }}
           path: ${{ runner.temp }}/limit/reading
           if-no-files-found: ignore
+      - id: reading
+        if: ${{ !cancelled() && steps.upload.outputs.artifact-id != '' }}
+        env:
+          READING: ${{ matrix.reading }}
+          ID: ${{ steps.upload.outputs.artifact-id }}
+        run: echo "reading_$READING=$ID" >> "$GITHUB_OUTPUT"
+
   check:
-    needs: [scope, tree, page, page-tests, lint, test, limit-again]
+    needs: [scope, tree, page, page-tests, lint, test, oldest-git, limit-again]
     # Not for a work's branch of this repository, whose run is skipped as a whole: a pull request from a fork still gets
     # it, red, whatever its branch is called. Nor for a draft pull request, which runs when it is made ready for review.
     if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'work-')) }}
@@ -659,32 +739,62 @@ jobs:
       # To read the logs of the run's other jobs.
       actions: read
     steps:
-      # The JUnit of the tree, the page, its tests and the Rust tests, in one artifact. Where none was kept (each job was
-      # cancelled, say) there is nothing to merge, and the engine says the run uploaded none.
-      - uses: actions/upload-artifact/merge@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # The JUnit of the tree, the page, its tests and the Rust tests, in one artifact: the artifacts whose ids the jobs
+      # of the latest attempt gave, and no other. A run keeps every attempt's artifacts under one name, and the id of a
+      # later one may be lower, so one is never picked by its name. A job that ran no step and gave no id adds nothing;
+      # one that passed and always has results to give, and gave none, fails the step. A job not run again in an attempt
+      # keeps its outputs.
+      - name: Gather the results of the jobs
         if: ${{ !cancelled() }}
-        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ needs.tree.result }}
+          PAGE_TESTS: ${{ needs.page-tests.result }}
+          TEST: ${{ needs.test.result }}
+          TREE_RESULTS: ${{ needs.tree.outputs.results }}
+          PAGE_RESULTS: ${{ needs.page.outputs.results }}
+          PAGE_TESTS_RESULTS: ${{ needs.page-tests.outputs.results }}
+          PAGE_NIGHTLY: ${{ needs.page-tests.outputs.nightly_list }}
+          TEST_RESULTS: ${{ needs.test.outputs.results }}
+          TEST_NIGHTLY: ${{ needs.test.outputs.nightly_list }}
+        run: |
+          results="$RUNNER_TEMP/test-results"
+          mkdir -p "$results"
+          for id in $TREE_RESULTS $PAGE_RESULTS $PAGE_TESTS_RESULTS $PAGE_NIGHTLY $TEST_RESULTS $TEST_NIGHTLY; do
+            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            unzip -q "$RUNNER_TEMP/$id.zip" -d "$results"
+          done
+          missing=false
+          require() {
+            if [ "$1" = success ] && [ -z "$2" ]; then echo "The job $3 passed and gave no results."; missing=true; fi
+          }
+          require "$TREE" "$TREE_RESULTS" tree
+          require "$PAGE_TESTS" "$PAGE_TESTS_RESULTS" "page tests"
+          require "$TEST" "$TEST_RESULTS" test
+          [ "$missing" = false ]
+      # Where no job kept results (each was cancelled, say), there is nothing to upload, and the engine says the run
+      # uploaded none.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
         with:
           name: test-results
-          pattern: junit-*
+          path: ${{ runner.temp }}/test-results
+          if-no-files-found: ignore
       # The ten slowest Rust tests of the run, read from the JUnit their job kept, in the run's summary and its log: what
       # a test costs, for whoever adds one. It never makes the check red.
       - name: The slowest tests
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
         # Where the job kept no results (it was cancelled, say), there is nothing to list, and the step ends without an
         # error all the same: the engine reads why a job failed from that job's own log. Results kept half written end it
         # so too, the status of the lines below being that of `tee`.
         run: |
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name junit-test --dir "$RUNNER_TEMP/junit" \
-            || { echo "The job test kept no results."; exit 0; }
-          python3 -I - "$RUNNER_TEMP/junit" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          junit="$RUNNER_TEMP/test-results/test.xml"
+          [ -f "$junit" ] || { echo "The job test kept no results."; exit 0; }
+          python3 -I - "$junit" <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
           import pathlib, sys, xml.etree.ElementTree as ET
           rows = []
-          for path in sorted(pathlib.Path(sys.argv[1]).rglob("*.xml")):
-              for case in ET.parse(path).iter("testcase"):
-                  rows.append((float(case.get("time") or 0), f"{case.get('classname')} {case.get('name')}"))
+          for case in ET.parse(pathlib.Path(sys.argv[1])).iter("testcase"):
+              rows.append((float(case.get("time") or 0), f"{case.get('classname')} {case.get('name')}"))
           rows.sort(key=lambda r: -r[0])
           print(f"### The ten slowest of the {len(rows)} Rust tests\n")
           print("| Seconds | Test |")
@@ -693,6 +803,7 @@ jobs:
               print(f"| {time:.1f} | `{name}` |")
           EOF
       - name: Every other job passed
+        if: ${{ !cancelled() }}
         env:
           SCOPE: ${{ needs.scope.result }}
           TREE: ${{ needs.tree.result }}
@@ -700,15 +811,16 @@ jobs:
           PAGE_TESTS: ${{ needs.page-tests.result }}
           LINT: ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }}
+          OLDEST_GIT: ${{ needs.oldest-git.result }}
           TREE_ONLY: ${{ needs.scope.outputs.tree_only }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo "scope $SCOPE, tree $TREE, page $PAGE, page tests $PAGE_TESTS, rust-workspace-lint $LINT, test $TEST; only the design tree changed: ${TREE_ONLY:-not said}"
+          echo "scope $SCOPE, tree $TREE, page $PAGE, page tests $PAGE_TESTS, rust-workspace-lint $LINT, test $TEST, oldest-git $OLDEST_GIT; only the design tree changed: ${TREE_ONLY:-not said}"
           red=false
           for r in "$SCOPE" "$TREE"; do [ "$r" = success ] || red=true; done
           # The jobs that compile and test the code do not run where only the design tree changed, and passed nothing and
           # failed nothing there; anywhere else a job that did not run is a run that did not judge the code.
-          for r in "$PAGE" "$PAGE_TESTS" "$LINT" "$TEST"; do
+          for r in "$PAGE" "$PAGE_TESTS" "$LINT" "$TEST" "$OLDEST_GIT"; do
             [ "$r" = success ] || { [ "$r" = skipped ] && [ "$TREE_ONLY" = true ]; } || red=true
           done
           [ $red = true ] || exit 0
@@ -717,12 +829,13 @@ jobs:
           # what follows the last ` / `.
           mapfile -t not_passed < <(gh api --paginate "$jobs" --jq '.jobs[]
             | (.name | sub("^.* / "; "")) as $job
-            | select($job == "scope" or $job == "tree" or $job == "page" or $job == "page tests" or $job == "rust-workspace-lint" or $job == "test")
+            | select($job == "scope" or $job == "tree" or $job == "page" or $job == "page tests" or $job == "rust-workspace-lint" or $job == "test" or $job == "oldest-git")
             | select(.conclusion != "success" and ((.conclusion == "skipped" and env.TREE_ONLY == "true") | not))
-            | "\(.id)\t\(.name)\t\(.conclusion // .status)"')
+            | ([.steps[]? | select((.name | startswith("Run actions/checkout@")) and .conclusion != "success" and .conclusion != "skipped") | .conclusion] | first // "") as $checkout
+            | "\(.id)\t\(.name)\t\(.conclusion // .status)\t\($checkout)"')
           stop="stop-$(cat /proc/sys/kernel/random/uuid)"
           for line in "${not_passed[@]}"; do
-            IFS=$'\t' read -r id name how <<< "$line"
+            IFS=$'\t' read -r id name how checkout <<< "$line"
             echo "##[group]Run the steps of the job $name, which ended in $how"
             echo "##[endgroup]"
             echo "##[error]The job $name ended in $how; its steps follow."
@@ -740,6 +853,14 @@ jobs:
           done
           echo "##[group]Run what check found"
           echo "##[endgroup]"
+          # A job whose checkout did not end well judged nothing of the change.
+          for line in "${not_passed[@]}"; do
+            IFS=$'\t' read -r id name how checkout <<< "$line"
+            case "$checkout" in
+              failure) echo "The job $name could not download the code, after the retries of the checkout; this is no fault of the change." ;;
+              cancelled) echo "The job $name was stopped while downloading the code." ;;
+            esac
+          done
           names=$(printf '%s\n' "${not_passed[@]}" | cut -f2 | paste -sd ',' | sed 's/,/, /g')
           echo "Did not pass: ${names:-no job found; the page of the run says which}."
           exit 1
@@ -761,17 +882,21 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.scope.outputs.tree_only != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          READING_1: ${{ needs.limit-again.outputs.reading_1 }}
+          READING_2: ${{ needs.limit-again.outputs.reading_2 }}
         run: |
           set -o pipefail
           base=$(git rev-parse --verify 'HEAD^1') || { echo "The commit the run is based on cannot be read."; exit 1; }
           echo "The head of main the run is based on: $base"
-          mkdir -p "$RUNNER_TEMP/limit/base" "$RUNNER_TEMP/limit/results" "$RUNNER_TEMP/limit/again"
+          mkdir -p "$RUNNER_TEMP/limit/base" "$RUNNER_TEMP/limit/again"
           git archive "$base" -- Cargo.toml crates client | tar -x -C "$RUNNER_TEMP/limit/base"
-          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name test-results --dir "$RUNNER_TEMP/limit/results"
           # Nothing is kept where no test was run again, and the gate says where one was to be and is missing.
           for reading in 1 2; do
-            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "limit-reading-$reading" \
-              --dir "$RUNNER_TEMP/limit/again/$reading" || echo "No results of the run again $reading."
+            id="READING_$reading"
+            id=${!id}
+            if [ -z "$id" ]; then echo "No results of the run again $reading."; continue; fi
+            gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            unzip -q "$RUNNER_TEMP/$id.zip" -d "$RUNNER_TEMP/limit/again/$reading"
           done
-          python3 -I ci/new_test_limit.py --declaration wf-agents.toml --results "$RUNNER_TEMP/limit/results" \
+          python3 -I ci/new_test_limit.py --declaration wf-agents.toml --results "$RUNNER_TEMP/test-results" \
             --base "$RUNNER_TEMP/limit/base" --again "$RUNNER_TEMP/limit/again"

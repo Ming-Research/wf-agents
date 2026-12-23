@@ -1,6 +1,6 @@
 [package]
 name = "repo_rules"
-description = "The rules the repository's sources, manifests and test programs are held to, which the tests of the workspace run on the repository: the checks of the four guards, outside the test paths"
+description = "The rules the repository's sources, manifests, test programs and file names are held to, which the tests of the workspace run on the repository: the checks of the guards, outside the test paths"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ repository.workspace = true
 [dependencies]
 # Where the guard of names takes the engine's own words, and the compile of each flow.
 flow = { path = "../flow" }
-# The guard of defaults lists the files git tracks, by the entry that starts every program.
+# The guards of defaults and of file names list the files git tracks, by the entry that starts every program.
 carry_base = { path = "../carry_base" }
 # The guard of defaults reads each source with a Rust parser, with the line of each token.
 proc-macro2 = { workspace = true, features = ["span-locations"] }

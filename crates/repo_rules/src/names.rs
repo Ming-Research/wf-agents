@@ -242,12 +242,22 @@ impl<'a> Scanner<'a> {
         i
     }
 
-    /// The index of the first line end at or after `from`, which is the end of the text where there is none.
+    /// The index of the first line end at or after `from`, which is the end of the text where there is none: a line
+    /// feed in Rust, any line terminator of ECMAScript in the page's code.
     fn line_end(&self, from: usize) -> usize {
-        match self.text[from..].find('\n') {
+        let ends = |c: char| match self.rust {
+            true => c == '\n',
+            false => white_space::ecmascript_line_terminator(c),
+        };
+        match self.text[from..].find(ends) {
             Some(n) => from + n,
             None => self.bytes.len(),
         }
+    }
+
+    /// Whether a line terminator of ECMAScript begins at the byte `i`, which may stand inside a character.
+    fn page_line_ends(&self, i: usize) -> bool {
+        matches!(self.byte(i), Some(b'\n' | b'\r')) || self.starts_at(i, "\u{2028}") || self.starts_at(i, "\u{2029}")
     }
 
     /// The index past the first `*/` at or after `from`, which is the end of the text where there is none.
@@ -666,7 +676,8 @@ impl<'a> Scanner<'a> {
     }
 
     /// A string between two `quote`s. In a Rust file it is read by `rust_string`. In the page's code a `\` takes the
-    /// character after it, and a string not closed on its line is none, and reading goes on after its quote.
+    /// character after it, or a carriage return and line feed after it as one break, and a string not closed before a
+    /// line feed or a carriage return is none, and reading goes on after its quote; U+2028 and U+2029 may stand in one.
     fn string(&mut self, quote: u8) {
         let start = self.at;
         if self.rust {
@@ -689,6 +700,10 @@ impl<'a> Scanner<'a> {
                     if let Some(c) = self.char_at(i) {
                         text.push(c);
                         i += c.len_utf8();
+                        if c == '\r' && self.byte(i) == Some(b'\n') {
+                            text.push('\n');
+                            i += 1;
+                        }
                     }
                     run = i;
                 }
@@ -698,7 +713,7 @@ impl<'a> Scanner<'a> {
                     self.found(text, start);
                     return;
                 }
-                b'\n' => {
+                b'\n' | b'\r' => {
                     self.at = start + 1;
                     return;
                 }
@@ -854,9 +869,12 @@ impl<'a> Scanner<'a> {
         let mut i = self.at + 1;
         let mut class = false;
         while i < len {
+            if self.page_line_ends(i) {
+                break;
+            }
             match self.bytes[i] {
-                b'\\' => i += 1,
-                b'\n' => break,
+                // A backslash takes the character after it, but for a line terminator, which no expression holds.
+                b'\\' if !self.page_line_ends(i + 1) => i += 1,
                 b'[' => class = true,
                 b']' => class = false,
                 b'/' if !class => {
@@ -1135,7 +1153,7 @@ fn page_sources() -> Vec<(PathBuf, Source)> {
 /// imports from a package, or only when asked (`import('./fixtures')`), is no part of it as it runs.
 fn imports(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for line in text.lines() {
+    for line in text.split(white_space::ecmascript_line_terminator) {
         let line = line.trim_start_matches(white_space::separates_tokens_in_ecmascript);
         let begins = ["import ", "export ", "}"].iter().any(|w| line.starts_with(w));
         let Some(at) = line.find(" from '").filter(|_| begins) else {
