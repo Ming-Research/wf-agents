@@ -1,5 +1,7 @@
 //! Bounded reads of stored block text, with conversations read through their own tools.
 
+use std::sync::Arc;
+
 use decide::{BlockId, CellId, RunId, Seq, SharedVec, Writer as RecordedWriter};
 use driver::news::Words;
 use driver::{Driver, Kept};
@@ -21,7 +23,8 @@ const ENTRIES: usize = 32;
 
 /// The body and its provenance, as both item-text readers take them from the source records.
 pub struct Text<'a> {
-    pub body: &'a str,
+    /// What the version says; of one that cannot be read, that it cannot, and why.
+    pub body: Arc<str>,
     pub at: Option<Time>,
     pub by: Writer<'a>,
 }
@@ -43,7 +46,10 @@ pub fn version<'a>(kept: Kept<'a>, block: &BlockId, number: u64) -> Option<Text<
 fn text_at<'a>(kept: Kept<'a>, block: &BlockId, at: Seq) -> Option<Text<'a>> {
     let work = kept.work;
     let records = &work.records;
-    let body = work.contents.get(&(block.clone(), at))?;
+    let body = match work.content(block, at) {
+        Ok(content) => content?,
+        Err(why) => why.to_string().into(),
+    };
     let by = match decide::version_writer(records, block, at) {
         Some(RecordedWriter::Person) => Writer::Person(work.acted_for(at).map(|acted| &acted.by)),
         Some(RecordedWriter::Outside) => Writer::Outside,

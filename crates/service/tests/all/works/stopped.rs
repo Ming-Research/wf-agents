@@ -472,11 +472,11 @@ impl Storage for Failing {
             return Err(divergence());
         }
         let refused = self.refuse.lock().expect("the contents refused");
-        if given
-            .contents
-            .values()
-            .any(|content| refused.iter().any(|r| **r == **content))
-        {
+        if given.contents.values().any(|content| {
+            refused
+                .iter()
+                .any(|r| **r == *content.read().expect("the text is held"))
+        }) {
             return Err(divergence());
         }
         drop(refused);
@@ -976,7 +976,7 @@ async fn what_the_store_did_not_take_is_given_again_in_the_order_it_came_and_non
         let kept = service.driver().work(work).expect("the work");
         (kept.work.contents.iter())
             .filter(|((block, _), _)| block.to_string() == "opinions")
-            .map(|(_, content)| content.to_string())
+            .map(|(_, content)| content.read().expect("the text is held").to_string())
             .collect()
     };
     let refuse = |contents: &[&str]| {
@@ -1795,7 +1795,7 @@ async fn an_unsaved_isolated_result_is_given_again_when_its_caller_resumes() {
     let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
     assert!(answer.is_ok() && taken.is_ok());
     let work = service.driver().work(work).unwrap().work;
-    assert_eq!(work.results[&call].as_ref(), result);
+    assert_eq!(&*work.results[&call].read().expect("the text is held"), result);
     assert_eq!(work.records.done.iter().filter(|done| done.halt == call).count(), 1);
 }
 

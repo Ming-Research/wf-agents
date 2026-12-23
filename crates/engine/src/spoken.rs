@@ -18,6 +18,8 @@
 use decide::{BlockId, CellId, Follow, FollowCause, Hurried, Outsider, PutIn, RunId, Seq, Written};
 use flow::Compiled;
 use flow::agents::fill;
+use std::sync::Arc;
+use work::Unreadable;
 use work::Work;
 use work::talk::{Talked, Who};
 
@@ -212,21 +214,25 @@ pub fn carry_owner_message(work: &mut Work, owner_messages: &BlockId, original: 
 }
 
 /// The historical identity, where this queue entry points to a cell dialogue.
-pub fn earlier_place(work: &Work, block: &BlockId, at: Seq) -> Option<Seq> {
-    let key = work.contents.get(&(block.clone(), at))?;
-    let (place, _) = key.strip_prefix("words/")?.split_once('/')?;
+pub fn earlier_place(work: &Work, block: &BlockId, at: Seq) -> Result<Option<Seq>, Unreadable> {
+    let Some(key) = work.content(block, at)? else {
+        return Ok(None);
+    };
+    let place = key
+        .strip_prefix("words/")
+        .and_then(|reference| reference.split_once('/'));
     // default: only an exact reference to a place is a carried owner message. The delivery reader reports bad references.
-    place.parse().ok().map(Seq)
+    Ok(place.and_then(|(place, _)| place.parse().ok()).map(Seq))
 }
 
 enum OwnerMessage<'a> {
     Message(&'a Talked),
-    Earlier { name: &'a str, at: Seq, text: &'a str },
+    Earlier { name: String, at: Seq, text: Arc<str> },
 }
 
 fn referenced<'w>(work: &'w Work, block: &BlockId, at: Seq) -> Result<OwnerMessage<'w>, String> {
     let missing = || format!("missing message reference for {block} at {}", at.0);
-    let key = work.contents.get(&(block.clone(), at)).ok_or_else(missing)?;
+    let key = work.content(block, at)?.ok_or_else(missing)?;
     if let Some(reference) = key.strip_prefix("words/") {
         let (place, name) = reference.split_once('/').ok_or_else(missing)?;
         let place = Seq(place
@@ -238,7 +244,8 @@ fn referenced<'w>(work: &'w Work, block: &BlockId, at: Seq) -> Result<OwnerMessa
             .get(index)
             .filter(|w| w.at == place && w.at < at)
             .ok_or_else(missing)?;
-        let text = work.contents.get(&(source.block.clone(), place)).ok_or_else(missing)?;
+        let text = work.content(&source.block, place)?.ok_or_else(missing)?;
+        let name = name.to_string();
         return Ok(OwnerMessage::Earlier { name, at: place, text });
     }
     let n = key
@@ -274,18 +281,21 @@ pub fn replied_through(work: &Work, block: &BlockId, line: &str) -> Option<Seq> 
 
 /// The number of the latest of the owner's messages the run had been given by this place, which a message it sends the
 /// owner answers; none where it was given none with a number.
-pub fn answering(flow: &Compiled, work: &Work, run: RunId, by: Seq) -> u64 {
+pub fn answering(flow: &Compiled, work: &Work, run: RunId, by: Seq) -> Result<u64, String> {
     let Some(started) = work.records.started_of(run) else {
-        return 0;
+        return Ok(0);
     };
     let Some(block) = flow.flow.line_input(&started.cell, true) else {
-        return 0;
+        return Ok(0);
     };
-    match given_by(work, run, block, by).map(|at| referenced(work, block, at)) {
-        Some(Ok(OwnerMessage::Message(m))) => m.n,
+    let Some(at) = given_by(work, run, block, by) else {
+        return Ok(0);
+    };
+    Ok(match referenced(work, block, at)? {
+        OwnerMessage::Message(m) => m.n,
         // default: words carried from a cell's own words before line inputs have no number in the item's talk.
-        _ => 0,
-    }
+        OwnerMessage::Earlier { .. } => 0,
+    })
 }
 
 /// How a version of a line's owner messages is named to the line that owes it a reply: the message's number in the
@@ -315,8 +325,9 @@ pub fn render(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, began: Opt
     let writes = &flow.blocks[block].writes;
     let owner = flow.flow.is_words(block);
     let line = line_of(flow, block).ok_or_else(|| format!("{block} is the input of no line"))?;
-    let (sender, message, words) = match referenced(work, block, at)? {
-        OwnerMessage::Earlier { name, at, text } if owner => (Who::Owner, format!("{name} @{}", at.0), text),
+    let said = referenced(work, block, at)?;
+    let (sender, message, words) = match &said {
+        OwnerMessage::Earlier { name, at, text } if owner => (Who::Owner, format!("{name} @{}", at.0), &**text),
         OwnerMessage::Earlier { .. } => return Err(format!("{block} cannot receive earlier owner words")),
         OwnerMessage::Message(m) => {
             if m.to != Who::Line(line.clone()) || owner != (m.who == Who::Owner) {
@@ -367,7 +378,7 @@ pub(crate) fn addressed(
     let n = talked(work, who, Who::Line(line), after, text)?;
     let block = block.clone();
     let at = write(work, &block, reference(n), exchange);
-    put_in(flow, work, &block, at, effects);
+    put_in(flow, work, &block, at, effects)?;
     Ok(())
 }
 
@@ -377,13 +388,19 @@ pub(crate) fn addressed(
 /// round that does not hold the version before it is given none, so that a round never holds a later message without
 /// an earlier one; while the work is paused only the owner's messages are given; and an agent's message whose exchange
 /// is at its limit waits to be let go on ([`decide::exchange_at_limit`]).
-pub(crate) fn put_in(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, effects: &mut Vec<Effect>) {
+pub(crate) fn put_in(
+    flow: &Compiled,
+    work: &Work,
+    block: &BlockId,
+    at: Seq,
+    effects: &mut Vec<Effect>,
+) -> Result<(), Refused> {
     if !flow.flow.puts_in(block) {
-        return;
+        return Ok(());
     }
     let owner = flow.flow.is_words(block);
     if !owner && decide::paused(&work.records) {
-        return;
+        return Ok(());
     }
     let number = (work.records.number(block, at)).expect("a version written has a number among its block's");
     let before = work.records.place(block, number - 1);
@@ -402,14 +419,19 @@ pub(crate) fn put_in(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, eff
             continue;
         }
         let entry = match line {
-            true => render(flow, work, block, at, Some(started.at))
-                .expect("a version of a line's input refers to its message"),
-            false => (work.contents.get(&(block.clone(), at)))
-                .expect("a written version has content")
-                .to_string(),
+            true => render(flow, work, block, at, Some(started.at)).map_err(Refused::Unreadable)?,
+            false => written_content(work, block, at)?,
         };
         effects.push(tell(run, block, number, entry, at));
     }
+    Ok(())
+}
+
+/// What a version that was written says.
+fn written_content(work: &Work, block: &BlockId, at: Seq) -> Result<String, Refused> {
+    let content = work.content(block, at)?;
+    let content = content.ok_or_else(|| Refused::Unreadable(format!("{block} at {} has no content", at.0)))?;
+    Ok(content.to_string())
 }
 
 /// Takes the owner's words to a line or a cell: the owner's message to the line of the cell [`receiver`] chooses, after
@@ -456,7 +478,7 @@ pub(crate) fn hurry(
     block: BlockId,
     version: Seq,
     effects: &mut Vec<Effect>,
-) {
+) -> Result<(), Refused> {
     let at = work.tick();
     work.records.push_hurried(Hurried {
         run,
@@ -469,10 +491,7 @@ pub(crate) fn hurry(
     let entry = if flow.flow.is_words(&block) {
         String::new()
     } else {
-        work.contents
-            .get(&(block.clone(), version))
-            .expect("a written version has content")
-            .to_string()
+        written_content(work, &block, version)?
     };
     let number = (work.records.number(&block, version)).expect("a version written has a number among its block's");
     let telling = Telling {
@@ -486,6 +505,7 @@ pub(crate) fn hurry(
         run,
         telling: Box::new(telling),
     });
+    Ok(())
 }
 
 /// Puts into the round of the run that is under way these versions, which the engine gave its carrier to tell the

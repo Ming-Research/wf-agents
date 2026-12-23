@@ -270,16 +270,20 @@ async fn entries_given(
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
     // The latest version of the block written before the round began, read through the index kept of the records.
     let latest = |block: &BlockId| {
-        let at = decide::latest_version(&work.records, block, Some(began))?;
-        Some((at, &**work.contents.get(&(block.clone(), at))?))
+        let Some(at) = decide::latest_version(&work.records, block, Some(began)) else {
+            return Ok::<_, String>(None);
+        };
+        Ok(work.content(block, at)?.map(|content| (at, content)))
     };
     let tree = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(crate::tree::TREE));
-    let commit = tree
-        .and_then(|(block, _)| latest(block))
-        .and_then(|(_, content)| crate::tree::commit_of(content));
+    let said = match tree {
+        Some((block, _)) => latest(block)?,
+        None => None,
+    };
+    let commit = said.as_ref().and_then(|(_, content)| crate::tree::commit_of(content));
     let words = &of.beside.given.entries;
     for block in naming {
-        let Some((at, names)) = latest(block) else {
+        let Some((at, names)) = latest(block)? else {
             continue;
         };
         let text = crate::tree::entries(
@@ -287,7 +291,7 @@ async fn entries_given(
             &of.declared().declaration.tree,
             format,
             commit.as_deref(),
-            names,
+            &names,
             words,
         )
         .await?;
@@ -334,11 +338,12 @@ fn results_given(
     };
     let (mut given, mut marked) = (BTreeMap::new(), BTreeMap::new());
     for version in versions.iter().filter(|(block, _)| tests(block)) {
-        let Some(content) = work.contents.get(version) else {
+        // default: a version that cannot be read is not cut here, and the round is refused as it is given it.
+        let Some(content) = work.content(&version.0, version.1).ok().flatten() else {
             continue;
         };
-        let (shorter, added) = words.given_marked(content);
-        if *shorter != **content {
+        let (shorter, added) = words.given_marked(&content);
+        if *shorter != *content {
             given.insert(version.clone(), shorter);
             marked.insert(version.clone(), added);
         }
@@ -1551,7 +1556,7 @@ impl Inner {
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong (`decide::run::carried`). A return that asks for calls completes nothing: what stood before it
                 // is kept by the deciding code, without what the faults name (`decide::run::together`).
-                let mut carried = engine::carried(flow, work, round.run);
+                let mut carried = engine::carried(flow, work, round.run)?;
                 if !came.asks.is_empty() {
                     carried = decide::run::Together::default();
                 }
@@ -4845,7 +4850,12 @@ mod tests {
             );
         }
         // The records hold every version as it was written.
-        assert_eq!(*work.contents[&("check".into(), Seq(5))], *whole_long);
+        assert_eq!(
+            *work.contents[&("check".into(), Seq(5))]
+                .read()
+                .expect("the text is held"),
+            *whole_long
+        );
     }
 
     /// The repository's own declaration, `wf-agents.toml` at its root, read as the engine reads a project's.

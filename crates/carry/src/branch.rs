@@ -153,8 +153,10 @@ impl Looking {
             .filter_map(|(block, declared)| {
                 let datum = Datum::of(declared.writers.outside.as_deref()?)?;
                 let latest = decide::latest_version(&work.records, block, None);
+                // A version that cannot be read is compared with nothing, and so written anew.
                 let last = latest
-                    .and_then(|at| work.contents.get(&(block.clone(), at)))
+                    // default: a version that cannot be read is compared with nothing, so it is written anew.
+                    .and_then(|at| work.content(block, at).ok().flatten())
                     .map(|c| c.to_string());
                 Some(Kept {
                     block: block.clone(),
@@ -354,8 +356,10 @@ impl Looking {
     pub(crate) fn unreviewed_lists(&self, flow: &Compiled, work: &Work, check: &decide::CellId) -> bool {
         self.lists.latest().any(|(block, content)| {
             (decide::judges(&flow.flow, &work.records, check, &block).into_iter()).any(|judge| {
-                let seen = judge.consumed.and_then(|at| work.contents.get(&(block.clone(), at)));
-                seen.is_none_or(|seen| **seen != *content)
+                // default: a list the judge dealt with that cannot be read is not known to be this one, so it is
+                // judged again.
+                let seen = judge.consumed.and_then(|at| work.content(&block, at).ok().flatten());
+                seen.is_none_or(|seen| *seen != *content)
             })
         })
     }
@@ -523,35 +527,37 @@ pub(crate) async fn changes(
     };
     // The latest version written before the round began, read through the index kept of the records, with its content.
     let latest_of = |block: &BlockId| {
-        let at = decide::latest_version(&work.records, block, Some(began))?;
-        Some((at, work.contents.get(&(block.clone(), at))?))
+        let Some(at) = decide::latest_version(&work.records, block, Some(began)) else {
+            return Ok::<_, String>(None);
+        };
+        Ok(work.content(block, at)?.map(|content| (at, content)))
     };
     // The main each such head holds.
     let mut held: BTreeMap<BlockId, String> = BTreeMap::new();
     let cell = (work.records.started_of(run)).and_then(|started| flow.cells.iter().find(|c| c.id == started.cell));
     let told = (cell.into_iter().flat_map(|cell| cell.given.iter())).filter(|g| g.kind == InputKind::LastAndLatest);
     for given in told.filter(|g| datum_of(&g.block) == Some(Datum::Head)) {
-        let Some((_, now)) = latest_of(&given.block) else {
+        let Some((_, now)) = latest_of(&given.block)? else {
             continue;
         };
         if !refused {
             git::configuration(project, place).await?;
             refused = true;
         }
-        let main = head::held(dir, &reading.main, now).await?;
+        let main = head::held(dir, &reading.main, &now).await?;
         looked
             .against
-            .insert(given.block.clone(), head::whole(command, &main, now));
+            .insert(given.block.clone(), head::whole(command, &main, &now));
         held.insert(given.block.clone(), main);
     }
     for (block, version) in since {
         let Some(datum) = datum_of(block) else {
             continue;
         };
-        let Some((latest, now)) = latest_of(block) else {
+        let Some((latest, now)) = latest_of(block)? else {
             continue;
         };
-        let Some(was) = work.contents.get(&(block.clone(), *version)) else {
+        let Some(was) = work.content(block, *version)? else {
             continue;
         };
         if *version >= latest {
@@ -561,7 +567,7 @@ pub(crate) async fn changes(
             .changed(
                 dir,
                 reading,
-                (&**was, &**now),
+                (&*was, &*now),
                 (held.get(block).map(String::as_str), command),
             )
             .await?;
@@ -573,11 +579,22 @@ pub(crate) async fn changes(
 /// The judges' heads the check holds the work to: of each cell that writes a block the check's preconditions read and
 /// that the block of the work's head runs, as the flow's graph says, what the version of the head it consumed says;
 /// none where it consumed none. None where the flow has no block of the head.
-pub(crate) fn reviewed(flow: &Compiled, work: &Work, check: &decide::CellId) -> Option<Vec<Option<String>>> {
-    let (block, _) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(head::HEAD))?;
+pub(crate) fn reviewed(
+    flow: &Compiled,
+    work: &Work,
+    check: &decide::CellId,
+) -> Result<Option<Vec<Option<String>>>, String> {
+    let head = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(head::HEAD));
+    let Some((block, _)) = head else {
+        return Ok(None);
+    };
     let judges = decide::judges(&flow.flow, &work.records, check, block);
-    let said = |at| work.contents.get(&(block.clone(), at)).map(|c| c.to_string());
-    Some(judges.into_iter().map(|judge| judge.consumed.and_then(said)).collect())
+    let said = |at| Ok::<_, String>(work.content(block, at)?.map(|c| c.to_string()));
+    let consumed = judges.into_iter().map(|judge| match judge.consumed {
+        Some(at) => said(at),
+        None => Ok(None),
+    });
+    consumed.collect::<Result<_, _>>().map(Some)
 }
 
 #[cfg(test)]

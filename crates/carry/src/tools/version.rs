@@ -122,11 +122,12 @@ pub async fn given(
         let Some(result) = (name == VERSION).then(|| work.results.get(call)).flatten() else {
             continue;
         };
-        let (whole, content) = match Gave::read(result) {
+        let result = result.read()?;
+        let (whole, content) = match Gave::read(&result) {
             Some(Gave::Version { block, at }) => {
                 let given = context::given_version(flow, beside, work, &block, at)?;
                 // default: `given_version` refuses a version the work keeps no content of, so none is missing here.
-                let content = (work.contents.get(&(block, at))).map_or(0, |c| c.trim_end_matches('\n').len());
+                let content = (work.content(&block, at)?).map_or(0, |c| c.trim_end_matches('\n').len());
                 (given, Some(content))
             }
             Some(Gave::Said(said)) => (said, None),

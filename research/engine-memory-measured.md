@@ -100,3 +100,17 @@ The other parts are unchanged: what is held of each run, the texts of the blocks
 The history of merged checks is made at the first use after a start, and holds every merged check at once while it is
 made. The installed engine has 763 such checks in two projects, but its footprint never passed 5,678 MB, 161 MB above
 what it settled at, so how much of the peak it met before the change is not known.
+
+## The long texts of ended works (item 1763)
+
+Queries of the installed store on 22 December 2026. A work counts as ended where it has a row of `released`.
+
+| Texts | Bytes | Of ended works | How it is known |
+|---|---|---|---|
+| Versions of blocks (`contents`) | 358 million | 328 million (92%) | query |
+| of which the datum `test_runs` | 106 million | not split | query |
+| Filled and given (`filled`, `given`) | 18 million | not split | query |
+
+A query may not read the returns (`back`), the calls (`halts`) or their results (`results`), so their sizes are not
+measured here. The 0.19 GB of texts handed in and the at most 0.25 GB of results of `run_tests` above are the figures
+there are. The long texts are therefore not shown to make up the 1.9 GB left over by the table of parts.

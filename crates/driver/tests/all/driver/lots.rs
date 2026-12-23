@@ -204,7 +204,12 @@ fn lists(h: &H, work: WorkNumber) -> Vec<String> {
     let block: BlockId = LOT.into();
     (kept.work.records.written.iter())
         .filter(|written| written.block == block)
-        .map(|written| kept.work.contents[&(block.clone(), written.at)].to_string())
+        .map(|written| {
+            kept.work.contents[&(block.clone(), written.at)]
+                .read()
+                .expect("the text is held")
+                .to_string()
+        })
         .collect()
 }
 

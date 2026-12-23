@@ -1,7 +1,9 @@
 //! The loop: one thing that happened is added to the work's records, and the deciding code is asked what follows
 //! until nothing more does.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use decide::records::{CallEvidence, CallProgress};
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
@@ -24,6 +26,7 @@ use work::{
     Ask, Back, BeganOn, Fill, Filled, ForkBegan, ForkPaid, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured,
     Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Time, Timed, Work,
 };
+use work::{Text, Unreadable};
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
 /// it outside the engine, were nothing outside the work to hold it back ([`Room::FREE`], [`Gate::Open`]). Where the
@@ -125,7 +128,7 @@ pub fn handle_with_inputs(
         take(flow, work, now, input, &mut effects)?;
     }
     if !ended && matches!(&event, Event::Look) {
-        asked::reconcile_completion(flow, work);
+        asked::reconcile_completion(flow, work)?;
     }
     take(flow, work, now, event, &mut effects)?;
     // A call held is asked for again once its wait has its result.
@@ -145,7 +148,7 @@ pub fn handle_with_inputs(
         let choices = choices(flow);
         let rules = return_rules(flow, work, run);
         let answers = answers(flow, work, run);
-        let log = log(flow, work, run, &told);
+        let log = log(flow, work, run, &told)?;
         let stuck =
             |dealt_with: &[BlockId], writes: &[Write]| stuck_blocks(flow, work, &choices, run, dealt_with, writes);
         let asked = |name: &str| decide::questions::asked_of_run(&work.records, run, name);
@@ -162,7 +165,7 @@ pub fn handle_with_inputs(
         ) && let Step::Finish { dealt_with, writes } =
             run::next(&log, requires, hold_in(&flow.flow, &work.records, run, room))
         {
-            finish(flow, work, run, &log, dealt_with, writes, &mut effects);
+            finish(flow, work, run, &log, dealt_with, writes, &mut effects)?;
         }
     }
     // Everything added for this thing that happened is added in one moment, which begins at its first entry: recorded
@@ -528,10 +531,10 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 at,
             });
             if by == Outsider::Outside {
-                spoken::put_in(flow, work, &block, at, effects);
+                spoken::put_in(flow, work, &block, at, effects)?;
             }
             if declared.writers.outside.as_deref() == Some(flow::COMPLETION_HOLD) {
-                asked::reconcile_completion(flow, work);
+                asked::reconcile_completion(flow, work)?;
             }
         }
         Event::WroteForRound { run, block, content } => {
@@ -539,7 +542,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 return Err(Refused::NoRoundUnderWay(run));
             }
             // What the block says already is not written again: the round is told of the version that says it.
-            let version = match says_already(flow, work, &block, &content) {
+            let version = match says_already(flow, work, &block, &content)? {
                 Some(version) => version,
                 None => {
                     let wrote = Event::Wrote {
@@ -690,19 +693,19 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 }
                 let back = Back::Returned {
                     dealt_with,
-                    handed: came.writes,
+                    handed: work::Handed::all_held(came.writes),
                     asks: came.asks,
                     found: came.found,
                     said: came.said,
                     engine: came.engine,
                     waits_for: came.waits_for,
-                    read: came.read,
-                    seen: came.seen,
+                    read: work::Handed::all_held(came.read),
+                    seen: work::Handed::all_held(came.seen),
                     expected: came.expected,
                     protected_reasons: Box::new(came.protected_reasons),
                 };
                 work.back.insert((run, number), back.into());
-                asked::tell(flow, work);
+                asked::tell(flow, work)?;
             }
         }
         Event::Failed {
@@ -754,7 +757,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 );
                 // default: told is none only for a run never started, which a round under way rules out.
                 let told = told(&flow.flow, &work.records, run).unwrap_or_default();
-                if let Some(pausing) = run::pausing(&log(flow, work, run, &told)) {
+                if let Some(pausing) = run::pausing(&log(flow, work, run, &told)?) {
                     let at = work.tick();
                     work.records.push_pauses(Pause {
                         paused: true,
@@ -780,7 +783,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             why,
         } => {
             asked::answer(flow, work, question, version, option, why)?;
-            asked::tell(flow, work);
+            asked::tell(flow, work)?;
         }
         Event::Remarked {
             question,
@@ -1541,7 +1544,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 run, block, version, ..
             } => {
                 // The round under way is told to hand in what it has, and goes on: it is not stopped.
-                spoken::hurry(flow, work, run, block, version, effects);
+                spoken::hurry(flow, work, run, block, version, effects)?;
                 continue;
             }
             Decision::Abandon { run, .. } => {
@@ -1611,7 +1614,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
         decide::Cause::Results { halts: calls } => Some(calls.clone()),
         _ => None,
     });
-    let log = log(flow, work, run, &told);
+    let log = log(flow, work, run, &told)?;
     let next = run::next(&log, requires, hold_in(&flow.flow, &work.records, run, at.room));
     // While the cell's rounds are held, none begins; the run rests until they may.
     let begins = matches!(next, Step::Begin | Step::Retry | Step::SendBack { .. });
@@ -1675,7 +1678,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
             return Ok(true);
         }
         Step::Finish { dealt_with, writes } => {
-            finish(flow, work, run, &log, dealt_with, writes, effects);
+            finish(flow, work, run, &log, dealt_with, writes, effects)?;
             return Ok(true);
         }
         Step::AtLimit(limit) => {
@@ -1727,7 +1730,7 @@ fn finish(
     dealt_with: Vec<BlockId>,
     writes: Vec<Write>,
     effects: &mut Vec<Effect>,
-) {
+) -> Result<(), Refused> {
     let completing = work
         .records
         .started_of(run)
@@ -1751,7 +1754,7 @@ fn finish(
                 guarded: false,
                 why: Some(why),
             });
-            return;
+            return Ok(());
         }
     }
     let mut questions = Vec::new();
@@ -1775,7 +1778,7 @@ fn finish(
                 .collect();
             waits = waits_for.clone();
             read = on_branch.clone();
-            let handed: Vec<work::Handed> = (writes.iter())
+            let handed: Vec<work::Handed<Text>> = (writes.iter())
                 .filter_map(|w| latest_handed(work, run, round, &w.block))
                 .collect();
             (asks.clone(), handed)
@@ -1811,14 +1814,19 @@ fn finish(
         }
     }
     let at = work.tick();
+    // A version has a text of its own: what came back may be saved already, under its own row, which is not the row the
+    // version is kept in.
     for h in handed {
-        work.contents.insert((h.block, at), h.content.into());
+        work.contents.insert((h.block, at), Text::from(h.content.read()?));
     }
     // What the round committed, as the carrier read it of the branch as the round ended, is among what the run writes
     // where the deciding code took it, which it does where the block does not say it already (decision
     // a-version-read-at-a-rounds-end-is-that-rounds).
     for r in read.into_iter().filter(|r| writes.iter().any(|w| w.block == r.block)) {
-        work.contents.entry((r.block, at)).or_insert_with(|| r.content.into());
+        let version = (r.block, at);
+        if !work.contents.contains_key(&version) {
+            work.contents.insert(version, Text::from(r.content.read()?));
+        }
     }
     let cell = work.records.started_of(run).map(|s| s.cell.clone());
     let handed_in = !dealt_with.is_empty();
@@ -1842,9 +1850,10 @@ fn finish(
     // wrote.
     asked::of_tests(flow, work, run, &written);
     if work.records.questions.len() > asked_before {
-        asked::tell(flow, work);
+        asked::tell(flow, work)?;
     }
-    asked::reconcile_completion(flow, work);
+    asked::reconcile_completion(flow, work)?;
+    Ok(())
 }
 
 /// What the cell's runs before this one asked in its row of calls, as the calls with their asks, the earliest first.
@@ -1933,7 +1942,7 @@ pub fn track_calls(flow: &Compiled, records: &decide::Records, run: RunId) -> Op
 
 /// The block as the latest return of the run up to this round that wrote it handed it in: what a return sent back, and
 /// completed by later ones, wrote of it that they did not write again stands.
-fn latest_handed(work: &Work, run: RunId, round: usize, block: &BlockId) -> Option<work::Handed> {
+fn latest_handed(work: &Work, run: RunId, round: usize, block: &BlockId) -> Option<work::Handed<Text>> {
     (1..=round).rev().find_map(|n| match &**work.back.get(&(run, n))? {
         Back::Returned { handed, .. } | Back::HandedIn(handed) => handed.iter().find(|h| &h.block == block).cloned(),
         _ => None,
@@ -2160,21 +2169,24 @@ pub fn answered_by(flow: &Compiled, work: &Work, run: RunId, dealt_with: &[Block
 /// What the next return of the run completes, as the deciding code reads it (`run::carried`): what the returns of the
 /// run that came back come to taken together, but for what the faults the last of them was sent back for name. The
 /// carrier reads it to hold what the next return says to what the returns before it said too.
-pub fn carried(flow: &Compiled, work: &Work, run: RunId) -> run::Together {
+pub fn carried(flow: &Compiled, work: &Work, run: RunId) -> Result<run::Together, Unreadable> {
     // default: told is none only for a run that never started, which has no rounds, so the empty result is the true
     // one.
     let told = told(&flow.flow, &work.records, run).unwrap_or_default();
-    run::carried(&log(flow, work, run, &told).rounds, questions_block(flow, work, run))
+    Ok(run::carried(
+        &log(flow, work, run, &told)?.rounds,
+        questions_block(flow, work, run),
+    ))
 }
 
 /// How many of the rounds of the run before its `number`th failed in passing, in a row from the one before it, as the
 /// deciding code counts them to wait and to pause (`run::passing_before`): the carrier of an engine's act gives its round
 /// a limit that grows with them.
-pub fn passing_before(flow: &Compiled, work: &Work, run: RunId, number: usize) -> u32 {
+pub fn passing_before(flow: &Compiled, work: &Work, run: RunId, number: usize) -> Result<u32, Unreadable> {
     // default: told is none only for a run that never started, which has no rounds, so the empty result is the true
     // one.
     let told = told(&flow.flow, &work.records, run).unwrap_or_default();
-    run::passing_before(&log(flow, work, run, &told), number)
+    Ok(run::passing_before(&log(flow, work, run, &told)?, number))
 }
 
 /// The block the questions of the run's cell are written in, where it has its own.
@@ -2185,18 +2197,27 @@ fn questions_block<'f>(flow: &'f Compiled, work: &Work, run: RunId) -> Option<&'
 
 /// The run so far, as the deciding code reads it. A return of the form before a return said what it dealt with reads
 /// as one that dealt with nothing where it asked, and with everything that ran its round where it handed in.
-pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run::Log {
+pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> Result<run::Log, Unreadable> {
     let of_run = RunEntries::of(work, run);
     // Whether a write holds nothing is told of the content the engine keeps of it.
-    let writes = |handed: &[work::Handed]| {
+    let writes = |handed: &[work::Handed<Text>]| {
         (handed.iter())
             .map(|h| Write {
                 block: h.block.clone(),
                 meaning_unchanged: !h.matters,
                 value: h.value.clone(),
-                empty: decide::holds_nothing(h.value.as_deref(), &h.content),
+                empty: h.value.is_none() && h.content.is_blank(),
             })
             .collect()
+    };
+    // A read that failed is what the log fails on, once it is built.
+    let unreadable: RefCell<Option<Unreadable>> = RefCell::default();
+    let says = |block: &BlockId, text: &Text| {
+        // default: the failed read is kept, and the log fails on it once it is built.
+        says_text(work, block, text).unwrap_or_else(|why| {
+            unreadable.borrow_mut().get_or_insert(why);
+            false
+        })
     };
     let returned = |i: usize, b: &Back| match b {
         Back::Returned {
@@ -2223,12 +2244,12 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
                 .collect(),
             // What the round committed, where the block does not say it already.
             read: (read.iter())
-                .filter(|r| says_now(work, &r.block) != Some(r.content.as_str()))
+                .filter(|r| !says(&r.block, &r.content))
                 .map(|r| r.block.clone())
                 .collect(),
             // What the branch held new that the round did not read, where the block does not say it already.
             seen: (seen.iter())
-                .filter(|r| says_now(work, &r.block) != Some(r.content.as_str()))
+                .filter(|r| !says(&r.block, &r.content))
                 .map(|r| r.block.clone())
                 .collect(),
         },
@@ -2301,11 +2322,14 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
     // is read through the index kept of the records.
     let engine_cell =
         (work.records.started_of(run)).is_some_and(|s| flow.cells.iter().any(|c| c.id == s.cell && c.act.is_some()));
-    run::Log {
-        rounds,
-        let_go,
-        let_on,
-        engine_cell,
+    match unreadable.into_inner() {
+        Some(why) => Err(why),
+        None => Ok(run::Log {
+            rounds,
+            let_go,
+            let_on,
+            engine_cell,
+        }),
     }
 }
 
@@ -2367,19 +2391,34 @@ pub fn outside_writes(declared: &flow::Block) -> bool {
 /// The latest version of the block, where the block is one a source outside the work writes and no choice, and the
 /// version says this content: written from outside, or by a run that handed in what its round read of the work's
 /// branch.
-fn says_already(flow: &Compiled, work: &Work, block: &BlockId, content: &str) -> Option<Seq> {
-    let declared = flow.blocks.get(block)?;
+fn says_already(flow: &Compiled, work: &Work, block: &BlockId, content: &str) -> Result<Option<Seq>, Unreadable> {
+    let Some(declared) = flow.blocks.get(block) else {
+        return Ok(None);
+    };
     if !outside_writes(declared) || declared.values.is_some() {
-        return None;
+        return Ok(None);
     }
-    let latest = decide::latest_version(&work.records, block, None)?;
-    (says_now(work, block) == Some(content)).then_some(latest)
+    let Some(latest) = decide::latest_version(&work.records, block, None) else {
+        return Ok(None);
+    };
+    Ok((says_now(work, block)?.as_deref() == Some(content)).then_some(latest))
 }
 
 /// What the latest version of the block says, where it has one, found through the index kept of the records.
-fn says_now<'a>(work: &'a Work, block: &BlockId) -> Option<&'a str> {
-    let latest = decide::latest_version(&work.records, block, None)?;
-    work.contents.get(&(block.clone(), latest)).map(|c| &**c)
+fn says_now(work: &Work, block: &BlockId) -> Result<Option<Arc<str>>, Unreadable> {
+    match decide::latest_version(&work.records, block, None) {
+        Some(latest) => work.content(block, latest),
+        None => Ok(None),
+    }
+}
+
+/// Whether the latest version of the block says this text already. Texts of different lengths differ without a read.
+fn says_text(work: &Work, block: &BlockId, text: &Text) -> Result<bool, Unreadable> {
+    let latest = decide::latest_version(&work.records, block, None);
+    let Some(says) = latest.and_then(|at| work.contents.get(&(block.clone(), at))) else {
+        return Ok(false);
+    };
+    Ok(says.len() == text.len() && says.read()? == text.read()?)
 }
 
 /// The latest version of the block the run's round was told of: the one it started from, or one put in to it since,

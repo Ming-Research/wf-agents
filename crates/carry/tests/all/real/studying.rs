@@ -19,7 +19,10 @@ fn latest(real: &Real, work: WorkNumber, block: &str) -> String {
         .map(|f| f.at)
         .max()
         .expect("the block was written");
-    kept.contents[&(block, at)].to_string()
+    kept.contents[&(block, at)]
+        .read()
+        .expect("the text is held")
+        .to_string()
 }
 
 #[tokio::test]

@@ -373,21 +373,27 @@ fn the_work_says_of_itself_the_latest_of_each_block_the_cell_names_in_its_order(
         ("other", "Not named."),
     ]);
     let named: Vec<BlockId> = vec!["code".into(), "tests".into(), "missing".into()];
-    assert_eq!(described(&named, &work), "Greets the user by name.\n\nOne test.");
-    assert_eq!(described(&[], &work), "");
+    assert_eq!(
+        described(&named, &work).expect("held texts"),
+        "Greets the user by name.\n\nOne test."
+    );
+    assert_eq!(described(&[], &work).expect("held texts"), "");
 }
 
 #[test]
 fn the_work_says_of_itself_what_the_flows_check_names_for_the_acts_and_the_tools_alike() {
     let work = written(&[("code", "Greets the user by name."), ("request", "Greet them.")]);
-    assert_eq!(about(&acts_flow(), &work), "Greets the user by name.");
+    assert_eq!(
+        about(&acts_flow(), &work).expect("held texts"),
+        "Greets the user by name."
+    );
 }
 
 #[test]
 fn the_merge_is_named_by_the_first_line_of_the_latest_name_the_work_wrote_and_else_by_its_number() {
     let commits = super::writes().commits;
     let flow = acts_flow();
-    let named = |flow: &Compiled, work: &Work| name(flow, work, WORK, &commits);
+    let named = |flow: &Compiled, work: &Work| name(flow, work, WORK, &commits).expect("held texts");
     assert_eq!(named(&flow, &Work::default()), "Work W1");
     assert_eq!(named(&flow, &written(&[("code", "Greets the user.")])), "Work W1");
     let work = written(&[

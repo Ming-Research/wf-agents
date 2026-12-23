@@ -30,6 +30,7 @@ pub mod queried;
 pub mod remark;
 pub mod sessions;
 pub mod talk;
+pub mod text;
 pub mod time;
 pub mod timed;
 
@@ -46,14 +47,16 @@ pub use queried::{Queried, QueryOutcome};
 pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
+pub use text::{HELD_RESULT_BYTES, Text, TextKey, TextSource, Unreadable};
 pub use time::{KeptTime, Stand, Stretch, TurnSpan, Went};
 pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 
 /// Everything kept of one work.
 ///
 /// Each round, call, ping, release and fork the engine hands out is given a copy of the work, which it reads for as
-/// long as it runs. The texts of the versions, the returns and the call results, most of a work's bytes, are held once
-/// behind an `Arc` and shared by the copies, so that a copy asks for about a fifth of the bytes it did. The whole work
+/// long as it runs. The long texts, of the versions, the call results and the blocks handed in, most of a work's bytes,
+/// are held only until they are saved and are then left in the store and read from it when wanted ([`Text`]); what is
+/// held is shared by the copies. The whole work
 /// behind one `Arc` would save nothing: the driver changes the work while a round holds its copy, and the next change
 /// would copy it whole. A round given only what it reads would cost about as much and change every reader of a round's
 /// work (research/work-copies-measured.md).
@@ -61,9 +64,9 @@ pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 pub struct Work {
     /// What the deciding code reads.
     pub records: Records,
-    /// The content of each version of each block; the version is named by the place of the entry that wrote it. Each
-    /// text is held once, and a copy of the work shares it (research/work-copies-measured.md).
-    pub contents: Map<(BlockId, Seq), Arc<str>>,
+    /// The content of each version of each block; the version is named by the place of the entry that wrote it, read
+    /// through [`Work::content`].
+    pub contents: Map<(BlockId, Seq), Text>,
     /// What each round that began was given, by its run and its number in the run, the first being one, in the order
     /// the rounds began ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
     /// within each save that kept them.
@@ -87,10 +90,10 @@ pub struct Work {
     /// The result of each halt that has one, but of a call of a tool whose results are not kept once the work was read
     /// from the store again: the records keep no text of those, which is held here only from the call's answer on, for
     /// the rounds given it (module [`made_again`]); in the order the halts had their results ([`Keyed`]). Rows a store
-    /// kept before it kept that order come back in the order of their keys within each save that kept them. Each text
-    /// is held once, and a copy of the work shares it; of a result a datum gives, it is where in the datum's version
-    /// the text stands (module [`gave`]), so it is read through [`Work::result_text`].
-    pub results: Keyed<HaltId, Arc<str>>,
+    /// kept before it kept that order come back in the order of their keys within each save that kept them. Of a result
+    /// a datum gives, it is where in the datum's version the text stands (module [`gave`]), so it is read through
+    /// [`Work::result_text`].
+    pub results: Keyed<HaltId, Text>,
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
     pub made_again: List<MadeAgain>,
@@ -749,6 +752,11 @@ impl Work {
         next
     }
 
+    /// The content of the version of the block written at this place, read; none where the work keeps no such version.
+    pub fn content(&self, block: &BlockId, at: Seq) -> Result<Option<Arc<str>>, Unreadable> {
+        self.contents.get(&(block.clone(), at)).map(Text::read).transpose()
+    }
+
     /// The run of the cell whose round is under way, where one is: a run that has neither finished nor been abandoned
     /// and has begun more rounds than have ended, as the index kept of the records finds it among the runs whose rounds
     /// are under way.
@@ -1074,7 +1082,7 @@ pub enum Back {
     Asked(Vec<Ask>),
     /// These blocks were handed in, by a return of the form before a return said what it dealt with: it dealt with
     /// everything that ran its round.
-    HandedIn(Vec<Handed>),
+    HandedIn(Vec<Handed<Text>>),
     /// A return: which of what ran the round it dealt with, in the order it named them, the blocks it writes, and the
     /// calls it asks for (design document `data-and-context`, 9, 27, 30). Taken, the calls are made as its run
     /// finishes, before the finish. What was found wrong with it as it was read, which only its reading could see, is
@@ -1086,7 +1094,7 @@ pub enum Back {
     /// was read so have none.
     Returned {
         dealt_with: Vec<BlockId>,
-        handed: Vec<Handed>,
+        handed: Vec<Handed<Text>>,
         asks: Vec<Ask>,
         #[serde(default)]
         found: Vec<Unmet>,
@@ -1100,12 +1108,12 @@ pub enum Back {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waits_for: Option<BlockId>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        read: Vec<Handed>,
+        read: Vec<Handed<Text>>,
         /// What the carrier saw the branch hold new, and did not read, as the round ended, because another cell that
         /// may change the work waited for the results of calls: it answers the act the return dealt with, and is
         /// written as no version. Returns kept before it was kept have none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        seen: Vec<Handed>,
+        seen: Vec<Handed<Text>>,
         /// Each file of the project's expected values that the work's branch changed as the round ended, and of which
         /// the return, or an earlier return of the work for the file's change as it then was, says why: kept, so that a
         /// later return need not say it again while the file's change is the same. Returns kept before it was kept have
@@ -1296,16 +1304,58 @@ pub struct Way {
     pub follows: String,
 }
 
-/// A block as a run hands it in.
+/// A block as a run hands it in. What came back of a round keeps its content as a [`Text`] (`Handed<Text>`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Handed {
+pub struct Handed<C = String> {
     pub block: BlockId,
-    pub content: String,
+    pub content: C,
     /// Whether the change matters to the cells the block runs: one that does not is handed in as changing nothing in
     /// meaning, and runs no cell.
     pub matters: bool,
     /// The block's value, where it is a choice.
     pub value: Option<String>,
+}
+
+impl Handed {
+    /// The block with its content held as a text of the work, as what came back of a round keeps it.
+    pub fn held(self) -> Handed<Text> {
+        Handed {
+            block: self.block,
+            content: self.content.into(),
+            matters: self.matters,
+            value: self.value,
+        }
+    }
+
+    /// Each of the blocks with its content held as a text of the work.
+    pub fn all_held(handed: Vec<Handed>) -> Vec<Handed<Text>> {
+        handed.into_iter().map(Handed::held).collect()
+    }
+}
+
+impl Handed<Text> {
+    /// The block with its content read.
+    pub fn read(&self) -> Result<Handed, Unreadable> {
+        Ok(Handed {
+            block: self.block.clone(),
+            content: self.content.read()?.to_string(),
+            matters: self.matters,
+            value: self.value.clone(),
+        })
+    }
+}
+
+impl Back {
+    /// The long texts of what came back, those handed in, then those read, then those seen: the order by which a stored
+    /// one is named ([`TextKey::Handed`]).
+    pub fn texts(&self) -> impl Iterator<Item = &Text> {
+        let [handed, read, seen]: [&[Handed<Text>]; 3] = match self {
+            Back::HandedIn(handed) => [handed, &[], &[]],
+            Back::Returned { handed, read, seen, .. } => [handed, read, seen],
+            Back::Asked(_) | Back::Failed { .. } => [&[], &[], &[]],
+        };
+        handed.iter().chain(read).chain(seen).map(|h| &h.content)
+    }
 }
 
 /// A halt of a run: what the run rests at until it has its result.
@@ -1948,9 +1998,11 @@ mod tests {
         work.back.insert(round, Back::HandedIn(Vec::new()).into());
         work.results.insert(call, "rows".into());
         let copy = work.clone();
-        assert!(Arc::ptr_eq(&work.contents[&version], &copy.contents[&version]));
+        let held = |work: &Work| work.contents[&version].read().expect("a held text");
+        assert!(Arc::ptr_eq(&held(&work), &held(&copy)));
         assert!(Arc::ptr_eq(&work.back[&round], &copy.back[&round]));
-        assert!(Arc::ptr_eq(&work.results[&call], &copy.results[&call]));
+        let result = |work: &Work| work.results[&call].read().expect("a held text");
+        assert!(Arc::ptr_eq(&result(&work), &result(&copy)));
     }
 
     #[test]

@@ -117,11 +117,9 @@ fn read<T: serde::de::DeserializeOwned>(work: &Work, block: &BlockId) -> Result<
 }
 
 fn read_at<T: serde::de::DeserializeOwned>(work: &Work, block: &BlockId, version: Seq) -> Result<T, String> {
-    let content = work
-        .contents
-        .get(&(block.clone(), version))
-        .ok_or_else(|| format!("the completion block {block} has no saved content"))?;
-    serde_json::from_str(content).map_err(|why| format!("cannot read {block}: {why}"))
+    let content =
+        (work.content(block, version)?).ok_or_else(|| format!("the completion block {block} has no saved content"))?;
+    serde_json::from_str(&content).map_err(|why| format!("cannot read {block}: {why}"))
 }
 
 fn handed(block: &BlockId, content: String, value: Option<&str>) -> Handed {
@@ -176,8 +174,10 @@ fn submission(
     if Some(version) != latest(work, main) {
         return None;
     }
-    let said = work.contents.get(&(main.clone(), version))?;
-    let main = crate::follows::head_in(said, declared.writes.get(driver::TEXT)?, &project.main)?;
+    // default: where what main says cannot be read nothing was submitted, and the act that reads the block refuses its
+    // round.
+    let said = work.content(main, version).ok().flatten()?;
+    let main = crate::follows::head_in(&said, declared.writes.get(driver::TEXT)?, &project.main)?;
     Some(Submission {
         main,
         basis: basis(round),
@@ -1193,12 +1193,16 @@ mod tests {
         };
         assert_eq!(version_numbers[&BlockId::from("completion_submission")], Some(1));
         assert_eq!(reviewed.as_deref(), Some(proof.main.as_str()));
-        let result = &work.contents[&("completed".into(), finish.at)];
+        let result = work.contents[&("completed".into(), finish.at)]
+            .read()
+            .expect("the text is held");
         assert!(result.contains(&raw) && result.contains(&main), "{result}");
         for (block, expected) in [("code", conclusion), ("evidence", evidence)] {
             let block = BlockId::from(block);
             assert_eq!(
-                work.contents[&(block.clone(), latest(&work, &block).unwrap())].as_ref(),
+                &*work.contents[&(block.clone(), latest(&work, &block).unwrap())]
+                    .read()
+                    .expect("the text is held"),
                 expected
             );
         }
@@ -1436,7 +1440,8 @@ mod tests {
             calls_line: None,
             failed: None,
         });
-        kept.back.insert((run, 1), Back::HandedIn(handed.clone()).into());
+        kept.back
+            .insert((run, 1), Back::HandedIn(Handed::all_held(handed.clone())).into());
         kept.records.push_finished(decide::Finished {
             at: Seq(8),
             run,

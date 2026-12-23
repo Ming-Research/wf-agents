@@ -25,7 +25,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 
 use decide::{BlockId, CellId, Heard, Records, Seq, SharedVec};
 use flow::CardEntry;
-use work::Work;
+use work::{Unreadable, Work};
 
 use crate::Kept;
 use crate::history::ListRead;
@@ -274,7 +274,7 @@ fn answer<'a>(template: Option<&str>, content: &'a str) -> &'a str {
 
 /// The replies of the work: those [`replies`] finds in its records, less each whose answer says nothing, as the item
 /// window shows a cell's answer by what it says and leaves one that says nothing out of the talk.
-pub fn replies_of(kept: &Kept<'_>) -> Vec<(BlockId, Seq)> {
+pub fn replies_of(kept: &Kept<'_>) -> Result<Vec<(BlockId, Seq)>, Unreadable> {
     let outlines: Vec<&flow::Outline> = (kept.on.outline().into_iter())
         .chain(kept.passed.iter().map(|outline| &**outline))
         .collect();
@@ -284,12 +284,14 @@ pub fn replies_of(kept: &Kept<'_>) -> Vec<(BlockId, Seq)> {
             .find_map(|words| words.writes.iter().find(|(name, _)| name == "reply"))
             .map(|(_, text)| text.as_str())
     };
-    (replies(&kept.work.records, &words_of(kept)).into_iter())
-        .filter(|(block, at)| {
-            let content = kept.work.contents.get(&(block.clone(), *at));
-            content.is_some_and(|content| !answer(template(block), content).trim().is_empty())
-        })
-        .collect()
+    let mut said = Vec::new();
+    for (block, at) in replies(&kept.work.records, &words_of(kept)) {
+        let content = kept.work.content(&block, at)?;
+        if content.is_some_and(|content| !answer(template(&block), &content).trim().is_empty()) {
+            said.push((block, at));
+        }
+    }
+    Ok(said)
 }
 
 /// Whether the part the page shows of every work, `part`, is new to the owner in the work's item, where `latest` is the
@@ -305,8 +307,8 @@ pub fn part_is_new(work: &Work, card: &[CardEntry], part: flow::CardPart, latest
 
 /// What is new to the owner in the work's item, read whole: what [`of_work`] reads from what the driver keeps is held to
 /// it.
-pub fn of_work_whole(kept: &Kept<'_>) -> News {
-    news(kept.work, &card_of(kept), &replies_of(kept))
+pub fn of_work_whole(kept: &Kept<'_>) -> Result<News, Unreadable> {
+    Ok(news(kept.work, &card_of(kept), &replies_of(kept)?))
 }
 
 /// What is new to the owner in the work's item ([`news`]), read from what the driver keeps of the work's words
@@ -540,16 +542,25 @@ impl Words {
     }
 
     /// The words of the work kept, read whole, its tally read by `by`: what one caught up from nothing holds.
-    pub fn whole(kept: &Kept<'_>, by: (Option<&str>, usize)) -> Words {
+    pub fn whole(kept: &Kept<'_>, by: (Option<&str>, usize)) -> Result<Words, Unreadable> {
         let mut words = Words::default();
-        words.catch_up(kept, by);
-        words
+        words.catch_up(kept, by)?;
+        Ok(words)
     }
 
     /// Catches up with the entries the work kept added since the words were last read, `by` being its tally's key;
     /// starts over where the key, a list read or what the outlines declare of the words differs, or where an entry
-    /// added stands at or before the latest place read.
-    pub fn catch_up(&mut self, kept: &Kept<'_>, by: (Option<&str>, usize)) {
+    /// added stands at or before the latest place read. Where a text it reads cannot be read, what was kept is let go,
+    /// so that the next catch-up reads the words from the first entry.
+    pub fn catch_up(&mut self, kept: &Kept<'_>, by: (Option<&str>, usize)) -> Result<(), Unreadable> {
+        let read = self.catch_up_read(kept, by);
+        if read.is_err() {
+            *self = Words::default();
+        }
+        read
+    }
+
+    fn catch_up_read(&mut self, kept: &Kept<'_>, by: (Option<&str>, usize)) -> Result<(), Unreadable> {
         let key = WordsKey {
             by: (by.0.map(str::to_string), by.1),
             declared: declared(kept),
@@ -564,14 +575,15 @@ impl Words {
         if !goes_on {
             *self = Words::anew(key.clone());
         }
-        if !self.read(kept) {
+        if !self.read(kept)? {
             *self = Words::anew(key);
-            let anew = self.read(kept);
+            let anew = self.read(kept)?;
             debug_assert!(
                 anew,
                 "words read from the first entry have nothing read before to be out of order with"
             );
         }
+        Ok(())
     }
 
     /// Words read by this key that have read nothing yet: each words block it declares, with nothing said.
@@ -587,9 +599,9 @@ impl Words {
 
     /// Reads the entries added since the words were last read; false, reading nothing, where one of them stands at or
     /// before the latest place read before.
-    fn read(&mut self, kept: &Kept<'_>) -> bool {
+    fn read(&mut self, kept: &Kept<'_>) -> Result<bool, Unreadable> {
         let Some(key) = &self.key else {
-            return true;
+            return Ok(true);
         };
         let work = kept.work;
         let r = &work.records;
@@ -608,15 +620,20 @@ impl Words {
         let mut latest = self.latest;
         for at in places {
             if self.latest.is_some_and(|read| at <= read) {
-                return false;
+                return Ok(false);
             }
             latest = latest.max(Some(at));
         }
+        // A message's version names the message, but for those the move to line delivery carried, which name an earlier
+        // place ([`crate::conversation::carry_owner_messages`]): only a work whose first version had no messages has
+        // those, so that of any other no version is read for it.
+        let carried = (kept.passed.first()).is_some_and(|first| !crate::conversation::has_messages(first));
         // Writes in the order of their places, a person's or the outside's first at one place.
         let mut writes: Vec<(Seq, WordsWrite)> = Vec::new();
         for (k, w) in written.iter().enumerate() {
-            if kept.from(&w.block) == Some(flow::CONVERSATION)
-                && let Some(original) = engine::spoken::earlier_place(work, &w.block, w.at)
+            if carried
+                && kept.from(&w.block) == Some(flow::CONVERSATION)
+                && let Some(original) = engine::spoken::earlier_place(work, &w.block, w.at)?
             {
                 self.carried.insert(original, (w.block.clone(), w.at));
             }
@@ -673,9 +690,9 @@ impl Words {
                         continue;
                     };
                     let after = said.spoken.is_some_and(|spoken| spoken < at);
-                    let content = work.contents.get(&(w.block.clone(), at));
+                    let content = work.content(&w.block, at)?;
                     let says =
-                        content.is_some_and(|content| !answer(declared.reply.as_deref(), content).trim().is_empty());
+                        content.is_some_and(|content| !answer(declared.reply.as_deref(), &content).trim().is_empty());
                     if after && !w.empty && says {
                         if let Some(start) = r.started_of(finished[k].run)
                             && finished[k]
@@ -778,7 +795,7 @@ impl Words {
         self.started = ListRead::of(&r.started, |e| e.at);
         self.put_in = ListRead::of(&r.put_in, |e| e.at);
         self.latest = latest;
-        true
+        Ok(true)
     }
 }
 
@@ -1054,10 +1071,10 @@ mod tests {
     /// whole reading.
     fn news_kept(kept: &Kept<'_>) -> News {
         let by = (kept.on.version(), kept.work.readings.len());
-        let news = of_work(kept, &Words::whole(kept, by), &Card::whole(kept, by));
+        let news = of_work(kept, &Words::whole(kept, by).expect("held"), &Card::whole(kept, by));
         assert_eq!(
             news,
-            of_work_whole(kept),
+            of_work_whole(kept).expect("held"),
             "what is new, read from what is kept, is what the whole reading gives"
         );
         news
@@ -1455,7 +1472,7 @@ mod tests {
         let mut work = Work::default();
         follow(&mut work, 1, true, FollowCause::Added, None);
         let by = (on.version(), 0);
-        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by).expect("held");
         let engineer = Line("engineer".to_string());
         for (who, to, unread) in [
             (Architect, Owner, vec![1]),
@@ -1475,9 +1492,9 @@ mod tests {
                 question: None,
             });
             let kept = kept_of(&flow, &on, &work, &item, &head);
-            words.catch_up(&kept, by);
+            words.catch_up(&kept, by).expect("held");
             let found = of_work(&kept, &words, &Card::whole(&kept, by));
-            assert_eq!(found, of_work_whole(&kept));
+            assert_eq!(found, of_work_whole(&kept).expect("held"));
             assert_eq!(
                 found.unread,
                 unread.into_iter().map(|n| Heard::Talk { n }).collect::<Vec<_>>()
@@ -1967,11 +1984,11 @@ mod tests {
             work: &work,
         };
         assert_eq!(words_of(&with), vec![block("write_words")]);
-        assert_eq!(replies_of(&with), vec![(block("write_words"), Seq(5))]);
+        assert_eq!(replies_of(&with).expect("held"), vec![(block("write_words"), Seq(5))]);
         assert_eq!(taken_of(&with), vec![(block("write_words"), Seq(3))]);
         let without = Kept { passed: &[], ..with };
         assert_eq!(words_of(&without), Vec::<BlockId>::new());
-        assert_eq!(replies_of(&without), Vec::<(BlockId, Seq)>::new());
+        assert_eq!(replies_of(&without).expect("held"), Vec::<(BlockId, Seq)>::new());
         assert_eq!(taken_of(&without), Vec::<(BlockId, Seq)>::new());
     }
 
@@ -2078,7 +2095,7 @@ mod tests {
     #[allow(clippy::type_complexity)]
     fn said_whole(kept: &Kept<'_>) -> BTreeMap<BlockId, (Vec<Seq>, Vec<Seq>, Vec<Seq>)> {
         let records = &kept.work.records;
-        let replies = replies_of(kept);
+        let replies = replies_of(kept).expect("held");
         let taken = taken_of(kept);
         let mut blocks = words_of(kept);
         blocks.sort();
@@ -2197,7 +2214,7 @@ mod tests {
                     work: &work,
                 };
                 let by = (on.version(), work.readings.len());
-                words.catch_up(&kept, by);
+                words.catch_up(&kept, by).expect("held");
                 assert_eq!(
                     said_kept(&kept, &words),
                     said_whole(&kept),
@@ -2205,7 +2222,7 @@ mod tests {
                     passed.len()
                 );
                 assert_eq!(
-                    said_kept(&kept, &Words::whole(&kept, by)),
+                    said_kept(&kept, &Words::whole(&kept, by).expect("held")),
                     said_whole(&kept),
                     "whole after step {n}"
                 );
@@ -2243,8 +2260,8 @@ mod tests {
             passed: &[],
             ..first
         };
-        let mut words = Words::whole(&first, (cases[0].0.version(), 0));
-        words.catch_up(&second, (cases[1].0.version(), 0));
+        let mut words = Words::whole(&first, (cases[0].0.version(), 0)).expect("held");
+        words.catch_up(&second, (cases[1].0.version(), 0)).expect("held");
         assert_ne!(
             said_whole(&first),
             said_whole(&second),
@@ -2263,8 +2280,8 @@ mod tests {
             ..first
         };
         let by = (cases[0].0.version(), 0);
-        let mut words = Words::whole(&first, by);
-        words.catch_up(&third, by);
+        let mut words = Words::whole(&first, by).expect("held");
+        words.catch_up(&third, by).expect("held");
         assert!(
             words.of(&block("later_words")).is_some(),
             "the outlines' words are read again"
@@ -2347,7 +2364,7 @@ mod tests {
             said_once_more(&mut work, n, true);
         }
         let by = (on.version(), 0);
-        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by).expect("held");
         assert!(work.records.orderly(), "the records' index is built");
         said_once_more(&mut work, messages, false);
         let (run, place) = (RunId(5 * messages + 2), 5 * messages);
@@ -2358,7 +2375,7 @@ mod tests {
         put_in(&mut work, run.0, "write_words", place + 1, place + 4);
         let kept = kept_of(&flow, &on, &work, &item, &head);
         let before = decide::entries_read();
-        words.catch_up(&kept, by);
+        words.catch_up(&kept, by).expect("held");
         let read = decide::entries_read() - before;
         let said = words.of(&block("write_words")).expect("the words are kept");
         assert_eq!(said.messages.len() as u64, 2 * messages + 1);
@@ -2388,7 +2405,7 @@ mod tests {
         work.contents
             .insert((block("write_words"), Seq(5)), "An agent:\n\nDone.".into());
         let by = (on.version(), 0);
-        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by);
+        let mut words = Words::whole(&kept_of(&flow, &on, &work, &item, &head), by).expect("held");
         let said = words.of(&block("write_words")).expect("the words are kept");
         assert_eq!(
             said.replies,
@@ -2397,7 +2414,7 @@ mod tests {
         );
         spoken(&mut work, "write_words", 3, false);
         let kept = kept_of(&flow, &on, &work, &item, &head);
-        words.catch_up(&kept, by);
+        words.catch_up(&kept, by).expect("held");
         assert_eq!(said_kept(&kept, &words), said_whole(&kept));
         let said = words.of(&block("write_words")).expect("the words are kept");
         assert_eq!(said.replies, [Seq(5)]);
@@ -2457,10 +2474,10 @@ mod tests {
         for (n, step) in steps.iter().enumerate() {
             step(&mut work);
             let kept = kept_of(&flow, &on, &work, &item, &head);
-            words.catch_up(&kept, by);
+            words.catch_up(&kept, by).expect("held");
             assert_eq!(
                 words.of(&block("write_words")),
-                Words::whole(&kept, by).of(&block("write_words")),
+                Words::whole(&kept, by).expect("held").of(&block("write_words")),
                 "after step {n}"
             );
         }
@@ -2584,10 +2601,10 @@ mod tests {
             step(&mut work);
             let kept = kept_of(&flow, &on, &work, &item, &head);
             let by = (on.version(), work.readings.len());
-            words.catch_up(&kept, by);
+            words.catch_up(&kept, by).expect("held");
             card.catch_up(&kept, by);
             let news = of_work(&kept, &words, &card);
-            assert_eq!(news, of_work_whole(&kept), "after step {n}");
+            assert_eq!(news, of_work_whole(&kept).expect("held"), "after step {n}");
             reads.extend(news.sections.iter().map(|section| section.read));
             for heard in &messages {
                 let read = work::conversation::is_read(&work, heard);
@@ -2685,7 +2702,7 @@ mod tests {
         mark(&mut work, 8 * rounds + 1, reply("write_words", 3), false);
         let by = (on.version(), work.readings.len());
         let kept = kept_of(&flow, &on, &work, &item, &head);
-        let (words, card) = (Words::whole(&kept, by), Card::whole(&kept, by));
+        let (words, card) = (Words::whole(&kept, by).expect("held"), Card::whole(&kept, by));
         assert!(work.records.orderly(), "the records' index is built");
         let before = decide::entries_read();
         let news = of_work(&kept, &words, &card);

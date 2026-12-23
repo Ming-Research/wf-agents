@@ -341,7 +341,7 @@ fn card(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
             entries.push(format!("{}\n", said.text("card_empty", &[("block", name)])));
             continue;
         };
-        let content = kept.work.contents.get(&(BlockId::from(name), Seq(version.at)));
+        let content = crate::works::said_at(kept.work, &BlockId::from(name), Seq(version.at));
         let head = said.text(
             "datum",
             &[
@@ -371,17 +371,21 @@ fn blocks(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
         .filter(|block| !page.outline.data().any(|datum| datum == block.name))
         .filter_map(|block| {
             let latest = block.versions.last()?;
+            // default: a version with no count cannot be read, which the line says by `unknown` and, after it, why.
+            let chars = (latest.chars).map_or_else(|| said.text("unknown", &[]), |chars| chars.to_string());
+            // default: a version that can be read has nothing to say after the line.
+            let why = (latest.unreadable.as_ref()).map_or_else(String::new, |why| format!(" ({why})"));
             let line = said.text(
                 "block_line",
                 &[
                     ("block", &block.name),
                     ("versions", &block.count.to_string()),
-                    ("chars", &latest.chars.to_string()),
+                    ("chars", &chars),
                     ("by", &writer(said, kept, &latest.by, latest.at)),
                     ("at", &said.moment(latest.time)),
                 ],
             );
-            Some(format!("{line}\n"))
+            Some(format!("{line}{why}\n"))
         })
         .collect();
     Part::whole(

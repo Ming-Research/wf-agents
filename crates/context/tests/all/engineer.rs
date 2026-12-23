@@ -2545,7 +2545,12 @@ fn the_architects_check_reaches_only_the_engineer_and_can_be_consumed_silently()
     );
     assert_eq!(sim.work.talked.len(), 1);
     assert_eq!(sim.work.talked[0].text, check);
-    assert!(!sim.work.contents.values().any(|entry| entry.contains(check)));
+    assert!(
+        !sim.work
+            .contents
+            .values()
+            .any(|entry| entry.read().expect("the text is held").contains(check))
+    );
     assert!(!sim.enter(&review, true).text.contains(check));
     sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
     let delivery = sim.round().expect("the engineer receives the request");
@@ -2605,7 +2610,8 @@ fn an_owner_message_and_its_answer_each_have_one_copy_in_the_items_talk() {
         !sim.work
             .contents
             .values()
-            .any(|entry| entry.contains(question) || entry.contains(answer))
+            .any(|entry| entry.read().expect("the text is held").contains(question)
+                || entry.read().expect("the text is held").contains(answer))
     );
     assert!(sim.versions("plan_owner").is_empty());
     let next = sim.round().expect("the background is still new to the research");

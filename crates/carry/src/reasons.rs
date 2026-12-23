@@ -101,8 +101,10 @@ impl Lists {
                     driver::PROTECTED_REASONS if !paths.protected.is_empty() && paths.ask.is_some() => Kind::Protected,
                     _ => return None,
                 };
+                // A list that cannot be read is compared with nothing, and so written anew.
                 let last = decide::latest_version(&work.records, block, None)
-                    .and_then(|at| work.contents.get(&(block.clone(), at)))
+                    // default: a list that cannot be read is compared with nothing, so it is written anew.
+                    .and_then(|at| work.content(block, at).ok().flatten())
                     .map(|content| content.to_string());
                 Some(List {
                     block: block.clone(),

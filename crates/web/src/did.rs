@@ -484,12 +484,12 @@ fn woke_of(kept: &driver::Kept<'_>, started: &decide::Started) -> (Vec<Woke>, u6
             count_did_read(1);
             let content = records
                 .place(block, version)
-                .and_then(|at| work.contents.get(&(block.clone(), at)));
+                .and_then(|at| crate::works::said_at(work, block, at));
             let said = match (entries, content) {
                 (false, _) | (true, None) => Said::Datum {
                     words: written_words(kept, block),
                 },
-                (true, Some(content)) => said_of(kept, block, content),
+                (true, Some(content)) => said_of(kept, block, &content),
             };
             woke.push(Woke {
                 block: block.to_string(),
@@ -556,7 +556,12 @@ fn batch_of(
     outcome: Option<&BatchOutcome>,
     (room, latest): (usize, bool),
 ) -> DidBatch {
-    let answer = work.results.get(&halt).map(|result| result.to_string());
+    let answer = (work.results.get(&halt)).map(|result| {
+        result
+            .read()
+            // default: of an answer that cannot be read the page says so and why.
+            .map_or_else(|why| why.to_string(), |answer| answer.to_string())
+    });
     read_batch(halt, input, answer.as_deref(), outcome, (room, latest))
 }
 

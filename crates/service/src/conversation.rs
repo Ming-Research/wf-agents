@@ -56,7 +56,7 @@ fn page(
                 ("place", &entry.at.0.to_string()),
                 ("from", entry.from.name()),
                 ("to", entry.to.name()),
-                ("text", entry.text),
+                ("text", &entry.text),
             ],
         ));
     }

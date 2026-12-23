@@ -91,12 +91,12 @@ fn so_many_failures_in_passing_in_a_row_pause_the_work_and_once_let_on_it_is_tri
 #[test]
 fn the_failures_in_passing_before_the_round_under_way_are_read_from_the_works_records() {
     let (mut w, write, _) = W::requested();
-    assert_eq!(engine::passing_before(&w.flow, &w.work, write, 1), 0);
+    assert_eq!(engine::passing_before(&w.flow, &w.work, write, 1).expect("held"), 0);
     for n in 1..=PASSING as usize {
         let (call, ..) = wait_of(&w.on(failed_as(write, Failure::Passing)));
         w.done(call);
         assert_eq!(
-            engine::passing_before(&w.flow, &w.work, write, n + 1),
+            engine::passing_before(&w.flow, &w.work, write, n + 1).expect("held"),
             n as u32,
             "round {}",
             n + 1
@@ -106,7 +106,7 @@ fn the_failures_in_passing_before_the_round_under_way_are_read_from_the_works_re
     w.on(failed_as(write, Failure::Passing));
     w.on(Event::Resumed);
     let next = PASSING as usize + 2;
-    assert_eq!(engine::passing_before(&w.flow, &w.work, write, next), 0);
+    assert_eq!(engine::passing_before(&w.flow, &w.work, write, next).expect("held"), 0);
 }
 
 // The failures in a row are counted from the owner's last letting-on of a pause of the work's own: a pause of every work

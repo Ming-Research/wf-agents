@@ -121,7 +121,10 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "no call on the owner"
     );
     assert_eq!(r.done.len(), w.results.len());
-    assert!(w.results.values().any(|v| &**v == "withdrawn"), "no call withdrawn");
+    assert!(
+        w.results.values().any(|v| &*v.read().expect("held") == "withdrawn"),
+        "no call withdrawn"
+    );
 
     let every = [
         (Outsider::Person, false),
@@ -716,7 +719,7 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
         engine: Vec::new(),
         waits_for: None,
         read: Vec::new(),
-        seen,
+        seen: work::Handed::all_held(seen),
         protected_reasons: Default::default(),
         expected: BTreeMap::new(),
     };

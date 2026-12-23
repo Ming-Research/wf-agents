@@ -322,7 +322,11 @@ impl ForkResultFile {
                 Some(Self {
                     call,
                     tool: name.clone(),
-                    text: work.result_text(call)?.into(),
+                    // A file of a result that cannot be read says so.
+                    text: match work.result_text(call) {
+                        Ok(text) => text?,
+                        Err(why) => why.to_string().into(),
+                    },
                     brought: work.brought.contains_key(&call),
                 })
             })

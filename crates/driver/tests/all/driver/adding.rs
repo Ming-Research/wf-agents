@@ -264,7 +264,10 @@ fn a_work_added_outside_the_scope_begins_nothing_and_holds_its_blocks_of_running
         .expect("written")
         .at;
     let content = kept.work.contents.get(&(block("request"), request));
-    assert_eq!(content.map(|c| &**c), Some("request, as first written"));
+    assert_eq!(
+        content.map(|c| c.read().expect("the text is held")).as_deref(),
+        Some("request, as first written")
+    );
 }
 
 #[test]

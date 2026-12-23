@@ -63,6 +63,8 @@ import {
 } from './words';
 
 const chars = (n: number) => `${n.toLocaleString('en')} chars`;
+/// The count of a text, or why it has none: that it cannot be read.
+const counted = (text: { chars: number | null; unreadable?: string }) => (text.chars !== null ? chars(text.chars) : text.unreadable);
 
 /// A text with its first letter a capital, as a status line's word begins.
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -99,7 +101,7 @@ function HandedRow({ handed, load, meaning }: { handed: Handed; load: () => Prom
       {handed.value !== null && <span className="mono">= {handed.value}</span>}
       <span className="muted">{saidWords(handed)}</span>
       {meaning}
-      <span className="muted">{chars(handed.chars)}</span>
+      <span className="muted">{counted(handed)}</span>
       <Opener label="content" load={load} />
     </ListRow>
   );
@@ -138,7 +140,8 @@ function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; ab
         {callState(row, abandoned)}
         {row.chars !== null ? `, ${chars(row.chars)}` : ''}
       </span>
-      {row.done !== null && row.chars === null && <ResultSent sent={row.sentIn} reader={reader} />}
+      {row.unreadable && <span className="muted small">{row.unreadable}</span>}
+      {row.done !== null && row.chars === null && !row.unreadable && <ResultSent sent={row.sentIn} reader={reader} />}
       {row.done !== null && row.chars !== null && (
         <Opener
           label="result"
@@ -494,7 +497,7 @@ function RunStep({ run, mark, began, blocks, page, reader, shown }: {
                 <VersionName block={block} number={version.number} />
                 {version.value !== null && <span className="mono">= {version.value}</span>}
                 <span className="muted small">{clock(version.time)}</span>
-                <span className="muted">{chars(version.chars)}</span>
+                <span className="muted">{counted(version)}</span>
                 <Opener label="content" load={() => reader.version(block, version.number)} />
               </ListRow>
             ))}
@@ -555,7 +558,7 @@ function WriteStep({ step, row, page, reader }: {
         </StatusLine>
       )}
       <StatusLine word={STEP_WORDS.when} dot={false}>
-        {fullTime(step.time)}, {chars(step.chars)}
+        {fullTime(step.time)}, {counted(step)}
       </StatusLine>
       <Fold title={STEP_WORDS.content}>
         <Opener

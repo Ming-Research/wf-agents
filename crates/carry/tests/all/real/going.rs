@@ -138,7 +138,9 @@ async fn a_work_is_started_checked_and_merged_at_the_commit_the_check_passed() {
         .iter()
         .find(|f| f.run == check)
         .expect("the check finished");
-    let passed = &kept.contents[&("passed".into(), finished.at)];
+    let passed = kept.contents[&("passed".into(), finished.at)]
+        .read()
+        .expect("the text is held");
     assert_eq!(
         passed.lines().next(),
         Some(format!("Checked commit {landed}").as_str()),

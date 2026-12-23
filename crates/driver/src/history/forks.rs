@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use decide::shared::Part;
 use decide::{BlockId, HaltId, RunId, Seq, SharedMap, SharedVec, count_read};
-use work::{Back, Given, Ran, SaidSession, Session, Took, Why, Work};
+use work::{Back, Given, Ran, SaidSession, Session, Took, Unreadable, Why, Work};
 
 use super::Tally;
 use crate::prices::{ForkPrices, ModelOf, ModelReports, count_summary_read};
@@ -227,7 +227,12 @@ impl Tally {
         }
     }
 
-    pub(crate) fn fork_tries(&self, work: &Work, (run, round): Round, tree: &BlockId) -> Option<Vec<ForkTry>> {
+    pub(crate) fn fork_tries(
+        &self,
+        work: &Work,
+        (run, round): Round,
+        tree: &BlockId,
+    ) -> Option<Result<Vec<ForkTry>, Unreadable>> {
         let ((line, session), _) = self.fork_session((run, round))?;
         let (_, began) = of_round(self, (run, round))?;
         let held = self.forks.filled.get(&(line.clone(), session, tree.clone()));
@@ -283,14 +288,18 @@ impl Tally {
                         .filter(|read| read.at > began)
                         .fold(tree.clone(), |name, read| read.reading.block(&name)),
                 };
-                work.contents.get(&(block, version)).cloned()
+                work.content(&block, version).transpose()
             });
+            let text = match text.transpose() {
+                Ok(text) => text,
+                Err(unreadable) => return Some(Err(unreadable)),
+            };
             found.push(ForkTry {
                 ran: ran.clone(),
                 tree: text,
             });
         }
-        Some(found)
+        Some(Ok(found))
     }
 
     pub(super) fn keep_fork_result_round(&mut self, work: &Work, run: RunId, round: usize, back: Option<&Back>) {

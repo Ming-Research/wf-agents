@@ -65,7 +65,10 @@ fn a_call_held_is_not_given_a_result_but_waited_for_and_then_asked_for_again() {
     // and none of the wait the engine made.
     let effects = w.done(call);
     assert_eq!(
-        w.work.results.get(&call).map(|r| r.to_string()),
+        w.work
+            .results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held").to_string()),
         Some(format!("the result of {}", call.0))
     );
     let again = w.work.records.started.last().expect("a run").run;

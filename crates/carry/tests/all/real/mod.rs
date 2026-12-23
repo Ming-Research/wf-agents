@@ -45,12 +45,13 @@ mod testing;
 mod tree;
 mod uncommitted;
 mod under_way;
+mod unreadable;
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use carry::git::{self, Place};
@@ -66,7 +67,7 @@ use service::{
 };
 use store::{ItemNumber, Store, WorkNumber};
 use tokio::sync::oneshot;
-use work::{Time, Work};
+use work::{TextKey, TextSource, Time, Work};
 
 pub use repository::{DECLARED_VARIABLE, PROJECT_FILES, made_repository};
 
@@ -491,8 +492,38 @@ impl Tools for Queries {
     }
 }
 
+/// Which texts of the store a test has lost, every read of one of them failing: none until it says.
+#[derive(Clone, Default)]
+pub struct Lost(Arc<Mutex<Option<Picks>>>);
+
+type Picks = Box<dyn Fn(&TextKey) -> bool + Send>;
+
+impl Lost {
+    /// From now on the texts `picks` names cannot be read.
+    pub fn lose(&self, picks: impl Fn(&TextKey) -> bool + Send + 'static) {
+        *self.0.lock().expect("what is lost") = Some(Box::new(picks));
+    }
+}
+
+/// The store's source of texts, but for the texts a test has lost.
+struct Losing {
+    inner: Arc<dyn TextSource>,
+    lost: Lost,
+}
+
+impl TextSource for Losing {
+    fn read(&self, key: &TextKey) -> Result<Arc<str>, String> {
+        if (self.lost.0.lock().expect("what is lost").as_ref()).is_some_and(|picks| picks(key)) {
+            return Err("the test lost it".to_string());
+        }
+        self.inner.read(key)
+    }
+}
+
 /// The loop with the real carriers over a store in the data directory.
 pub struct Real {
+    /// The texts of the store a test has lost.
+    pub lost: Lost,
     _dir: tempfile::TempDir,
     pub data: PathBuf,
     pub repo: PathBuf,
@@ -584,6 +615,13 @@ fn compiled(on: On) -> Compiled {
         On::Study => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/study"),
     };
     let mut source = flow::read(&dir).expect("the flow is read");
+    if let On::Acts = on {
+        // The flow here has no words of its own for why the engine paused a work; the trial's say it.
+        let waits = include_str!("../../../../service/tests/trial/agents/waits.toml");
+        source
+            .files
+            .insert("../agents/waits.toml".to_string(), waits.to_string());
+    }
     if let On::ItemText = on {
         let review = source.cells.get_mut("review").expect("the trial flow has a review");
         *review = format!("tools = [\"item_text\"]\n{review}");
@@ -1418,6 +1456,10 @@ impl Rounds for Deaf {
 /// The loop with the real carriers of the settings and the programs registered, on an empty store or the one in the
 /// data directory, the calls of `query` answered by the tests, the accounts kept by `kept`, the time read from
 /// `clock`; with agents whose stops are dropped where `deaf`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is a part of what the loop is opened with"
+)]
 fn open(
     settings: &Settings,
     programs: &carry::Registry,
@@ -1426,6 +1468,7 @@ fn open(
     deaf: bool,
     kept: Arc<dyn service::Tokens>,
     clock: &Arc<Moved>,
+    lost: &Lost,
 ) -> (Service, Inbox, Arc<carry::Carrying>) {
     // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests',
     // unless the tests' own flow is that one.
@@ -1443,7 +1486,9 @@ fn open(
         carriers.agents = Arc::new(Deaf(carriers.agents));
     }
     carriers.tools = Arc::new(Queries { real: carriers.tools });
-    let store = Store::open(data.join("store.sqlite")).expect("the store opens");
+    let mut store = Store::open(data.join("store.sqlite")).expect("the store opens");
+    let lost = lost.clone();
+    store.read_texts_through(|inner| Arc::new(Losing { inner, lost }));
     let clock: Arc<dyn Clock> = clock.clone();
     let (service, inbox) = Service::open(
         Box::new(store),
@@ -1652,8 +1697,10 @@ impl Real {
         before(&mut set);
         let (deaf, program) = (set.deaf, set.program);
         let clock = Arc::new(Moved::default());
-        let (service, inbox, carrying) = open(&settings, &programs, &data, &flow, deaf, tokens.clone(), &clock);
+        let lost = Lost::default();
+        let (service, inbox, carrying) = open(&settings, &programs, &data, &flow, deaf, tokens.clone(), &clock, &lost);
         Real {
+            lost,
             _dir: dir,
             data,
             repo,
@@ -1702,6 +1749,7 @@ impl Real {
             false,
             self.kept(),
             &self.clock,
+            &self.lost,
         );
         self.service = service;
         self.inbox = inbox;

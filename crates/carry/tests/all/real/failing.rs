@@ -316,10 +316,10 @@ async fn a_return_the_command_line_gave_up_on_is_rebuilt_from_its_stream_and_tak
     let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan_run, 1)).map(|b| &**b) else {
         panic!("the plan's round handed nothing in: {:?}", kept.back);
     };
-    let handed: Vec<(&str, &str)> = (handed.iter())
-        .map(|h| (h.block.0.as_str(), h.content.as_str()))
+    let handed: Vec<(&str, std::sync::Arc<str>)> = (handed.iter())
+        .map(|h| (h.block.0.as_str(), h.content.read().expect("the text is held")))
         .collect();
-    assert_eq!(handed, [("plan", "Greet by name.")]);
+    assert_eq!(handed, [("plan", std::sync::Arc::from("Greet by name."))]);
     assert_eq!(
         kept.spent[&(plan_run, 1)].took.usd_micros,
         400_000,

@@ -331,7 +331,9 @@ fn the_engine_asks_whether_to_follow_each_draft_in_p1_s_questions_not_waited_for
     let questions = (w.work.records.written.iter())
         .rfind(|v| v.block.as_str() == "p1_questions")
         .expect("a version of P1's questions");
-    let content = &w.work.contents[&(questions.block.clone(), questions.at)];
+    let content = w.work.contents[&(questions.block.clone(), questions.at)]
+        .read()
+        .expect("the text is held");
     assert!(!questions.matters, "the ask is new to no cell");
     assert!(content.contains(words.ask.as_str()), "{content}");
     assert!(content.contains("Recommended: option 1."), "{content}");

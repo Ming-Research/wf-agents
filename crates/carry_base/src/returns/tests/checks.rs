@@ -415,7 +415,9 @@ fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_
         assert_eq!(finished.writes, writes, "draw {i}: {}", drawn.r);
         for (block, content, ..) in &drawn.writes {
             assert_eq!(
-                work.contents.get(&(block.clone(), finished.at)).map(|c| &**c),
+                (work.contents.get(&(block.clone(), finished.at)))
+                    .map(|c| c.read().expect("the text is held"))
+                    .as_deref(),
                 Some(content.as_str()),
                 "draw {i}: {}",
                 drawn.r

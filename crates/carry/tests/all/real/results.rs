@@ -28,8 +28,13 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
     let block = decide::BlockId::from("found");
     let versions = decide::versions(&kept.records).remove(&block).unwrap_or_default();
     let whole = tests_said();
-    let written: Vec<&str> = (versions.iter())
-        .map(|v| &*kept.contents[&(block.clone(), v.at)])
+    let written: Vec<String> = (versions.iter())
+        .map(|v| {
+            kept.contents[&(block.clone(), v.at)]
+                .read()
+                .expect("the text is held")
+                .to_string()
+        })
         .collect();
     assert_eq!(written, [whole.as_str()], "the work keeps what the plan wrote, whole");
     let calls = real.calls();
@@ -81,7 +86,7 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
         "the first line left out is not given: {left_out}"
     );
     assert_eq!(
-        whole_numbered(&kept.records, &kept.contents, "found", number),
+        whole_numbered(&kept.records, &kept.contents, "found", number).as_deref(),
         Some(whole.as_str()),
         "the version the number names is the one the work keeps whole"
     );
@@ -101,7 +106,7 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
     );
     let long = long_said();
     assert_eq!(
-        whole_numbered(&kept.records, &kept.contents, "long", number),
+        whole_numbered(&kept.records, &kept.contents, "long", number).as_deref(),
         Some(long.as_str()),
         "the version the number names is the one the work keeps whole"
     );
@@ -148,13 +153,13 @@ fn first_line_left_out(stdin: &str, mark: &str) -> String {
 
 /// The content the work keeps of the version of `block` that `number` names, as the tool `version` finds it among the
 /// block's versions.
-fn whole_numbered<'a>(
+fn whole_numbered(
     records: &decide::Records,
-    contents: &'a std::collections::BTreeMap<(decide::BlockId, decide::Seq), std::sync::Arc<str>>,
+    contents: &std::collections::BTreeMap<(decide::BlockId, decide::Seq), work::Text>,
     block: &str,
     number: u64,
-) -> Option<&'a str> {
+) -> Option<std::sync::Arc<str>> {
     let block = decide::BlockId::from(block);
     let at = records.place(&block, number)?;
-    contents.get(&(block, at)).map(|c| &**c)
+    contents.get(&(block, at)).map(|c| c.read().expect("the text is held"))
 }

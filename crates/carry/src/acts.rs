@@ -421,7 +421,8 @@ fn act_limit(round: &Round) -> Option<(Duration, u32)> {
         return None;
     }
     let line = round.lines.act_time.filter(|ms| ms.is_finite() && *ms > 0.0)?;
-    let before = engine::passing_before(&round.flow, &round.kept, round.run, round.number);
+    // default: no line is set where the history cannot be read, and the act fails on what it reads.
+    let before = engine::passing_before(&round.flow, &round.kept, round.run, round.number).ok()?;
     Some((limit_of(line, before), before))
 }
 
@@ -670,8 +671,8 @@ impl<H: Host> Inner<H> {
         let project = &self.project;
         let words = &self.words;
         let place = git::place(&self.data, &self.tag, round.work);
-        let about = about(&round.flow, &round.kept);
-        let name = name(&round.flow, &round.kept, round.work, &project.commits);
+        let about = about(&round.flow, &round.kept)?;
+        let name = name(&round.flow, &round.kept, round.work, &project.commits)?;
         let branch = Branch {
             work: round.work,
             item: round.item.number,
@@ -736,7 +737,7 @@ impl<H: Host> Inner<H> {
                 // The check reads the branch for its round, and holds the work's head to what the judges that take it
                 // dealt with, as the flow's graph finds them.
                 let mut looking = looking();
-                let reviewed = branch::reviewed(&round.flow, &round.kept, &round.cell.id);
+                let reviewed = branch::reviewed(&round.flow, &round.kept, &round.cell.id)?;
                 let wrote = |block: BlockId, content: String| teller.outside_wrote_for_round(block, content);
                 let mut gate = Gate {
                     branch: &mut looking,
@@ -767,13 +768,14 @@ impl<H: Host> Inner<H> {
                         return false;
                     };
                     let latest = decide::latest_version(&round.kept.records, &block, None);
-                    let kept = latest.and_then(|at| round.kept.contents.get(&(block.clone(), at)));
-                    let new = kept.is_none_or(|kept| **kept != *said);
+                    // default: a version that cannot be read is not known to say this, so it is written.
+                    let kept = latest.and_then(|at| round.kept.content(&block, at).ok().flatten());
+                    let new = kept.is_none_or(|kept| *kept != *said);
                     teller.outside_wrote_for_round(block, said);
                     new
                 };
                 // A work listed in a lot of more than one takes its step in it; one alone is checked by itself.
-                let listed = lot::list_of(&round.flow, &round.kept);
+                let listed = lot::list_of(&round.flow, &round.kept)?;
                 let list = listed.as_ref().map(|(_, list)| list.as_slice());
                 let in_lot = self.lots.place(lot::Act::Check, list, round.work);
                 let checked = check(
@@ -848,7 +850,7 @@ impl<H: Host> Inner<H> {
                 let kept = self.host.kept_main();
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
                 // A work's commit in a lot is made on the commits of the works before it, the first on main.
-                let listed = lot::list_of(&round.flow, &round.kept);
+                let listed = lot::list_of(&round.flow, &round.kept)?;
                 let beneath = lot::beneath(listed.as_ref().map(|(_, list)| list.as_slice()), round.work);
                 let checked = checked.as_deref().map(|checked| (checked, beneath));
                 let main_at = main_at(&round.flow, &project.main);
@@ -890,7 +892,7 @@ impl<H: Host> Inner<H> {
                 }
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
                 // A work listed in a lot of more than one lands with the others, by one push.
-                let listed = lot::list_of(&round.flow, &round.kept);
+                let listed = lot::list_of(&round.flow, &round.kept)?;
                 let list = listed.as_ref().map(|(_, list)| list.as_slice());
                 let in_lot = self.lots.place(lot::Act::Merge, list, round.work);
                 let merged = match (&in_lot, checked.as_deref()) {
@@ -994,7 +996,7 @@ impl<H: Host> Inner<H> {
     /// holds for it, and its worktrees are taken away. Tried once: what fails is said, and is not tried again unseen.
     async fn release(&self, release: &Release) -> Result<(), String> {
         let place = git::place(&self.data, &self.tag, release.work);
-        let name = name(&release.flow, &release.kept, release.work, &self.project.commits);
+        let name = name(&release.flow, &release.kept, release.work, &self.project.commits)?;
         let branch = Branch {
             work: release.work,
             item: release.item.number,
@@ -2122,11 +2124,13 @@ fn latest_check<'a>(flow: &Compiled, work: &'a Work) -> Option<&'a Finished> {
 }
 
 /// The commit the latest check wrote in its choice, where it wrote this value there.
-fn checked_with(work: &Work, check: &Finished, words: &CheckWords) -> Option<String> {
+fn checked_with(work: &Work, check: &Finished, words: &CheckWords) -> Result<Option<String>, String> {
     let value = words.values.passed.as_str();
-    let write = check.writes.iter().find(|w| w.value.as_deref() == Some(value))?;
-    let content = work.contents.get(&(write.block.clone(), check.at))?;
-    commit_in(content, words)
+    let Some(write) = check.writes.iter().find(|w| w.value.as_deref() == Some(value)) else {
+        return Ok(None);
+    };
+    let content = work.content(&write.block, check.at)?;
+    Ok(content.and_then(|content| commit_in(&content, words)))
 }
 
 /// The commit a content the check wrote says on its first line, read back after what `first` writes before `{commit}`.
@@ -2194,7 +2198,7 @@ pub fn word_faults(words: &CheckWords) -> Vec<String> {
 
 /// What the work says of itself where the host shows it: what it wrote in the blocks the flow's check names to
 /// describe it ([`described`]). The acts and the tools work it out alike.
-pub(crate) fn about(flow: &Compiled, work: &Work) -> String {
+pub(crate) fn about(flow: &Compiled, work: &Work) -> Result<String, String> {
     let named: Vec<BlockId> = (flow.cells.iter())
         .filter(|cell| cell.act.as_deref() == Some("check"))
         .flat_map(|cell| cell.describes.iter().cloned())
@@ -2206,32 +2210,38 @@ pub(crate) fn about(flow: &Compiled, work: &Work) -> String {
 /// of the latest version of the block the flow's merge is named by, which the work writes in the repository's
 /// language; where the work wrote nothing there, the words of the engine's commits for a work with no name, by its
 /// number. The acts and the tools work it out alike.
-pub(crate) fn name(flow: &Compiled, work: &Work, number: WorkNumber, commits: &flow::agents::Commits) -> String {
+pub(crate) fn name(
+    flow: &Compiled,
+    work: &Work,
+    number: WorkNumber,
+    commits: &flow::agents::Commits,
+) -> Result<String, String> {
     let named: Vec<BlockId> = (flow.cells.iter())
         .filter(|cell| cell.act.as_deref() == Some("merge"))
         .filter_map(|cell| cell.named_by.clone())
         .collect();
-    let written = described(&named, work);
+    let written = described(&named, work)?;
     let line = written.lines().map(str::trim).find(|line| !line.is_empty());
     // default: a work that wrote no name takes the engine's words for an unnamed work, as the doc says.
-    line.map_or_else(
+    Ok(line.map_or_else(
         || fill(&commits.unnamed, &[("work", &number.to_string())]),
         str::to_string,
-    )
+    ))
 }
 
 /// What the work wrote of itself in these blocks, which a cell names to describe it, each at its current version, in
 /// the order named; the blocks not written yet are left out.
-fn described(describes: &[BlockId], work: &Work) -> String {
-    let written: Vec<&str> = (describes.iter())
-        .filter_map(|block| {
-            let at = decide::latest_version(&work.records, block, None)?;
-            work.contents.get(&(block.clone(), at))
-        })
-        .map(|content| content.trim())
-        .filter(|content| !content.is_empty())
-        .collect();
-    written.join("\n\n")
+fn described(describes: &[BlockId], work: &Work) -> Result<String, String> {
+    let mut written = Vec::new();
+    for block in describes {
+        let Some(at) = decide::latest_version(&work.records, block, None) else {
+            continue;
+        };
+        let content = work.content(block, at)?;
+        let said = content.as_deref().map(str::trim).filter(|said| !said.is_empty());
+        written.extend(said.map(str::to_string));
+    }
+    Ok(written.join("\n\n"))
 }
 
 /// The commit the work's latest check passed, read from what it wrote in its choice; none where the flow has no
@@ -2240,7 +2250,10 @@ fn passed(flow: &Compiled, work: &Work, words: &CheckWords) -> Result<Option<Str
     if !flow.cells.iter().any(|cell| cell.act.as_deref() == Some("check")) {
         return Ok(None);
     }
-    let commit = latest_check(flow, work).and_then(|check| checked_with(work, check, words));
+    let commit = match latest_check(flow, work) {
+        Some(check) => checked_with(work, check, words)?,
+        None => None,
+    };
     match commit {
         Some(commit) => Ok(Some(commit)),
         None => Err(

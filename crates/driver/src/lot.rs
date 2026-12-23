@@ -10,7 +10,7 @@
 use decide::{BlockId, Decision, Seq, Waited};
 use flow::Compiled;
 use store::WorkNumber;
-use work::{Time, Work};
+use work::{Time, Unreadable, Work};
 
 use crate::turn::Stood;
 
@@ -69,27 +69,34 @@ pub fn read(declared: &flow::Block, content: &str) -> Option<Vec<WorkNumber>> {
 
 /// The works the latest version of the work's block of [`LOT`] lists, in order, with the place of that version: none
 /// where its flow has no such block, or no version of it was written, or what was written does not read as a list.
-pub fn listed(flow: &Compiled, work: &Work) -> Option<(Vec<WorkNumber>, Seq)> {
-    let (block, declared) = block_of(flow)?;
-    let latest = decide::latest_version(&work.records, block, None)?;
-    let content = work.contents.get(&(block.clone(), latest))?;
-    Some((read(declared, content)?, latest))
+pub fn listed(flow: &Compiled, work: &Work) -> Result<Option<(Vec<WorkNumber>, Seq)>, Unreadable> {
+    let Some((block, declared)) = block_of(flow) else {
+        return Ok(None);
+    };
+    let Some(latest) = decide::latest_version(&work.records, block, None) else {
+        return Ok(None);
+    };
+    let content = work.content(block, latest)?;
+    Ok(content.and_then(|content| Some((read(declared, &content)?, latest))))
 }
 
 /// The works the latest version of the work's block of [`LOT`] lists, in order ([`listed`]).
-pub fn list_of(flow: &Compiled, work: &Work) -> Option<Vec<WorkNumber>> {
-    listed(flow, work).map(|(list, _)| list)
+pub fn list_of(flow: &Compiled, work: &Work) -> Result<Option<Vec<WorkNumber>>, Unreadable> {
+    Ok(listed(flow, work)?.map(|(list, _)| list))
 }
 
 /// The works the version of the work's block of [`LOT`] written at `at` lists; none where it does not read as a list.
 fn list_at(declared: &flow::Block, block: &BlockId, work: &Work, at: Seq) -> Option<Vec<WorkNumber>> {
-    read(declared, work.contents.get(&(block.clone(), at))?)
+    // default: an earlier list that cannot be read is no list to compare with, so that the check is not taken as run
+    // again on one version; the latest is read by [`listed`], which fails on it.
+    read(declared, &work.content(block, at).ok()??)
 }
 
 /// The write that brings the work's block of [`LOT`] to list these works, where its latest version lists others or
 /// none; none where it lists them already, or its flow has no such block.
 pub fn written(flow: &Compiled, work: &Work, list: &[WorkNumber]) -> Option<engine::Event> {
-    if list_of(flow, work).as_deref() == Some(list) {
+    // A latest list that cannot be read is written anew.
+    if list_of(flow, work).is_ok_and(|now| now.as_deref() == Some(list)) {
         return None;
     }
     write(flow, list)

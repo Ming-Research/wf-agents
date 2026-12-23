@@ -692,7 +692,9 @@ fn a_file_before_what_the_owner_follows_was_kept_is_migrated_with_a_work_followe
         !replies.is_empty(),
         "the history has no run that replied in the verdict"
     );
-    let (old, _) = super::opening::kept_in_flows("202611281200", &[&unread.work, &read], &[flow]);
+    // Saving the works left their texts to the rows of the file they were saved in, `_saved`, which stays while the
+    // works are compared.
+    let (old, _saved) = super::opening::kept_in_flows("202611281200", &[&unread.work, &read], &[flow]);
     // The owner had read every reply of the second work, as the page marked each version it showed.
     {
         let file = Connection::open(&old.path).expect("the database opens");

@@ -25,9 +25,12 @@ fn seen(w: &W) -> Vec<(String, Option<String>)> {
     let judges = decide::judges(&w.flow.flow, &w.work.records, &CellId::from("M3"), &head);
     (judges.into_iter())
         .map(|judge| {
-            let said = judge
-                .consumed
-                .and_then(|at| w.work.contents.get(&(head.clone(), at)).map(|c| c.to_string()));
+            let said = judge.consumed.and_then(|at| {
+                w.work
+                    .contents
+                    .get(&(head.clone(), at))
+                    .map(|c| c.read().expect("the text is held").to_string())
+            });
             (judge.cell.0, said)
         })
         .collect()
@@ -159,16 +162,23 @@ fn a_commit_seen_and_not_read_answers_the_check_and_leaves_the_head_to_the_run_t
     assert_eq!(sent_back(&effects, run), None, "the return is taken");
     assert_eq!(heads(&w), before, "what was seen is no version of the head");
     // The record of the return keeps the commit that let it pass, in the shape of what a round reads.
-    let seen: Vec<Vec<(&str, &str)>> = (w.work.back.iter())
+    let seen: Vec<Vec<(&str, String)>> = (w.work.back.iter())
         .filter(|((of, _), _)| *of == run)
         .filter_map(|(_, back)| match &**back {
-            engine::Back::Returned { seen, .. } => {
-                Some(seen.iter().map(|h| (h.block.as_str(), h.content.as_str())).collect())
-            }
+            engine::Back::Returned { seen, .. } => Some(
+                seen.iter()
+                    .map(|h| {
+                        (
+                            h.block.as_str(),
+                            h.content.read().expect("the text is held").to_string(),
+                        )
+                    })
+                    .collect(),
+            ),
             _ => None,
         })
         .collect();
-    assert_eq!(seen, [vec![("head", "c2")]]);
+    assert_eq!(seen, [vec![("head", "c2".to_string())]]);
     // The run that ends the waiting hands the branch in, which runs the look at whether the work merges.
     w.commits("T1", &[("review_ok", Some("yes"))], &[("head", "c2")]);
     assert_eq!(heads(&w), before + 1);

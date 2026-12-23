@@ -1,6 +1,7 @@
 //! A single view of item messages and earlier cell dialogues. Page by work place so
 //! that no dialogue entry needs a new message number or changes an old reference.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -28,7 +29,8 @@ pub struct Entry<'a> {
     pub source: Source,
     pub from: Who,
     pub to: Who,
-    pub text: &'a str,
+    /// What was said; of words that cannot be read, that they cannot, and why.
+    pub text: Cow<'a, str>,
 }
 
 struct Dialogue<'a> {
@@ -65,6 +67,11 @@ fn dialogues<'a>(
     by_block
 }
 
+/// Whether the flow of this outline has a block the conversation's messages are written to.
+pub(crate) fn has_messages(outline: &flow::Outline) -> bool {
+    outline.from.values().any(|from| from == flow::CONVERSATION)
+}
+
 /// Recover only the owner messages still due at the first move to line delivery.
 /// The move and its references are saved together. Later starts read that
 /// queue directly, including the receipts of runs on the new version.
@@ -74,7 +81,6 @@ pub(crate) fn carry_owner_messages(
     now: &flow::Outline,
     flow: &flow::Compiled,
 ) -> Result<(), store::Fault> {
-    let has_messages = |outline: &flow::Outline| outline.from.values().any(|from| from == flow::CONVERSATION);
     if !has_messages(now) || passed.is_empty() || passed.iter().any(|o| has_messages(o)) {
         return Ok(());
     }
@@ -101,8 +107,15 @@ pub(crate) fn carry_owner_messages(
             let Some(dialogue) = sources[block].iter().rev().find(|d| d.since <= finish.at) else {
                 return Err(invalid());
             };
-            let text = work.contents.get(&(block.clone(), finish.at)).ok_or_else(invalid)?;
-            if body(dialogue, false, text).trim().is_empty() {
+            // A reply that cannot be read covers nothing: the words it may have answered are carried again, so that
+            // none is lost.
+            let text = match work.content(block, finish.at) {
+                Ok(text) => text.ok_or_else(invalid)?,
+                // default: a reply that cannot be read covers nothing, so the words it may have answered are carried
+                // again.
+                Err(_) => continue,
+            };
+            if body(dialogue, false, &text).trim().is_empty() {
                 continue;
             }
             let key = (started.cell.clone(), block.clone());
@@ -198,7 +211,7 @@ pub fn page<'a>(
                 from: m.who.clone(),
                 to: m.to.clone(),
                 // default: a message that asks no question says its own words; a question says only what it asks.
-                text: m.question.as_ref().map_or(&m.text, |question| &question.ask),
+                text: Cow::Borrowed(m.question.as_ref().map_or(&m.text, |question| &question.ask)),
             });
             at -= 1;
             continue;
@@ -206,10 +219,11 @@ pub fn page<'a>(
         let Some((i, v)) = old else { break };
         next[i].2 -= 1;
         let (block, said, _) = next[i];
-        let text = work
-            .contents
-            .get(&(block.clone(), v))
-            .ok_or_else(|| format!("missing {block} at {}", v.0))?;
+        // Of words that cannot be read this entry alone says so: the others are given.
+        let read = match work.content(block, v) {
+            Ok(text) => Ok(text.ok_or_else(|| format!("missing {block} at {}", v.0))?),
+            Err(why) => Err(why.to_string()),
+        };
         let dialogue = sources[block]
             .iter()
             .rev()
@@ -232,7 +246,10 @@ pub fn page<'a>(
             },
             from,
             to,
-            text: body(dialogue, owner, text),
+            text: Cow::Owned(match read {
+                Ok(text) => body(dialogue, owner, &text).to_string(),
+                Err(why) => why,
+            }),
         });
     }
     result.reverse();

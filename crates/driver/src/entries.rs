@@ -177,6 +177,7 @@ impl Driver {
         let after = match (&to, actor) {
             (Who::Owner, Actor::Line { run, .. }) => {
                 engine::spoken::answering(kept.flow, kept.work, *run, kept.work.tick())
+                    .map_err(|why| Failed::refused(kept.flow, engine::Refused::Unreadable(why)))?
             }
             _ => 0,
         };

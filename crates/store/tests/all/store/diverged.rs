@@ -223,7 +223,7 @@ fn changes() -> Vec<Change> {
             let ((block, at), content) = (w.contents.iter_mut())
                 .find(|((_, at), _)| *at == latest)
                 .expect("a content");
-            *content = format!("{content}, changed").into();
+            *content = format!("{}, changed", content.read().expect("held")).into();
             let entry = Entry::Version {
                 block: block.clone(),
                 at: *at,
@@ -253,7 +253,9 @@ fn changes() -> Vec<Change> {
             ("halts", Entry::Halt(call))
         },
         |w| {
-            let call = change_last(&mut w.results, |result| *result = format!("{result}, changed").into());
+            let call = change_last(&mut w.results, |result| {
+                *result = format!("{}, changed", result.read().expect("held")).into()
+            });
             ("results", Entry::Halt(call))
         },
         |w| {

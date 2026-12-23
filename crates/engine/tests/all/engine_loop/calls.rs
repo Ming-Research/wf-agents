@@ -112,10 +112,7 @@ fn a_calls_result_is_kept() {
         halt: call,
         result: "found it".to_string(),
     });
-    assert_eq!(
-        w.work.results,
-        BTreeMap::from([(call, std::sync::Arc::<str>::from("found it"))])
-    );
+    assert_eq!(w.work.results, BTreeMap::from([(call, work::Text::from("found it"))]));
     assert_eq!(
         w.work.records.done.iter().map(|d| d.halt).collect::<Vec<_>>(),
         vec![call]

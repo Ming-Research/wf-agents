@@ -739,7 +739,9 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     }
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(
-        kept.results.get(&call).map(|r| r.to_string()),
+        kept.results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held").to_string()),
         Some(format!("{batched:?}"))
     );
 }
@@ -878,7 +880,9 @@ fn a_refused_batch_makes_nothing_and_says_every_refusal() {
     assert_eq!(others_after, others_before);
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(
-        kept.results.get(&call).map(|r| r.to_string()),
+        kept.results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held").to_string()),
         Some(format!("{batched:?}"))
     );
 }
@@ -906,7 +910,9 @@ fn a_call_answered_before_a_stop_is_not_given_again_and_its_batch_is_not_made_tw
     assert_eq!(h.d().works().count(), items);
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(
-        kept.results.get(&call).map(|r| r.to_string()),
+        kept.results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held").to_string()),
         Some(format!("{batched:?}"))
     );
     let refused = h.refused(|driver, now| {
@@ -1834,7 +1840,12 @@ fn a_call_refused_before_its_batch_is_read_is_answered_and_kept_as_refused() {
     let words = "Nothing was done: one return holds one batch of `act`, and this is a second.".to_string();
     h.refuse_batch_call(keeper, calls[1], &words);
     let kept = h.d().work(keeper).expect("the root").work;
-    assert_eq!(kept.results.get(&calls[1]).map(|r| r.to_string()), Some(words));
+    assert_eq!(
+        kept.results
+            .get(&calls[1])
+            .map(|r| r.read().expect("the text is held").to_string()),
+        Some(words)
+    );
     let refused = BatchOutcome {
         made: false,
         adds: Vec::new(),
@@ -2329,7 +2340,9 @@ fn an_observation_taken_into_an_item_a_later_act_cancels_is_refused_and_the_driv
     assert_eq!(untaken(&h), [a], "a refused batch took the observation in");
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(
-        kept.results.get(&call).map(|r| r.to_string()),
+        kept.results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held").to_string()),
         Some(format!("{batched:?}"))
     );
 }
@@ -2366,7 +2379,9 @@ fn a_change_of_an_observation_the_store_refuses_as_the_batch_is_kept_refuses_the
     assert_eq!(untaken(&h), [a], "the observation was deleted");
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(
-        kept.results.get(&call).map(|r| r.to_string()),
+        kept.results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held").to_string()),
         Some(format!("{batched:?}"))
     );
 }
@@ -3275,7 +3290,10 @@ fn with_the_switch_on_go_on_gives_a_run_at_its_limit_the_result_that_lets_it_go_
     assert!(batched.made(), "{batched:?}");
     let kept = h.d().work(work).expect("the work");
     assert_eq!(
-        kept.work.results.get(&limit).map(|r| r.to_string()),
+        kept.work
+            .results
+            .get(&limit)
+            .map(|r| r.read().expect("the text is held").to_string()),
         Some(engine::GO_ON.to_string()),
         "the call at the limit has the result that lets it go on"
     );

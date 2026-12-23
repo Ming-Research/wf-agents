@@ -467,7 +467,7 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
                 kind: Kind::Tool(
                     name.to_string(),
                     took,
-                    work.result_text(called.halt).map(|r| r.len() as f64),
+                    work.result_len(called.halt).map(|len| len as f64),
                 ),
             });
         }
@@ -521,9 +521,7 @@ fn judging(
         }
         let done = (work.records.done.iter()).find(|done| done.halt == called.halt);
         let ended = done.and_then(|done| work.time_of(done.at));
-        let size = done
-            .and_then(|done| work.result_text(done.halt))
-            .map(|r| r.len() as f64);
+        let size = done.and_then(|done| work.result_len(done.halt)).map(|len| len as f64);
         out.push(Judging {
             began: made.0,
             work: number,

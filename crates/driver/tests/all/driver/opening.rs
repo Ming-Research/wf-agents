@@ -263,11 +263,19 @@ fn a_resumed_run_reissues_each_read_whose_result_is_still_missing() {
     );
     let restored = h.d().work(work).expect("the work is held");
     assert_eq!(
-        restored.work.result_text(first_halt).as_deref(),
+        restored
+            .work
+            .result_text(first_halt)
+            .expect("the text is held")
+            .as_deref(),
         Some("first read after opening")
     );
     assert_eq!(
-        restored.work.result_text(second_halt).as_deref(),
+        restored
+            .work
+            .result_text(second_halt)
+            .expect("the text is held")
+            .as_deref(),
         Some("second read after opening")
     );
 }
@@ -393,11 +401,11 @@ fn a_recorded_round_recovers_all_lost_reads_after_each_restart() {
     assert_eq!(answer(&mut h, second, "second answer after reopening"), round);
     let restored = h.d().work(work).expect("the work is held");
     assert_eq!(
-        restored.work.result_text(first).as_deref(),
+        restored.work.result_text(first).expect("the text is held").as_deref(),
         Some("first answer after reopening")
     );
     assert_eq!(
-        restored.work.result_text(second).as_deref(),
+        restored.work.result_text(second).expect("the text is held").as_deref(),
         Some("second answer after reopening")
     );
     let after = h.reader.load(work).expect("the work loads after recovery");
@@ -920,11 +928,11 @@ fn a_round_that_takes_a_slot_reissues_each_missing_read_once_per_batch() {
     assert_eq!(given, &Given::Results(vec![*first, *second]));
     let restored = h.d().work(work).expect("the work is held");
     assert_eq!(
-        restored.work.result_text(*first).as_deref(),
+        restored.work.result_text(*first).expect("the text is held").as_deref(),
         Some("first query after opening")
     );
     assert_eq!(
-        restored.work.result_text(*second).as_deref(),
+        restored.work.result_text(*second).expect("the text is held").as_deref(),
         Some("second query after opening")
     );
 
@@ -940,7 +948,7 @@ fn a_round_that_takes_a_slot_reissues_each_missing_read_once_per_batch() {
     );
     let restored = h.d().work(work).expect("the work is held");
     assert_eq!(
-        restored.work.result_text(*second).as_deref(),
+        restored.work.result_text(*second).expect("the text is held").as_deref(),
         Some("second query after opening")
     );
 }

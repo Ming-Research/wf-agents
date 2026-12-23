@@ -208,6 +208,15 @@ where
     Ok(read)
 }
 
+/// How long the version is, as a line of the terminal says it; of one that cannot be read, that it cannot, and why.
+fn characters(version: &web::works::Version) -> String {
+    match (version.chars, &version.unreadable) {
+        (Some(chars), _) => format!("{chars} characters"),
+        (None, Some(why)) => why.clone(),
+        (None, None) => "not counted".to_string(),
+    }
+}
+
 /// The versions of a part read and of the part before it, by block in the order of their names, each version once, as
 /// the later part gave it where both did; how many versions a block has and whose they are as the later part says.
 fn blocks_joined(later: Vec<Block>, before: Vec<Block>) -> Vec<Block> {
@@ -684,7 +693,7 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
         let count = block.count;
         let what = match &latest.value {
             Some(value) => value.clone(),
-            None => format!("{} characters", latest.chars),
+            None => characters(latest),
         };
         let versions = if count == 1 {
             "1 version".to_string()
@@ -1258,6 +1267,12 @@ fn text_said(item: u64, page: &WorkPage, texts: &[(String, String)], whole: bool
         lines.push("  No person has written a block of it.".to_string());
     }
     for (name, content) in texts {
+        // The content given of a version that cannot be read is the reason: it is said as that, and not counted.
+        let latest = (page.blocks.iter().find(|b| &b.name == name)).and_then(|b| b.versions.last());
+        if let Some(why) = latest.and_then(|v| v.unreadable.as_ref()) {
+            lines.push(format!("{name}: {why}"));
+            continue;
+        }
         if whole {
             lines.push(format!("{name}:"));
             lines.push(content.clone());
@@ -1274,11 +1289,7 @@ fn text_said(item: u64, page: &WorkPage, texts: &[(String, String)], whole: bool
     let shown: Vec<&str> = texts.iter().map(|(name, _)| name.as_str()).collect();
     let others: Vec<String> = (page.blocks.iter())
         .filter(|b| !shown.contains(&b.name.as_str()))
-        .filter_map(|b| {
-            b.versions
-                .last()
-                .map(|v| format!("{} ({} characters)", b.name, v.chars))
-        })
+        .filter_map(|b| b.versions.last().map(|v| format!("{} ({})", b.name, characters(v))))
         .collect();
     if !named && !others.is_empty() {
         lines.push(format!(
@@ -2141,7 +2152,8 @@ mod tests {
             meaning: Some(number),
             value: None,
             said_to: None,
-            chars: 5,
+            chars: Some(5),
+            unreadable: None,
             empty: false,
             reply: false,
             read,
@@ -2179,6 +2191,7 @@ mod tests {
             made: halt,
             done: Some(halt + 1),
             chars: None,
+            unreadable: None,
             sent_in: None,
             time: None,
             size: None,
@@ -2444,7 +2457,8 @@ mod tests {
                     by: web::works::Writer::Owner,
                     changed: true,
                     value: None,
-                    chars: 9,
+                    chars: Some(9),
+                    unreadable: None,
                     actor: actor.clone(),
                     why: Some("It was too vague.".to_string()),
                 },
@@ -2576,7 +2590,8 @@ mod tests {
                 meaning: Some(1),
                 value: None,
                 said_to: None,
-                chars: 5,
+                chars: Some(5),
+                unreadable: None,
                 empty: false,
                 reply: false,
                 read: false,
@@ -2615,6 +2630,43 @@ mod tests {
         page.flow = None;
         page.outline.card = vec![web::view::CardShown::Name("request".to_string())];
         assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_read_is_said_to_be_so_and_given_no_count() {
+        use web::works::{Block, Version};
+
+        let why = "request cannot be read: the store is gone";
+        let mut page = work(0, 0, 0, 0, 0);
+        page.blocks = vec![Block {
+            name: "request".to_string(),
+            count: 1,
+            held: 1,
+            lines: None,
+            writer: None,
+            versions: vec![Version {
+                at: 1,
+                number: 1,
+                time: 1,
+                by: Writer::Owner,
+                meaning: Some(1),
+                value: None,
+                said_to: None,
+                chars: None,
+                unreadable: Some(why.to_string()),
+                empty: false,
+                reply: false,
+                read: false,
+                taken: false,
+                replies_to: None,
+            }],
+        }];
+        // What the version's page gives as the content of such a version is the reason it cannot be read.
+        let texts = [("request".to_string(), why.to_string())];
+        for whole in [false, true] {
+            let said = text_said(1, &page, &texts, whole, true);
+            assert_eq!(said.lines().skip(1).collect::<Vec<_>>(), [format!("request: {why}")]);
+        }
     }
 
     #[test]

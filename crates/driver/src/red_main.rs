@@ -51,6 +51,7 @@
 //! earlier of their times, with what each found beside; a nightly red holds no work back.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use decide::{BlockId, Decision, Seq, Waited, decide};
 use store::WorkNumber;
@@ -58,7 +59,7 @@ use work::timed::{Reading, Source};
 use work::{Time, Work};
 
 use crate::nightly::Failure;
-use crate::{Driver, MAIN, Standing};
+use crate::{Driver, MAIN, Standing, UnreadableMain};
 
 /// A test that is red on the head of main: the unit it is in, its name, and the head of main it was red on, as the latest
 /// reading of it has it; and, where that reading passed and is red only as the check judged it to have taken longer than
@@ -578,12 +579,14 @@ fn carried<'a>(
 }
 
 /// The latest version of the block of main of a work, which is where the head of main it was last told stands.
-fn latest_main<'a>(member: &Member<'a>) -> Option<&'a str> {
+fn latest_main(member: &Member<'_>) -> Option<Arc<str>> {
     let block = member.main?;
     let (_, text) = (member.work.contents)
         .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)))
         .next_back()?;
-    Some(&text[..])
+    // default: words that cannot be read name no head here; that they cannot be read is said by
+    // [`Driver::unreadable_main`].
+    text.read().ok()
 }
 
 /// When the red that goes on now began, from the spans of time in which a test failed, each from its first failure to
@@ -674,7 +677,7 @@ fn identity(project: &str, failing: &Failing, (_, work, place): Kept) -> String 
 }
 
 /// The heads of main the works that have not ended were last told, in the words of their blocks of main.
-fn told_heads<'a>(members: &[Member<'a>]) -> BTreeSet<&'a str> {
+fn told_heads(members: &[Member<'_>]) -> BTreeSet<Arc<str>> {
     (members.iter())
         .filter(|m| !m.ended && m.main.is_some())
         .filter_map(latest_main)
@@ -1048,6 +1051,30 @@ impl Driver {
             .collect()
     }
 
+    /// The projects a work of which, not ended, was last told words of main's head that cannot be read now, since that
+    /// version was written and why: what main stands at, and so whether it is red there, is not told by that work.
+    pub(crate) fn lost_heads(&self) -> Vec<UnreadableMain> {
+        let mut lost = Vec::new();
+        for (project, members) in self.members(None) {
+            let found = (members.iter()).filter(|member| !member.ended).find_map(|member| {
+                let block = member.main?;
+                let ((_, at), text) = (member.work.contents)
+                    .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)))
+                    .next_back()?;
+                let why = text.read().err()?;
+                Some((member.work.time_of(*at)?, why.to_string()))
+            });
+            if let Some((since, why)) = found {
+                lost.push(UnreadableMain {
+                    project: project.to_string(),
+                    since,
+                    why,
+                });
+            }
+        }
+        lost
+    }
+
     /// The heads of main of the project that its works not ended were told last, each the whole name of its commit, in
     /// order: mostly one, as the engine tells them all each head it reads. None where no work of it that has not ended
     /// has a block of main, as then nothing tells what the head is.
@@ -1055,8 +1082,7 @@ impl Driver {
         let members = self.members(Some(project));
         let mut heads: Vec<String> = (members.values())
             .flat_map(|members| told_heads(members))
-            .filter_map(commit_in)
-            .map(str::to_string)
+            .filter_map(|words| commit_in(&words).map(str::to_string))
             .collect();
         heads.sort();
         heads.dedup();

@@ -2099,9 +2099,13 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
             .work
             .contents
             .iter()
-            .find(|((block, _), entry)| block.as_str() == "owner_waits" && entry.contains(text))
+            .find(|((block, _), entry)| {
+                block.as_str() == "owner_waits" && entry.read().expect("the text is held").contains(text)
+            })
             .unwrap()
             .1
+            .read()
+            .expect("the text is held")
             .lines()
             .next()
             .unwrap()

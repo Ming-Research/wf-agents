@@ -103,6 +103,7 @@ fn runs() -> Vec<Run> {
         made: 40 * MINUTE,
         done: Some(45 * MINUTE),
         chars: Some(3),
+        unreadable: None,
         sent_in: None,
         time: None,
         size: None,

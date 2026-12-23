@@ -422,9 +422,11 @@ pub(crate) fn block_running(flow: &Compiled, standing: &ItemStanding, work: &Wor
     // engine read of it: what held works before the block was written is read until its first version
     // ([`decide::retired_pause_before`]).
     if let Some(version) = current {
-        let content_now = work.contents.get(&(block.clone(), version.at)).map(|c| &**c);
         let reopened = work.records.reopens.iter().any(|at| *at > version.at);
-        if version.value.as_deref() == Some(value) && content_now == Some(content.as_str()) && !reopened {
+        if version.value.as_deref() == Some(value)
+            && crate::version_says(work, block, Some(version.at), &content)
+            && !reopened
+        {
             return None;
         }
     }

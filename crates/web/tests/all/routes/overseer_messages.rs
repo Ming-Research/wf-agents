@@ -152,7 +152,12 @@ async fn a_request_stands_in_wait_until_the_overseers_words_that_read_it_reach_t
         let block = BlockId::from("architects");
         let versions = decide::versions(&kept.work.records);
         (versions.get(&block).into_iter().flatten())
-            .filter_map(|v| kept.work.contents.get(&(block.clone(), v.at)).map(|c| c.to_string()))
+            .filter_map(|v| {
+                kept.work
+                    .contents
+                    .get(&(block.clone(), v.at))
+                    .map(|c| c.read().expect("the text is held").to_string())
+            })
             .collect::<Vec<String>>()
     });
     assert_eq!(told.await.expect("the driver reads"), ["The overseer:\n\nInstalled."]);

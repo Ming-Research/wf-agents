@@ -92,6 +92,8 @@ fn with_run<R>(
         work,
         run,
     )?;
-    let log = log(flow, work, run, &told);
+    // default: nothing is said of what holds the round, and the step that next needs the log is refused with the
+    // failed read.
+    let log = log(flow, work, run, &told).ok()?;
     Some(then(&log, requires))
 }

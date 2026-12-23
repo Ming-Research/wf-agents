@@ -96,11 +96,11 @@ pub(crate) fn head_of_main(flow: &Compiled, work: &Work, run: RunId, main: &str)
     let Some(latest) = decide::latest_version(&work.records, block, Some(began)) else {
         return Ok(None);
     };
-    let content = (work.contents.get(&(block.clone(), latest)))
+    let content = (work.content(block, latest)?)
         .ok_or_else(|| format!("no content is kept of the version of {block} the run is to see"))?;
     let words = (declared.writes.get(driver::TEXT))
         .ok_or_else(|| format!("the block {block} gives no words that say the head of main"))?;
-    match head_in(content, words, main) {
+    match head_in(&content, words, main) {
         Some(head) => Ok(Some(head)),
         None => Err(format!(
             "the block {block} says {content:?}, which gives no commit of main by its words"

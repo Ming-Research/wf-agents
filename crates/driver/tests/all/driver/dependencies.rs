@@ -497,7 +497,7 @@ fn versions_of(h: &H, work: WorkNumber) -> Vec<(Option<String>, String)> {
                 .work
                 .contents
                 .get(&(block("deps"), v.at))
-                .map(|c| c.to_string())
+                .map(|c| c.read().expect("the text is held").to_string())
                 .unwrap_or_default();
             (v.value.clone(), text)
         })

@@ -26,7 +26,10 @@ fn versions(w: &W, block: &str) -> Vec<(Outsider, bool, String)> {
             (
                 v.by,
                 v.matters,
-                w.work.contents[&(BlockId::from(block), v.at)].to_string(),
+                w.work.contents[&(BlockId::from(block), v.at)]
+                    .read()
+                    .expect("the text is held")
+                    .to_string(),
             )
         })
         .collect()

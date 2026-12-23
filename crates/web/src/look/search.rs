@@ -50,6 +50,9 @@ pub(super) fn view(
     }
     let needle = text.to_lowercase();
     let mut hits: Vec<Hit> = Vec::new();
+    // Where a version or the observations could not be read, the line that says so follows the matches, and is none of
+    // them.
+    let mut unreadable: Vec<String> = Vec::new();
     for kept in items {
         if !ended && matches!(kept.decision(), Decision::Ended(_)) {
             continue;
@@ -59,17 +62,16 @@ pub(super) fn view(
             needle: &needle,
             kept,
             hits: &mut hits,
+            unreadable: &mut unreadable,
         };
         found.item(own);
     }
     hits.sort_by_key(|hit| (hit.place, std::cmp::Reverse(hit.item)));
     let mut lines: Vec<String> = hits.into_iter().map(|hit| hit.text).collect();
-    // Where the observations could not be read, the line that says so follows the matches, and is none of them.
-    let mut unread = None;
     if own && let Some(project) = of {
         match observations(driver, said, &needle, (project, ended)) {
             Ok(found) => lines.extend(found),
-            Err(line) => unread = Some(line),
+            Err(line) => unreadable.push(line),
         }
     }
     let scope = match (own, ended) {
@@ -87,7 +89,7 @@ pub(super) fn view(
             &[("total", &total.to_string()), ("text", text), ("scope", &scope)],
         ),
     };
-    lines.extend(unread);
+    lines.extend(unreadable);
     fit(&head, &lines, room, |at| {
         said.text("search_left", &[("count", &total.saturating_sub(at).to_string())])
     })
@@ -99,6 +101,8 @@ struct Found<'a, 's> {
     needle: &'a str,
     kept: Kept<'a>,
     hits: &'a mut Vec<Hit>,
+    /// What could not be read, each in words: they follow the matches, and are none of them.
+    unreadable: &'a mut Vec<String>,
 }
 
 impl Found<'_, '_> {
@@ -114,9 +118,13 @@ impl Found<'_, '_> {
             let Some(latest) = versions.last().filter(|v| people && v.by == Writer::Person) else {
                 continue;
             };
-            if let Some(content) = work.contents.get(&(block.clone(), latest.at)) {
-                let field = said.text("field_block", &[("block", block.as_str())]);
-                self.place(Place::Block, field, content);
+            match work.content(&block, latest.at) {
+                Ok(Some(content)) => {
+                    let field = said.text("field_block", &[("block", block.as_str())]);
+                    self.place(Place::Block, field, &content);
+                }
+                Ok(None) => {}
+                Err(why) => self.unreadable.push(why.to_string()),
             }
         }
         if !own {

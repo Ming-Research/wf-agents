@@ -7,12 +7,12 @@
 //! reads what a call came to reads it through [`Work::result_text`], so that nothing reads what is held in place of a
 //! text as if it were the result.
 
-use std::borrow::Cow;
+use std::sync::Arc;
 
 use decide::{BlockId, HaltId, Seq};
 use serde::{Deserialize, Serialize};
 
-use crate::{Ask, Halt, Work};
+use crate::{Ask, Halt, Unreadable, Work};
 
 /// The name of the tool that gives a version of a datum the asking cell is given.
 pub const VERSION: &str = "version";
@@ -62,21 +62,55 @@ impl Work {
     /// that part of the datum's version, byte for byte as the call gave it; of any other, its result as kept. None
     /// where the call has no result, where the work does not hold its result, as of a tool whose results are not kept
     /// once the work was read from the store again (module [`crate::made_again`]), or where what it points at is not
-    /// among the contents the work keeps.
-    pub fn result_text(&self, call: HaltId) -> Option<Cow<'_, str>> {
-        let result: &str = self.results.get(&call)?;
-        let tool = match self.halts.get(&call) {
-            Some(Halt::Asked(Ask::Tool { name, .. })) => name.as_str(),
-            _ => return Some(Cow::Borrowed(result)),
+    /// among the contents the work keeps. Fails where a text it needs cannot be read.
+    pub fn result_text(&self, call: HaltId) -> Result<Option<Arc<str>>, Unreadable> {
+        let Some(result) = self.results.get(&call) else {
+            return Ok(None);
         };
-        let content = |block: BlockId, at: Seq| self.contents.get(&(block, at)).map(|c| &c[..]);
-        match (tool, Gave::read(result)) {
-            (VERSION, Some(Gave::Version { block, at })) => content(block, at).map(Cow::Borrowed),
-            (VERSION, Some(Gave::Said(said))) => Some(Cow::Owned(said)),
+        let result = result.read()?;
+        let Some(tool) = self.tool_of(call) else {
+            return Ok(Some(result));
+        };
+        match (tool, Gave::read(&result)) {
+            (VERSION, Some(Gave::Version { block, at })) => self.content(&block, at),
+            (VERSION, Some(Gave::Said(said))) => Ok(Some(said.into())),
             (RUN_TESTS | FORK, Some(Gave::Within { block, at, from, len })) => {
-                content(block, at)?.get(from..from.checked_add(len)?).map(Cow::Borrowed)
+                let content = self.content(&block, at)?;
+                Ok(content.and_then(|content| Some(Arc::from(content.get(from..from.checked_add(len)?)?))))
             }
-            _ => Some(Cow::Borrowed(result)),
+            _ => Ok(Some(result)),
+        }
+    }
+
+    /// The bytes of what a call came to, as [`Work::result_text`] gives it, without reading it: a result left in the
+    /// store is read by none of what it points at, being longer than a pointer is. None where the call has no result
+    /// the work holds or points at.
+    pub fn result_len(&self, call: HaltId) -> Option<usize> {
+        let result = self.results.get(&call)?;
+        let Some(tool) = self.tool_of(call).filter(|_| !result.is_stored()) else {
+            return Some(result.len());
+        };
+        // default: a result that is held is read without fail; were one not, its own length would be all there is.
+        let Ok(held) = result.read() else {
+            return Some(result.len());
+        };
+        let content = |block: BlockId, at: Seq| self.contents.get(&(block, at)).map(crate::Text::len);
+        match (tool, Gave::read(&held)) {
+            (VERSION, Some(Gave::Version { block, at })) => content(block, at),
+            (VERSION, Some(Gave::Said(said))) => Some(said.len()),
+            (RUN_TESTS | FORK, Some(Gave::Within { block, at, from, len })) => from
+                .checked_add(len)
+                .filter(|end| Some(*end) <= content(block, at))
+                .map(|_| len),
+            _ => Some(result.len()),
+        }
+    }
+
+    /// The name of the tool the halt asked for, where it asked for one.
+    fn tool_of(&self, call: HaltId) -> Option<&str> {
+        match self.halts.get(&call) {
+            Some(Halt::Asked(Ask::Tool { name, .. })) => Some(name),
+            _ => None,
         }
     }
 }
@@ -111,24 +145,27 @@ mod tests {
         let kept = gave.kept();
         assert_eq!(Gave::read(&kept), Some(gave));
         assert_eq!(
-            work(VERSION, &kept).result_text(HaltId(1)).as_deref(),
+            work(VERSION, &kept).result_text(HaltId(1)).expect("held").as_deref(),
             Some("The plan.")
         );
         let said = Gave::Said("No such datum.".to_string()).kept();
         assert_eq!(
-            work(VERSION, &said).result_text(HaltId(1)).as_deref(),
+            work(VERSION, &said).result_text(HaltId(1)).expect("held").as_deref(),
             Some("No such datum.")
         );
         assert_eq!(
-            work("query", &kept).result_text(HaltId(1)).as_deref(),
+            work("query", &kept).result_text(HaltId(1)).expect("held").as_deref(),
             Some(kept.as_str())
         );
         let missing = Gave::Version {
             block: BlockId::from("plan"),
             at: Seq(5),
         };
-        assert_eq!(work(VERSION, &missing.kept()).result_text(HaltId(1)), None);
-        assert_eq!(work(VERSION, &kept).result_text(HaltId(2)), None);
+        assert_eq!(
+            work(VERSION, &missing.kept()).result_text(HaltId(1)).expect("held"),
+            None
+        );
+        assert_eq!(work(VERSION, &kept).result_text(HaltId(2)).expect("held"), None);
     }
 
     // A result of `run_tests` or `fork` that points into a version is read as those bytes of it, and one that does not is
@@ -148,18 +185,21 @@ mod tests {
         };
         for tool in [RUN_TESTS, FORK] {
             assert_eq!(
-                work(tool, &within(4, 4)).result_text(HaltId(1)).as_deref(),
+                work(tool, &within(4, 4))
+                    .result_text(HaltId(1))
+                    .expect("held")
+                    .as_deref(),
                 Some("plan")
             );
-            assert_eq!(work(tool, &within(4, 40)).result_text(HaltId(1)), None);
+            assert_eq!(work(tool, &within(4, 40)).result_text(HaltId(1)).expect("held"), None);
             assert_eq!(
-                work(tool, "a passed.").result_text(HaltId(1)).as_deref(),
+                work(tool, "a passed.").result_text(HaltId(1)).expect("held").as_deref(),
                 Some("a passed.")
             );
         }
         let kept = within(4, 4);
         assert_eq!(
-            work("query", &kept).result_text(HaltId(1)).as_deref(),
+            work("query", &kept).result_text(HaltId(1)).expect("held").as_deref(),
             Some(kept.as_str())
         );
     }

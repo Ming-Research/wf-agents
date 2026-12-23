@@ -82,7 +82,12 @@ fn fork_call(work: &Work) -> (HaltId, Option<String>) {
             matches!(what, Halt::Asked(Ask::Tool { name, .. }) if name == driver::timed::FORK).then_some(*call)
         })
         .expect("the work asked for the tool fork");
-    (call, work.results.get(&call).map(|r| r.to_string()))
+    (
+        call,
+        work.results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held").to_string()),
+    )
 }
 
 /// Gives the carrier the answer for the fork the first work's own call asks: the request names the first work, whose
@@ -663,7 +668,7 @@ async fn an_isolated_fork_recovers_its_answer_and_cost_before_redelivering_the_c
         trial.step().await.expect("the recovered call is answered");
     }
 
-    let result = &trial.work(caller).results[&call];
+    let result = trial.work(caller).results[&call].read().expect("the text is held");
     assert!(result.contains("The saved answer."), "{result}");
     let target = trial.work(target);
     assert_eq!(target.fork_began.len(), 1);
@@ -692,7 +697,7 @@ async fn a_restarted_call_keeps_the_isolated_forks_recorded_refusal() {
     while !trial.work(caller).results.contains_key(&call) {
         trial.step().await.expect("the recovered call is refused");
     }
-    let result = &trial.work(caller).results[&call];
+    let result = trial.work(caller).results[&call].read().expect("the text is held");
     assert!(result.contains("final answer validation"), "{result}");
     assert!(result.contains("The read or evidence limit was reached."), "{result}");
     let history = format!(
@@ -717,7 +722,7 @@ async fn recovery_keeps_the_charge_without_reading_another_projects_answer() {
         trial.step().await.expect("the recovered call is refused");
     }
 
-    let result = &trial.work(caller).results[&call];
+    let result = trial.work(caller).results[&call].read().expect("the text is held");
     assert!(result.contains("same recorded project"), "{result}");
     let target = trial.work(target);
     assert_eq!(target.fork_began.len(), 1);
@@ -739,7 +744,10 @@ async fn recovery_keeps_the_charge_after_the_asking_work_is_cancelled() {
         trial.step().await.expect("the withdrawn call is recorded");
     }
 
-    assert_eq!(*trial.work(caller).results[&call], *Scripted::halts().withdrawn);
+    assert_eq!(
+        *trial.work(caller).results[&call].read().expect("the text is held"),
+        *Scripted::halts().withdrawn
+    );
     let target = trial.work(target);
     assert_eq!(target.fork_began.len(), 1);
     assert_eq!(target.forked.len(), 1);
@@ -765,7 +773,7 @@ async fn a_saved_isolated_answer_is_withdrawn_when_cancel_is_taken_before_its_de
         {
             trial.act(caller, Act::Cancel { why: None }).unwrap();
             assert_eq!(
-                *trial.work(caller).results[&call],
+                *trial.work(caller).results[&call].read().expect("the text is held"),
                 *Scripted::halts().withdrawn,
                 "withdrawal does not wait for the isolated task's reply"
             );
@@ -774,7 +782,10 @@ async fn a_saved_isolated_answer_is_withdrawn_when_cancel_is_taken_before_its_de
         }
         trial.taken(message);
     }
-    assert_eq!(*trial.work(caller).results[&call], *Scripted::halts().withdrawn);
+    assert_eq!(
+        *trial.work(caller).results[&call].read().expect("the text is held"),
+        *Scripted::halts().withdrawn
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -826,7 +837,7 @@ async fn an_interrupted_isolated_fork_keeps_its_reads_and_rechecks_its_original_
     while !trial.work(caller).results.contains_key(&call) {
         trial.step().await.expect("the waiting call is retried");
     }
-    let result = &trial.work(caller).results[&call];
+    let result = trial.work(caller).results[&call].read().expect("the text is held");
     assert!(result.contains("design tree version could not be verified"), "{result}");
     let target = trial.work(target);
     assert_eq!(target.forked.len(), 1);
@@ -891,7 +902,10 @@ async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() 
     while !trial.work(second).results.contains_key(&call) {
         trial.step().await.expect("the fork is cut and the call answered");
     }
-    assert_eq!(*trial.work(second).results[&call], *Scripted::halts().withdrawn);
+    assert_eq!(
+        *trial.work(second).results[&call].read().expect("the text is held"),
+        *Scripted::halts().withdrawn
+    );
     while trial.work(first).forked.len() < 2 {
         trial.step().await.expect("what the cut fork took is kept");
     }
@@ -1238,9 +1252,12 @@ async fn a_call_whose_fork_the_engine_ended_on_is_asked_again_as_it_starts_and_a
         trial.step().await.expect("the call is answered");
     }
     assert!(
-        trial.work(second).results[&call].starts_with("found:\nRead again."),
-        "{}",
         trial.work(second).results[&call]
+            .read()
+            .expect("the text is held")
+            .starts_with("found:\nRead again."),
+        "{}",
+        trial.work(second).results[&call].read().expect("the text is held")
     );
     assert_eq!(
         trial.forks.asked.lock().expect("the forks asked").len(),

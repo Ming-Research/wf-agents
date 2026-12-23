@@ -51,7 +51,11 @@ fn a_query_whose_result_a_stop_lost_before_the_next_round_is_made_again_and_its_
         vec![round_effect(again, "write", 1, Given::Results(vec![call]))]
     );
     assert_eq!(
-        w.work.results.get(&call).map(|r| &**r),
+        w.work
+            .results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held"))
+            .as_deref(),
         Some("the rows as they are now")
     );
     assert_eq!(w.work.records.done.iter().filter(|d| d.halt == call).count(), 1);
@@ -170,7 +174,14 @@ fn a_verified_result_that_brought_in_what_the_records_lack_is_marked_as_brought(
         w.work.brought.contains_key(&call),
         "the result is not marked as brought"
     );
-    assert_eq!(w.work.results.get(&call).map(|r| &**r), Some("the pull requests"));
+    assert_eq!(
+        w.work
+            .results
+            .get(&call)
+            .map(|r| r.read().expect("the text is held"))
+            .as_deref(),
+        Some("the pull requests")
+    );
     let disposed = (w.work.records.call_progress.iter())
         .filter(|entry| matches!(entry.evidence, CallEvidence::Disposed { .. }))
         .count();

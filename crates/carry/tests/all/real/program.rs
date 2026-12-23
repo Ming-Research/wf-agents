@@ -1071,7 +1071,10 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
         .map(|f| f.at)
         .max()
         .expect("the plan was written");
-    assert_eq!(&*kept.contents[&(plan, at)], "Greet by name.");
+    assert_eq!(
+        &*kept.contents[&(plan, at)].read().expect("the text is held"),
+        "Greet by name."
+    );
     // What its agents may do, in its flags, and none of Claude's.
     assert!(given.all("--allow").contains(&"shell"), "{:?}", given.args);
     assert!(given.all("--deny").contains(&"git push"), "{:?}", given.args);

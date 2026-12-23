@@ -47,7 +47,7 @@ pub(super) fn view(
         Writer::Run { cell, run } => said.text("run_by", &[("cell", cell.as_str()), ("run", &run.0.to_string())]),
         Writer::Unknown => said.text("unknown", &[]),
     };
-    let content = text.body;
+    let content: &str = &text.body;
     let head = said.text(
         "text_head",
         &[

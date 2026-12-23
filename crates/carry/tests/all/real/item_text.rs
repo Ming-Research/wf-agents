@@ -58,17 +58,16 @@ fn slices(message: &str) -> Vec<(usize, &str)> {
         .collect()
 }
 
-#[tokio::test]
-async fn the_reviewer_receives_both_item_text_results_and_the_exact_remainder() {
+/// The trial flow whose review asks `item_text` for the first version of the request of each of two other items, which
+/// hold these texts, with the number of the first of them; no work of the flow is added yet.
+pub(super) fn asking(first: &str, second: &str) -> (Real, ItemNumber) {
     let mut real = Real::open_as(On::ItemText, Fake::default(), None, "true", |before| {
         let _ = before.project("source");
     });
-    let first = stored_text(60_674);
-    let second = stored_text(36_565);
     let review_project = std::mem::replace(&mut real.project, "source".to_string());
     let home = real.add_placed(repo_flows::HOME, true, Vec::new());
-    let a = source(&mut real, home, &first);
-    let b = source(&mut real, home, &second);
+    let a = source(&mut real, home, first);
+    let b = source(&mut real, home, second);
     real.project = review_project;
     let requests = json!([
         { "item": a.0, "block": "request", "version": 1 },
@@ -80,6 +79,14 @@ async fn the_reviewer_receives_both_item_text_results_and_the_exact_remainder() 
     )
     .unwrap();
     std::fs::write(real.calls.join("item-text-source"), format!("{}\n", a.0)).unwrap();
+    (real, a)
+}
+
+#[tokio::test]
+async fn the_reviewer_receives_both_item_text_results_and_the_exact_remainder() {
+    let first = stored_text(60_674);
+    let second = stored_text(36_565);
+    let (mut real, a) = asking(&first, &second);
     let work = real.add().await;
     real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;

@@ -83,7 +83,8 @@ pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -
     let Some(version) = started.basis.get(watched).copied().flatten() else {
         return Err(refused(format!("the run began from no version of {watched}")));
     };
-    let Some(text) = work.contents.get(&(watched.clone(), version)) else {
+    let kept = work.content(watched, version).map_err(|why| refused(why.to_string()))?;
+    let Some(text) = kept else {
         return Err(refused(format!(
             "no content is kept of the version of {watched} the run began from"
         )));
@@ -322,7 +323,10 @@ why = " Why: {why}"
         fn latest(&self, block: &str) -> Option<String> {
             let block = BlockId::from(block);
             let at = self.latest_written(&block)?;
-            self.work.contents.get(&(block, at)).map(|c| c.to_string())
+            self.work
+                .contents
+                .get(&(block, at))
+                .map(|c| c.read().expect("the text is held").to_string())
         }
     }
 

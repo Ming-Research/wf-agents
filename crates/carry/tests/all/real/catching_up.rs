@@ -57,7 +57,9 @@ async fn a_run_of_the_build_after_main_moved_takes_it_in_is_told_so_once_and_mak
     let finished = (kept.records.finished.iter())
         .find(|f| f.run == check)
         .expect("the check finished");
-    let passed = &kept.contents[&("passed".into(), finished.at)];
+    let passed = kept.contents[&("passed".into(), finished.at)]
+        .read()
+        .expect("the text is held");
     assert!(passed.contains("is the one the merge would land"), "{passed}");
     // The branch holds the engine's merge of main, and the work merged it.
     let place = real.place(work);

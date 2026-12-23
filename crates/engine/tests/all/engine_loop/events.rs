@@ -22,7 +22,7 @@ fn a_persons_write_is_kept_with_its_content_and_the_first_cell_is_given_its_task
     assert_eq!(w.work.records.written, vec![written]);
     let content = BTreeMap::from([(
         ("request".into(), at),
-        std::sync::Arc::<str>::from("request, as written by Person"),
+        work::Text::from("request, as written by Person"),
     )]);
     assert_eq!(w.work.contents, content);
     let run = w.work.records.started[0].run;
@@ -56,7 +56,11 @@ fn a_write_from_outside_is_kept_as_the_outside_wrote_it() {
     };
     assert_eq!(w.work.records.written, vec![written]);
     assert_eq!(
-        w.work.contents.get(&("main".into(), at)).map(|c| &**c),
+        w.work
+            .contents
+            .get(&("main".into(), at))
+            .map(|c| c.read().expect("the text is held"))
+            .as_deref(),
         Some("main, as written by Outside")
     );
 }
@@ -82,7 +86,11 @@ fn a_return_that_meets_everything_finishes_the_run_keeps_each_block_under_the_fi
     };
     assert_eq!(w.work.records.finished, vec![finished]);
     assert_eq!(
-        w.work.contents.get(&("text".into(), at)).map(|c| &**c),
+        w.work
+            .contents
+            .get(&("text".into(), at))
+            .map(|c| c.read().expect("the text is held"))
+            .as_deref(),
         Some("the text")
     );
     let judge = w.work.records.started[1].run;
@@ -196,7 +204,11 @@ fn an_engine_cell_goes_through_the_same_mechanism() {
     );
     let merged = w.last_finished();
     assert_eq!(
-        w.work.contents.get(&("merged".into(), merged)).map(|c| &**c),
+        w.work
+            .contents
+            .get(&("merged".into(), merged))
+            .map(|c| c.read().expect("the text is held"))
+            .as_deref(),
         Some("the merged")
     );
     assert_eq!(w.decision(), decide::Decision::Ended(decide::End::Merged));
@@ -250,7 +262,11 @@ fn a_write_for_the_round_of_a_run_abandoned_is_written_and_put_in_nowhere() {
     w.on(main_for(write, "Main is at c0ffee."));
     let main = w.last_written();
     assert_eq!(
-        w.work.contents.get(&("main".into(), main)).map(|c| &**c),
+        w.work
+            .contents
+            .get(&("main".into(), main))
+            .map(|c| c.read().expect("the text is held"))
+            .as_deref(),
         Some("Main is at c0ffee.")
     );
     assert_eq!(w.work.records.put_in, Vec::new());

@@ -29,7 +29,9 @@
 //! carrier may also give the command for the whole change of its latest version ([`Carried::against`]), which is said
 //! once in the message: with the latest whole, else with what changed, and not where what changed holds it already.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use decide::{BlockId, HaltId, InputView, Records, RunId, Seq, VersionView, Writer};
 use flow::agents::{Agents, Part};
@@ -238,7 +240,7 @@ fn entered(
                     work,
                     block,
                     v.at,
-                    given_as(work, carried, block, v.at)?,
+                    &given_as(work, carried, block, v.at)?,
                     Some(started.at),
                 )?,
                 standing: standing(work, carried, block, v.at)?,
@@ -516,7 +518,7 @@ fn entered(
                                 work,
                                 block,
                                 v.at,
-                                given_as(work, carried, block, v.at)?,
+                                &given_as(work, carried, block, v.at)?,
                                 Some(started.at),
                             )?,
                             standing: standing(work, carried, block, v.at)?,
@@ -531,7 +533,7 @@ fn entered(
             _ => {}
         }
     }
-    values.results = results_within(work, &results, carried.results, &words.results);
+    values.results = results_within(work, &results, carried.results, &words.results)?;
     situation.results = values.results.iter().map(|r| r.halt.key().to_string()).collect();
     situation.sent_back = !sent_back.is_empty();
     // The parts the session keeps that it holds, by their text as the round fills them.
@@ -590,7 +592,7 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         number: numbered(records, block, at)?,
         place: at.0,
         value: of.value.clone(),
-        content: shown(flow, work, block, at, content(work, block, at)?, None)?,
+        content: shown(flow, work, block, at, &content(work, block, at)?, None)?,
         standing: Standing::Own,
         by: by(flow, work, block, &of),
         replied: replied(flow, work, block, at),
@@ -754,10 +756,12 @@ pub fn named_item_entries(flow: &Compiled, work: &Work, run: RunId, number: usiz
             .into_iter()
             .filter(|&v| Some(v.at) > last && v.meaning == Some(v.at) && !own(v) && !v.ruled);
         for v in new {
-            let named = (work.contents.get(&(block.clone(), v.at)))
-                .and_then(|content| flow.blocks.get(block)?.item_named(content));
+            // default: an entry that cannot be read names no item, and the round is refused as it is given that
+            // version.
+            let named = (work.content(block, v.at).ok().flatten())
+                .and_then(|content| flow.blocks.get(block)?.item_named(&content).map(str::to_owned));
             if let Some(item) = named {
-                entries.insert((block.clone(), v.at), item.to_owned());
+                entries.insert((block.clone(), v.at), item);
             }
         }
     }
@@ -783,8 +787,9 @@ pub fn latest_named_items(entries: &BTreeMap<(BlockId, Seq), String>) -> BTreeMa
 /// the work keeps no content of is left as it is: a round is not given one.
 pub fn with_items(work: &Work, given_as: &mut Changes, items: &BTreeMap<(BlockId, Seq), String>) {
     for (version, item) in items {
-        let given = (given_as.get(version).map(String::as_str)).or_else(|| work.contents.get(version).map(|c| &c[..]));
-        let Some(given) = given else {
+        // default: a version that cannot be read is left as it is, and the round is refused as it is given it.
+        let kept = work.content(&version.0, version.1).ok().flatten();
+        let Some(given) = (given_as.get(version).map(String::as_str)).or(kept.as_deref()) else {
             continue;
         };
         let with = format!("{}\n\n{}", given.trim_end_matches('\n'), item.trim_end_matches('\n'));
@@ -861,7 +866,7 @@ fn changed(
 ) -> Result<Option<String>, String> {
     Ok(match compared {
         true => carried.changes.get(&(block.clone(), since)).cloned(),
-        false => diff::diff(given_as(work, carried, block, since)?, latest).filter(|d| d.len() <= latest.len()),
+        false => diff::diff(&given_as(work, carried, block, since)?, latest).filter(|d| d.len() <= latest.len()),
     })
 }
 
@@ -897,10 +902,10 @@ fn kept_part(words: &Agents, name: &str) -> bool {
 
 /// The content a version of a block is given as: what the carrier gives in its place, where it gives something
 /// ([`Carried::given_as`]), or else its own.
-fn given_as<'a>(work: &'a Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> Result<&'a str, String> {
+fn given_as<'a>(work: &Work, carried: &'a Carried<'_>, block: &BlockId, at: Seq) -> Result<Cow<'a, str>, String> {
     match carried.given_as.get(&(block.clone(), at)) {
-        Some(text) => Ok(text),
-        None => content(work, block, at),
+        Some(text) => Ok(Cow::Borrowed(text)),
+        None => Ok(Cow::Owned(content(work, block, at)?.to_string())),
     }
 }
 
@@ -935,9 +940,10 @@ fn shown(
     }
 }
 
-/// The content of a version of a block; why not, where the work keeps none: a round is not given a version as empty.
-fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> Result<&'a str, String> {
-    (work.contents.get(&(block.clone(), at)).map(|c| &**c))
+/// The content of a version of a block; why not, where the work keeps none or it cannot be read: a round is not given a
+/// version as empty.
+fn content(work: &Work, block: &BlockId, at: Seq) -> Result<Arc<str>, String> {
+    (work.content(block, at)?)
         .ok_or_else(|| format!("the work keeps no content of {} at place {}", block.as_str(), at.0))
 }
 
@@ -1118,7 +1124,7 @@ fn last_worked_from(
 
 /// A halt whose result the round is given, as the carrier gives it, or else as the work reads it
 /// ([`Work::result_text`]).
-fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, GivenResult>) -> message::Result {
+fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, GivenResult>) -> Result<message::Result, String> {
     let head = match work.halts.get(&halt) {
         Some(Halt::Asked(Ask::Tool { name, input })) => HaltHead::Tool {
             name: name.clone(),
@@ -1129,10 +1135,11 @@ fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, GivenResult>) -> m
         // which no round is given a result of now.
         Some(Halt::Asked(Ask::Person { .. }) | Halt::Wait { .. }) | None => HaltHead::Unknown(halt),
     };
-    message::Result {
-        halt: head,
-        result: (given.get(&halt).map(|g| g.full.clone())).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
-    }
+    let result = match given.get(&halt) {
+        Some(given) => Some(given.full.clone()),
+        None => work.result_text(halt)?.map(|text| text.to_string()),
+    };
+    Ok(message::Result { halt: head, result })
 }
 
 /// The results of these calls, oldest first, as a round is given them within `words.bytes`: counted from the latest,
@@ -1145,11 +1152,11 @@ fn results_within(
     halts: &[HaltId],
     given: &BTreeMap<HaltId, GivenResult>,
     words: &flow::agents::Results,
-) -> Vec<message::Result> {
+) -> Result<Vec<message::Result>, String> {
     let (mut total, mut over) = (0usize, false);
     let mut latest_first: Vec<message::Result> = Vec::with_capacity(halts.len());
     for (n, halt) in halts.iter().rev().enumerate() {
-        let mut whole = result(work, *halt, given);
+        let mut whole = result(work, *halt, given)?;
         // What is given of a call with no result is the words that say it has none.
         let size = match &whole.result {
             Some(text) => text.len(),
@@ -1165,7 +1172,7 @@ fn results_within(
         latest_first.push(whole);
     }
     latest_first.reverse();
-    latest_first
+    Ok(latest_first)
 }
 
 /// What a session holds as a round of it begins.

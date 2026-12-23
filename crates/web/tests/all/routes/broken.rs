@@ -988,3 +988,92 @@ async fn a_broken_work_is_worked_out_once_until_what_it_is_made_from_changes() {
     assert_eq!(again["items"], json!([]), "{again}");
     assert_eq!(cache.built(), 4, "nothing changed, so nothing was worked out again");
 }
+
+/// The source of a store whose versions of the block `request` are lost.
+struct NoRequests(Arc<dyn work::TextSource>);
+
+impl work::TextSource for NoRequests {
+    fn read(&self, key: &work::TextKey) -> Result<Arc<str>, String> {
+        match key {
+            work::TextKey::Version { block, .. } if block.0 == "request" => Err("the test lost it".to_string()),
+            _ => self.0.read(key),
+        }
+    }
+}
+
+// Where a stored text cannot be read, the page of its version and the search of the plan say that it cannot, and the
+// pages give the rest (decision `a-long-text-is-held-only-until-it-is-saved`). Fails where a lost text is given as
+// empty or left out, or keeps a page from being given.
+#[tokio::test(start_paused = true)]
+async fn a_text_that_cannot_be_read_is_said_to_be_so_and_the_rest_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    drop(kept(&path));
+    let mut store = Store::open(&path).unwrap();
+    store.read_texts_through(|inner| Arc::new(NoRequests(inner)));
+    let running = running_on(Box::new(store), dir);
+    let items = get_json(&running.router, "/api/v1/items").await;
+    assert!(!items["items"].as_array().unwrap().is_empty(), "{items}");
+    get_json(&running.router, "/api/v1/works/2").await;
+    let version = get_json(&running.router, "/api/v1/works/2/versions/request/1").await;
+    let content = version["content"].as_str().unwrap_or_default();
+    assert!(content.contains("cannot be read"), "{version}");
+    let hits = get_json(&running.router, "/api/v1/plan/search?text=nowhere").await;
+    assert!(hits.to_string().contains("cannot be read"), "{hits}");
+}
+
+/// The source of a store whose versions of the block `plan` are lost, and what was handed in of every round.
+struct NoPlans(Arc<dyn work::TextSource>);
+
+impl work::TextSource for NoPlans {
+    fn read(&self, key: &work::TextKey) -> Result<Arc<str>, String> {
+        match key {
+            work::TextKey::Version { block, .. } if block.0 == "plan" => Err("the test lost it".to_string()),
+            work::TextKey::Handed { .. } => Err("the test lost it".to_string()),
+            _ => self.0.read(key),
+        }
+    }
+}
+
+/// Every object in the page that describes the block `plan` and gives a count of its characters.
+fn counted_plans<'a>(page: &'a Value, under_plan: bool, found: &mut Vec<&'a Value>) {
+    match page {
+        Value::Object(object) => {
+            let plan =
+                under_plan || object.get("block") == Some(&json!("plan")) || object.get("name") == Some(&json!("plan"));
+            if plan && object.contains_key("chars") {
+                found.push(page);
+            }
+            for value in object.values() {
+                counted_plans(value, plan, found);
+            }
+        }
+        Value::Array(list) => {
+            for value in list {
+                counted_plans(value, under_plan, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+// Principle `nothing-passes-for-normal`: what cannot be read is said, never shown as normal. The count of characters of
+// a version and of a block a round handed in, whose text cannot be read, is no number that passes for the text's size:
+// it is none, or the entry says that the text cannot be read. Fails where the count is that of the words of the error.
+#[tokio::test(start_paused = true)]
+async fn a_count_of_a_text_that_cannot_be_read_is_not_given_as_its_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    drop(kept(&path));
+    let mut store = Store::open(&path).unwrap();
+    store.read_texts_through(|inner| Arc::new(NoPlans(inner)));
+    let running = running_on(Box::new(store), dir);
+    let page = get_json(&running.router, "/api/v1/works/2").await;
+    let mut found = Vec::new();
+    counted_plans(&page, false, &mut found);
+    assert!(!found.is_empty(), "{page}");
+    let passing: Vec<&&Value> = (found.iter())
+        .filter(|entry| entry["chars"].is_number() && !entry.to_string().contains("cannot be read"))
+        .collect();
+    assert!(passing.is_empty(), "{passing:?}");
+}

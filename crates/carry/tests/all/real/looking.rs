@@ -15,7 +15,10 @@ fn found(real: &Real, work: WorkNumber) -> Vec<(String, bool)> {
     (versions.into_iter())
         .map(|v| {
             (
-                kept.contents[&(block.clone(), v.at)].to_string(),
+                kept.contents[&(block.clone(), v.at)]
+                    .read()
+                    .expect("the text is held")
+                    .to_string(),
                 matches!(v.by, Writer::Run(_)),
             )
         })

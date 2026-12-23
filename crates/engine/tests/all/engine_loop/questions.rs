@@ -235,14 +235,22 @@ impl W {
     fn entries(&self, block: &str) -> Vec<String> {
         (self.work.records.written.iter())
             .filter(|e| e.block.as_str() == block && e.by == Outsider::Outside)
-            .map(|e| self.work.contents[&(BlockId::from(block), e.at)].to_string())
+            .map(|e| {
+                self.work.contents[&(BlockId::from(block), e.at)]
+                    .read()
+                    .expect("the text is held")
+                    .to_string()
+            })
             .collect()
     }
 
     /// The value and the words of the latest version of `asked`; none where it was never written.
     pub(super) fn asked(&self) -> Option<(String, String)> {
         let latest = (self.work.records.written.iter()).rfind(|w| w.block.as_str() == "asked")?;
-        let content = self.work.contents[&(BlockId::from("asked"), latest.at)].to_string();
+        let content = self.work.contents[&(BlockId::from("asked"), latest.at)]
+            .read()
+            .expect("the text is held")
+            .to_string();
         Some((latest.value.clone().expect("a choice"), content))
     }
 }
@@ -690,7 +698,9 @@ fn a_question_the_cell_withdraws_is_written_in_its_questions_as_withdrawn_with_t
     let last = (w.work.records.written.iter())
         .rfind(|v| v.block.as_str() == "research_questions")
         .expect("a version of the cell's questions");
-    let text = &w.work.contents[&(BlockId::from("research_questions"), last.at)];
+    let text = w.work.contents[&(BlockId::from("research_questions"), last.at)]
+        .read()
+        .expect("the text is held");
     for part in ["which", "withdrawn.", "Why: The request settles it."] {
         assert!(text.contains(part), "{text:?} does not say {part:?}");
     }

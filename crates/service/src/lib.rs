@@ -1181,6 +1181,7 @@ impl Service {
         let policy = carriers.agents.policy();
         let (mut driver, todos) =
             Driver::open(store, flows, carriers.slots.clone(), policy, now, launch).map_err(Fault::Driver)?;
+        engine_log::say!("{}", driver.texts_left());
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
@@ -3597,8 +3598,11 @@ impl Service {
         if block.writers.outside.as_deref() != Some(TALKS) {
             return None;
         }
+        // default: of an entry that cannot be read nothing is said, and the round is refused as it is given that
+        // version.
+        let content = round.kept.content(&version.0, version.1).ok()?;
         let referenced = || {
-            let content = round.kept.contents.get(version)?;
+            let content = content.as_deref()?;
             let n = talk_number(block, content)?;
             let number = self.driver.work_of_item(item)?;
             let target = self.driver.work(number)?;
@@ -3641,7 +3645,8 @@ impl Service {
             return None;
         }
         let reference = block.writes.get(TALK_ANSWER)?;
-        let content = round.kept.contents.get(version)?;
+        // default: an entry that cannot be read is left to the round's own reading of it.
+        let content = round.kept.content(&version.0, version.1).ok().flatten()?;
         let part = |name| {
             let value = filled_place(reference, content.trim_end_matches('\n'), name)?;
             // default: a value that cannot be a reference number does not identify an item answer.
@@ -5585,6 +5590,12 @@ fn prepare_fork_with_trial(
                 return refuse(
                     "The requested round has no verifiable design tree version.".into(),
                     ForkPreparation::TreeVersionUnavailable,
+                );
+            }
+            Err(driver::ForkTreeError::Unreadable(why)) => {
+                return refuse(
+                    format!("The original design tree cannot be read: {why}."),
+                    ForkPreparation::TreeReadUnavailable,
                 );
             }
             Err(error) => {

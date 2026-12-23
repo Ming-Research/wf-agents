@@ -4729,7 +4729,7 @@ pub(crate) mod tests {
         let rebuilt = Tally::of_outline(&outline, &grown.work, &as_named);
         for tally in [&incremental, &rebuilt] {
             let read = decide::entries_read();
-            let original = tally.fork_tries(&grown.work, (RunId(1), 1), &tree).unwrap();
+            let original = tally.fork_tries(&grown.work, (RunId(1), 1), &tree).unwrap().unwrap();
             assert!(
                 decide::entries_read() - read < 32,
                 "the lookup must not read the later moves"
@@ -4743,17 +4743,38 @@ pub(crate) mod tests {
             assert_eq!(second.ran.on.model, "opus");
             assert_eq!(second.ran.on.effort.as_deref(), Some("high"));
             assert_eq!(
-                tally.fork_tries(&grown.work, (RunId(1), 2), &tree).unwrap()[0]
+                tally.fork_tries(&grown.work, (RunId(1), 2), &tree).unwrap().unwrap()[0]
                     .tree
                     .as_deref(),
                 Some("next")
             );
             assert!(
-                tally.fork_tries(&grown.work, (RunId(2), 1), &tree).unwrap()[0]
+                tally.fork_tries(&grown.work, (RunId(2), 1), &tree).unwrap().unwrap()[0]
                     .tree
                     .is_none()
             );
         }
+        // A tree that cannot be read is an error for whoever asks, not a tree the work never had.
+        struct Lost;
+        impl work::TextSource for Lost {
+            fn read(&self, _: &work::TextKey) -> Result<std::sync::Arc<str>, String> {
+                Err("the test lost it".to_string())
+            }
+        }
+        // Under whatever name the moves since gave the tree.
+        let kept = (grown.work.contents.keys())
+            .find(|(_, at)| *at == first)
+            .expect("the first version is kept")
+            .clone();
+        let key = work::TextKey::Version {
+            work: 1,
+            block: kept.0.clone(),
+            at: first,
+        };
+        let lost = work::Text::stored(key, "first".len(), std::sync::Arc::new(Lost));
+        grown.work.contents.insert(kept, lost);
+        let read = incremental.fork_tries(&grown.work, (RunId(1), 1), &tree);
+        assert!(matches!(read, Some(Err(_))));
     }
 
     #[test]
@@ -4784,7 +4805,7 @@ pub(crate) mod tests {
         grown.back(1, None, None);
         let found = |grown: &Grown| {
             let tally = Tally::of_outline(&outline, &grown.work, &as_named);
-            tally.fork_tries(&grown.work, (RunId(1), 1), &tree).unwrap()[0]
+            tally.fork_tries(&grown.work, (RunId(1), 1), &tree).unwrap().unwrap()[0]
                 .tree
                 .clone()
         };

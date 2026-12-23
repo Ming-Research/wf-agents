@@ -132,6 +132,9 @@ pub mod held_all;
 
 pub mod history;
 
+mod texts_left;
+pub use texts_left::TextsLeft;
+
 pub mod judged;
 
 pub mod load;
@@ -745,6 +748,8 @@ pub struct Launched {
 #[derive(Debug)]
 pub enum ForkTreeError {
     NoVersion,
+    /// A version of the tree the round was given cannot be read, for this reason.
+    Unreadable(String),
     NoAuthority,
     Store(store::Fault),
 }
@@ -3467,11 +3472,7 @@ impl Driver {
         let content = timed::render(&facts, &declared.writes);
         let block = block.clone();
         let current = decide::latest_version(&held.work.records, &block, None);
-        if current
-            .and_then(|at| held.work.contents.get(&(block.clone(), at)))
-            .map(|c| &**c)
-            == Some(content.as_str())
-        {
+        if version_says(&held.work, &block, current, &content) {
             return Ok(());
         }
         let from = Source::OutsideWrite { block: block.clone() };
@@ -4117,10 +4118,11 @@ impl Driver {
             ANSWERING_WORDS[1]
         };
         let text = declared.writes.must(wanted);
-        let current = decide::latest_version(&held.work.records, block, None)
-            .and_then(|at| held.work.contents.get(&(block.clone(), at)));
+        let current = decide::latest_version(&held.work.records, block, None);
         match current {
-            Some(current) if &**current != text => Some((block.clone(), text.to_string())),
+            Some(current) if !version_says(&held.work, block, Some(current), text) => {
+                Some((block.clone(), text.to_string()))
+            }
             None if self.architect_answers => Some((block.clone(), text.to_string())),
             _ => None,
         }
@@ -5091,7 +5093,8 @@ impl Driver {
         }
         let tries = tally
             .fork_tries(kept.work, (run, round), tree)
-            .ok_or(ForkTreeError::NoVersion)?;
+            .ok_or(ForkTreeError::NoVersion)?
+            .map_err(|unreadable| ForkTreeError::Unreadable(unreadable.to_string()))?;
         if !tries.iter().any(|trial| trial.tree.is_some()) {
             return Err(ForkTreeError::NoVersion);
         }
@@ -6273,13 +6276,21 @@ impl Driver {
 
     /// Each project whose main's head its watch could not read at its latest look, in the order of their names.
     pub fn unreadable_main(&self) -> Vec<UnreadableMain> {
-        (self.unreadable_main.iter())
+        let mut unreadable: Vec<UnreadableMain> = (self.unreadable_main.iter())
             .map(|(project, (since, why))| UnreadableMain {
                 project: project.clone(),
                 since: *since,
                 why: why.clone(),
             })
-            .collect()
+            .collect();
+        // A head the watch read, whose words in a work cannot be read back, is as unknown to whoever asks.
+        for lost in self.lost_heads() {
+            if unreadable.iter().all(|said| said.project != lost.project) {
+                unreadable.push(lost);
+            }
+        }
+        unreadable.sort_by(|one, other| one.project.cmp(&other.project));
+        unreadable
     }
 
     /// Takes what the watch of the main branch of the project of this name read of its first-parent commits at the
@@ -6390,8 +6401,7 @@ impl Driver {
             let text = content(declared);
             if writing == Writing::Now {
                 let current = decide::latest_version(&held.work.records, &block, None);
-                let says = current.and_then(|at| held.work.contents.get(&(block.clone(), at)));
-                if says.map(|c| &**c) == Some(text.as_str()) {
+                if version_says(&held.work, &block, current, &text) {
                     continue;
                 }
             }
@@ -8485,6 +8495,14 @@ fn goes_on_begun(held: &Held) -> bool {
         && !running::waits_for_items(&held.flow, &held.work)
 }
 
+/// Whether the version of the block at this place says `content`; none where there is no such version. A version whose
+/// text cannot be read does not say it: whoever asks writes the version anew, which states what the block is to say and
+/// is held until the store has it.
+pub(crate) fn version_says(work: &Work, block: &BlockId, at: Option<Seq>, content: &str) -> bool {
+    let text = at.and_then(|at| work.contents.get(&(block.clone(), at)));
+    text.is_some_and(|text| text.len() == content.len() && text.read().is_ok_and(|text| &*text == content))
+}
+
 fn completion_hold_input(flow: &Compiled, work: &Work, item: &Item) -> Option<Event> {
     let (block, _) = flow
         .blocks
@@ -8496,10 +8514,7 @@ fn completion_hold_input(flow: &Compiled, work: &Work, item: &Item) -> Option<Ev
         .rposition(|change| matches!(change.what, ItemChange::HoldsBeforeMerge(_)))?;
     let content = change.to_string();
     let latest = decide::latest_version(&work.records, block, None);
-    if latest
-        .and_then(|at| work.contents.get(&(block.clone(), at)))
-        .is_some_and(|said| **said == content)
-    {
+    if version_says(work, block, latest, &content) {
         return None;
     }
     Some(Event::Wrote {
@@ -8548,13 +8563,10 @@ fn block_waiting_for(flow: &Compiled, dependencies: &[Dependency<'_>], work: &Wo
     }
     let current = decide::latest_version(&work.records, block, None)
         .and_then(|at| decide::version_view(&work.records, block, at));
-    let said = current.as_ref().map(|version| {
-        (
-            version.value.as_deref(),
-            work.contents.get(&(block.clone(), version.at)).map(|c| &**c),
-        )
+    let said = current.as_ref().is_some_and(|version| {
+        version.value.as_deref() == Some(value) && version_says(work, block, Some(version.at), &content)
     });
-    if said == Some((Some(value), Some(content.as_str()))) {
+    if said {
         return None;
     }
     Some(Event::Wrote {
@@ -8681,7 +8693,11 @@ impl Held {
         self.tally = history::Tally::default();
         self.words = news::Words::default();
         self.card = news::Card::default();
-        self.tally_up(policy, &mut []);
+        // default: the work is held at fault, with its cause, whether or not its words can be read; where they cannot,
+        // none are kept, and whoever reads them for it says so of the read that fails then.
+        if self.tally_up(policy, &mut []).is_err() {
+            self.words = news::Words::default();
+        }
         self.finish_holding_at_fault(since, cause);
     }
 
@@ -8828,7 +8844,11 @@ impl Held {
     /// gives its session line. To report a cell on the installed version, [`cell_now`] maps its ID through renumberings
     /// since the work's current version. The policy set when the driver opens supplies the model names. This also
     /// catches up the work's words and card news ([`news::Words`], [`news::Card`]).
-    fn tally_up(&mut self, policy: Option<&Policy>, forks: &mut [history::ForkRecovery]) {
+    fn tally_up(
+        &mut self,
+        policy: Option<&Policy>,
+        forks: &mut [history::ForkRecovery],
+    ) -> Result<(), work::Unreadable> {
         tally_up(
             &mut self.tally,
             &self.flow,
@@ -8846,8 +8866,8 @@ impl Held {
             work: &self.work,
         };
         let by = (self.on.version(), self.work.readings.len());
-        self.words.catch_up(&kept, by);
         self.card.catch_up(&kept, by);
+        self.words.catch_up(&kept, by)
     }
 
     /// Works out again how the work stands, the sessions it keeps warm and what it adds to the judgments of its flow,
@@ -8875,7 +8895,7 @@ impl Held {
             // default: a work that has not ended is decided above.
             (None, None) => (Standing::Going, false, None, None),
         };
-        self.tally_up(policy, forks);
+        self.tally_up(policy, forks)?;
         // A round whose cell the version the work was on as it began cannot place is no history the engine can read: the
         // work is refused, and held at fault where the engine opens with it.
         if let Some((run, ..)) = self.tally.first_unreadable() {
@@ -8892,7 +8912,7 @@ impl Held {
         } else {
             self.turned.clear();
         }
-        (self.lot, self.lot_at) = match lot::listed(&self.flow, &self.work) {
+        (self.lot, self.lot_at) = match lot::listed(&self.flow, &self.work)? {
             Some((list, at)) => (Some(list), Some(at)),
             None => (None, None),
         };

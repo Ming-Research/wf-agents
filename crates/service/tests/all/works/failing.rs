@@ -327,7 +327,7 @@ async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_
     let wait = (kept.halts.iter())
         .find_map(|(id, call)| matches!(call, Halt::Wait { .. }).then_some(*id))
         .expect("the round's failure made a wait");
-    assert_eq!(*kept.results[&wait], *halts.waited);
+    assert_eq!(*kept.results[&wait].read().expect("the text is held"), *halts.waited);
 }
 
 // A stop after any step of a work whose round fails in passing, the engine making a wait before it is tried again,

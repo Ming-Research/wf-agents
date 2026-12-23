@@ -157,7 +157,7 @@ fn a_round_is_sent_each_new_entry_with_its_item_after_it_once_and_other_entries_
     }
     let at = sim.versions("talks");
     assert_eq!(
-        sim.content("talks", at[1]),
+        &*sim.content("talks", at[1]),
         told(2, "#7"),
         "the records keep the entry alone"
     );

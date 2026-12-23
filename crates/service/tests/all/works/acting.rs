@@ -127,7 +127,14 @@ fn calls_of(work: &Work, tool: &str) -> Vec<(HaltId, Option<String>)> {
         .filter(
             |halted| matches!(work.halts.get(&halted.halt), Some(Halt::Asked(Ask::Tool { name, .. })) if name == tool),
         )
-        .map(|halted| (halted.halt, work.results.get(&halted.halt).map(|r| r.to_string())))
+        .map(|halted| {
+            (
+                halted.halt,
+                work.results
+                    .get(&halted.halt)
+                    .map(|r| r.read().expect("the text is held").to_string()),
+            )
+        })
         .collect()
 }
 
@@ -826,7 +833,10 @@ async fn an_item_line_sends_as_itself_and_a_restart_keeps_one_send_and_its_resul
         let actor = serde_json::to_value(actor).expect("the recorded actor");
         assert_eq!(actor["Line"]["work"], work.0);
         assert_eq!(actor["Line"]["call"], call.0);
-        assert_eq!(stored.results[&call].as_ref(), result.as_str());
+        assert_eq!(
+            &*stored.results[&call].read().expect("the text is held"),
+            result.as_str()
+        );
         if restart {
             trial.restart();
         }

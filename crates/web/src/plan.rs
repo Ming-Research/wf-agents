@@ -489,6 +489,7 @@ impl Hits {
             });
         }
         let mut found: Vec<(u8, std::cmp::Reverse<u64>, Hit)> = Vec::new();
+        let mut unreadable: Vec<Hit> = Vec::new();
         for kept in driver.works() {
             let item = kept.item.number.0;
             let mut place = |rank: u8, field: Field, text: &str| {
@@ -510,14 +511,21 @@ impl Hits {
                 let Some(latest) = versions.last().filter(|v| people && v.by == Writer::Person) else {
                     continue;
                 };
-                if let Some(content) = kept.work.contents.get(&(block.clone(), latest.at)) {
-                    place(
-                        1,
-                        Field::Block {
-                            block: block.to_string(),
-                        },
-                        content,
-                    );
+                let field = Field::Block {
+                    block: block.to_string(),
+                };
+                match kept.work.content(&block, latest.at) {
+                    Ok(Some(content)) => place(1, field, &content),
+                    Ok(None) => {}
+                    // A version that cannot be read is given among the hits, saying so, as it may mention the text.
+                    Err(why) => unreadable.push(Hit {
+                        item,
+                        title: kept.item.title.clone(),
+                        project: kept.item.project.clone(),
+                        field,
+                        snippet: why.to_string(),
+                        again: 0,
+                    }),
                 }
             }
             for change in kept.item.changes() {
@@ -543,6 +551,11 @@ impl Hits {
                 }
             }
         }
+        found.extend(
+            unreadable
+                .into_iter()
+                .map(|hit| (u8::MAX, std::cmp::Reverse(hit.item), hit)),
+        );
         found.sort_by_key(|(rank, item, _)| (*rank, *item));
         let more = found.len().saturating_sub(limit);
         Ok(Hits {

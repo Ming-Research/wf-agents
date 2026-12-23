@@ -35,7 +35,7 @@ fn each_call_of_fork_is_a_version_with_what_it_asked_for_and_gave_and_no_other_t
     // The flow has no datum for the calls of `run_tests`, so the call's record keeps the result itself.
     let tests = calls(&mut h, work, driver::timed::RUN_TESTS, "{}", "a passed.");
     let kept = h.d().work(work).expect("the work").work;
-    assert_eq!(&*kept.results[&tests], "a passed.");
+    assert_eq!(&*kept.results[&tests].read().expect("the text is held"), "a passed.");
     calls(&mut h, work, "query", r#"{"sql":"select 1"}"#, "1");
     assert_eq!(
         versions(&h, work),

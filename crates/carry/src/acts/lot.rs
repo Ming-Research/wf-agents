@@ -27,11 +27,15 @@ use crate::host::{Failed, LotEntry, LotVerdict, Pushed, Ready, Verdict};
 /// The list of the lot the work is checked and merged in, as the latest version of the flow's block of the driver's
 /// source says it, and that block; none where the flow has no such block, or none was written into the work, and the
 /// work is checked and merged alone.
-pub(crate) fn list_of(flow: &Compiled, work: &Work) -> Option<(BlockId, Vec<WorkNumber>)> {
-    let (block, declared) = driver::lot::block_of(flow)?;
-    let latest = decide::latest_version(&work.records, block, None)?;
-    let content = work.contents.get(&(block.clone(), latest))?;
-    Some((block.clone(), driver::lot::read(declared, content)?))
+pub(crate) fn list_of(flow: &Compiled, work: &Work) -> Result<Option<(BlockId, Vec<WorkNumber>)>, String> {
+    let Some((block, declared)) = driver::lot::block_of(flow) else {
+        return Ok(None);
+    };
+    let Some(latest) = decide::latest_version(&work.records, block, None) else {
+        return Ok(None);
+    };
+    let content = work.content(block, latest)?;
+    Ok(content.and_then(|content| Some((block.clone(), driver::lot::read(declared, &content)?))))
 }
 
 /// What the rounds of the lots under way share, by the act and the list of each: each is kept while a round of it holds

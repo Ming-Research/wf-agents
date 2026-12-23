@@ -25,6 +25,7 @@
 //! not: making its view gives [`Broken`], saying what is missing.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use context::Author;
 use decide::run::{Failure as FailureOf, Limit as LimitOf, Recorded, Unmet as UnmetOf};
@@ -1848,8 +1849,11 @@ pub struct Version {
     /// The cell it is said to, where a record kept before a cell's words were its own says one: as the owner's entry of
     /// the one record of what is said was.
     pub said_to: Option<String>,
-    /// How long its content is, in characters.
-    pub chars: usize,
+    /// How long its content is, in characters; none where it cannot be read.
+    pub chars: Option<usize>,
+    /// Why its content cannot be read, where it cannot. Left out where it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
     /// Whether it holds nothing, as the engine recorded it and a test of content reads it.
     pub empty: bool,
     /// Whether it is a cell's reply to the owner, as the one definition of a reply says ([`driver::news::replies`]).
@@ -1950,6 +1954,7 @@ fn version_numbered(
     let work = kept.work;
     let by = writer_of(kept, block, version)?;
     let reply = told.reply(block, version.at);
+    let (chars, unreadable) = chars(work, block, version.at)?;
     Ok(Version {
         at: version.at.0,
         number,
@@ -1964,7 +1969,8 @@ fn version_numbered(
         meaning,
         value: version.value.clone(),
         said_to: said_to(work, block, version),
-        chars: chars(work, block, version.at)?,
+        chars,
+        unreadable,
         empty: version.empty,
         reply,
         taken: told.taken(block, version),
@@ -1975,9 +1981,9 @@ fn version_numbered(
 /// How many lines the latest of these versions of a block that holds something has, as `content` gives it by its place,
 /// counted as a block's `most_lines` counts them ([`flow::lines`]); none of a block whose file bounds no lines
 /// (`bounded`), or where no version holds anything.
-fn lines_of<'c>(bounded: bool, versions: &[Version], content: impl Fn(u64) -> Option<&'c str>) -> Option<u64> {
+fn lines_of(bounded: bool, versions: &[Version], content: impl Fn(u64) -> Option<Arc<str>>) -> Option<u64> {
     let latest = (versions.iter().rev()).find(|version| bounded && !version.empty)?;
-    content(latest.at).map(|text| flow::lines(text) as u64)
+    content(latest.at).map(|text| flow::lines(&text) as u64)
 }
 
 impl Block {
@@ -2056,7 +2062,9 @@ pub enum Step {
         /// Whether the write changed the block's meaning.
         changed: bool,
         value: Option<String>,
-        chars: usize,
+        chars: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unreadable: Option<String>,
         /// Who wrote it, where a person did and it was kept, and the reason they gave for a text.
         #[serde(default)]
         actor: Option<work::Actor>,
@@ -2497,7 +2505,10 @@ pub struct Handed {
     /// Whether the run says the change matters to the cells that read the block.
     pub matters: bool,
     pub value: Option<String>,
-    pub chars: usize,
+    /// None, with `unreadable` saying why, where its content cannot be read.
+    pub chars: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
 }
 
 /// A halt of a run: a call of a tool, a limit the run reached, or a wait of the engine's.
@@ -2516,6 +2527,9 @@ pub struct HaltRow {
     /// How long its result is, in characters; none while it has none, and none where the work does not hold its
     /// result, as one of a tool whose results are not kept once the engine read the work from the store again.
     pub chars: Option<usize>,
+    /// Why the call's result cannot be read, where it cannot: it then has no count. Left out where it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unreadable: Option<String>,
     /// Where the call has its result and the work does not hold it, the try of a round whose message gave the result,
     /// as the records of what was filled into the sessions say: the page shows the result as that message gave it.
     /// None, and left out, where the work holds the result, or no try was given it yet.
@@ -4033,10 +4047,15 @@ fn merge_wrote(kept: &Kept<'_>) -> Option<String> {
     let records = &kept.work.records;
     let merged = records.finished.iter().max_by_key(|f| f.at)?;
     let write = merged.writes.first()?;
-    kept.work
-        .contents
-        .get(&(write.block.clone(), merged.at))
-        .map(|c| c.to_string())
+    said_at(kept.work, &write.block, merged.at).map(|said| said.to_string())
+}
+
+/// What the version of the block written at this place says; of one that cannot be read, that it cannot, and why, so
+/// that the entry that shows it says so. None where the work has no such version.
+pub(crate) fn said_at(work: &Work, block: &BlockId, at: Seq) -> Option<Arc<str>> {
+    work.content(block, at)
+        // default: of a version that cannot be read the entry that shows it says so and why.
+        .unwrap_or_else(|why| Some(why.to_string().into()))
 }
 
 /// The level a work's rounds run at, the level of the cell it stands at, how far that cell really runs above its level
@@ -5286,7 +5305,8 @@ impl WorkPage {
         for block in &mut blocks {
             let id = BlockId::from(block.name.as_str());
             let bounded = (kept.flow.blocks.get(&id)).is_some_and(|declared| declared.most_lines.is_some());
-            let content = |at: u64| work.contents.get(&(id.clone(), Seq(at))).map(|content| &**content);
+            // default: a version that cannot be read has no count of lines, and says why where it is opened.
+            let content = |at: u64| work.content(&id, Seq(at)).ok().flatten();
             block.lines = lines_of(bounded, &block.versions, content);
         }
         let record = match crate::record::Record::of(kept, tally) {
@@ -6280,6 +6300,7 @@ fn step_of(
         Entry::Wrote(i) => {
             let written = &records.written[i];
             let version = &written_of(i)?;
+            let (chars, unreadable) = chars(work, &written.block, written.at)?;
             Step::Wrote {
                 at: written.at.0,
                 time: time(work, written.at)?,
@@ -6287,7 +6308,8 @@ fn step_of(
                 by: writer_of(kept, &written.block, version)?,
                 changed: version.meaning == Some(version.at),
                 value: written.value.clone(),
-                chars: chars(work, &written.block, written.at)?,
+                chars,
+                unreadable,
                 // What the engine wrote in the moment of a person's act is the engine's.
                 actor: actor_of(work, written.at).filter(|_| written.by == decide::Outsider::Person),
                 why: (work
@@ -6479,7 +6501,7 @@ impl VersionPage {
         let work = driver.work(work)?.work;
         let block = BlockId::from(block);
         let at = work.records.place(&block, number)?;
-        let content = work.contents.get(&(block.clone(), at))?;
+        let content = said_at(work, &block, at)?;
         Some(VersionPage {
             block: block.to_string(),
             number,
@@ -6509,7 +6531,8 @@ impl RoundPage {
             Some(BackOf::HandedIn(handed) | BackOf::Returned { handed, .. }) => (handed.iter())
                 .map(|h| HandedContent {
                     block: h.block.to_string(),
-                    content: h.content.clone(),
+                    // default: of a block that cannot be read the round says so and why.
+                    content: (h.content.read()).map_or_else(|why| why.to_string(), |content| content.to_string()),
                 })
                 .collect(),
             Some(BackOf::Asked(_) | BackOf::Failed { .. }) | None => Vec::new(),
@@ -6569,7 +6592,10 @@ impl HaltPage {
         Ok(HaltPage {
             halt: halt.0,
             what: halt_of(work, halt, || wait_obstacle(work, halt))?,
-            result: work.result_text(halt).map(|r| r.into_owned()),
+            result: match work.result_text(halt) {
+                Ok(result) => result.map(|result| result.to_string()),
+                Err(why) => Some(why.to_string()),
+            },
         })
     }
 }
@@ -6848,10 +6874,19 @@ pub(crate) fn person_actor(work: &Work, by: decide::Pauser, at: Seq) -> Option<w
     }
 }
 
-/// How long the content of the version of the block written at this place is, in characters.
-fn chars(work: &Work, block: &BlockId, at: Seq) -> Result<usize, Broken> {
-    (work.contents.get(&(block.clone(), at)))
-        .map(|content| content.chars().count())
+/// How long what a text says is, in characters, for the row that shows it: of one that cannot be read, no count, and
+/// why.
+fn counted(read: Result<Arc<str>, work::Unreadable>) -> (Option<usize>, Option<String>) {
+    match read {
+        Ok(text) => (Some(text.chars().count()), None),
+        Err(why) => (None, Some(why.to_string())),
+    }
+}
+
+/// [`counted`] of the version of the block written at this place.
+fn chars(work: &Work, block: &BlockId, at: Seq) -> Result<(Option<usize>, Option<String>), Broken> {
+    (work.content(block, at).transpose())
+        .map(counted)
         .ok_or_else(|| Broken(format!("the version of {block} at {} has no content", at.0)))
 }
 
@@ -6954,8 +6989,7 @@ fn gathering(kept: &Kept<'_>, at: &CellId, gathered: u32, decision: &Decision) -
 fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Waited, Broken> {
     let finished = work.records.finish_of(run);
     let finished = finished.ok_or_else(|| Broken(format!("run {} never finished", run.0)))?;
-    let why = (work.contents.get(&(block.clone(), finished.at)))
-        .ok_or_else(|| Broken(format!("run {} wrote no {block}", run.0)))?;
+    let why = said_at(work, block, finished.at).ok_or_else(|| Broken(format!("run {} wrote no {block}", run.0)))?;
     Ok(Waited::Outside {
         source: source.to_string(),
         cell: cell_of(work, run)?,
@@ -7253,13 +7287,16 @@ fn halt_row(
         Halt::Question { .. } | Halt::AtLimit { .. } => done.and_then(|done| actor_of(work, done.at)),
         _ => None,
     };
+    let result = work.result_text(halted.halt);
     Ok(HaltRow {
         halt: halted.halt.0,
         what,
         actor,
         made: time(work, halted.at)?,
         done: done.map(|done| time(work, done.at)).transpose()?,
-        chars: work.result_text(halted.halt).map(|result| result.chars().count()),
+        // default: a result that cannot be read has no count, and the row says why instead.
+        chars: (result.as_ref().ok().and_then(Option::as_ref)).map(|result| result.chars().count()),
+        unreadable: result.err().map(|why| why.to_string()),
         sent_in: sent,
         time: None,
         size: None,
@@ -7305,11 +7342,15 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
             },
             BackOf::HandedIn(handed) | BackOf::Returned { handed, .. } => Back::HandedIn {
                 blocks: (handed.iter())
-                    .map(|h| Handed {
-                        block: h.block.to_string(),
-                        matters: h.matters,
-                        value: h.value.clone(),
-                        chars: h.content.chars().count(),
+                    .map(|h| {
+                        let (chars, unreadable) = counted(h.content.read());
+                        Handed {
+                            block: h.block.to_string(),
+                            matters: h.matters,
+                            value: h.value.clone(),
+                            chars,
+                            unreadable,
+                        }
                     })
                     .collect(),
             },
@@ -7358,11 +7399,13 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
             time: time(work, finished.at)?,
             writes: (finished.writes.iter())
                 .map(|write| {
+                    let (chars, unreadable) = chars(work, &write.block, finished.at)?;
                     Ok(Handed {
                         block: write.block.to_string(),
                         matters: !write.meaning_unchanged,
                         value: write.value.clone(),
-                        chars: chars(work, &write.block, finished.at)?,
+                        chars,
+                        unreadable,
                     })
                 })
                 .collect::<Result<_, Broken>>()?,
@@ -7602,7 +7645,7 @@ pub(crate) mod tests {
 
     /// What the driver keeps of the work's words blocks, read whole as its tally is ([`tally_of`]).
     pub(crate) fn words_whole(kept: Kept<'_>) -> driver::news::Words {
-        driver::news::Words::whole(&kept, (kept.on.version(), kept.work.readings.len()))
+        driver::news::Words::whole(&kept, (kept.on.version(), kept.work.readings.len())).expect("held texts")
     }
 
     /// What the driver keeps of the work as its records grow, caught up with them as they stand, each block's source as
@@ -13138,9 +13181,12 @@ pub(crate) mod tests {
         let kept = stored.kept(&flow, &on, &work);
         let words = words_whole(kept);
         let told = Told::of(&kept, &words);
-        let replies: BTreeSet<(BlockId, Seq)> = driver::news::replies_of(&kept).into_iter().collect();
+        let replies: BTreeSet<(BlockId, Seq)> = driver::news::replies_of(&kept)
+            .expect("held texts")
+            .into_iter()
+            .collect();
         let taken: BTreeSet<(BlockId, Seq)> = driver::news::taken_of(&kept).into_iter().collect();
-        let unread = driver::news::of_work_whole(&kept).unread;
+        let unread = driver::news::of_work_whole(&kept).expect("held texts").unread;
         assert!(
             !replies.is_empty() && !taken.is_empty(),
             "the work has replies and words taken"
@@ -13172,6 +13218,43 @@ pub(crate) mod tests {
         }
     }
 
+    // A call whose stored result cannot be read is given in the list with why and no count, not as a call without a
+    // result. Fails where the failed read is dropped.
+    #[test]
+    fn a_call_whose_result_cannot_be_read_is_listed_saying_why() {
+        struct Lost;
+        impl work::TextSource for Lost {
+            fn read(&self, _: &work::TextKey) -> Result<Arc<str>, String> {
+                Err("the test lost it".to_string())
+            }
+        }
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+            applied: None,
+        });
+        let call = decide::HaltId(1);
+        let ask = work::Ask::Tool {
+            name: "shell".to_string(),
+            input: "ls".to_string(),
+        };
+        work.halts.insert(call, work::Halt::Asked(ask));
+        let key = work::TextKey::Result { work: 1, call };
+        work.results.insert(call, work::Text::stored(key, 600, Arc::new(Lost)));
+        let halted = decide::Halted {
+            halt: call,
+            run: decide::RunId(1),
+            on: None,
+            at: Seq(1),
+        };
+        let row = halt_row(&work, decide::RunId(1), &[], (&halted, None, None)).expect("the row is drawn");
+        assert_eq!(row.chars, None);
+        let why = row.unreadable.unwrap_or_default();
+        assert!(why.contains("cannot be read: the test lost it"), "{why}");
+    }
+
     // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,
     // blank lines among them and the whitespace at the end cut; a block whose file bounds no lines, and one with no
     // version that holds something, give none. Fails where an empty latest version is counted, or a block with no
@@ -13186,7 +13269,8 @@ pub(crate) mod tests {
             meaning: Some(at),
             value: None,
             said_to: None,
-            chars: 1,
+            chars: Some(1),
+            unreadable: None,
             empty,
             reply: false,
             read: true,
@@ -13194,7 +13278,7 @@ pub(crate) mod tests {
             replies_to: None,
         };
         let versions = [at(3, false), at(5, true)];
-        let content = |place: u64| (place == 3).then_some("one\n\nthree\n\n");
+        let content = |place: u64| (place == 3).then(|| Arc::from("one\n\nthree\n\n"));
         assert_eq!(lines_of(true, &versions, content), Some(3));
         assert_eq!(lines_of(false, &versions, content), None);
         assert_eq!(lines_of(true, &[at(5, true)], content), None);
@@ -13213,7 +13297,8 @@ pub(crate) mod tests {
             meaning: Some(at),
             value: None,
             said_to: None,
-            chars: 1,
+            chars: Some(1),
+            unreadable: None,
             empty,
             reply: false,
             read: true,

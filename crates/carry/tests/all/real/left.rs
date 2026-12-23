@@ -197,10 +197,10 @@ async fn a_return_printed_before_its_engine_ended_is_taken_though_its_item_s_lev
     let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan, 1)).map(|b| &**b) else {
         panic!("the plan's round handed nothing in: {:?}", kept.back);
     };
-    let handed: Vec<(&str, &str)> = (handed.iter())
-        .map(|h| (h.block.0.as_str(), h.content.as_str()))
+    let handed: Vec<(&str, std::sync::Arc<str>)> = (handed.iter())
+        .map(|h| (h.block.0.as_str(), h.content.read().expect("the text is held")))
         .collect();
-    assert_eq!(handed, [("plan", "Greet by name.")]);
+    assert_eq!(handed, [("plan", std::sync::Arc::from("Greet by name."))]);
 }
 
 // A round whose program took its message in before its engine ended, and whose engine ended before it recorded what
@@ -406,10 +406,10 @@ async fn a_return_printed_before_its_engine_ended_is_taken_and_its_round_not_run
     let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan, 1)).map(|b| &**b) else {
         panic!("the plan's round handed nothing in: {:?}", kept.back);
     };
-    let handed: Vec<(&str, &str)> = (handed.iter())
-        .map(|h| (h.block.0.as_str(), h.content.as_str()))
+    let handed: Vec<(&str, std::sync::Arc<str>)> = (handed.iter())
+        .map(|h| (h.block.0.as_str(), h.content.read().expect("the text is held")))
         .collect();
-    assert_eq!(handed, [("plan", "Greet by name.")]);
+    assert_eq!(handed, [("plan", std::sync::Arc::from("Greet by name."))]);
 }
 
 // What a try its engine did not see end committed is the round's: the round of the build, which takes main in, given

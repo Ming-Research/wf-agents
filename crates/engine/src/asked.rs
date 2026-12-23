@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use decide::{Answered, BlockId, CellId, Outsider, Questioned, Records, RunId, Seq, Written};
 use flow::Compiled;
 use flow::agents::fill;
-use work::{Question, Way, Work};
+use work::{Question, Unreadable, Way, Work};
 
 use crate::event::Refused;
 
@@ -190,12 +190,12 @@ fn completion_permission_is_current(flow: &Compiled, work: &Work, run: RunId, qu
 
 /// Retires an unanswered completion question that no longer governs the work. An answer already given remains
 /// in the records and applies only to the hold and operation it authorized.
-pub(crate) fn reconcile_completion(flow: &Compiled, work: &mut Work) {
+pub(crate) fn reconcile_completion(flow: &Compiled, work: &mut Work) -> Result<(), Unreadable> {
     let Some(question) = &flow.completion_hold_question else {
-        return;
+        return Ok(());
     };
     let Some(standing) = work.records.standing_of(&question.name) else {
-        return;
+        return Ok(());
     };
     let asked = standing.latest;
     if !asked.engine
@@ -205,7 +205,7 @@ pub(crate) fn reconcile_completion(flow: &Compiled, work: &mut Work) {
             .question(asked)
             .is_some_and(|question| completion_permission_is_current(flow, work, asked.run, question))
     {
-        return;
+        return Ok(());
     }
     let (run, cell) = (asked.run, asked.cell.clone());
     let withdrawn = Question::Withdrawn {
@@ -214,7 +214,7 @@ pub(crate) fn reconcile_completion(flow: &Compiled, work: &mut Work) {
     };
     let at = version(flow, work, run, &cell, true, &withdrawn);
     work.asked_at_finish.insert(at, withdrawn);
-    tell(flow, work);
+    tell(flow, work)
 }
 
 /// Records the question as a version of it in the questions of this cell, as [`record`] does: its place.
@@ -467,10 +467,10 @@ impl Said<'_> {
 /// stand: its value, and its words as the block's `writes` give them, `answered`, or `waiting` with `{questions}` the
 /// names of those without an answer, in the order of their names, joined by `between`. Before it is first written the
 /// block says what its default does, with no words.
-pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
+pub(crate) fn tell(flow: &Compiled, work: &mut Work) -> Result<(), Unreadable> {
     let Some((block, declared)) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(ASKED))
     else {
-        return;
+        return Ok(());
     };
     // The questions that stand unanswered, as the index kept of the records keeps them.
     let waiting: Vec<&str> = work.records.unanswered();
@@ -485,14 +485,11 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
     // The block's latest version, which only the engine writes, as the index kept of the records finds it.
     let latest = work.records.latest_write(block);
     let says = match latest {
-        Some(w) => {
-            w.value.as_deref() == Some(value)
-                && work.contents.get(&(block.clone(), w.at)).map(|c| &**c) == Some(content.as_str())
-        }
+        Some(w) => w.value.as_deref() == Some(value) && work.content(block, w.at)?.as_deref() == Some(content.as_str()),
         None => declared.default.as_deref() == Some(value),
     };
     if says {
-        return;
+        return Ok(());
     }
     let at = work.tick();
     work.contents.insert((block.clone(), at), content.into());
@@ -506,4 +503,5 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
         exchange: None,
         at,
     });
+    Ok(())
 }

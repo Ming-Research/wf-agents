@@ -86,7 +86,12 @@ pub(super) fn versions(h: &H, work: WorkNumber) -> Vec<String> {
     let block = BlockId::from("calls");
     (kept.records.written.iter())
         .filter(|w| w.block == block)
-        .map(|w| kept.contents[&(block.clone(), w.at)].to_string())
+        .map(|w| {
+            kept.contents[&(block.clone(), w.at)]
+                .read()
+                .expect("the text is held")
+                .to_string()
+        })
         .collect()
 }
 
@@ -121,8 +126,12 @@ pub(super) fn calls(h: &mut H, work: WorkNumber, tool: &str, input: &str, result
 /// itself, which a version of the datum holds.
 pub(super) fn kept_once(h: &H, work: WorkNumber, call: HaltId, result: &str) {
     let kept = h.d().work(work).expect("the work").work;
-    assert_eq!(kept.result_text(call).as_deref(), Some(result), "read whole");
-    let held = &kept.results[&call];
+    assert_eq!(
+        kept.result_text(call).expect("the text is held").as_deref(),
+        Some(result),
+        "read whole"
+    );
+    let held = kept.results[&call].read().expect("the text is held");
     assert!(
         !held.contains(result) && held.len() < 200,
         "the record of the result points into the version: {} bytes",
@@ -262,5 +271,5 @@ fn a_result_that_comes_after_the_work_ended_is_kept_in_the_calls_record_and_writ
     );
     assert_eq!(versions(&h, work), Vec::<String>::new());
     let kept = h.d().work(work).expect("the work").work;
-    assert_eq!(&*kept.results[&call], "Withdrawn.");
+    assert_eq!(&*kept.results[&call].read().expect("the text is held"), "Withdrawn.");
 }

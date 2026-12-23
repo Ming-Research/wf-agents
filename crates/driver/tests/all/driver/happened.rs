@@ -129,7 +129,7 @@ fn architect(h: &mut H) -> (ItemNumber, WorkNumber, Actor) {
 }
 
 /// An item of the project on the flow, standing under its root.
-fn under(root: ItemNumber, title: &str, flow: &str) -> NewItem {
+pub(super) fn under(root: ItemNumber, title: &str, flow: &str) -> NewItem {
     NewItem {
         under: vec![root],
         ..new_item(title, &[], flow)
@@ -433,7 +433,10 @@ fn architect_input(h: &H, work: WorkNumber, name: &str) -> String {
         .copied()
         .flatten()
         .unwrap_or_else(|| panic!("K1 was given no {name}"));
-    kept.work.contents[&(block, version)].to_string()
+    kept.work.contents[&(block, version)]
+        .read()
+        .expect("the text is held")
+        .to_string()
 }
 
 fn was_told_wait(h: &H, ours: WorkNumber, item: ItemNumber, detail: &str) {
@@ -2626,7 +2629,7 @@ fn told_by(driver: &Driver, work: WorkNumber) -> Vec<String> {
     (versions.get(&HAPPENED.into()).into_iter().flatten())
         .map(|v| {
             (kept.work.contents.get(&(HAPPENED.into(), v.at)))
-                .map(|c| c.to_string())
+                .map(|c| c.read().expect("the text is held").to_string())
                 .expect("each version has its text")
         })
         .filter(|entry| !entry.contains(" was added by "))
@@ -3888,7 +3891,7 @@ fn the_items_on_hold_are_told_at_each_review_and_as_a_policy_is_put_in_force() {
     assert_eq!(told(&h, ours).len(), before + 3, "no item is on hold");
 }
 
-fn message_to_architect(h: &mut H, work: WorkNumber, text: &str) {
+pub(super) fn message_to_architect(h: &mut H, work: WorkNumber, text: &str) {
     h.on(
         work,
         Event::Talked {
@@ -3911,7 +3914,7 @@ fn answer_in_talk(item: ItemNumber, after: u64) -> BatchAct {
 }
 
 // Put all owner messages in the same first slice by starting the architect after they arrive.
-fn before_messages() -> (H, ItemNumber, WorkNumber) {
+pub(super) fn before_messages() -> (H, ItemNumber, WorkNumber) {
     let mut h = H::with_slots(vec![project_architect(true), plain()], SLOTS);
     let (top, ours) = h.add(NewItem {
         root: true,
@@ -3920,7 +3923,7 @@ fn before_messages() -> (H, ItemNumber, WorkNumber) {
     (h, top, ours)
 }
 
-fn start_with_messages(h: &mut H, ours: WorkNumber) {
+pub(super) fn start_with_messages(h: &mut H, ours: WorkNumber) {
     h.let_on(ours);
     h.hands_in(ours, &[("place", None)]);
     h.hands_in(ours, &[]);

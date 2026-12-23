@@ -139,7 +139,8 @@ impl Sim {
         let started = (self.work.records.started_of(run)).expect("the run that replies has started");
         let cell = &self.flow.cells[self.flow.flow.place(&started.cell).expect("the cell is of the flow")];
         let line = cell.line.clone().expect("a cell that replies has a line");
-        let after = engine::spoken::answering(&self.flow, &self.work, run, self.work.tick());
+        let after = (engine::spoken::answering(&self.flow, &self.work, run, self.work.tick()))
+            .expect("the simulated work holds every text of its own");
         let moments = self.work.moments.len();
         self.take(Event::Talked {
             who: work::talk::Who::Line(line.clone()),
@@ -465,13 +466,11 @@ impl Sim {
     }
 
     /// The content of a version of the block.
-    pub fn content(&self, block: &str, at: Seq) -> &str {
-        self.work
-            .contents
-            .get(&(BlockId::from(block), at))
-            // default: the simulated work is a stand-in the tests and the search build, and it keeps content only for
-            // the versions they give; the engine's own `manager::content` refuses a version with no content.
-            .map_or("", |c| &c[..])
+    pub fn content(&self, block: &str, at: Seq) -> Arc<str> {
+        let content = (self.work.content(&BlockId::from(block), at)).expect("the simulated work holds its texts");
+        // default: the simulated work is a stand-in the tests and the search build, and it keeps content only for
+        // the versions they give; the engine's own `manager::content` refuses a version with no content.
+        content.unwrap_or_else(|| "".into())
     }
 }
 

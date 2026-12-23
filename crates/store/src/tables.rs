@@ -26,7 +26,9 @@ use work::{
     LotChecked, LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried,
     QueryOutcome, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
 };
+use work::{HELD_RESULT_BYTES, Text, TextKey};
 
+use crate::texts::TextsAt;
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
 
 /// The columns of a table that hold what a [`Took`] holds, in the order [`took_at`] reads them and [`took_params`] gives
@@ -37,14 +39,14 @@ macro_rules! took_columns {
     };
 }
 
-/// Everything kept of the work.
-pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
-    read(db, work, Part::Whole)
+/// Everything kept of the work, its long texts left in the store where `source` reads them.
+pub(crate) fn load(db: &Connection, work: WorkNumber, source: Option<&TextsAt>) -> Result<Work, Fault> {
+    read(db, work, Part::Whole, source)
 }
 
 /// What is kept of the work at the places from `from` up to `to`, not including it ([`Part::Places`]).
 pub(crate) fn part(db: &Connection, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault> {
-    read(db, work, Part::Places { from, to })
+    read(db, work, Part::Places { from, to }, None)
 }
 
 /// Which rows of a work a read takes.
@@ -260,7 +262,7 @@ macro_rules! query {
 }
 
 /// What the store keeps of the work, as the part says: the whole, or where each of its tables ends.
-fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
+fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>) -> Result<Work, Fault> {
     let values = part.values(work.0);
     let mut out = Work::default();
     let r = &mut out.records;
@@ -885,17 +887,42 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         |row| Ok(Seq(row.get(0)?)),
     )?);
 
-    out.contents = rows(
-        db,
-        query!(
+    // Of a long text that is left in the store only its length is read.
+    let sql = match source {
+        Some(_) => query!(
             part,
-            "SELECT block, version, content FROM contents WHERE work = ?1",
+            "SELECT block, version, octet_length(content), NULL FROM contents WHERE work = ?1",
             End::latest("contents", "version"),
         ),
-        &values,
-        |row| Ok(((BlockId(row.get(0)?), Seq(row.get(1)?)), row.get(2)?)),
-    )?
+        None => query!(
+            part,
+            "SELECT block, version, octet_length(content), content FROM contents WHERE work = ?1",
+            End::latest("contents", "version"),
+        ),
+    };
+    out.contents = rows(db, sql, &values, |row| {
+        Ok((
+            (BlockId(row.get(0)?), Seq(row.get(1)?)),
+            row.get::<_, usize>(2)?,
+            row.get::<_, Option<String>>(3)?,
+        ))
+    })?
     .into_iter()
+    .map(|(key, len, content)| {
+        let text = match (content, source) {
+            (None, Some(source)) => {
+                let named = TextKey::Version {
+                    work: work.0,
+                    block: key.0.clone(),
+                    at: key.1,
+                };
+                Text::stored(named, len, source.clone())
+            }
+            // default: a row read without its text is left to the store above, so none here is an empty text.
+            (content, _) => Text::from(content.unwrap_or_default()),
+        };
+        (key, text)
+    })
     .collect();
 
     // The maps a work keeps in the order their keys came are read in the order the store kept them, which is that order
@@ -949,7 +976,19 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         &values,
         |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
     )? {
-        out.back.insert(round, Arc::new(parse::<work::Back>("back", &back)?));
+        let back = parse::<work::Back>("back", &back)?;
+        if let Some(source) = source {
+            for (index, text) in back.texts().enumerate() {
+                let named = TextKey::Handed {
+                    work: work.0,
+                    run: round.0,
+                    round: round.1,
+                    index,
+                };
+                text.stow(named, source.clone());
+            }
+        }
+        out.back.insert(round, Arc::new(back));
     }
     for (at, question) in rows(
         db,
@@ -976,24 +1015,47 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )? {
         out.halts.insert(call, parse("halts", &what)?);
     }
-    out.results = rows(
-        db,
-        query!(
+    // A call's result is kept where the call had it, which may be long after it was made.
+    const ANSWERED: End = End::kept(
+        "results",
+        Placed::Of {
+            column: "halt",
+            table: "done",
+        },
+    );
+    let sql = match source {
+        // A short result is held: it may say where its text is, which its readers parse.
+        Some(_) => query!(
             part,
-            "SELECT halt, result FROM results WHERE work = ?1 ORDER BY rowid",
-            // A call's result is kept where the call had it, which may be long after it was made.
-            End::kept(
-                "results",
-                Placed::Of {
-                    column: "halt",
-                    table: "done",
-                },
+            concat!(
+                "SELECT halt, octet_length(result), CASE WHEN octet_length(result) <= ",
+                work::held_result_bytes!(),
+                " THEN result END FROM results WHERE work = ?1 ORDER BY rowid"
             ),
+            ANSWERED,
         ),
-        &values,
-        |row| Ok((HaltId(row.get(0)?), row.get(1)?)),
-    )?
+        None => query!(
+            part,
+            "SELECT halt, octet_length(result), result FROM results WHERE work = ?1 ORDER BY rowid",
+            ANSWERED,
+        ),
+    };
+    out.results = rows(db, sql, &values, |row| {
+        Ok((
+            HaltId(row.get(0)?),
+            row.get::<_, usize>(1)?,
+            row.get::<_, Option<String>>(2)?,
+        ))
+    })?
     .into_iter()
+    .map(|(call, len, result)| {
+        let text = match (result, source) {
+            (None, Some(source)) => Text::stored(TextKey::Result { work: work.0, call }, len, source.clone()),
+            // default: a row read without its text is left to the store above, so none here is an empty text.
+            (result, _) => Text::from(result.unwrap_or_default()),
+        };
+        (call, text)
+    })
     .collect();
     out.made_again = rows(
         db,
@@ -2029,12 +2091,14 @@ pub(crate) fn save(
     work: WorkNumber,
     given: &Work,
     not_kept: &BTreeSet<String>,
+    source: Option<&TextsAt>,
+    wrote: &mut Vec<(TextKey, Text)>,
 ) -> Result<bool, Fault> {
     let w = work.0;
     // What the store holds where each table ends is read as the given work was, through the readings of its moves, so
     // that like is compared with like: the store keeps every name as it was recorded. That costs as many readings as
     // the work's flow has moved, each over what the store holds where its tables end, and not the work's history.
-    let mut held = read(db, work, Part::Ends)?;
+    let mut held = read(db, work, Part::Ends, source)?;
     held.read_as(&given.readings);
     let (h, g) = (&held.records, &given.records);
 
@@ -2414,8 +2478,14 @@ pub(crate) fn save(
         execute(
             db,
             "INSERT INTO contents (work, block, version, content) VALUES (?1, ?2, ?3, ?4)",
-            params![w, block.0, version.0, content],
+            params![w, block.0, version.0, &*read_text("contents", content)?],
         )?;
+        let named = TextKey::Version {
+            work: w,
+            block: block.clone(),
+            at: *version,
+        };
+        wrote.push((named, content.clone()));
     }
     for ((run, round), what) in given_rounds {
         execute(
@@ -2437,6 +2507,15 @@ pub(crate) fn save(
             "INSERT INTO back (work, run, round, back) VALUES (?1, ?2, ?3, ?4)",
             params![w, run.0, round, json("back", &**what)?],
         )?;
+        for (index, text) in what.texts().enumerate() {
+            let named = TextKey::Handed {
+                work: w,
+                run: *run,
+                round: *round,
+                index,
+            };
+            wrote.push((named, text.clone()));
+        }
     }
     // Each observation after what came back, which it names, with its text, and numbered by the store as it is kept.
     for o in observed {
@@ -2470,8 +2549,11 @@ pub(crate) fn save(
         execute(
             db,
             "INSERT INTO results (work, halt, result) VALUES (?1, ?2, ?3)",
-            params![w, call.0, result],
+            params![w, call.0, &*read_text("results", result)?],
         )?;
+        if result.len() > HELD_RESULT_BYTES {
+            wrote.push((TextKey::Result { work: w, call: *call }, result.clone()));
+        }
     }
     for m in made_again {
         execute(
@@ -3100,15 +3182,15 @@ fn placed_after<'a, V: PartialEq>(
 }
 
 /// Versions of blocks, each by its block and the place of the entry that wrote it, with its content.
-type Versions<'a> = Vec<(&'a (BlockId, Seq), &'a Arc<str>)>;
+type Versions<'a> = Vec<(&'a (BlockId, Seq), &'a Text)>;
 
 /// The versions of the given contents written after the latest the store holds (`held`, the versions of every block
 /// written then): each version is named by the place of the entry that wrote it, so they are those of a later place,
 /// read block by block, a range of each. Refused where the given contents lack a version the store holds there, or hold
 /// it otherwise.
 fn contents_after<'a>(
-    held: &Map<(BlockId, Seq), Arc<str>>,
-    given: &'a Map<(BlockId, Seq), Arc<str>>,
+    held: &Map<(BlockId, Seq), Text>,
+    given: &'a Map<(BlockId, Seq), Text>,
 ) -> Result<Versions<'a>, Fault> {
     for (key, content) in held {
         let entry = || Entry::Version {
@@ -3184,6 +3266,14 @@ fn observed_after<'a>(held: &List<Observed>, given: &'a List<Observed>) -> Resul
             Divergence::Missing,
         )),
     }
+}
+
+/// The text to be written, read where the work does not hold it.
+fn read_text(table: &'static str, text: &Text) -> Result<Arc<str>, Fault> {
+    text.read().map_err(|unreadable| Fault::Value {
+        table,
+        message: unreadable.to_string(),
+    })
 }
 
 fn missing_observation_text(work: WorkNumber, o: &Observed) -> Fault {

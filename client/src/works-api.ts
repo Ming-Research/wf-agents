@@ -885,8 +885,9 @@ export interface Version {
   value: string | null;
   /// The cell it is said to, where it is said to one, as the owner's entry of the record of what is said is.
   saidTo: string | null;
-  /// How long its content is, in characters.
-  chars: number;
+  /// How long its content is, in characters; null where it cannot be read, and `unreadable` then says why.
+  chars: number | null;
+  unreadable?: string;
   /// Whether it holds nothing, as the engine recorded it and a test of content reads it. The page takes it from here
   /// and judges none from `chars` or from the content.
   empty: boolean;
@@ -1051,7 +1052,8 @@ export interface Handed {
   /// Whether the run says the change matters to the cells that read the block.
   matters: boolean;
   value: string | null;
-  chars: number;
+  chars: number | null;
+  unreadable?: string;
 }
 
 /// What came back at the end of a round: calls asked for, blocks handed in, or nothing, the round having failed for
@@ -1161,6 +1163,8 @@ export interface HaltRow {
   /// How long its result is, in characters; none while it has none, and none where the engine does not hold its
   /// result, as one of a tool whose results are not kept once the engine read the work from the store again.
   chars: number | null;
+  /// Why the call's result cannot be read, where it cannot: it then has no count. Left out where it can.
+  unreadable?: string;
   /// Where the call has its result and the engine does not hold it, the try of a round whose message gave the result;
   /// left out where the engine holds it, or no try was given it yet.
   sentIn?: TryOf | null;
@@ -1216,7 +1220,8 @@ export type Step =
       /// Whether the write changed the block's meaning.
       changed: boolean;
       value: string | null;
-      chars: number;
+      chars: number | null;
+      unreadable?: string;
       actor?: Actor | null;
       /// The reason the person gave for the text, where one was given.
       why?: string | null;

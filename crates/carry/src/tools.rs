@@ -255,42 +255,49 @@ impl<H: Host> ToolsTrait for Tools<H> {
                 Answer::Result(words.answer(&call.flow, &call.kept, call.run, &call.input))
             } else {
                 let place = git::place(&inner.data, &inner.tag, call.work);
-                // What the work says of itself and the name of its merge, as the acts work them out, so that the pull
-                // request the tool brings up to date says what the check before the merge has it say.
-                let about = crate::acts::about(&call.flow, &call.kept);
-                let name = crate::acts::name(&call.flow, &call.kept, call.work, &inner.project.commits);
-                let branch = Branch {
-                    work: call.work,
-                    item: call.item.number,
-                    title: &name,
-                    about: &about,
-                    place: &place,
-                    continues: None,
+                // Where what the work says of itself cannot be read, the call is answered with why.
+                let answered = async {
+                    // What the work says of itself and the name of its merge, as the acts work them out, so that the pull
+                    // request the tool brings up to date says what the check before the merge has it say.
+                    let about = crate::acts::about(&call.flow, &call.kept)?;
+                    let name = crate::acts::name(&call.flow, &call.kept, call.work, &inner.project.commits)?;
+                    let branch = Branch {
+                        work: call.work,
+                        item: call.item.number,
+                        title: &name,
+                        about: &about,
+                        place: &place,
+                        continues: None,
+                    };
+                    let tools = flow::form::tools(&call.flow);
+                    let told = Told {
+                        said: &inner.said,
+                        tools: &tools,
+                    };
+                    // The commands the declaration gives as the call begins, one reading for the whole call.
+                    let locking = inner.locking.get();
+                    let asked = Call {
+                        id: call.call,
+                        name: &call.name,
+                        input: &call.input,
+                        locking: &locking,
+                        may_change: may_change(&call),
+                    };
+                    Ok::<_, String>(
+                        answer(
+                            &inner.host,
+                            &inner.project,
+                            &branch,
+                            &told,
+                            &asked,
+                            &inner.repository,
+                            &mut stop,
+                        )
+                        .await,
+                    )
                 };
-                let tools = flow::form::tools(&call.flow);
-                let told = Told {
-                    said: &inner.said,
-                    tools: &tools,
-                };
-                // The commands the declaration gives as the call begins, one reading for the whole call.
-                let locking = inner.locking.get();
-                let asked = Call {
-                    id: call.call,
-                    name: &call.name,
-                    input: &call.input,
-                    locking: &locking,
-                    may_change: may_change(&call),
-                };
-                answer(
-                    &inner.host,
-                    &inner.project,
-                    &branch,
-                    &told,
-                    &asked,
-                    &inner.repository,
-                    &mut stop,
-                )
-                .await
+                // default: where what the work says of itself cannot be read, the call is answered with why.
+                answered.await.unwrap_or_else(Answer::Result)
             };
             let result = match answered {
                 Answer::Result(result) => result,
@@ -353,7 +360,8 @@ pub fn given(
             if name == VERSION {
                 return None;
             }
-            let result = work.result_text(*call)?;
+            // default: a result that cannot be read is left out here, and the round is refused as it is given it.
+            let result = work.result_text(*call).ok().flatten()?;
             let result: &str = &result;
             let tool = tools.get(name);
             let file = file_of(dir, *call).display().to_string();
@@ -454,9 +462,13 @@ pub fn wholes<'a>(
             let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
-            let result = (name != VERSION).then(|| work.result_text(*call)).flatten()?;
+            let result = (name != VERSION)
+                // default: a result that cannot be read gets no file, and the round is refused as it is given it.
+                .then(|| work.result_text(*call).ok().flatten())
+                .flatten()?;
             let tool = tools.get(name);
-            (filed(work, *call, tool) || is_cut(name, &result, tool)).then(|| (file_of(dir, *call), result))
+            (filed(work, *call, tool) || is_cut(name, &result, tool))
+                .then(|| (file_of(dir, *call), Cow::Owned(result.to_string())))
         })
         .collect()
 }
@@ -983,7 +995,7 @@ pub(crate) mod tests {
             "the file the words name holds the whole result"
         );
         assert_eq!(
-            *work.results[&HaltId(1)],
+            *work.results[&HaltId(1)].read().expect("the text is held"),
             *one,
             "the records hold what each test said whole"
         );
@@ -1087,7 +1099,7 @@ pub(crate) mod tests {
             .unwrap();
         let file = std::fs::read_to_string(dir.join("1.txt")).unwrap();
         assert!(file.contains("error: Proof.lean:12:3: the error in the middle of the step\n"));
-        assert_eq!(*work.results[&HaltId(1)], *said);
+        assert_eq!(*work.results[&HaltId(1)].read().expect("the text is held"), *said);
     }
 
     // What the project's check command printed on the local host is said as what a failed test said is, so it is given
@@ -1141,7 +1153,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), said);
-        assert_eq!(*work.results[&HaltId(1)], *said);
+        assert_eq!(*work.results[&HaltId(1)].read().expect("the text is held"), *said);
     }
 
     /// A work that asked `run_tests` and `query` once each, with these results.

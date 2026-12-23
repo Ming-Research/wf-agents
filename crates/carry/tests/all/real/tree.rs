@@ -20,7 +20,7 @@ pub(super) fn versions(real: &Real, work: WorkNumber) -> Vec<(String, String, bo
     let versions = decide::versions(&kept.records).remove(&block).unwrap_or_default();
     (versions.into_iter())
         .map(|v| {
-            let content = &kept.contents[&(block.clone(), v.at)];
+            let content = kept.contents[&(block.clone(), v.at)].read().expect("the text is held");
             let (commit, tree) = content.split_once(' ').expect("a commit and a tree");
             (commit.to_string(), tree.to_string(), matches!(v.by, Writer::Run(_)))
         })
@@ -224,8 +224,13 @@ async fn a_line_naming_no_entry_is_sent_back_and_a_reader_is_given_each_entry_na
     assert_eq!(kept.given.get(&(plan, 3)), None, "taken at its second round");
     let block = decide::BlockId::from("entries");
     let versions = decide::versions(&kept.records).remove(&block).unwrap_or_default();
-    let names: Vec<&str> = (versions.iter())
-        .map(|v| &*kept.contents[&(block.clone(), v.at)])
+    let names: Vec<String> = (versions.iter())
+        .map(|v| {
+            kept.contents[&(block.clone(), v.at)]
+                .read()
+                .expect("the text is held")
+                .to_string()
+        })
         .collect();
     assert_eq!(
         names,

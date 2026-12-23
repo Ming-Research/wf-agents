@@ -47,3 +47,7 @@ A step keeps the name of the job that reported it, and that job's result is read
 A connection beside the engine's loop checkpoints what saves leave in the log; a run's tests are written in order of their numbers, and test times keep their index by test.
 - rejected: an agent proposed dropping the index by test; the architect rejected it for the owner, because one test's history then reads the whole table (44 ms at 1.5 million rows for 0.05), and a query of many tests may pass 5 s (data: `research/timed-tests-index-measured.md`).
 - replaced: The loop's own commit checkpointing the log was on main; the architect changed it for the owner, because a full run's save stalled the loop while the index's pages were moved (data: `research/engine-loop-stalls-measured.md`).
+
+### decision a-long-text-is-held-only-until-it-is-saved
+The engine holds a version's text, a long result or a handed-in text only until it is saved, then reads it from its row when used; one that cannot be read is said to be so, never empty.
+- replaced: Every work's version texts, call results and handed-in texts held in memory while the engine ran was on main; the architect changed it for the owner, because they grow with history, mostly of ended works.

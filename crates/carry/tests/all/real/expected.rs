@@ -48,12 +48,12 @@ async fn a_build_that_changes_an_expected_value_is_sent_back_until_it_says_why_a
     assert_eq!(expected.len(), 1, "{expected:?}");
     assert_eq!(expected[EXPECTED_FILE].why, "The plan says the new value.");
     // The datum says the file with the reason, once.
-    let said: Vec<&str> = (kept.contents.iter())
+    let said: Vec<std::sync::Arc<str>> = (kept.contents.iter())
         .filter(|((block, _), _)| block.as_str() == "expected_files")
-        .map(|(_, content)| &**content)
+        .map(|(_, content)| content.read().expect("the text is held"))
         .collect();
     let line = format!("{EXPECTED_FILE} (+3 -0 words): The plan says the new value.");
-    assert_eq!(said, [line.as_str()]);
+    assert_eq!(said, [std::sync::Arc::from(line.as_str())]);
 }
 
 // A reason the build gave in a return that was sent back for something else stands for the same change in the return
@@ -112,10 +112,10 @@ async fn a_reason_given_in_a_return_sent_back_for_something_else_stands_in_the_r
     assert!(!builds[1].stdin.contains(asked), "{}", builds[1].stdin);
     // The datum says the file with the reason once, the second return having the same change as the first.
     let kept = real.work(work);
-    let said: Vec<&str> = (kept.contents.iter())
+    let said: Vec<std::sync::Arc<str>> = (kept.contents.iter())
         .filter(|((block, _), _)| block.as_str() == "expected_files")
-        .map(|(_, content)| &**content)
+        .map(|(_, content)| content.read().expect("the text is held"))
         .collect();
     let line = format!("{EXPECTED_FILE} (+3 -0 words): The plan says the new value.");
-    assert_eq!(said, [line.as_str()]);
+    assert_eq!(said, [std::sync::Arc::from(line.as_str())]);
 }

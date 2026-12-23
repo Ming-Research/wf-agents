@@ -359,6 +359,8 @@ fn outstanding_owner_messages(h: &H, work: WorkNumber) {
                 .contents
                 .get(&(owner_messages.clone(), at))
                 .expect("a reference")
+                .read()
+                .expect("the text is held")
                 .contains(expected)
         );
     }

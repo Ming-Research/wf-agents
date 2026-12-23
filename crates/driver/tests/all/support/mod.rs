@@ -3699,7 +3699,9 @@ pub fn dependencies_text(flow: &Compiled, work: &Work) -> Option<String> {
     let block = dependencies_block(flow)?;
     let versions = decide::versions(&work.records);
     let at = versions.get(block)?.last()?.at;
-    work.contents.get(&(block.clone(), at)).map(|c| c.to_string())
+    work.contents
+        .get(&(block.clone(), at))
+        .map(|c| c.read().expect("the text is held").to_string())
 }
 
 /// The items a dependencies block's text says are open, by their numbers: those of its lines after the first that end
@@ -4033,7 +4035,31 @@ pub fn as_kept_by_time(work: &Work) -> String {
     });
     // What time each place belongs to is read from the moments of the work as it was kept; they are left out of the text.
     kept.moments = Vec::new().into();
+    hold_texts(&mut kept);
     test_support::by_rank(&format!("{kept:?}"), |place| format!("{:?}", work.time_of(Seq(place))))
+}
+
+/// Holds every long text of the work as read, so that the work printed gives the text and not where the store keeps it:
+/// the place in a key is not renumbered as the places of the entries are.
+fn hold_texts(work: &mut Work) {
+    let held = |text: &work::Text| work::Text::from(text.read().expect("the text is read"));
+    work.contents = (work.contents.iter())
+        .map(|(at, text)| (at.clone(), held(text)))
+        .collect();
+    work.results = (work.results.iter()).map(|(call, text)| (*call, held(text))).collect();
+    work.back = (work.back.iter())
+        .map(|(round, back)| {
+            let mut back = work::Back::clone(back);
+            match &mut back {
+                work::Back::HandedIn(handed) => handed.iter_mut().for_each(|h| h.content = held(&h.content)),
+                work::Back::Returned { handed, read, seen, .. } => {
+                    (handed.iter_mut().chain(read).chain(seen)).for_each(|h| h.content = held(&h.content))
+                }
+                work::Back::Asked(_) | work::Back::Failed { .. } => {}
+            }
+            (*round, std::sync::Arc::new(back))
+        })
+        .collect();
 }
 
 /// Who paused the work and in which batch, as the driver holds it now; none where it is not paused.

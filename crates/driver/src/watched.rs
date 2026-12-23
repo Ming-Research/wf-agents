@@ -67,6 +67,7 @@ pub use check::{CheckedOwnerWait, OwnerWaitStatus, UncheckedWait};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included};
+use std::sync::Arc;
 
 use decide::run::Unmet;
 use decide::{BlockId, CellId, End, HaltId, Outsider, Pauser, RunId, Seq};
@@ -688,7 +689,9 @@ impl WaitQueue {
                 Excluded((block.clone(), self.consumed)),
                 Included((block.clone(), forget_through)),
             )) {
-                if let Some(reference) = text.lines().next()
+                // default: an entry that cannot be read names no wait, and the run given it is refused as it reads it.
+                if let Ok(text) = text.read()
+                    && let Some(reference) = text.lines().next()
                     && self.latest_by_reference.get(reference) == Some(version)
                 {
                     self.latest_by_reference.remove(reference);
@@ -702,7 +705,10 @@ impl WaitQueue {
             Excluded((block.clone(), self.indexed)),
             Included((block.clone(), Seq(u64::MAX))),
         )) {
-            if let Some(reference) = text.lines().next() {
+            // default: an entry that cannot be read names no wait, and the run given it is refused as it reads it.
+            if let Ok(text) = text.read()
+                && let Some(reference) = text.lines().next()
+            {
                 self.latest_by_reference.insert(reference.to_string(), *version);
             }
             self.indexed = *version;
@@ -721,17 +727,24 @@ impl Driver {
     /// Read the prefix as of the issuing run. A later run may take more entries,
     /// even among calls of the same cell, and an explicit page read takes none.
     pub(crate) fn owner_messages_given(&self, work: WorkNumber, run: RunId) -> Vec<OwnerMessage> {
+        self.messages_of_run(work, run).0
+    }
+
+    /// The owner's messages the run was given ([`Driver::owner_messages_given`]), and the entries of that prefix that
+    /// cannot be read, by block and place, which may each be one of them.
+    fn messages_of_run(&self, work: WorkNumber, run: RunId) -> (Vec<OwnerMessage>, Vec<(BlockId, Seq)>) {
+        let none = || (Vec::new(), Vec::new());
         let Some(held) = self.works.get(&work).filter(|held| held.on.stands_at_root()) else {
-            return Vec::new();
+            return none();
         };
         let records = &held.work.records;
         let Some(start) = records.started_of(run) else {
-            return Vec::new();
+            return none();
         };
         let Some(place) = held.flow.flow.place(&start.cell) else {
-            return Vec::new();
+            return none();
         };
-        let mut owner_messages = Vec::new();
+        let (mut owner_messages, mut unreadable) = (Vec::new(), Vec::new());
         for input in &held.flow.cells[place].given {
             let block = &held.flow.blocks[&input.block];
             if block.writers.outside.as_deref() != Some(crate::entries::TALKS)
@@ -745,9 +758,14 @@ impl Driver {
             let consumed = decide::view::consumed_version_before(records, &start.cell, &input.block, start.at);
             // default: without a previous receipt the slice starts before the first entry.
             let from = consumed.unwrap_or_default();
-            for text in Self::entry_texts(held, &input.block, from, through) {
-                if let Some(item) = block.item_named(text).and_then(ItemNumber::from_written)
-                    && let Some(number) = crate::entries::talk_number(block, text)
+            for ((_, at), text) in Self::entries(held, &input.block, from, through) {
+                // default: an entry that cannot be read is kept apart, as one that may be owed a reply.
+                let Ok(text) = text.read() else {
+                    unreadable.push((input.block.clone(), *at));
+                    continue;
+                };
+                if let Some(item) = block.item_named(&text).and_then(ItemNumber::from_written)
+                    && let Some(number) = crate::entries::talk_number(block, &text)
                     && let Some(target) = self.held_of(item)
                     && target.item.project == held.item.project
                     && let Some(message) = work::talk::message(&target.work, number)
@@ -762,7 +780,7 @@ impl Driver {
                 }
             }
         }
-        owner_messages
+        (owner_messages, unreadable)
     }
 
     /// Of a run of a cell that takes its line's owner messages, where the return names them as dealt with, or where the
@@ -820,8 +838,8 @@ impl Driver {
         if names.is_empty() {
             return Vec::new();
         }
-        let owner_messages = self.owner_messages_given(work, run);
-        if owner_messages.is_empty() {
+        let (owner_messages, unreadable) = self.messages_of_run(work, run);
+        if owner_messages.is_empty() && unreadable.is_empty() {
             return Vec::new();
         }
         let held = &self.works[&work];
@@ -836,20 +854,29 @@ impl Driver {
             .flow
             .place(cell)
             .expect("owner messages belong to a cell of this flow")];
+        let named = |block: &BlockId| {
+            names.iter().find(|name| {
+                (spec.watches.iter()).any(|watch| watch.name == name.as_str() && watch.blocks.contains(block))
+            })
+        };
+        // An entry that cannot be read is owed a reply still, named by its place.
+        let unreadable = unreadable.into_iter().filter_map(|(block, at)| {
+            Some(Unmet::OwnerMessage {
+                block: named(&block)?.clone(),
+                reference: format!("@{}", at.0),
+            })
+        });
         owner_messages
             .into_iter()
             .filter_map(|owner_message| {
-                let name = names.iter().find(|name| {
-                    spec.watches
-                        .iter()
-                        .any(|watch| watch.name == name.as_str() && watch.blocks.contains(&owner_message.block))
-                })?;
+                let name = named(&owner_message.block)?;
                 let target = self.held_of(owner_message.item)?;
                 (target.words.architect_answered < owner_message.number).then(|| Unmet::OwnerMessage {
                     block: name.clone(),
                     reference: format!("{}/{}", owner_message.item, owner_message.number),
                 })
             })
+            .chain(unreadable)
             .collect()
     }
 
@@ -1116,14 +1143,23 @@ impl Driver {
         block: &BlockId,
         from: Seq,
         through: Seq,
-    ) -> impl Iterator<Item = &'a str> + use<'a> {
-        held.work
-            .contents
-            .range((
-                Excluded((block.clone(), from.min(through))),
-                Included((block.clone(), through)),
-            ))
-            .map(|(_, text)| text.as_ref())
+    ) -> impl Iterator<Item = Arc<str>> + use<'a> {
+        Self::entries(held, block, from, through)
+            // default: an entry that cannot be read is left out, and the run given it is refused as it reads it.
+            .filter_map(|(_, text)| text.read().ok())
+    }
+
+    /// The entries of the block after `from`, up to `through`, by their places.
+    fn entries<'a>(
+        held: &'a Held,
+        block: &BlockId,
+        from: Seq,
+        through: Seq,
+    ) -> impl Iterator<Item = (&'a (BlockId, Seq), &'a work::Text)> + use<'a> {
+        held.work.contents.range((
+            Excluded((block.clone(), from.min(through))),
+            Included((block.clone(), through)),
+        ))
     }
 
     /// Of a return of the work's run that names these as dealt with, each wait it was given that still stands though

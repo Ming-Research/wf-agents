@@ -549,6 +549,9 @@ pub enum Refused {
     /// Doing what the deciding code decides on the work's records leads it to decide again without end: the loop
     /// stopped at its bound, deciding this last. What the work was given meanwhile is let go with what happened.
     WithoutEnd(decide::Decision),
+    /// A text what happened needs cannot be read, or does not say what it has to: what was done to the work for this is
+    /// let go.
+    Unreadable(String),
     /// The flow has no such block.
     NoSuchBlock(BlockId),
     /// The flow does not let this writer write the block.
@@ -630,6 +633,12 @@ pub enum Refused {
     /// The work ended on a version of its flow that is not installed, or on none that was kept, and no flow decides it
     /// now: what happened would be decided by one.
     NotInstalled,
+}
+
+impl From<work::Unreadable> for Refused {
+    fn from(unreadable: work::Unreadable) -> Refused {
+        Refused::Unreadable(unreadable.to_string())
+    }
 }
 
 #[cfg(test)]

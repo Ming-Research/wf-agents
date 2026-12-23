@@ -244,7 +244,13 @@ fn item_text_uses_the_retained_flow_at_each_write_to_exclude_legacy_conversation
     let version_one = kept.work.records.place(&plan, 1).expect("the public version");
     let version_two = kept.work.records.place(&plan, 2).expect("the private version");
     assert!(version_one < second.at && second.at < version_two);
-    assert_eq!(kept.work.contents[&(plan, version_two)].as_ref(), private);
+    assert_eq!(
+        kept.work.contents[&(plan, version_two)]
+            .read()
+            .expect("the text is held")
+            .as_ref(),
+        private
+    );
 
     let tool = &repo_flows::beside().tools[NAME];
     let ask = |request: Value| answer(&driver, tool, &request.to_string());
@@ -470,7 +476,12 @@ fn keep_private_records(driver: &mut Driver, item: ItemNumber, work: WorkNumber)
         .expect("the conversation is kept");
     let kept = driver.work(work).expect("the source is kept").work;
     assert_eq!(
-        kept.results.get(&halt).expect("a stored result").as_ref(),
+        kept.results
+            .get(&halt)
+            .expect("a stored result")
+            .read()
+            .expect("the text is held")
+            .as_ref(),
         PRIVATE_RESULT
     );
     assert!(kept.remarks.iter().any(|remark| remark.text == PRIVATE_REMARK));
@@ -995,4 +1006,45 @@ fn item_text_pages_cut_at_the_byte_bound_return_the_exact_text() {
         }
         assert_eq!(whole, body);
     }
+}
+
+/// A store's source of texts that has lost every version of the request.
+struct LostRequest(std::sync::Arc<dyn work::TextSource>);
+
+impl work::TextSource for LostRequest {
+    fn read(&self, key: &work::TextKey) -> Result<std::sync::Arc<str>, String> {
+        match key {
+            work::TextKey::Version { block, .. } if block.0 == "request" => Err("the test lost it".to_string()),
+            _ => self.0.read(key),
+        }
+    }
+}
+
+// A version that cannot be read is answered as one that cannot be, naming it and why, while the item's blocks are
+// listed and its other texts given. Fails where the version is given as empty, or the block as holding none.
+#[test]
+fn item_text_says_of_a_version_it_cannot_read_that_it_cannot() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial/flow");
+    let flow = compile_source(&flow::read(&path).expect("the flow reads"));
+    let mut store = Store::in_memory().expect("a store");
+    store.read_texts_through(|inner| std::sync::Arc::new(LostRequest(inner)));
+    let mut history = Work::default();
+    history.added_on(keep_flow(&mut store, &flow));
+    let asked = "The words asked for.";
+    put_text(&mut history, "request".into(), asked, decide::Outsider::Person);
+    put_text(&mut history, "plan".into(), "The plan.", decide::Outsider::Outside);
+    let (driver, item, _) = open_stored_source(store, flow, &history);
+    let tool = &repo_flows::beside().tools[NAME];
+    let ask = |request: Value| answer(&driver, tool, &request.to_string());
+    let directory = ask(json!({"item": item.0}));
+    assert!(
+        directory.contains("`request`") && directory.contains("`plan`"),
+        "{directory}"
+    );
+    let lost = ask(json!({"item": item.0, "block": "request"}));
+    assert!(
+        lost.contains("cannot be read: the test lost it") && !lost.contains(asked),
+        "{lost}"
+    );
+    assert_eq!(bytes(&ask(json!({"item": item.0, "block": "plan"}))), "The plan.");
 }

@@ -8,7 +8,7 @@ use driver::NewItem;
 use super::*;
 
 /// A look at what the source `main` says, then the merge.
-fn watched() -> Compiled {
+pub(super) fn watched() -> Compiled {
     let flow = r#"
         name = "watched"
         order = ["look", "merge"]
@@ -73,9 +73,12 @@ fn said(h: &H, work: WorkNumber, block: &str) -> (Option<String>, usize) {
     let Some(written) = versions.get(&block.into()) else {
         return (None, 0);
     };
-    let now = written
-        .last()
-        .and_then(|v| kept.work.contents.get(&(block.into(), v.at)).map(|c| c.to_string()));
+    let now = written.last().and_then(|v| {
+        kept.work
+            .contents
+            .get(&(block.into(), v.at))
+            .map(|c| c.read().expect("the text is held").to_string())
+    });
     (now, written.len())
 }
 

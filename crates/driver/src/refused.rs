@@ -112,6 +112,7 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
     let block = |block: &BlockId| block.to_string();
     match refused {
         Refused::WithoutEnd(decision) => fill(&w.without_end, &[("decision", &format!("{decision:?}"))]),
+        Refused::Unreadable(why) => why.clone(),
         Refused::NoSuchBlock(b) => fill(&w.no_such_block, &[("block", &block(b))]),
         Refused::NotTheirs {
             block: b,

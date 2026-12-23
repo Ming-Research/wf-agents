@@ -80,6 +80,7 @@ mod samples;
 pub mod standing;
 mod tables;
 mod talks;
+mod texts;
 
 #[cfg(test)]
 mod tests;
@@ -89,15 +90,19 @@ mod tests;
 #[path = "tests/migrations_build.rs"]
 mod migrations_build;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use decide::{BlockId, HaltId, RunId, Seq};
 use rusqlite::config::DbConfig;
 use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use work::{Actor, LaunchId, Time, Work};
+use work::{Actor, LaunchId, Text, TextKey, Time, Work};
+
+use crate::texts::TextsAt;
 
 pub use backups::{Backups, Failure, Kept, Records};
 pub use checkpoints::Checkpoints;
@@ -565,6 +570,15 @@ pub enum StopAct {
 
 /// The items and the works, kept in one SQLite database.
 pub struct Store {
+    /// Where the long texts of the works it reads are left ([`texts`]), and none where each work holds its own.
+    texts: Option<TextsAt>,
+    /// Closes the connection the texts are read over as the store is dropped. Before the store's own, so that it closes
+    /// first.
+    closes: Option<texts::Closes>,
+    /// The texts written, or read held, in the scopes open, each left to its row once the outermost has committed.
+    pending: RefCell<Vec<(TextKey, Text)>>,
+    /// How many of those there were as each scope opened.
+    marks: Vec<usize>,
     db: Connection,
     /// How many scopes of writes are open, one within another ([`Storage::open_scope`]): none while each write makes a
     /// transaction of its own.
@@ -1269,6 +1283,31 @@ impl Store {
         }
     }
 
+    /// Leaves to their rows the texts written by a write that went through: at once where no scope is open, and else
+    /// once the outermost has committed.
+    fn leave(&mut self, wrote: Vec<(TextKey, Text)>) {
+        self.pending.get_mut().extend(wrote);
+        if self.scopes == 0 {
+            self.left();
+        }
+    }
+
+    /// Puts each pending text out of memory, its row being committed.
+    fn left(&mut self) {
+        let pending = std::mem::take(self.pending.get_mut());
+        if let Some(texts) = &self.texts {
+            for (key, text) in pending {
+                text.stow(key, texts.clone());
+            }
+        }
+    }
+
+    /// Where a read or a comparison may leave a text in its row: nowhere inside a scope, whose rows the texts' own
+    /// connection does not see yet.
+    fn leaving(&self) -> Option<&TextsAt> {
+        self.texts.as_ref().filter(|_| self.scopes == 0)
+    }
+
     /// Refuses where a scope is open and the database ended its transaction by itself: what was written in the scope is
     /// lost, and a write made now would be kept alone, outside it.
     fn held(&self) -> Result<(), Fault> {
@@ -1302,6 +1341,12 @@ impl Store {
         store
             .db
             .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+        // A database with no file of its own has none another connection could read.
+        let mut store = store;
+        // default: a database with no file of its own leaves each work its texts.
+        if let Some(at) = store.db.path().filter(|at| !at.is_empty()).map(str::to_string) {
+            store.read_over(Path::new(&at));
+        }
         // A negative size is in KiB.
         store.db.pragma_update(None, "cache_size", -CACHE_KIB)?;
         // The engine checkpoints the log beside its loop ([`Checkpoints`]), so that a commit of the loop's does not
@@ -1342,6 +1387,10 @@ impl Store {
             migrate::check_current(&snapshot.db)?;
             let guarded::Snapshot { db, image, .. } = snapshot;
             let result = read(&Store {
+                texts: None,
+                closes: None,
+                pending: RefCell::default(),
+                marks: Vec::new(),
                 db,
                 scopes: 0,
                 not_kept: BTreeSet::new(),
@@ -1376,6 +1425,10 @@ impl Store {
         bring(&tx, &known(), None)?;
         tx.commit()?;
         Ok(Store {
+            texts: None,
+            closes: None,
+            pending: RefCell::default(),
+            marks: Vec::new(),
             db: migrated,
             scopes: 0,
             not_kept: BTreeSet::new(),
@@ -1384,7 +1437,26 @@ impl Store {
 
     /// A store kept in memory alone, for tests.
     pub fn in_memory() -> Result<Store, Fault> {
-        Store::start(Connection::open_in_memory()?, &known(), None)
+        // Named, with a cache the connections of the name share, so that the texts' own connection reads the same
+        // database, also while this one writes: SQLite's memory file system would keep that read waiting out any write.
+        static NAMED: AtomicU64 = AtomicU64::new(0);
+        let at = format!(
+            "file:wf-store-{}-{}?mode=memory&cache=shared",
+            std::process::id(),
+            NAMED.fetch_add(1, Ordering::Relaxed)
+        );
+        let db = Connection::open(&at)?;
+        db.busy_timeout(WAIT)?;
+        let mut store = Store::start(db, &known(), None)?;
+        store.read_over(Path::new(&at));
+        Ok(store)
+    }
+
+    /// Has the store leave the long texts to their rows, read over a connection to the database at this path.
+    fn read_over(&mut self, at: &Path) {
+        let (texts, closes) = texts::source(at);
+        self.texts = Some(texts);
+        self.closes = Some(closes);
     }
 
     fn start(mut db: Connection, known: &[Migration], done: Option<usize>) -> Result<Store, Fault> {
@@ -1400,6 +1472,10 @@ impl Store {
         account_ceilings::retained(&tx)?;
         tx.commit()?;
         Ok(Store {
+            texts: None,
+            closes: None,
+            pending: RefCell::default(),
+            marks: Vec::new(),
             db,
             scopes: 0,
             not_kept: BTreeSet::new(),
@@ -1413,6 +1489,16 @@ impl Store {
     pub fn not_keeping_results_of(mut self, tools: BTreeSet<String>) -> Store {
         self.not_kept = tools;
         self
+    }
+
+    /// Has the texts this store leaves to their rows read through what `through` makes of its source, so that a test
+    /// counts the reads or fails them. It reaches the works loaded or saved after it.
+    #[doc(hidden)]
+    pub fn read_texts_through(
+        &mut self,
+        through: impl FnOnce(std::sync::Arc<dyn work::TextSource>) -> std::sync::Arc<dyn work::TextSource>,
+    ) {
+        self.texts = self.texts.take().map(through);
     }
 }
 
@@ -1501,17 +1587,21 @@ impl Storage for Store {
         dependents: Dependents<'_>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
         let not_kept = self.not_kept.clone();
-        self.write(|db| {
+        let texts = self.leaving().cloned();
+        let mut wrote = Vec::new();
+        let added = self.write(|db| {
             let item = items::add_item(db, item, at)?;
             let depends: Vec<(ItemNumber, ItemChange)> = (dependents.items.iter())
                 .map(|on| (*on, ItemChange::DependsOn(item)))
                 .collect();
             items::change(db, at, dependents.why, dependents.by, &depends)?;
             let work = items::add_work(db, item, flow, at)?;
-            tables::save(db, work, first, &not_kept)?;
+            tables::save(db, work, first, &not_kept, texts.as_ref(), &mut wrote)?;
             mains::settle(db, Some(at), &[])?;
             Ok((item, work))
-        })
+        })?;
+        self.leave(wrote);
+        Ok(added)
     }
 
     fn keep_flow(&mut self, kept: &KeptFlow) -> Result<(), Fault> {
@@ -1535,11 +1625,13 @@ impl Storage for Store {
         by: Option<&Actor>,
     ) -> Result<(), Fault> {
         let not_kept = self.not_kept.clone();
+        let texts = self.leaving().cloned();
+        let mut wrote = Vec::new();
         self.write(|db| {
             items::change(db, at, why, by, changes)?;
             for (work, given) in works {
                 items::known(db, *work)?;
-                tables::save(db, *work, given, &not_kept)?;
+                tables::save(db, *work, given, &not_kept, texts.as_ref(), &mut wrote)?;
             }
             // Each main dependency chosen, by the item it is on and in the order given.
             let chosen: Vec<(ItemNumber, ItemNumber)> = (changes.iter())
@@ -1549,7 +1641,9 @@ impl Storage for Store {
                 })
                 .collect();
             mains::settle(db, Some(at), &chosen)
-        })
+        })?;
+        self.leave(wrote);
+        Ok(())
     }
 
     fn items(&self) -> Result<Vec<Item>, Fault> {
@@ -1566,7 +1660,11 @@ impl Storage for Store {
 
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         items::known(&self.db, work)?;
-        tables::load(&self.db, work)
+        let loaded = tables::load(&self.db, work, self.leaving())?;
+        if self.scopes > 0 {
+            self.pending.borrow_mut().extend(texts::of_work(work.0, &loaded));
+        }
+        Ok(loaded)
     }
 
     fn part(&self, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault> {
@@ -1581,15 +1679,19 @@ impl Storage for Store {
     /// Each call reads of what the store holds of the work only where each of its tables ends (`tables::save`).
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault> {
         let not_kept = self.not_kept.clone();
+        let texts = self.leaving().cloned();
+        let mut wrote = Vec::new();
         self.write(|db| {
             items::known(db, work)?;
             // A cancel or a reopen may move a main dependency, at the time of the last thing that happened to the work;
             // nothing else a work keeps does.
-            if tables::save(db, work, given, &not_kept)? {
+            if tables::save(db, work, given, &not_kept, texts.as_ref(), &mut wrote)? {
                 mains::settle(db, given.time_of(given.tick()), &[])?;
             }
             Ok(())
-        })
+        })?;
+        self.leave(wrote);
+        Ok(())
     }
 
     fn open_scope(&mut self) -> Result<(), Fault> {
@@ -1600,6 +1702,7 @@ impl Storage for Store {
             self.db.execute_batch(&format!("SAVEPOINT scope_{}", self.scopes))?;
         }
         self.scopes += 1;
+        self.marks.push(self.pending.get_mut().len());
         Ok(())
     }
 
@@ -1609,6 +1712,10 @@ impl Storage for Store {
         };
         let held = self.held();
         self.scopes = around;
+        self.marks.pop();
+        if held.is_err() {
+            self.pending.get_mut().clear();
+        }
         held?;
         if around > 0 {
             self.db.execute_batch(&format!("RELEASE scope_{around}"))?;
@@ -1620,8 +1727,10 @@ impl Storage for Store {
             if !self.db.is_autocommit() {
                 self.db.execute_batch("ROLLBACK")?;
             }
+            self.pending.get_mut().clear();
             return Err(fault.into());
         }
+        self.left();
         Ok(())
     }
 
@@ -1630,6 +1739,10 @@ impl Storage for Store {
             return Err(Fault::Scope(Scoping::NoneOpen));
         };
         self.scopes = around;
+        // What the scope wrote or read may be in no row once it is rolled back, and stays held.
+        if let Some(mark) = self.marks.pop() {
+            self.pending.get_mut().truncate(mark);
+        }
         if self.db.is_autocommit() {
             // The database ended the transaction by itself and kept none of it, which is what a rollback asks; but a
             // scope within another lost the writes of the scopes around it with it.

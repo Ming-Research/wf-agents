@@ -13,7 +13,7 @@ use super::test_times::reading;
 use super::*;
 
 /// The policy where every agent's round runs on one model, and a line is worked out from two values at least.
-fn policy() -> driver::Policy {
+pub(super) fn policy() -> driver::Policy {
     driver::Policy {
         samples: 2,
         program: Some("claude".to_string()),
