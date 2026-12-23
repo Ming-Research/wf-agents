@@ -597,6 +597,8 @@ pub enum Plan {
     /// The `n`th save of a work, counting from one, is refused as the store refuses a work that differs from the rows it
     /// keeps ([`divergence`]): nothing is saved and the store stays sound. Every other call is done.
     Diverge { n: usize },
+    /// The first save of a work is refused as [`Plan::Diverge`] refuses one, and every later save fails.
+    DivergeThenFail,
     /// Every call is done, and the work of this number is read from the store without the times of what happened to it,
     /// as no store that checks what it keeps gives it: the engine cannot place its rounds.
     Untimed { work: WorkNumber },
@@ -689,6 +691,16 @@ impl Failing {
                     return Err(divergence());
                 }
                 Ok(())
+            }
+            Plan::DivergeThenFail => {
+                if op != Op::Save {
+                    return Ok(());
+                }
+                calls.failed = true;
+                match nth(&calls, Some(Op::Save)) {
+                    1 => Err(divergence()),
+                    _ => Err(failure()),
+                }
             }
             Plan::Untimed { .. } | Plan::SlotsFail | Plan::RefuseObservations => Ok(()),
         }

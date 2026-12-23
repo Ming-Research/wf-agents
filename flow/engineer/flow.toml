@@ -6,7 +6,7 @@ order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2",
 # The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`,
 # its lines in `lines/`, its named tests in `tests/` and its cells in `cells/`, one file each.
-data = ["start", "background", "dependencies", "running", "asked", "tree", "head", "main", "lot", "test_times", "test_runs", "fork_runs", "expected_files", "protected_reasons", "completion_hold"]
+data = ["start", "background", "dependencies", "running", "asked", "tree", "head", "main", "lot", "test_times", "test_runs", "fork_runs", "expected_files", "protected_reasons", "completion_hold", "merge_first"]
 
 # What the item's card shows the owner of the work, in this order: the page shows what this names, and names no datum
 # of its own.
@@ -40,6 +40,14 @@ reads = ["{each}_questions"]
 [groups]
 plan = ["plan_owner", "plan_agent", "acceptance"]
 change = ["code", "title", "evidence", "tests", "head", "work_result", "completion_submission"]
+
+# A work whose content its code review has passed and that main has then kept from merging into its branch `conflicts`
+# times merges before every other work of its project, for at most `minutes`; `done` is the verdict that says its content
+# is done. `conflicts` and `done` rest on `research/merge-first.md`; `minutes` is chosen, not measured.
+[merge_first]
+conflicts = 10
+minutes = 120
+done = { block = "review_ok", value = "yes" }
 
 # `runs` is how many times in a row one cell may send a cell back: the work waits for the owner at the send that makes
 # this many from one cell, with no pass of that cell between, and sends back by different cells do not add up. Of the

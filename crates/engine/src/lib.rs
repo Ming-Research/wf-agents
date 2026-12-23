@@ -58,6 +58,7 @@ pub use gathering::{gathered_until, gathered_until_of};
 pub use handle::{
     answered_by, at_rest, carried, handle, handle_ended, handle_held, handle_in, handle_then, handle_with,
     handle_with_inputs, letting_go, letting_go_after, passing_before, pending, pending_after, replies_only,
+    write_version,
 };
 pub use held::{held, sends_back};
 pub use work::{

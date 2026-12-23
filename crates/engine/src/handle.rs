@@ -29,6 +29,33 @@ use work::{
 };
 use work::{Text, Unreadable};
 
+/// Writes a version of the block into the work's records as one written from outside the walk is kept: its text, and
+/// the entry that says who wrote it. Gives its place. Nothing is checked or decided here: [`Event::Wrote`] is taken so,
+/// and the driver writes so into a work it decides nothing more of.
+pub fn write_version(
+    work: &mut Work,
+    block: &BlockId,
+    by: Outsider,
+    content: String,
+    matters: bool,
+    value: Option<String>,
+) -> Seq {
+    let at = work.tick();
+    let empty = decide::holds_nothing(value.as_deref(), &content);
+    work.contents.insert((block.clone(), at), content.into());
+    work.records.push_written(Written {
+        block: block.clone(),
+        by,
+        matters,
+        value,
+        empty,
+        said_to: None,
+        exchange: None,
+        at,
+    });
+    at
+}
+
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
 /// it outside the engine, were nothing outside the work to hold it back ([`Room::FREE`], [`Gate::Open`]). Where the
 /// records cannot be those of a work nothing is given: the deciding code says so when asked.
@@ -461,6 +488,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::LeftBehind { .. }
         | Event::SaidSession { .. }
         | Event::BeganOn { .. }
+        | Event::MainConflicted { .. }
         | Event::RestoreKept { .. }
         | Event::RestoreCame { .. }
         | Event::ForkBegan { .. }
@@ -522,19 +550,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 (None, Some(_)) => return Err(Refused::NotAChoice { block }),
                 _ => {}
             }
-            let at = work.tick();
-            let empty = decide::holds_nothing(value.as_deref(), &content);
-            work.contents.insert((block.clone(), at), content.into());
-            work.records.push_written(Written {
-                block: block.clone(),
-                by,
-                matters,
-                value,
-                empty,
-                said_to: None,
-                exchange: None,
-                at,
-            });
+            let at = write_version(work, &block, by, content, matters, value);
             if by == Outsider::Outside {
                 spoken::put_in(flow, work, &block, at, effects)?;
             }
@@ -1296,6 +1312,17 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             let at = work.tick();
             work.began_on.push(BeganOn { at, run, round, head });
+        }
+        Event::MainConflicted { run, main, files } => {
+            if !work.records.run_unended(run) {
+                return Err(Refused::NoRoundUnderWay(run));
+            }
+            // Said again for the same run, as of a run's rounds read back after a stop, it is kept once.
+            if work.main_conflicts.iter().any(|c| c.run == run) {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.main_conflicts.push(work::MainConflict { at, run, main, files });
         }
         Event::RestoreKept {
             run,

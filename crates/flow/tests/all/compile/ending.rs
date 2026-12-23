@@ -84,6 +84,7 @@ fn engineer() -> flow::Compiled {
                 "handed_in",
                 "main",
                 "lot",
+                "merge_first",
                 "start",
                 "running",
                 "head",

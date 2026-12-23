@@ -228,6 +228,7 @@ impl Case {
                     since: Time(3000),
                     passed_over: false,
                 },
+                first: false,
             };
             case.turns.push((WorkNumber(1), vec![wants]));
         }
@@ -285,6 +286,7 @@ impl Case {
                 from: Time(from),
                 until: until.map(Time),
                 stand: Stand::Holds,
+                first: false,
             };
             case.turns.push((WorkNumber(2), vec![holds]));
         }

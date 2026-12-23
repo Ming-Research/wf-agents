@@ -60,6 +60,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "expected_files",
             "protected_reasons",
             "lot",
+            "merge_first",
             "fork_runs",
             "test_runs",
             "tree",

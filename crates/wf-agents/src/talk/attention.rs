@@ -152,6 +152,24 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
         } => {
             return nightly_unknown(project, workflow, reason, *since, now);
         }
+        // Told once, as it begins and as it stops: the words are the flow's.
+        Line::MergesFirst {
+            of,
+            since,
+            words,
+            until,
+        } => {
+            let until = until
+                // default: an end has no time to name.
+                .map_or_else(String::new, |until| format!(" At latest until {}.", utc(until)));
+            return format!(
+                "Item {item} \"{title}\", work {work}, {held} ago: {words}{until}",
+                item = item_number(of.item),
+                title = cut_title(&of.title),
+                work = work_number(of.work),
+                held = duration(now.saturating_sub(*since)),
+            );
+        }
         // The engine moved the agents to another account at a usage limit: told once, as it comes.
         Line::Moved {
             since,
@@ -1701,6 +1719,30 @@ mod tests {
 
     // A line of `wait` for what waits on the owner, and the lines of a halt, give the first line of a reason, say it was
     // cut and where the whole is.
+    // The beginning of a work's merging first says the work, in the flow's words, and the latest time it lasts to; its
+    // end says no time. Fails where the time is left out of the beginning or said of the end.
+    #[test]
+    fn a_line_of_merging_first_names_the_work_and_the_latest_it_lasts() {
+        let line = |words: &str, until| Line::MergesFirst {
+            of: web::attention::Of {
+                work: 5,
+                item: 40,
+                title: "Greet".to_string(),
+            },
+            since: 0,
+            words: words.to_string(),
+            until,
+        };
+        let began = heed(&line("Merges first.", Some(3_600_000)), 0);
+        assert!(began.contains("work W5") && began.contains("Merges first."), "{began}");
+        assert!(
+            began.ends_with(&format!(" At latest until {}.", utc(3_600_000))),
+            "{began}"
+        );
+        let ended = heed(&line("Cannot go on.", None), 0);
+        assert!(ended.ends_with("Cannot go on."), "{ended}");
+    }
+
     #[test]
     fn a_wait_line_cuts_a_reason_and_says_so() {
         let of = |work| web::attention::Of {

@@ -760,7 +760,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// The names of the sources outside a work that write its blocks, which every definition is compiled against:
 /// `dependencies`, `running`, `lot`, `start` and `session`, written by the engine's driver, `running` as whether the
 /// work's item runs changes, `lot` as the work is given its project's turn with the works checked and merged together
-/// with it, `start` as the work first comes to run and
+/// with it, `merge_first` as a work begins or stops merging before the others of its project, `start` as the work first comes to run and
 /// `session` as it begins a new session of a line one of whose cells is given it;
 /// `answer`, written by the engine's loop, a cell's own questions, as a question of it is asked, asked anew or
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;
@@ -779,7 +779,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// other projects said to it; and `answering`, whether the architects answer the owner's questions, written as the
 /// owner turns the switch of it. `overseer` is written by the overseer, the session outside the engine, with
 /// `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
-const SOURCES: [&str; 24] = [
+const SOURCES: [&str; 25] = [
     "answer",
     "answering",
     "architects",
@@ -791,6 +791,7 @@ const SOURCES: [&str; 24] = [
     "head",
     "lot",
     "main",
+    flow::MERGE_FIRST,
     "overseer",
     "owner_waits",
     "protected_reasons",

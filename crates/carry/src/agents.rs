@@ -1228,6 +1228,13 @@ impl Inner {
             },
             false => (None, false),
         };
+        if let Some(CaughtUp {
+            outcome: catch_up::Outcome::Conflict { main, files },
+            ..
+        }) = &main
+        {
+            teller.main_conflicted(main.clone(), files.clone());
+        }
         let moved = match with_main == WithMain::Follows && anew {
             true => match follows::follow(&of.project(), &place, (flow, work, round.run)).await {
                 Ok(moved) => moved,
@@ -5174,6 +5181,7 @@ mod tests {
                 "expected_files",
                 "protected_reasons",
                 "lot",
+                "merge_first",
                 "fork_runs",
                 "test_runs",
                 "tree",
@@ -11253,6 +11261,52 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         };
         let (_, held) = tokio::join!(carried, looked);
         assert!(held, "the round does not hold its work's turn");
+    }
+
+    // A take-in of main that conflicts as a run begins is said to the engine, which keeps it, with main's head and the
+    // files in conflict. Fails where the round says nothing of it.
+    #[tokio::test]
+    async fn a_take_in_of_main_that_conflicts_is_said_to_the_engine() {
+        use crate::git::tests::{Repo, commit, run};
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::new("true");
+        let (agents, mut round) = given_round_of(dir.path(), Work::default());
+        round.cell.takes_main = true;
+        round.cell.follows_main = false;
+        let (of, _) = of_repo(&repo);
+        let projects = [("example".to_string(), Ok(of))].into();
+        agents.inner.projects.set(shared(projects));
+        let place = git::place(&agents.inner.data, &git::tag(&agents.inner.installation), round.work);
+        git::start(&repo.project, &place, "main", "main", ())
+            .await
+            .expect("the work starts");
+        commit(&place.dir, "greeting.txt", "Good night.\n");
+        commit(&repo.project.repo, "greeting.txt", "Good day.\n");
+        let head = run(&repo.project.repo, &["rev-parse", "main"]);
+        let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let teller = RoundReply::new(round.work, round.run, to).teller();
+        let (mut stop, mut testing) = (Stop::never(), None);
+        let carried = agents.inner.carry(&round, &teller, &mut stop, &mut testing);
+        let looked = async {
+            loop {
+                match heard.recv().await.expect("the conflict is said before the round ends") {
+                    service::Message::Happened {
+                        event: engine::Event::MainConflicted { main, files, .. },
+                        ..
+                    } => return (main, files),
+                    service::Message::HappenedAndKept { kept, .. } => {
+                        kept.send(true).expect("the round waits for the answer");
+                    }
+                    _ => {}
+                }
+            }
+        };
+        let said = tokio::select! {
+            biased;
+            said = looked => said,
+            _ = carried => panic!("the round ended and said no conflict"),
+        };
+        assert_eq!(said, (head, vec!["greeting.txt".to_string()]));
     }
 
     // A round this process gave, whose carrying ended and told what came of its try while its reply still waits, is

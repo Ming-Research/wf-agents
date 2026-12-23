@@ -485,6 +485,13 @@ lot and waits for a list of its own. The works of a lot are checked together: wh
 while another work of the lot is past its own, the engine writes the same list into each work again, which checks every
 work of the lot again.
 
+Where the flow has a `[merge_first]` table, a work that main keeps sending back merges first: once its content is done
+and main has failed to merge into its branch the table's number of times, no other work of the project begins a lot until
+it has merged, the table's time is over, or it cannot go on: the engine paused it, it is at a limit that only a person
+lets it past, or it is on hold or out of the running scope while not in the queue. A wait for the owner's answer does
+not end it. The lot that has the turn finishes. One work of a project
+merges first at a time.
+
 A normal stop and a close of the running scope let works already in line finish their checks and merge into main. A
 work that needs an agent or a person gives way. No check or approval is skipped. A work paused by the engine, put on
 hold or left outside the running scope releases its place once its current round ends. The works of its lot can then

@@ -1814,6 +1814,18 @@ CREATE TABLE waited (
 -- found as one row (`work::Keyed`).
 CREATE INDEX waited_in_order ON waited (work);
 
+-- Main could not be merged into the work's branch as the run started: main's head that did not merge (`main`, whole)
+-- and the files in conflict (`files`, JSON). Kept once for each run.
+CREATE TABLE main_conflicts (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    run INTEGER NOT NULL,
+    main TEXT NOT NULL,
+    files TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    UNIQUE (work, run)
+);
+
 -- A round of a line that changes only the project's tests began on this head of the work (`head`, whole; NULL where the
 -- branch held no change of its own), which its carrier read and the engine kept before the round's program was started:
 -- what the round changed is counted from it. A round kept before this was kept has none.

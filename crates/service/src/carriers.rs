@@ -2270,6 +2270,16 @@ impl Teller {
         kept.await.unwrap_or(false)
     }
 
+    /// Main at `main` did not merge into the work's branch before the first round of this run, with these files in
+    /// conflict; said again for the same run, it is kept once.
+    pub fn main_conflicted(&self, main: String, files: Vec<String>) {
+        self.tell(Event::MainConflicted {
+            run: self.run,
+            main,
+            files,
+        });
+    }
+
     /// Keeps the restore of the files the round of this number changed outside the project's tests, before the branch
     /// is touched; gives whether the work kept it now, which is waited for. One owed already as given is not kept
     /// again and gives `false`, so the caller asks only for one the work does not hold yet.

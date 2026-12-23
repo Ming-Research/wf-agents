@@ -650,6 +650,7 @@ mod tests {
                         "handed_in",
                         "head",
                         "lot",
+                        "merge_first",
                         "main",
                         "running",
                         "start",

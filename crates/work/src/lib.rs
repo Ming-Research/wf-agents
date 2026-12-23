@@ -16,6 +16,7 @@ use decide::{BlockId, CellId, HaltId, Hindrance, List, Map, Records, RunId, Seq,
 use serde::{Deserialize, Serialize};
 
 pub mod began_on;
+pub mod conflicts;
 pub mod conversation;
 pub mod filled;
 pub mod flows;
@@ -36,6 +37,7 @@ pub mod time;
 pub mod timed;
 
 pub use began_on::BeganOn;
+pub use conflicts::MainConflict;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{FORK, FORK_RUNS, Gave, RUN_TESTS, TEST_RUNS, VERSION};
@@ -145,6 +147,8 @@ pub struct Work {
     /// The head of the work each round of a line that changes only the project's tests began on, in order (module
     /// [`began_on`]).
     pub began_on: List<BeganOn>,
+    /// Each time main did not merge into the work's branch as a run started, in order (module [`conflicts`]).
+    pub main_conflicts: List<MainConflict>,
     /// Each restore of files a round changed outside the project's tests that the engine is to make, and what came of
     /// each, in order (module [`restores`]).
     pub restores: List<Restore>,
@@ -315,6 +319,7 @@ macro_rules! own_lists {
             $w.paid,
             $w.fork_began,
             $w.began_on,
+            $w.main_conflicts,
             $w.restores,
             $w.restored,
             $w.timed,
@@ -392,6 +397,7 @@ impl Work {
             paid,
             fork_began,
             began_on,
+            main_conflicts,
             restores,
             restored,
             workflow_cancellations,
@@ -440,6 +446,7 @@ impl Work {
             paid: paid.clone(),
             fork_began: fork_began.clone(),
             began_on: began_on.clone(),
+            main_conflicts: main_conflicts.clone(),
             restores: restores.clone(),
             restored: restored.clone(),
             workflow_cancellations: workflow_cancellations.clone(),
@@ -501,6 +508,7 @@ impl Work {
         hold(&mut self.paid, place, |e| e.at);
         hold(&mut self.fork_began, place, |e| e.at);
         hold(&mut self.began_on, place, |e| e.at);
+        hold(&mut self.main_conflicts, place, |e| e.at);
         hold(&mut self.restores, place, |e| e.at);
         hold(&mut self.restored, place, |e| e.at);
         hold(&mut self.timed, place, |e| e.at);
@@ -543,6 +551,7 @@ impl Work {
             && self.paid.held_from() == 0
             && self.fork_began.held_from() == 0
             && self.began_on.held_from() == 0
+            && self.main_conflicts.held_from() == 0
             && self.restores.held_from() == 0
             && self.restored.held_from() == 0
             && self.timed.held_from() == 0

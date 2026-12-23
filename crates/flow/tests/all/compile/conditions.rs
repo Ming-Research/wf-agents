@@ -360,3 +360,37 @@ fn the_last_cell_whose_act_ends_the_work_has_no_condition() {
     let source = edit(valid(), "cells/merge.toml", "kind = \"engine\"", when);
     assert_eq!(faults(&source), [at("cells/merge.toml", "when", EndHasCondition)]);
 }
+
+#[test]
+fn when_a_work_merges_first_names_a_value_of_a_choice_and_needs_the_data_the_engine_writes() {
+    let said = |block: &str, value: &str| {
+        let table = format!(
+            "[merge_first]\nconflicts = 1\nminutes = 1\ndone = {{ block = \"{block}\", value = \"{value}\" }}\n\n[limits]"
+        );
+        edit(valid(), "flow.toml", "[limits]", &table)
+    };
+    let no_data = NoSuchData {
+        name: "merge_first".to_string(),
+    };
+    let no_block = NoSuchBlock {
+        block: "nowhere".to_string(),
+    };
+    assert_eq!(
+        faults(&said("nowhere", "yes")),
+        [
+            at("flow.toml", "merge_first.done", no_block),
+            at("flow.toml", "merge_first", no_data.clone()),
+        ]
+    );
+    let not_a_value = NotAValue {
+        block: "needs_design".to_string(),
+        is: "maybe".to_string(),
+    };
+    assert_eq!(
+        faults(&said("needs_design", "maybe")),
+        [
+            at("flow.toml", "merge_first.done", not_a_value),
+            at("flow.toml", "merge_first", no_data),
+        ]
+    );
+}

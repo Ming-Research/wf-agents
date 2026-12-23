@@ -53,8 +53,15 @@ A work holds a slot of its project from its first round of a cell that takes one
 A project's slots may be 0: then no round of its works that takes a slot begins, and of its agents only its architect, whose cells take none, runs.
 - replaced: At least one slot for each project was on main; the owner changed it, because a project's architect must be able to organise its policy and items while no other work of the project runs, and holds keep a project back whole, the architect included.
 
+### decision a-work-main-keeps-sending-back-merges-first
+A work whose content is done, once main has kept it from merging the flow's number of times, merges first: for a limited time its project begins no other lot, and pauses no work.
+- replaced: The overseer closing every item and opening that one by hand was on main; the owner changed it, because works with no conflict with it stopped for nothing, as they would were the whole engine paused.
+- rejected: the owner proposed also trying it against each unmerged work and pausing those that conflict; the owner rejected it, because the others would lose progress and the engine would need a mechanism to try and pause, though their later conflict may then be larger.
+- rejected: an agent proposed that works wait for one another at any conflict; the owner rejected it, because 27 works running together would fall to about 14, and most conflicts happen once and are cheap (data: `research/merge-first.md`).
+- rejected: an agent proposed telling engineers ahead which works collide in which file; the owner rejected it, because they change what they must anyway, so only tokens would be spent.
+
 ### decision a-project-checks-and-merges-a-lot-at-a-time
-A project checks and merges up to `lot_most` works together in order of waiting; one held or closed once in the queue goes on to merge, and one the engine paused gives up its turn.
+A project checks and merges up to `lot_most` works in order of waiting, or one merging first alone; one held or closed in the queue goes on, one the engine paused gives up its turn.
 - rejected: an agent proposed that a work put on hold leave the check and merge queue at once, while one out of the running scope merges; the owner rejected it, because the two rules would differ, and the other works of its lot would be listed and checked again, one more check of 8 to 9 minutes.
 - replaced: One work of a project at a time at the cells that take the turn was on main; the owner changed it, because each check and merge takes 8 to 9 minutes, so a project merged at most about 7 works an hour however many slots ran.
 - rejected: an agent proposed naming the works checked together a train, as GitLab's merge train; the owner rejected it, because a merge train usually means a queue run ahead of time, which was decided against, and it would be taken for one.

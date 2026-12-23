@@ -54,6 +54,8 @@ pub struct Compiled {
     pub groups: BTreeMap<String, Vec<String>>,
     /// The limits of the flow as a whole.
     pub limits: Limits,
+    /// When a work of the flow merges first; none where none does.
+    pub merge_first: Option<MergeFirst>,
     /// What the engine says to the owner of why a work waits on them and why it paused a work, as the file beside the
     /// flows says it ([`crate::agents::WAITS_FILE`]); every text empty where there is no such file, a flow the engine
     /// refuses to run (crate `driver`, `faults`).
@@ -271,6 +273,21 @@ pub struct Line {
     /// Its `entry_kinds`, as written: the kinds of the design tree's entries whose files its system prompt holds
     /// whole.
     pub entry_kinds: Vec<String>,
+}
+
+/// The source of the block the engine writes of whether a work merges first.
+pub const MERGE_FIRST: &str = "merge_first";
+
+/// When a work that main keeps sending back merges before the others of its project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeFirst {
+    /// How many times main must fail to merge into its branch, after the verdict, before it merges first.
+    pub conflicts: u32,
+    /// The longest it merges first, in minutes.
+    pub minutes: u32,
+    /// The verdict that says its content is done: this block, saying `value`.
+    pub done: BlockId,
+    pub value: String,
 }
 
 /// The limits of everything that repeats, for a cell that sets none of its own.
@@ -1011,6 +1028,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
     let card = def.compiled_card(&mut faults);
     def.check_engine_asks_in(&mut faults);
     check_earlier_ids(&parsed.earlier_ids, &mut faults);
+    let merge_first = def.merge_first(&mut faults);
 
     let mut cells = Vec::new();
     let mut specs = Vec::new();
@@ -1187,6 +1205,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         card,
         root: parsed.root,
         holds_review_hours,
+        merge_first,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
         owner_only_questions: parsed.owner_only_questions.clone(),
         completion_hold_question: parsed.completion_hold_question.clone(),
@@ -1589,6 +1608,7 @@ impl From<FlowFile> for FlowDef {
             groups: flow.groups,
             engine_asks_in: flow.engine_asks_in,
             earlier_ids: flow.earlier_ids,
+            merge_first: flow.merge_first,
         }
     }
 }
@@ -2320,6 +2340,50 @@ impl<'a> Definition<'a> {
                 faults.push(self.places.use_fault(name, what));
             }
         }
+    }
+
+    /// When a work merges first, as `flow.toml` says, with the faults of what it names: a verdict the flow declares, by
+    /// a value it offers, and a block the engine writes.
+    fn merge_first(&self, faults: &mut Vec<Fault>) -> Option<MergeFirst> {
+        let said = self.flow.merge_first.as_ref()?;
+        let mut limit = |field: &str, value: i64| {
+            // default: as the flow's other limits, 0 only after its fault, and a flow with a fault is no flow.
+            count(value).unwrap_or_else(|what| {
+                faults.push(fault(FLOW_FILE, field, what));
+                0
+            })
+        };
+        let conflicts = limit("merge_first.conflicts", said.conflicts);
+        let minutes = limit("merge_first.minutes", said.minutes);
+        let done = &said.done;
+        let wrong = match self.flow.blocks.get(&done.block) {
+            None => Some(FaultKind::NoSuchBlock {
+                block: done.block.clone(),
+            }),
+            // default: a block with no values offers none, so no value of it can be named.
+            Some(declared) if !declared.values.iter().flatten().any(|v| *v == done.value) => {
+                Some(FaultKind::NotAValue {
+                    block: done.block.clone(),
+                    is: done.value.clone(),
+                })
+            }
+            Some(_) => None,
+        };
+        if let Some(what) = wrong {
+            faults.push(fault(FLOW_FILE, "merge_first.done", what));
+        }
+        if !(self.flow.blocks.values()).any(|b| b.outside.as_deref() == Some(MERGE_FIRST)) {
+            let what = FaultKind::NoSuchData {
+                name: MERGE_FIRST.to_string(),
+            };
+            faults.push(fault(FLOW_FILE, "merge_first", what));
+        }
+        Some(MergeFirst {
+            conflicts,
+            minutes,
+            done: BlockId(done.block.clone()),
+            value: done.value.clone(),
+        })
     }
 
     /// The faults of the groups of blocks: a group of no block, one with the name of a block or a datum of the flow,

@@ -175,7 +175,9 @@ pub(crate) fn turns_differ(a: &[TurnSpan], b: &[TurnSpan]) -> Option<Time> {
 /// Of the same stretch of the turn in two copies, the earlier of its ends where it stands alike and ends otherwise;
 /// none where it stands otherwise, which differs from its start.
 fn turn_differ(x: &TurnSpan, y: &TurnSpan) -> Option<Time> {
-    (x.stand == y.stand).then(|| ended(x.until, y.until)).flatten()
+    ((x.stand, x.first) == (y.stand, y.first))
+        .then(|| ended(x.until, y.until))
+        .flatten()
 }
 
 /// The earliest time the stretches of the turn of the works of `project` differ between two copies.
@@ -305,6 +307,7 @@ mod tests {
                 from: Time(9_000),
                 until: until.map(Time),
                 stand,
+                first: false,
             };
             (None, WorkNumber(9), vec![span])
         };
@@ -388,6 +391,7 @@ mod tests {
             from: Time(1_000 * k),
             until: Some(Time(until)),
             stand: Stand::Holds,
+            first: false,
         };
         let project = Some("trial".to_string());
         let base = HeldAll {

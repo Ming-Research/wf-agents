@@ -23,6 +23,7 @@ import {
   pausedWords,
   stateOf,
   stateWords,
+  mergesFirstWords,
   stoppedAt,
   waitsItsTurn,
 } from './words';
@@ -127,7 +128,7 @@ export function pauseDiffers(work: Pick<Summary, 'state' | 'now' | 'cells' | 'wa
 /// states, which holds the state alone (principle a-column-holds-what-is-alike); and its pause where the state says
 /// something else.
 export function NowLine({ work, why = true }: {
-  work: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy'>;
+  work: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy' | 'mergesFirstUntil'>;
   why?: boolean;
 }) {
   const now = useNow(callsWaited(work).length > 0);
@@ -137,6 +138,7 @@ export function NowLine({ work, why = true }: {
       <span className="now-dot" aria-hidden="true" />
       <span className="now-words">{words}</span>
       {pauseDiffers(work) && <span className="now-paused">{pausedWords(work.pausedBy)}</span>}
+      {work.mergesFirstUntil !== undefined && <span className="now-first">{mergesFirstWords(work.mergesFirstUntil)}</span>}
     </span>
   );
 }

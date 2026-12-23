@@ -102,6 +102,15 @@ pub struct Attention {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Line {
+    /// A work began to merge before the others of its project, or stopped before it ended, at this time, in the words
+    /// of its flow. Told once, as it comes.
+    MergesFirst {
+        of: Of,
+        since: u64,
+        words: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<u64>,
+    },
     /// Work is waiting because this account reached an owner's usage ceiling.
     UsageCeiling {
         account: String,
@@ -593,6 +602,7 @@ impl Line {
                 (21, 0, joined.as_str())
             }
             Line::Requests { of, project, .. } => (22, of.work, project.as_str()),
+            Line::MergesFirst { of, .. } => (25, of.work, ""),
         };
         Hash::new().bytes([kind]).num(work).bytes(name.bytes()).finish()
     }
@@ -747,6 +757,10 @@ impl Line {
                     hash.num(waited.item).kind(&waited.why);
                 }
             }
+            // A beginning is told from an end by its words, and each from another by the time it was written.
+            Line::MergesFirst { words, .. } => {
+                hash.text(words);
+            }
             // A request made or answered changes how many stand, which is what the overseer acts on.
             Line::Requests { project, requests, .. } => {
                 hash.text(project).num(*requests);
@@ -774,6 +788,7 @@ impl Line {
             | Line::NightlyUnknown { since, .. }
             | Line::Observed { since, .. }
             | Line::Moved { since, .. }
+            | Line::MergesFirst { since, .. }
             | Line::Fault { since, .. }
             | Line::Broken { since, .. }
             | Line::Stalled { since, .. }
@@ -994,6 +1009,19 @@ pub(crate) fn gather(
             },
             came: moved.at,
             work: 0,
+        });
+    }
+    for said in driver.merge_first_said_since(from) {
+        let item = item_of_work(cache, driver, said.work.0)?;
+        gathered.told.push(Told {
+            line: Line::MergesFirst {
+                of: of_item(&item),
+                since: said.at.0,
+                words: said.words,
+                until: said.until.map(|time| time.0),
+            },
+            came: said.at,
+            work: said.work.0,
         });
     }
     for (work, since) in driver.settled_ended_since(from) {

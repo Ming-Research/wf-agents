@@ -25,11 +25,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{Flow, RunId, TurnWait, comes_to_turn_before, keeps_turn_before, keeps_wanting_before, pause_before};
+use decide::{
+    BlockId, Flow, RunId, TurnWait, comes_to_turn_before, keeps_turn_before, keeps_wanting_before, pause_before,
+};
 use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
 
 use crate::held_all::{self, HeldChanged};
+use crate::merge_first;
 
 /// How a work stands as to the turn of its project, from the stretches of its records.
 #[derive(Clone, Debug, Default)]
@@ -60,9 +63,14 @@ pub(crate) enum Stood {
 impl Turned {
     /// Works out again how the work stands, as it grew: each moment added since is decided once, and what is decided of
     /// the records now. A work that is not going on, or that no flow decides, holds and wants nothing now.
-    pub fn update(&mut self, flow: &Flow, work: &Work, going: bool) {
+    pub fn update(&mut self, flow: &Flow, work: &Work, firsts: Option<&BlockId>, going: bool) {
         let r = &work.records;
         let moments = &work.moments;
+        // The versions that say whether the work merges first, read where the flow says when one does.
+        let firsts = firsts
+            .map(|block| merge_first::versions(work, block))
+            // default: a flow that does not say has no work that merges first.
+            .unwrap_or_default();
         if self.seen > moments.len() {
             self.clear();
         }
@@ -98,7 +106,7 @@ impl Turned {
             // Since when the work has wanted the turn without a break, where it did at the moment before.
             let wanted = open.and_then(|span| match span.stand {
                 Stand::Wants { since, .. } => Some(since),
-                Stand::Holds => None,
+                Stand::Holds | Stand::Out => None,
             });
             let stand = if held {
                 Some(Stand::Holds)
@@ -118,7 +126,10 @@ impl Turned {
                         passed_over: pause_before(r, after).is_some(),
                     })
             };
-            if open.map(|span| span.stand) != stand {
+            // A work that is not going on merges first no more, whatever ended it.
+            let first = (after.is_some() || going) && merge_first::said_first(&firsts, r, after);
+            let stand = stand.or(first.then_some(Stand::Out)).map(|stand| (stand, first));
+            if open.map(|span| (span.stand, span.first)) != stand {
                 // A stretch that began at this very time lasted no time and is taken back, so that no stretch is empty
                 // (the engine pauses the works going on as it opens and lets them on at the same time); the stretch
                 // before it, where it ended now and stood as the work does now, goes on.
@@ -135,13 +146,16 @@ impl Turned {
                 } else if let Some(last) = self.spans.last_mut().filter(|span| span.until.is_none()) {
                     last.until = Some(at);
                 }
-                if let Some(stand) = stand {
-                    match (self.spans.last_mut()).filter(|span| span.until == Some(at) && span.stand == stand) {
+                if let Some((stand, first)) = stand {
+                    let same =
+                        |span: &&mut TurnSpan| span.until == Some(at) && (span.stand, span.first) == (stand, first);
+                    match (self.spans.last_mut()).filter(same) {
                         Some(before) => before.until = None,
                         None => self.spans.push(TurnSpan {
                             from: at,
                             until: None,
                             stand,
+                            first,
                         }),
                     }
                 }
@@ -199,7 +213,17 @@ pub(crate) fn in_order(spans: Vec<TurnSpan>) -> Vec<TurnSpan> {
 /// How a work stood as to the turn at a time, from its stretches in order, which do not overlap; at the stretch still
 /// open where no time is given.
 pub(crate) fn stood(spans: &[TurnSpan], at: Option<Time>) -> Option<Stood> {
-    let span = match at {
+    let span = span_at(spans, at)?;
+    match span.stand {
+        Stand::Holds => Some(Stood::Holds { from: span.from }),
+        Stand::Wants { since, passed_over } => Some(Stood::Wants { since, passed_over }),
+        Stand::Out => None,
+    }
+}
+
+/// The stretch of a time, or the one still open where no time is given.
+fn span_at(spans: &[TurnSpan], at: Option<Time>) -> Option<&TurnSpan> {
+    match at {
         None => spans.last().filter(|span| span.until.is_none()),
         Some(at) => {
             let after = spans.partition_point(|span| span.from <= at);
@@ -208,11 +232,7 @@ pub(crate) fn stood(spans: &[TurnSpan], at: Option<Time>) -> Option<Stood> {
                 .map(|last| &spans[last])
                 .filter(|span| span.until.is_none_or(|until| at < until))
         }
-    }?;
-    Some(match span.stand {
-        Stand::Holds => Stood::Holds { from: span.from },
-        Stand::Wants { since, passed_over } => Stood::Wants { since, passed_over },
-    })
+    }
 }
 
 /// Which works had the turn to check and merge in a project at a time, from how its works stood then, as the stretches
@@ -247,8 +267,10 @@ pub(crate) fn whose(works: impl IntoIterator<Item = (WorkNumber, Option<Stood>)>
         .map(|(_, number)| vec![number])
 }
 
-/// What keeps the work from the turn, where `lot` is the lot that has it in the work's project: the first work of that
-/// lot and since when the work has wanted the turn; none where the work is in the lot, or no lot has it, or the work
+/// What keeps the work from the turn, where `lot` is the lot that has it in the work's project and `first` the work of
+/// the project that merges first: the first work of that lot, or with no lot the work that merges first, whether that
+/// work merges first, and since when the work has wanted the turn; none where the work is in the lot, or no lot has it
+/// and no other work merges first, or the work
 /// stands neither holding nor wanting it, which the walk of the records the work stands on does not bring to a cell
 /// that takes it. The one reading of both that the walk, what holds a work back, the page and the bar of a work all
 /// take.
@@ -260,9 +282,12 @@ pub(crate) fn standing_of(
     work: WorkNumber,
     stood: Option<Stood>,
     coming: Option<Time>,
+    first: Option<WorkNumber>,
 ) -> Option<TurnWait> {
-    let lot = lot.filter(|lot| !lot.contains(&work))?;
-    let holder = lot.first()?;
+    if lot.is_some_and(|lot| lot.contains(&work)) {
+        return None;
+    }
+    let holder = (lot.and_then(<[WorkNumber]>::first).copied()).or(first.filter(|first| *first != work))?;
     let since = match stood {
         Some(Stood::Wants { since, .. }) => since,
         // A work that holds the turn and is in no lot, as records kept before one work alone could hold it can say,
@@ -273,6 +298,7 @@ pub(crate) fn standing_of(
     Some(TurnWait {
         holder: holder.0,
         since: since.0,
+        first: first == Some(holder),
     })
 }
 
@@ -284,8 +310,10 @@ pub(crate) fn standing_at<'a>(
     work: WorkNumber,
 ) -> Option<TurnWait> {
     let mut mine = None;
+    let mut firsts: Vec<(Time, WorkNumber)> = Vec::new();
     let stands: Vec<(WorkNumber, Option<Stood>)> = (works.into_iter())
         .map(|(number, spans)| {
+            firsts.extend((span_at(spans, Some(at)).filter(|span| span.first)).map(|span| (span.from, number)));
             let stood = stood(spans, Some(at));
             if number == work {
                 mine = stood;
@@ -293,7 +321,18 @@ pub(crate) fn standing_at<'a>(
             (number, stood)
         })
         .collect();
-    standing_of(whose(stands).as_deref(), work, mine, None)
+    let first = firsts.into_iter().min().map(|(_, number)| number);
+    // As the lot is chosen ([`crate::lot::choose`]): while a work merges first, a lot that holds the turn goes on and
+    // no other begins.
+    let held = stands
+        .iter()
+        .any(|(_, stood)| matches!(stood, Some(Stood::Holds { .. })));
+    let lot = whose(
+        stands
+            .into_iter()
+            .filter(|(number, _)| held || first.is_none_or(|first| first == *number)),
+    );
+    standing_of(lot.as_deref(), work, mine, None, first)
 }
 
 /// Each stretch of each work of each project that held or wanted the turn, kept by its project in the order of the
@@ -538,6 +577,7 @@ mod tests {
                     since: Time(500),
                     passed_over: false,
                 },
+                first: false,
             }],
             seen: 0,
             changed: None,
@@ -574,7 +614,7 @@ mod tests {
         assert!(work.moments.len() >= 20, "{} moments", work.moments.len());
         let built = decide::indexes_built();
         let mut turned = Turned::default();
-        turned.update(&flow.flow, &work, true);
+        turned.update(&flow.flow, &work, None, true);
         assert!(
             decide::indexes_built() - built <= 1,
             "{} indexes built for {} moments",
@@ -592,6 +632,7 @@ mod tests {
                 since: Time(since),
                 passed_over,
             },
+            first: false,
         }
     }
 
@@ -610,22 +651,30 @@ mod tests {
         // The first is kept from it by the second, since 100, whether or not its pause passes it over.
         let kept_from = |at| {
             let works = both(at);
-            standing_of(whose(works).as_deref(), WorkNumber(1), works[0].1, None)
+            standing_of(whose(works).as_deref(), WorkNumber(1), works[0].1, None, None)
         };
-        let since_100 = Some(TurnWait { holder: 2, since: 100 });
+        let since_100 = Some(TurnWait {
+            holder: 2,
+            since: 100,
+            first: false,
+        });
         assert_eq!(kept_from(Some(Time(350))), since_100);
         assert_eq!(kept_from(None), since_100);
         assert_eq!(kept_from(Some(Time(250))), None, "it has the turn itself");
         // A work that stands neither holding nor wanting is kept by nothing, and the work that has the turn by none.
         let second = [WorkNumber(2)];
-        assert_eq!(standing_of(Some(&second), WorkNumber(1), None, None), None);
+        assert_eq!(standing_of(Some(&second), WorkNumber(1), None, None, None), None);
         // Unless the thing the walk is asked ahead for, taken at 400, brings it to the turn: it wants it from then.
         assert_eq!(
-            standing_of(Some(&second), WorkNumber(1), None, Some(Time(400))),
-            Some(TurnWait { holder: 2, since: 400 })
+            standing_of(Some(&second), WorkNumber(1), None, Some(Time(400)), None),
+            Some(TurnWait {
+                holder: 2,
+                since: 400,
+                first: false
+            })
         );
         assert_eq!(
-            standing_of(Some(&[WorkNumber(1)]), WorkNumber(1), stood(&paused, None), None),
+            standing_of(Some(&[WorkNumber(1)]), WorkNumber(1), stood(&paused, None), None, None),
             None
         );
     }
@@ -656,7 +705,7 @@ mod tests {
         let both = at([holds(9), holds(5), None]);
         assert_eq!(both, Some(vec![WorkNumber(2), WorkNumber(1)]));
         assert_eq!(
-            standing_of(both.as_deref(), WorkNumber(1), holds(9), None),
+            standing_of(both.as_deref(), WorkNumber(1), holds(9), None, None),
             None,
             "it holds the turn too"
         );
@@ -681,6 +730,7 @@ mod tests {
             from: Time(from),
             until: until.map(Time),
             stand: Stand::Holds,
+            first: false,
         };
         let wants = TurnSpan {
             from: Time(1800),
@@ -689,6 +739,7 @@ mod tests {
                 since: Time(1800),
                 passed_over: false,
             },
+            first: false,
         };
         let ordered = in_order(vec![holds(1000, Some(3000)), holds(2000, Some(1500)), wants]);
         let wanting = TurnSpan {
@@ -718,6 +769,7 @@ mod tests {
             from: Time(from),
             until: until.map(Time),
             stand: Stand::Holds,
+            first: false,
         }
     }
 

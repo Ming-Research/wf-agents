@@ -154,6 +154,7 @@ fn waits_for_the_turn(at: &str, holder: WorkNumber, since: Time) -> Decision {
         on: vec![Waited::Turn(TurnWait {
             holder: holder.0,
             since: since.0,
+            first: false,
         })],
     }
 }
@@ -487,7 +488,8 @@ fn a_work_that_let_go_of_the_turn_waits_for_it_once_its_walk_comes_back_to_the_c
         h.d().held(a),
         Some(Holder::Turn(TurnWait {
             holder: b.0,
-            since: came_back.0
+            since: came_back.0,
+            first: false,
         }))
     );
     assert_eq!(h.d().at_once().lot_of(Some(PROJECT)), Some(&[b][..]));
@@ -903,6 +905,7 @@ fn a_work_that_waited_for_a_work_that_ended_still_draws_the_wait_once_another_ve
         from: a_began,
         until: Some(a_ended),
         stand: work::Stand::Holds,
+        first: false,
     };
     let kept = h.d().work(a).expect("the work is there").work.kept_time.clone();
     assert_eq!(kept.len(), 1);
@@ -1030,6 +1033,7 @@ fn a_work_whose_own_pause_is_set_and_lifted_while_it_waits_for_the_turn_keeps_si
             since: wanted,
             passed_over,
         },
+        first: false,
     };
     assert_eq!(
         turn_spans_of(&h, b).into_iter().take(3).collect::<Vec<_>>(),

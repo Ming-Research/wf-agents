@@ -470,6 +470,9 @@ pub struct Summary {
     /// Which person paused it, where a person did and it was kept: the owner, a session or the architect of a project.
     #[serde(default)]
     pub paused_by: Option<work::Actor>,
+    /// The latest time until which the work merges before the others of its project, where it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merges_first_until: Option<u64>,
     /// What the work does now.
     pub now: Now,
     /// Which state the work is in, worked out once here from `now`, `waits` and `cells` ([`State::of`]): the page and the
@@ -1116,7 +1119,14 @@ pub enum Waited {
     /// waits for it since this time, from when the work first wanted it. The works of a project check and merge in
     /// lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder among them,
     /// or the holder alone.
-    Turn { holder: u64, lot: Vec<u64>, since: u64 },
+    Turn {
+        holder: u64,
+        lot: Vec<u64>,
+        since: u64,
+        /// The holder merges before the others of the project.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first: bool,
+    },
     /// The items the work's item depends on that have not ended, by their numbers: a
     /// precondition only they make hold, as each ends.
     Items { items: Vec<u64> },
@@ -3908,6 +3918,7 @@ impl Summary {
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
+            merges_first_until: driver.merges_first_until(number).map(|time| time.0),
             waits,
             ahead,
             followed: news.followed,
@@ -3959,6 +3970,7 @@ impl Summary {
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
+            merges_first_until: None,
             now,
             state,
             unreadable: true,
@@ -4691,6 +4703,7 @@ impl Now {
                 vec![turn.holder]
             },
             since: turn.since,
+            first: turn.first,
         };
         let held_by_turn = match held {
             Some(Holder::Turn(turn)) => Some(turn),
@@ -11977,6 +11990,7 @@ pub(crate) mod tests {
             from: Time(2000),
             until: Some(Time(6000)),
             stand: work::Stand::Holds,
+            first: false,
         };
         // The work itself wants the turn from the time it was let on until its round began.
         let wants = work::TurnSpan {
@@ -11986,6 +12000,7 @@ pub(crate) mod tests {
                 since: Time(3000),
                 passed_over: false,
             },
+            first: false,
         };
         let elsewhere = (Some("other".to_string()), WorkNumber(3), vec![span]);
         let own = (None, WorkNumber(1), vec![wants]);
@@ -12047,7 +12062,11 @@ pub(crate) mod tests {
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         // Another work of the project holds the turn: the walk of this one waits for it at the writer.
-        let theirs = decide::TurnWait { holder: 7, since: 500 };
+        let theirs = decide::TurnWait {
+            holder: 7,
+            since: 500,
+            first: false,
+        };
         let room = decide::Room {
             turn: Some(theirs),
             ..decide::Room::FREE
@@ -12064,7 +12083,7 @@ pub(crate) mod tests {
             cell: "write".into(),
             run: RunId(1),
         };
-        let now_in = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>, lot: &[u64]| {
+        let now_of = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>, lot: &[u64]| {
             let outages = Outages {
                 agents: None,
                 host: None,
@@ -12082,6 +12101,9 @@ pub(crate) mod tests {
             };
             Now::of(stored.kept(&flow, &on, &work), decision, held, &outages, &[], &others)
         };
+        let now_in = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>, lot: &[u64]| {
+            now_of(decision, held, stopping, lot)
+        };
         let now = |decision: &Decision, held: Option<Holder>, stopping: Option<u64>| {
             now_in(decision, held, stopping, &[7, 9])
         };
@@ -12091,6 +12113,7 @@ pub(crate) mod tests {
                 holder: 7,
                 lot: vec![7, 9],
                 since: 500,
+                first: false,
             }],
         };
         assert_eq!(now(&waits, None, None), Ok(waits_for_it.clone()));
@@ -12101,9 +12124,22 @@ pub(crate) mod tests {
                 holder: 7,
                 lot: vec![7],
                 since: 500,
+                first: false,
             }],
         };
         assert_eq!(now_in(&waits, None, None, &[]), Ok(alone));
+        // The holder that merges first is named so.
+        let first = Now::Waits {
+            at: "write".to_string(),
+            on: vec![Waited::Turn {
+                holder: 7,
+                lot: vec![7],
+                since: 500,
+                first: true,
+            }],
+        };
+        let theirs_first = Holder::Turn(decide::TurnWait { first: true, ..theirs });
+        assert_eq!(now_of(&at_rest, Some(theirs_first), None, &[]), Ok(first));
         // The stop of the engine holds every round, and is said instead.
         let stopped = Now::Waits {
             at: "write".to_string(),

@@ -244,7 +244,7 @@ export type Waited =
   /// The cell waits for it since this time, from when the work first wanted it. The works of a project check and merge
   /// in lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder among
   /// them, or the holder alone.
-  | { kind: 'turn'; holder: number; lot: number[]; since: number }
+  | { kind: 'turn'; holder: number; lot: number[]; since: number; first?: boolean }
   /// The items the work's item depends on that are still open, by their numbers: a precondition only they make hold,
   /// as they end.
   | { kind: 'items'; items: number[] }
@@ -401,6 +401,8 @@ export interface Summary {
   paused: Pauser | null;
   /// Who paused it, where a person did and the engine kept who it was; absent for an engine pause or older data.
   pausedBy?: Actor | null;
+  /** The latest time until which the work merges before the others of its project, where it does. */
+  mergesFirstUntil?: number;
   now: Now;
   /// Which state the work is in, worked out once by the engine from `now`, `waits` and `cells`: the page and the
   /// engine's command line both read it and say it in their own words.

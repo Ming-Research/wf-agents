@@ -283,10 +283,12 @@ impl Stands {
 /// works of it that stay, in its order, then any other work that holds the turn, then the works that have wanted it
 /// longest, the lower number first where two began to want it at one time, up to `most`. A work its own pause holds is
 /// passed over; so is one that left a lot and waits for a list of its own while a work that lot named holds the turn,
-/// so that it is put in no lot with the works it did not merge onto before they have landed or left. A work that cannot
+/// so that it is put in no lot with the works it did not merge onto before they have landed or left. While a work merges
+/// first (`first`), a lot gains no other work: the lot that has the turn stays or loses works, and the next is that work
+/// alone, or none while it does not want the turn. A work that cannot
 /// be listed with others makes a lot of its own: none is put in a lot with it, and where it has waited longer than the
 /// next work to be put in, the filling stops at it, so that it keeps its place and takes the turn alone next.
-pub(crate) fn choose(works: &[Stands], most: usize) -> Option<Vec<WorkNumber>> {
+pub(crate) fn choose(works: &[Stands], most: usize, first: Option<WorkNumber>) -> Option<Vec<WorkNumber>> {
     let of = |number: WorkNumber| works.iter().find(|w| w.number == number);
     let listable = |number: WorkNumber| of(number).is_none_or(|w| w.listable);
     let holds = |number: WorkNumber| of(number).is_some_and(Stands::holds);
@@ -317,6 +319,7 @@ pub(crate) fn choose(works: &[Stands], most: usize) -> Option<Vec<WorkNumber>> {
     }
     let mut waiting: Vec<(Time, WorkNumber)> = (works.iter())
         .filter(|w| !lot.contains(&w.number))
+        .filter(|w| first.is_none_or(|first| w.number == first && lot.is_empty()))
         .filter(|w| !(w.anew && w.list.as_ref().is_some_and(|left| left.iter().any(|n| holds(*n)))))
         .filter_map(|w| Some((w.wanting()?, w.number)))
         .collect();

@@ -18,6 +18,17 @@ fn engineer() -> Compiled {
     compiled(&flow::read(&root().join("engineer")).expect("the engineer's flow is read"))
 }
 
+// The engineer's flow says when a work merges first: after ten conflicts with main once its code review has passed, for
+// at most two hours (research/merge-first.md). Fails where the flow says otherwise or not at all.
+#[test]
+fn the_engineers_flow_merges_first_after_ten_conflicts_once_the_review_has_passed() {
+    let said = engineer().merge_first.expect("the flow says when a work merges first");
+    assert_eq!(
+        (said.conflicts, said.minutes, said.done.as_str(), said.value.as_str()),
+        (10, 120, "review_ok", "yes")
+    );
+}
+
 /// The engineer's flow with its line `engineer` taking the project's principles whole, compiled as [`engineer`] is.
 fn engineer_taking_principles() -> Compiled {
     let mut source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
@@ -44,6 +55,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "expected_files",
             "protected_reasons",
             "lot",
+            "merge_first",
             "fork_runs",
             "test_runs",
             "tree",

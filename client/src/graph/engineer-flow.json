@@ -1858,6 +1858,64 @@
       },
       {
         "default": null,
+        "name": "merge_first",
+        "readBy": {
+          "cells": [],
+          "conditions": [],
+          "shown": true,
+          "tests": []
+        },
+        "values": [
+          "open",
+          "timeout",
+          "stopped"
+        ],
+        "what": "Whether the work merges before every other work of its project: `open` while it does.",
+        "writes": [
+          [
+            "open",
+            [
+              {
+                "piece": "text",
+                "text": "Merges first: no other work of the project begins to merge until this one has, for at most "
+              },
+              {
+                "name": "minutes",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " minutes."
+              }
+            ]
+          ],
+          [
+            "timeout",
+            [
+              {
+                "piece": "text",
+                "text": "No longer merges first: it has not merged in time, and conflicts with main are counted anew."
+              }
+            ]
+          ],
+          [
+            "stopped",
+            [
+              {
+                "piece": "text",
+                "text": "No longer merges first while it cannot go on: it does again once it can, with the conflicts counted so far."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "merge_first",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "mergeable_found",
         "readBy": {
           "cells": [

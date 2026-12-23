@@ -53,6 +53,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.paid.iter().map(|e| e.at));
     places.extend(part.fork_began.iter().map(|e| e.at));
     places.extend(part.began_on.iter().map(|e| e.at));
+    places.extend(part.main_conflicts.iter().map(|e| e.at));
     places.extend(part.restores.iter().map(|e| e.at));
     places.extend(part.restored.iter().map(|e| e.at));
     places.extend(part.timed.iter().map(|e| e.at));
@@ -422,6 +423,13 @@ fn every_list() -> Work {
         round: 1,
         head: Some("c0ffee".to_string()),
     });
+    let place = at(&w);
+    w.main_conflicts.push(work::MainConflict {
+        at: place,
+        run,
+        main: "decade".to_string(),
+        files: vec!["src/lib.rs".to_string(), "README.md".to_string()],
+    });
     let kept = at(&w);
     w.restores.push(work::Restore {
         at: kept,
@@ -590,6 +598,7 @@ fn put(made: &mut Work, part: Work) {
         paid,
         fork_began,
         began_on,
+        main_conflicts,
         restores,
         restored,
         timed,
@@ -723,6 +732,7 @@ fn put(made: &mut Work, part: Work) {
     made.paid.extend(paid);
     made.fork_began.extend(fork_began);
     made.began_on.extend(began_on);
+    made.main_conflicts.extend(main_conflicts);
     made.restores.extend(restores);
     made.restored.extend(restored);
     made.timed.extend(timed);
@@ -800,6 +810,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.paid.len(),
         whole.fork_began.len(),
         whole.began_on.len(),
+        whole.main_conflicts.len(),
         whole.restores.len(),
         whole.restored.len(),
         whole.timed.len(),

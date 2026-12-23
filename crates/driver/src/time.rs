@@ -1840,6 +1840,7 @@ mod tests {
                 since: Time(3000),
                 passed_over: false,
             },
+            first: false,
         };
         vec![(WorkNumber(2), other), (WorkNumber(1), vec![wants])]
     }
@@ -2365,6 +2366,7 @@ mod tests {
                 from: Time(5500),
                 until: Some(Time(5800)),
                 stand: Stand::Holds,
+                first: false,
             }])
         };
         let read = read_both(&flow, &work, &spans, &stops, holds);
@@ -2509,6 +2511,7 @@ mod tests {
             from: Time(from),
             until: until.map(Time),
             stand: Stand::Holds,
+            first: false,
         };
         let rest = [
             stretch(0, 1000, Went::Model),
@@ -2542,6 +2545,7 @@ mod tests {
                 since: Time(since),
                 passed_over,
             },
+            first: false,
         };
         assert_eq!(
             at(vec![wants(2000, 2000, false)]),
@@ -2584,6 +2588,7 @@ mod tests {
                     since: Time(3000),
                     passed_over: false,
                 },
+                first: false,
             };
             vec![
                 (WorkNumber(2), other.into_iter().collect()),
@@ -2594,6 +2599,7 @@ mod tests {
             from: Time(2000),
             until: None,
             stand: Stand::Holds,
+            first: false,
         };
         let to = |other: Option<TurnSpan>| {
             with_kept(&flow, &work, |kept| {
@@ -2649,6 +2655,7 @@ mod tests {
             from: Time(2000),
             until: Some(Time(6000)),
             stand: Stand::Holds,
+            first: false,
         }]);
         let got = with_kept(&flow, &work, |kept| {
             stretches(kept, &[], &[], &[], lent(&turns), Time(9000))
@@ -2664,6 +2671,7 @@ mod tests {
             from: Time(2000),
             until: Some(Time(6000)),
             stand: Stand::Holds,
+            first: false,
         }]);
         let stops = [StopSpan {
             from: Time(3500),
@@ -2862,6 +2870,7 @@ mod tests {
             from: Time(2000),
             until: Some(Time(6000)),
             stand: Stand::Holds,
+            first: false,
         }]);
         let turned = with_kept(&takes_turn, &work, |kept| {
             stretches(kept, &[], &[], &limit, lent(&turns), Time(9000))
@@ -3958,7 +3967,12 @@ mod tests {
                                 passed_over: draw.below(2) == 0,
                             },
                         };
-                        TurnSpan { from, until, stand }
+                        TurnSpan {
+                            from,
+                            until,
+                            stand,
+                            first: false,
+                        }
                     })
                     .collect();
                 (WorkNumber(work), spans)
@@ -4156,6 +4170,7 @@ mod tests {
                         from: Time(d * day + 8 * hour),
                         until: Some(Time(d * day + 9 * hour)),
                         stand: Stand::Holds,
+                        first: false,
                     };
                     (WorkNumber(100 + d), vec![held])
                 })

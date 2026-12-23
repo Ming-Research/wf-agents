@@ -119,7 +119,8 @@
   color: var(--red-text);
 }
 
-.now-paused {
+.now-paused,
+.now-first {
   flex: none;
   color: var(--muted);
   font-size: var(--size-label);

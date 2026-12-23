@@ -1359,7 +1359,11 @@ fn main_moving_into_a_conflict_sends_a_work_waiting_for_main_back_to_the_impleme
 fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_another_work_holds() {
     let mut w = W::planned();
     // Another work of the project, the second, holds the turn, and has since the work began to want it.
-    let theirs = TurnWait { holder: 2, since: 700 };
+    let theirs = TurnWait {
+        holder: 2,
+        since: 700,
+        first: false,
+    };
     w.room = Room {
         turn: Some(theirs),
         ..Room::FREE

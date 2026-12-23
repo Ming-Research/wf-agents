@@ -1339,6 +1339,34 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
         },
     )?
     .into();
+    out.main_conflicts = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, run, main, files FROM main_conflicts WHERE work = ?1 ORDER BY at",
+            End::at("main_conflicts"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                RunId(row.get(1)?),
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        },
+    )?
+    .into_iter()
+    .map(|(at, run, main, files)| {
+        Ok::<_, Fault>(work::MainConflict {
+            at,
+            run,
+            main,
+            files: parse("main_conflicts", &files)?,
+        })
+    })
+    .collect::<Result<Vec<_>, _>>()?
+    .into();
     out.restores = rows(
         db,
         query!(
@@ -2247,6 +2275,7 @@ pub(crate) fn save(
     let pinged = after("pinged", &held.pinged, &given.pinged, |p| p.at)?;
     let fork_began = after("fork_began", &held.fork_began, &given.fork_began, |f| f.at)?;
     let began_on = after("began_on", &held.began_on, &given.began_on, |b| b.at)?;
+    let main_conflicts = after("main_conflicts", &held.main_conflicts, &given.main_conflicts, |c| c.at)?;
     let restores = after("restores", &held.restores, &given.restores, |r| r.at)?;
     let restored = after("restored", &held.restored, &given.restored, |r| r.at)?;
     let forked = after("forked", &held.forked, &given.forked, |f| f.at)?;
@@ -2786,6 +2815,14 @@ pub(crate) fn save(
             db,
             "INSERT INTO began_on (work, at, run, round, head) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![w, b.at.0, b.run.0, b.round, b.head],
+        )?;
+    }
+    for c in main_conflicts {
+        let files = json("main_conflicts", &c.files)?;
+        execute(
+            db,
+            "INSERT INTO main_conflicts (work, at, run, main, files) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, c.at.0, c.run.0, c.main, files],
         )?;
     }
     for r in restores {

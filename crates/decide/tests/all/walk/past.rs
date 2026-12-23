@@ -15,7 +15,11 @@ use super::*;
 /// Another work of the project holds the turn, and no slot is free.
 const HELD: Room = Room {
     slot: false,
-    turn: Some(TurnWait { holder: 2, since: 700 }),
+    turn: Some(TurnWait {
+        holder: 2,
+        since: 700,
+        first: false,
+    }),
     check: None,
 };
 

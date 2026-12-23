@@ -37,6 +37,7 @@ mod loads;
 mod long_texts;
 mod lots;
 mod machine_faults;
+mod merge_first;
 mod moving_on;
 mod not_begun;
 mod opening;

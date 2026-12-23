@@ -229,6 +229,26 @@ pub struct FlowDef {
     pub engine_asks_in: Option<String>,
     /// The table of earlier ids, as `flow.toml` writes it.
     pub earlier_ids: Vec<RenumberingFile>,
+    /// When a work of the flow merges first, as `flow.toml` says.
+    pub merge_first: Option<MergeFirstFile>,
+}
+
+/// `[merge_first]` of `flow.toml`: when a work that main keeps sending back merges before the others of its project.
+#[derive(Clone, Debug, Deserialize)]
+pub struct MergeFirstFile {
+    /// How many times main must fail to merge into its branch, after `done`, before it merges first.
+    pub conflicts: i64,
+    /// The longest it merges first, in minutes.
+    pub minutes: i64,
+    /// The verdict that says its content is done: a block of the flow and the value it says it with.
+    pub done: DoneFile,
+}
+
+/// A block and a value of it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DoneFile {
+    pub block: String,
+    pub value: String,
 }
 
 /// `flow.toml`: what is the flow's as a whole. Its lines, blocks and named tests are each in a file of its own.
@@ -279,6 +299,9 @@ pub struct FlowFile {
     /// the project are on hold, counted from the latest policy the work adopted (decision
     /// `the-architect-looks-at-the-holds-again`). None where the flow says none, and no such entry is written.
     pub holds_review_hours: Option<i64>,
+    /// When a work of the flow that main keeps sending back merges before the others of its project; none where the
+    /// flow says none, and no work does.
+    pub merge_first: Option<MergeFirstFile>,
 }
 
 /// A part the page shows of every work, whatever its flow, that an item's card may name beside the flow's data: the

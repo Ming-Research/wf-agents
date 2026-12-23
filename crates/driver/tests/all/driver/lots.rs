@@ -193,13 +193,13 @@ fn due_in(flow: Compiled, works: usize, most: usize) -> (H, Vec<(ItemNumber, Wor
 }
 
 /// What the driver writes into a work of a lot of these works.
-fn listed(works: &[WorkNumber]) -> String {
+pub(super) fn listed(works: &[WorkNumber]) -> String {
     let names: Vec<String> = works.iter().map(WorkNumber::to_string).collect();
     format!("Together: {}.", names.join(", "))
 }
 
 /// Each version of the lot written into the work, in order.
-fn lists(h: &H, work: WorkNumber) -> Vec<String> {
+pub(super) fn lists(h: &H, work: WorkNumber) -> Vec<String> {
     let kept = h.d().work(work).expect("the work is held");
     let block: BlockId = LOT.into();
     (kept.work.records.written.iter())
@@ -214,7 +214,7 @@ fn lists(h: &H, work: WorkNumber) -> Vec<String> {
 }
 
 /// The rounds begun among what is to be done, each by its work and its cell.
-fn begun(todos: &[Todo]) -> Vec<(WorkNumber, &str)> {
+pub(super) fn begun(todos: &[Todo]) -> Vec<(WorkNumber, &str)> {
     (todos.iter())
         .filter_map(|todo| match &todo.effect {
             Effect::Round { cell, .. } => Some((todo.work, cell.0.as_str())),
@@ -232,7 +232,7 @@ fn stopped(todos: &[Todo]) -> Vec<WorkNumber> {
 }
 
 /// The work that has the turn the work's next round waits for, where the engine holds that round back for it.
-fn kept_from(h: &H, work: WorkNumber) -> Option<WorkNumber> {
+pub(super) fn kept_from(h: &H, work: WorkNumber) -> Option<WorkNumber> {
     match h.d().held(work) {
         Some(Holder::Turn(turn)) => Some(WorkNumber(turn.holder)),
         _ => None,
@@ -240,7 +240,7 @@ fn kept_from(h: &H, work: WorkNumber) -> Option<WorkNumber> {
 }
 
 /// The engine's pause of the work, as after a round of it that failed; gives what is to be done.
-fn pauses(h: &mut H, work: WorkNumber) -> Vec<Todo> {
+pub(super) fn pauses(h: &mut H, work: WorkNumber) -> Vec<Todo> {
     h.on(
         work,
         Event::Paused {

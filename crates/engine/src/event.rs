@@ -218,6 +218,13 @@ pub enum Event {
         round: usize,
         head: Option<String>,
     },
+    /// Main at `main` did not merge into the work's branch before the first round of this run, which is under way, the
+    /// `files` in conflict: the carrier says it before the round's program is started. Kept once for each run.
+    MainConflicted {
+        run: RunId,
+        main: String,
+        files: Vec<String>,
+    },
     /// The engine is to put these files back, which the round of this number of the run, of a line that changes only
     /// the project's tests, changed outside them: kept before the work's branch is touched ([`work::Restore`]). Said
     /// again as it was kept, it is kept once.
@@ -341,6 +348,7 @@ impl Event {
             | Event::Measured { run, .. }
             | Event::SaidSession { run, .. }
             | Event::BeganOn { run, .. }
+            | Event::MainConflicted { run, .. }
             | Event::RestoreKept { run, .. }
             | Event::Returned { run, .. }
             | Event::Failed { run, .. } => Some(*run),

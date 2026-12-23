@@ -423,6 +423,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::LeftBehind { .. } => "LeftBehind",
         Event::SaidSession { .. } => "SaidSession",
         Event::BeganOn { .. } => "BeganOn",
+        Event::MainConflicted { .. } => "MainConflicted",
         Event::RestoreKept { .. } => "RestoreKept",
         Event::RestoreCame { .. } => "RestoreCame",
         Event::Pinged { .. } => "Pinged",

@@ -46,6 +46,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             added: 0,
             paused: None,
             paused_by: None,
+            merges_first_until: None,
             state: if merged { State::Merged } else { State::Stuck },
             now: if merged {
                 Now::Merged { time: None }

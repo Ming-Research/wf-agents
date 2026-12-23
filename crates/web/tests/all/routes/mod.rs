@@ -29,6 +29,7 @@ mod load;
 mod look;
 mod look_accounts;
 mod look_lists;
+mod merge_first;
 mod merging_outside;
 mod nightly;
 mod observations;

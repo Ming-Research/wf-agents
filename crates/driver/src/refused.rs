@@ -56,6 +56,7 @@ impl Source {
             | Event::SaidToRound { run, .. }
             | Event::SaidSession { run, .. }
             | Event::BeganOn { run, .. }
+            | Event::MainConflicted { run, .. }
             | Event::RestoreKept { run, .. }
             | Event::WroteForRound { run, .. } => Source::Round { run: *run },
             Event::Done { halt: call, .. }

@@ -105,6 +105,7 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "expected_files",
             "protected_reasons",
             "lot",
+            "merge_first",
             "fork_runs",
             "test_runs",
             "tree",

@@ -622,6 +622,7 @@ export function waitedWords(waited: Waited): string {
     case 'outside':
       return `${waited.source} to move, before ${waited.cell} runs again: ${waited.why}`;
     case 'turn':
+      if (waited.first === true) return `${workName(waited.holder)}, which merges first, to merge`;
       return waited.lot.length > 1
         ? `the project's turn to check and merge, which ${worksNamed(waited.lot)} have together`
         : `the project's turn to check and merge, which ${workName(waited.holder)} has`;
@@ -739,6 +740,9 @@ function heldRoundWords(s: Pick<Summary, 'now' | 'cells'>): string | null {
 export function stateSaid(s: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   return [stateWords(s, time), heldRoundWords(s)].filter((x) => x !== null && x !== '').join(' · ');
 }
+
+/// What a work's state line says of a work that merges before the others of its project, until `until` at latest.
+export const mergesFirstWords = (until: number): string => `Merges first (until ${clock(until)} at latest)`;
 
 /// What the history of a work on no version kept says over it: why its cells have no titles or lines (decision
 /// `a-works-past-is-drawn-from-its-outline`).
