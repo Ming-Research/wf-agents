@@ -29,7 +29,9 @@ go past. Nothing has to be set for it on the machine.
 
 Run `wf-agents install --data <the data directory>` with the installed program, which the command replaces. It reads
 the installation's settings (`install.toml` in the data directory, or `--settings`), and takes these steps, each only if
-the one before it held; the first three change nothing:
+the one before it held. Run it while the items run, without closing them first: the engine is asked to stop only once the
+new program is downloaded, checked and signed, and a failure before that leaves everything running. The first three steps
+change nothing, and the fourth only a file beside the installed program:
 
 1. It asks GitHub, as the engine's GitHub App, which commit the engine's own project's main is at, and finds the run of
    `build.yml` that built it. Only a run that completed and succeeded is installed: where the head has no run yet (one is
@@ -50,21 +52,22 @@ the one before it held; the first three change nothing:
    engine applies as it starts, they are read from a copy of the store with those migrations done, made in the check's
    own temporary directory and removed with it. A fault stops the install, with the faults said, before the engine is
    touched: a fault it names would keep the new engine from starting, hold a project's works, or stop its calls.
-4. Where an engine runs on the data directory, it asks it to stop, as `wf-agents stop` does, and waits until the engine's
-   process has ended. That is when the engine lets go of the lock on `engine.lock` in the data directory: the command
-   waits on that lock and holds it from then on, and does not take the return of the request to stop, or the engine not
-   answering, for the engine's end. It says the rounds the engine waits for, and then only each round that ends, so that
-   what it says does not grow with the wait. A process that holds the directory and does not answer a request to stop for
-   thirty seconds is no engine to wait for: the command says so and changes nothing; one that lets go of the directory
-   meanwhile is an engine that has ended. A list of faults, or of lines a program said, is cut at twenty, with how many
-   were left out.
-   Before this step it copies the new program beside the installed one and signs it where the settings name an identity
-   ([signing](#signing-the-installed-program)).
-5. With the lock held, it links the installed one as
+4. It copies the new program beside the installed one and signs the copy where the settings name an identity
+   ([signing](#signing-the-installed-program)). Where it cannot, it says why and stops; the engine runs on.
+5. Where an engine runs on the data directory, it asks it to stop, as `wf-agents stop` does, and waits until the
+   engine's process has ended. That is when the engine lets go of the lock on `engine.lock` in the data directory: the
+   command waits on that lock and holds it from then on, and does not take the return of the request to stop, or the
+   engine not answering, for the engine's end. It says the rounds the engine waits for, and then only each round that
+   ends, so that what it says does not grow with the wait. A process that holds the directory and does not answer a
+   request to stop for thirty seconds is no engine to wait for: the command says so and changes nothing; one that lets
+   go of the directory meanwhile is an engine that has ended. A list of faults, or of lines a program said, is cut at
+   twenty, with how many were left out. From the request until the new engine runs, no new agent round begins; the
+   rounds under way and the queued merges finish first, so the items stand still for that long too.
+6. With the lock held, it links the installed one as
    `<program>.before-<its commit>`, and renames the copy over the installed one, so that the path holds a whole program at
    every moment, and holds a new file: copying over the old file makes macOS kill the program at its start (exit code
    137), because it keeps a record of the old file's signature. Of the programs kept this way only the latest stays.
-6. It lets go of the lock. The engine is started again by whatever starts it after it stops, which on the owner's
+7. It lets go of the lock. The engine is started again by whatever starts it after it stops, which on the owner's
    machine is the login item's own restart (`KeepAlive`): that start runs the program at the path again, and one that
    comes while the command holds the lock is refused as a second engine and tried again, within ten seconds of the lock
    being let go. The command waits for the engine to answer, reads from it the commit it was built from (`GET
@@ -205,9 +208,12 @@ with one identity of this machine and one identifier, every build is the same pr
 
 `wf-agents install` then signs the new program with that identity and the identifier `org.ming-research.wf-agents`, and
 checks the signature, before the engine is asked to stop: where it cannot, it says why, and nothing is stopped or
-changed. Without the setting it installs the build unsigned and says so. The install runs as the installed program, which
-may be older than the setting and then ignores it, while an older engine refuses a key it does not know: add it after
-the build that reads it is installed, and the build after that is the first one signed.
+changed. Without the setting it installs the build unsigned and says so. The install runs as the installed program,
+which may be older than the setting and then ignores it, while an older engine refuses a key it does not know: add it
+after the build that reads it is installed, and the build after that is the first one signed.
+
+`codesign` is given 300 seconds. A signing that has not ended by then was most likely waiting at the keychain's dialog:
+with the machine's screen unlocked, run the install again and answer Always Allow, giving the login keychain's password.
 
 ## When a build is not there
 

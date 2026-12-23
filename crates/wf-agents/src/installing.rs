@@ -1,7 +1,7 @@
 //! `wf-agents install`: the build of main's head put in the place of the program that runs the command, and the engine
 //! started on it, as one command (decision a-new-build-is-installed-by-one-command).
 //!
-//! The steps, each only if the one before it held, and the first four change nothing:
+//! The steps, each only if the one before it held; the first three leave the engine and the program as they were:
 //!
 //! 1. The latest run of the build workflow on main is the build of main's head; it is taken only where it succeeded.
 //! 2. Its artifact is downloaded into a new directory of its own, and the program there says it is built from that

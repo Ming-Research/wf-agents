@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use carry::Unrun;
 use carry::building::{Build, Github, TAR};
 use carry::programs::{Purpose, command_std};
 use hyper::Method;
@@ -24,6 +25,11 @@ const IDENTIFIER: &str = "org.ming-research.wf-agents";
 /// How long `codesign` is given to sign or to check a program of some tens of megabytes: it ends in seconds, and one
 /// that waits on the keychain's dialog is left for the owner to answer, which this is long enough for.
 const SIGN_WAIT: Duration = Duration::from_secs(300);
+
+/// What is added where the signing did not end: it was not seen to wait at the dialog, so it is said as most likely.
+const KEYCHAIN_WAITS: &str = "; it was most likely waiting for someone to allow the use of the signing key: with this \
+    machine's screen unlocked, run the install again and choose Always Allow in the keychain's dialog, which asks for \
+    the login keychain's password (docs/installing.md, Signing the installed program)";
 
 /// How long `tar` is given to unpack the artifact, a program of some megabytes: it ends in a second or two, so one that
 /// has not ended in this long is hung and is stopped.
@@ -116,7 +122,7 @@ impl Outside for Real {
     fn stage(&self, program: &Path) -> Result<Staged, String> {
         let staged = stage(&self.program, program)?;
         if let Some(identity) = &self.identity {
-            sign(&self.codesign, identity, &staged).inspect_err(|_| {
+            sign(&self.codesign, identity, &staged, SIGN_WAIT).inspect_err(|_| {
                 // default: the leftover is only a file beside the program, removed by the next install.
                 let _ = std::fs::remove_file(&staged);
             })?;
@@ -188,20 +194,27 @@ pub(super) fn unpack(tar: &[u8], into: &Path) -> Result<PathBuf, String> {
 }
 
 /// Signs the program with this identity of the keychain and the program's identifier, with `codesign` at this path, and
-/// checks the signature.
-pub(super) fn sign(codesign: &Path, identity: &str, program: &Path) -> Result<(), String> {
-    let run = |args: &[&str]| -> Result<(), String> {
+/// checks the signature; each run of it is given this long. A signing that does not end is said to be waiting, most
+/// likely, at the keychain's dialog, and where to answer it: the check that follows uses no key.
+pub(super) fn sign(codesign: &Path, identity: &str, program: &Path, limit: Duration) -> Result<(), String> {
+    let run = |args: &[&str], unended: &str| -> Result<(), String> {
         let mut command = command_std(Purpose::Signing(codesign));
         command.args(args).arg(program);
         let why = |said: String| format!("the new program cannot be signed as {identity}: {said}");
-        let ran = carry::output_blocking(command, &[], SIGN_WAIT).map_err(|e| why(String::from(e)))?;
+        let ran = carry::output_blocking(command, &[], limit).map_err(|unrun| match unrun {
+            Unrun::Timeout(said) => why(format!("{said}{unended}")),
+            Unrun::Cannot(said) => why(said),
+        })?;
         match ran.status.success() {
             true => Ok(()),
             false => Err(why(said_by(&ran.stderr))),
         }
     };
-    run(&["--force", "--sign", identity, "--identifier", IDENTIFIER])?;
-    run(&["--verify", "--strict"])
+    run(
+        &["--force", "--sign", identity, "--identifier", IDENTIFIER],
+        KEYCHAIN_WAITS,
+    )?;
+    run(&["--verify", "--strict"], "")
 }
 
 /// What the program says to `--version`.

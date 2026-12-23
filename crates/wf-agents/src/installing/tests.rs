@@ -535,7 +535,7 @@ fn a_program_is_signed_with_the_identity_and_the_identifier_and_the_signature_ch
     std::fs::set_permissions(&codesign, std::fs::Permissions::from_mode(0o755)).unwrap();
     let program = dir.path().join("wf-agents.new");
     std::fs::write(&program, "new").unwrap();
-    sign(&codesign, "My identity", &program).expect("signed");
+    sign(&codesign, "My identity", &program, Duration::from_secs(30)).expect("signed");
     let program_said = program.display();
     assert_eq!(
         std::fs::read_to_string(&asked).unwrap(),
@@ -545,9 +545,25 @@ fn a_program_is_signed_with_the_identity_and_the_identifier_and_the_signature_ch
         )
     );
     std::fs::write(dir.path().join("refuse"), "").unwrap();
-    let why = sign(&codesign, "My identity", &program).expect_err("no identity");
+    let why = sign(&codesign, "My identity", &program, Duration::from_secs(30)).expect_err("no identity");
     assert!(
         why.contains("My identity") && why.contains("no identity found"),
+        "{why}"
+    );
+    assert!(!why.contains("Always Allow"), "only a signing that did not end: {why}");
+}
+
+// A `codesign` that does not end, as one waiting at the keychain's dialog, is said to be most likely waiting there, and
+// where to allow it. Fails where only its not ending is said.
+#[test]
+fn a_signing_that_does_not_end_is_said_to_wait_most_likely_for_the_keychain_to_be_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let codesign = script(dir.path(), "exec sleep 5");
+    let program = dir.path().join("wf-agents.new");
+    let why = sign(&codesign, "My identity", &program, ms(50)).expect_err("it did not end");
+    assert!(why.contains("My identity") && why.contains("did not end"), "{why}");
+    assert!(
+        why.contains("most likely waiting") && why.contains("screen unlocked") && why.contains("Always Allow"),
         "{why}"
     );
 }
