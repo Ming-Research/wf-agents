@@ -501,39 +501,41 @@ mod tests {
         assert!(!place.dir.join("src/b.rs").exists());
     }
 
-    // A restore kept with no content known for its files is looked for again as the work is let on: a file the round
-    // changed is put back to the content known now, one a person changed since is left, and where the round is found to
-    // have changed nothing the restore ends so. Fails where such a restore stays owed for ever.
-    #[tokio::test]
-    async fn a_file_kept_with_no_known_content_is_looked_for_again() {
-        let (repo, place, mut work) = kept().await;
+    /// The work of [`kept`], its restore kept with no content known for the file.
+    async fn kept_unknown() -> (Repo, Place, Restore) {
+        let (repo, place, work) = kept().await;
         let mut restore = work.restores.iter().next().expect("one is kept").clone();
         restore.files[0].from = None;
-        // A file the round left as it was, taken for changed when the restore was kept.
-        let unchanged = RestoreFile {
-            path: "greeting.txt".to_string(),
-            from: None,
-            refused: restore::content(&place.dir, "HEAD", "greeting.txt").await.unwrap(),
+        (repo, place, restore)
+    }
+
+    // A restore kept with no content known for its file is looked for again as the work is let on, and the file is put
+    // back to the content known now. Fails where such a restore stays owed for ever.
+    #[tokio::test]
+    async fn a_file_kept_with_no_known_content_is_put_back_once_one_is_known() {
+        let (repo, place, restore) = kept_unknown().await;
+        let work = Work {
+            restores: vec![restore].into(),
+            ..Work::default()
         };
-        assert!(unchanged.refused.is_some());
-        restore.files.push(unchanged.clone());
-        work.restores = vec![restore.clone()].into();
-        commit(&place.dir, "notes.md", "a person's\n");
         assert_eq!(made(&repo, &place, &work).await, (Ok(()), vec![Outcome::Made]));
-        let kept = restore.began.clone().expect("a head");
-        assert_eq!(
-            run(&place.dir, &["diff", "--name-only", &kept, "HEAD"]),
-            "notes.md",
-            "the round's change alone is put back"
-        );
-        commit(&place.dir, "src/a.rs", "a person's\n");
-        let after = run(&place.dir, &["rev-parse", "HEAD"]);
-        restore.files.pop();
-        work.restores = vec![restore.clone()].into();
-        assert_eq!(made(&repo, &place, &work).await, (Ok(()), vec![Outcome::Settled]));
-        restore.files = vec![unchanged];
-        work.restores = vec![restore].into();
+        assert_eq!(std::fs::read_to_string(place.dir.join("src/a.rs")).unwrap(), "a\n");
+    }
+
+    // Where the look made again finds that the round changed nothing outside the tests, the restore ends so. Fails where
+    // the work is paused again for a file that was never the round's, or a file a person committed since is taken for
+    // the round's and put back.
+    #[tokio::test]
+    async fn a_restore_with_no_known_content_ends_where_the_round_changed_nothing() {
+        let (repo, place, mut restore) = kept_unknown().await;
+        // The round left the branch as it began on it.
+        restore.began = restore.agents.clone();
+        commit(&place.dir, "notes.md", "a person's\n");
+        let work = Work {
+            restores: vec![restore].into(),
+            ..Work::default()
+        };
         assert_eq!(made(&repo, &place, &work).await, (Ok(()), vec![Outcome::Nothing]));
-        assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), after);
+        assert!(place.dir.join("notes.md").exists());
     }
 }

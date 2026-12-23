@@ -293,8 +293,8 @@ mod tests {
         );
     }
 
-    /// Merges main into the work's branch where the two conflict in this file alone, and resolves it as `text`.
-    fn resolves(place: &Place, file: &str, text: &str) {
+    /// Starts a merge of main in the work's worktree, which stops at a conflict.
+    fn conflicts(place: &Place) {
         let merging = std::process::Command::new("git")
             .arg("-C")
             .arg(&place.dir)
@@ -302,9 +302,6 @@ mod tests {
             .output()
             .expect("git runs");
         assert!(!merging.status.success(), "the two conflict");
-        std::fs::write(place.dir.join(file), text).unwrap();
-        run(&place.dir, &["add", file]);
-        run(&place.dir, &["commit", "-q", "--no-edit"]);
     }
 
     // Where the head the run began on conflicts with the main the run took in, a file in conflict outside the tests is
@@ -318,8 +315,9 @@ mod tests {
         let began = work_head(&place).await;
         commits(&repo.project.repo, "greeting.txt", "Hello, main.\n");
         commits(&repo.project.repo, "README.md", "Read me.\n");
-        resolves(&place, "greeting.txt", "Hello, both.\n");
-        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        conflicts(&place);
+        std::fs::write(place.dir.join("greeting.txt"), "Hello, both.\n").unwrap();
+        run(&place.dir, &["commit", "-q", "-a", "--no-edit"]);
         let (now, tests) = (work_head(&place).await, tests());
         let look = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests).await;
         let named = Outside {
@@ -329,36 +327,60 @@ mod tests {
         assert_eq!(look, Ok(vec![named]));
     }
 
-    // Where the only conflict is in a test, the merge gives the content of every other file: nothing outside the tests
-    // is the run's, a file both main and the work changed included. One the run changed as well is named with a tree
-    // that holds what the merge gives. Fails where one conflict takes the known content from every file.
-    #[tokio::test]
-    async fn a_conflict_in_a_test_leaves_the_content_of_every_other_file_known() {
-        let (repo, place) = started().await;
-        let (test, story) = ("crates/greeting/tests/names.rs", "One.\nTwo.\nThree.\nFour.\nFive.\n");
-        commits(&repo.project.repo, "story.txt", story);
-        run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
-        commits(&place.dir, "story.txt", &story.replace("One.", "One, the work's."));
-        commits(&place.dir, test, "// The work's.\n");
-        let began = work_head(&place).await;
-        commits(
-            &repo.project.repo,
-            "story.txt",
-            &story.replace("Five.", "Five, main's."),
+    /// What the look finds of a run that merged main where the two conflict in a test alone and each changed another
+    /// line of `story.txt`, which the run's merge holds as `story`; with the repository and the work's place. Each
+    /// commit takes both files in one start of git, as a test's starts are most of its time.
+    async fn after_a_conflict_in_a_test(story: &str) -> (Repo, Place, Vec<Outside>) {
+        let repo = Repo::new("true");
+        let main = repo.project.repo.clone();
+        let write = |dir: &Path, test: &str, story: &str| {
+            std::fs::write(dir.join("names.test.ts"), test).unwrap();
+            std::fs::write(dir.join("story.txt"), story).unwrap();
+        };
+        write(&main, "// None.\n", "One.\nTwo.\nThree.\nFour.\nFive.\n");
+        run(&main, &["add", "names.test.ts", "story.txt"]);
+        run(&main, &["commit", "-q", "-m", "Both"]);
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ()).await;
+        let place = started.unwrap().place;
+        write(
+            &place.dir,
+            "// The work's.\n",
+            "The work's.\nTwo.\nThree.\nFour.\nFive.\n",
         );
-        commits(&repo.project.repo, test, "// Main's.\n");
-        resolves(&place, test, "// Both.\n");
-        assert_eq!(found(&repo, &place, began.as_deref()).await, Ok(Vec::new()));
-        let merged = std::fs::read_to_string(place.dir.join("story.txt")).unwrap();
-        commits(&place.dir, "story.txt", "The run's.\n");
-        let (now, tests) = (work_head(&place).await, tests());
-        let look = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests).await;
-        let look = look.expect("the look is made");
-        assert_eq!(look.len(), 1, "{look:?}");
-        assert_eq!(look[0].path, "story.txt");
-        let from = look[0].from.as_deref().expect("a content that clears it");
+        run(&place.dir, &["commit", "-q", "-a", "-m", "The work's"]);
+        write(&main, "// Main's.\n", "One.\nTwo.\nThree.\nFour.\nMain's.\n");
+        run(&main, &["commit", "-q", "-a", "-m", "Main's"]);
+        conflicts(&place);
+        write(&place.dir, "// Both.\n", story);
+        run(&place.dir, &["commit", "-q", "-a", "--no-edit"]);
+        let heads = run(&place.dir, &["rev-parse", "HEAD^1", "HEAD"]);
+        let (began, now) = heads.split_once('\n').expect("two heads");
+        let look = outside(&repo.project, &place, "main", Some(began), Some(now), &tests()).await;
+        (repo, place, look.expect("the look is made"))
+    }
+
+    /// What git makes of `story.txt` in the merge of [`after_a_conflict_in_a_test`].
+    const MERGED: &str = "The work's.\nTwo.\nThree.\nFour.\nMain's.\n";
+
+    // Where the only conflict is in a test, the merge gives the content of every other file, and a file both main and
+    // the work changed is not the run's. Fails where one conflict takes the known content from every file.
+    #[tokio::test]
+    async fn a_run_that_only_resolves_a_conflict_in_a_test_changes_nothing_outside() {
+        let (_repo, _place, found) = after_a_conflict_in_a_test(MERGED).await;
+        assert_eq!(found, []);
+    }
+
+    // The same run that also changed a file outside the tests has it named with a tree that holds what the merge gives.
+    #[tokio::test]
+    async fn a_file_changed_beside_a_conflict_in_a_test_is_named_with_the_merges_content() {
+        let (_repo, place, found) = after_a_conflict_in_a_test("The run's.\n").await;
+        let [file] = found.as_slice() else {
+            panic!("one file is named: {found:?}");
+        };
+        assert_eq!(file.path, "story.txt");
+        let from = file.from.as_deref().expect("a content that clears it");
         let known = git::blob(&place.dir, &format!("{from}:story.txt")).await;
-        assert_eq!(known, Ok(merged));
+        assert_eq!(known.as_deref(), Ok(MERGED));
     }
 
     /// Restores a file the run changed beside the tests from the object the look names, after a later main was taken in
