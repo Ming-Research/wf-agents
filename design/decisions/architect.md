@@ -56,6 +56,10 @@ With answers on, the architect gives reasons and answers all but credentials, po
 The overseer answers a question of a project's rules or design left to the owner only while it leaves under half of all slots with work, the choice can be taken back, and the owner was asked first.
 - replaced: The overseer answering no question of an item was on main; the owner changed it, because one item waiting for the owner's word would stop the whole system while the owner is away.
 
+### decision the-overseer-stops-the-others-so-that-one-item-merges
+The overseer, unasked, closes every other item for at most two hours where a finished item that key work waits for keeps being sent back by what merges into main.
+- replaced: The overseer opening and closing items only on the owner's word was on main; the owner changed it, because an item sent back that badly should be merged first without waiting to be asked.
+
 ### decision the-architects-item-tab-shows-what-it-did-its-talk-its-policy-and-its-notes
 The architect's Item tab shows what it did, its talk, its policy with a draft not yet adopted inside it, and its notes folded; it has no Now, Rounds or Agents section.
 - replaced: An Agents section in the architect's Item tab was on main; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.
