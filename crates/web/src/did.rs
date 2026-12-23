@@ -1149,6 +1149,7 @@ mod tests {
                 writes,
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
             at
         }

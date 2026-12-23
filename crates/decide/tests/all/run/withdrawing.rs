@@ -19,6 +19,7 @@ fn withdrawing(name: &str) -> Round {
             }],
             read: Vec::new(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     }

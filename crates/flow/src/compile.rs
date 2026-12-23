@@ -65,6 +65,8 @@ pub struct Compiled {
     /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
     /// with `--root`, where its project has no root (a project has one), and needs no item of its project over it.
     pub root: bool,
+    /// A return of the flow may name questions its cell waits for, as `flow.toml` says (`named_waits = true`).
+    pub named_waits: bool,
     /// How many hours apart the engine tells a work of the flow that keeps what happened in its project which items of
     /// the project are on hold, counted from the latest policy the work adopted, as `flow.toml` says
     /// (`holds_review_hours`); none where it says none, and no such entry is written.
@@ -1205,6 +1207,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         waits: parsed.waits.clone(),
         card,
         root: parsed.root,
+        named_waits: parsed.named_waits,
         holds_review_hours,
         merge_first,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
@@ -1334,6 +1337,8 @@ struct Parsed {
     earlier_ids: Vec<RenumberingFile>,
     /// Whether an item of the flow stands at a root, as `flow.toml` says.
     root: bool,
+    /// Whether a return of the flow may name questions its cell waits for, as `flow.toml` says.
+    named_waits: bool,
     /// How many hours apart the items on hold are told, as `flow.toml` says.
     holds_review_hours: Option<i64>,
     /// The acts whose files beside the flows declare an ending, with the kind of ending each records.
@@ -1358,6 +1363,7 @@ struct Whole {
     every_agent: EveryAgentFile,
     earlier_ids: Vec<RenumberingFile>,
     root: bool,
+    named_waits: bool,
     holds_review_hours: Option<i64>,
 }
 
@@ -1444,6 +1450,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
             every_agent: flow.every_agent.clone(),
             earlier_ids: flow.earlier_ids.clone(),
             root: flow.root,
+            named_waits: flow.named_waits,
             holds_review_hours: flow.holds_review_hours,
         };
         (whole, FlowDef::from(flow), files)
@@ -1472,6 +1479,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 own,
                 earlier_ids: whole.earlier_ids,
                 root: whole.root,
+                named_waits: whole.named_waits,
                 holds_review_hours: whole.holds_review_hours,
                 ending: files.ending,
                 protected_question: files.asks.as_ref().map(|asks| asks.protected.name.clone()),

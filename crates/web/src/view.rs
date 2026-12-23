@@ -1519,6 +1519,7 @@ mod tests {
                 }],
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             }]
             .into(),
             written: vec![

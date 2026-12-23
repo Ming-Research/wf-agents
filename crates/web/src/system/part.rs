@@ -1775,6 +1775,7 @@ mod tests {
                 writes: Vec::new(),
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
         }
 

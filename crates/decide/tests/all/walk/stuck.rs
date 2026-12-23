@@ -150,6 +150,7 @@ fn one_copy_for_each_block(
             writes,
             dealt_with: Some(dealt_with.to_vec()),
             waits_for: None,
+            waits_for_questions: None,
         });
         leaves_to_cells(&decide::decide_in(flow, &with, decide::Room::FREE))
     };

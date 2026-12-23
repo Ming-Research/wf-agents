@@ -802,6 +802,7 @@ fn a_write_wait_with_unordered_history_does_not_copy_the_work() {
         writes: Vec::new(),
         dealt_with: None,
         waits_for: None,
+        waits_for_questions: None,
     });
     let mut by_cell = work.clone();
     by_cell.records.change_in_place(|lists| {

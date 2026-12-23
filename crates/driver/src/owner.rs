@@ -685,6 +685,7 @@ mod tests {
         let said = Said {
             questions,
             observations: Vec::new(),
+            waits_for_questions: None,
         };
         work.back.insert(
             (RunId(1), 1),
@@ -987,6 +988,7 @@ mod tests {
                 writes: Vec::new(),
                 dealt_with: Some(Vec::new()),
                 waits_for: None,
+                waits_for_questions: None,
             });
             work
         };

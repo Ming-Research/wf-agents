@@ -49,6 +49,7 @@ fn a_return_with_the_value_and_a_question_is_sent_back_naming_the_value_and_the_
             }],
             read: Vec::new(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     };

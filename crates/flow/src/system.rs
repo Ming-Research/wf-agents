@@ -479,7 +479,12 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
     // The fields of the form, in its order.
     let in_order: Vec<&str> = (agents.returns.form.outcome.iter())
         .map(String::as_str)
-        .filter(|name| agents.fields.contains_key(*name))
+        .filter(|name| {
+            agents
+                .fields
+                .get(*name)
+                .is_some_and(|field| field.in_flow(flow.named_waits))
+        })
         .collect();
     let told_as = |as_: ToldAs| {
         (in_order.iter())
@@ -499,6 +504,7 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
     }
     let listed: Vec<(&String, _)> = (told.listed.iter())
         .filter_map(|n| agents.fields.get(n).map(|f| (n, f)))
+        .filter(|(_, field)| field.in_flow(flow.named_waits))
         .collect();
     if !listed.is_empty() {
         put(ret.clone(), "\n\n", told.fields.trim_end());

@@ -1,0 +1,14 @@
+# The questions the cell waits for, by their names, its own or another cell's: the work holds at the cell until each is
+# answered or new input reaches it. Left out and `[]` are not the same: left out keeps the names of a wait that stands,
+# `[]` ends it. Only a flow that says `named_waits` has the field.
+told = "listed"
+named_waits = true
+words = '''
+`waits_for_questions`: the unanswered questions, by name, without whose answers you cannot go on, whoever asked them; a
+question of yours with `waits` needs no naming. Naming one stops the work, so name none while others can still work on
+what you hand in this round. Keep out of `dealt_with` what you will act on once they are answered, even where you have
+replied to its points: that is what starts you again. Left out while you wait, the names stand; `[]` ends the wait.'''
+
+[shape]
+type = "array"
+items = { type = "string" }

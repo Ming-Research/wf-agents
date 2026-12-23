@@ -1014,6 +1014,7 @@ mod tests {
             }],
             dealt_with: None,
             waits_for: None,
+            waits_for_questions: None,
         });
     }
 
@@ -2345,6 +2346,7 @@ mod tests {
                 }],
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
             work.contents
                 .insert((block("write_words"), Seq(place + 5)), "An agent:\n\nDone.".into());
@@ -2433,6 +2435,7 @@ mod tests {
             }],
             dealt_with: None,
             waits_for: None,
+            waits_for_questions: None,
         });
         work.contents
             .insert((block("write_words"), Seq(at)), "An agent:\n\nDone.".into());
@@ -2643,6 +2646,7 @@ mod tests {
                 .collect(),
             dealt_with: None,
             waits_for: None,
+            waits_for_questions: None,
         });
         work.contents
             .insert((block("write_words"), Seq(place + 3)), "An agent:\n\nDone.".into());

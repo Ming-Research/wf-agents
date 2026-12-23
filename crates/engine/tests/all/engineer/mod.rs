@@ -9,6 +9,7 @@ mod landing;
 mod merging;
 mod sent_back;
 mod single;
+mod waiting;
 
 use std::path::Path;
 

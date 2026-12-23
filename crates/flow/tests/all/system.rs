@@ -436,6 +436,15 @@ fn how_you_return_holds_each_fields_and_each_flow_tools_words() {
 }
 
 #[test]
+fn how_you_return_of_a_flow_with_no_named_waits_says_nothing_of_the_field() {
+    let (flow, agents) = (architect(), beside());
+    let told = as_written(&system::how_you_return(&agents, &flow).unwrap());
+    let words = agents.fields["waits_for_questions"].words.trim_end();
+    assert!(!told.contains(words), "{told}");
+    assert!(!told.contains("waits_for_questions"), "{told}");
+}
+
+#[test]
 fn the_system_prompt_says_how_many_requests_each_tool_takes_per_return() {
     let (flow, mut agents) = (engineer(), beside());
     agents.tools.get_mut("fork").expect("the fork tool is defined").requests = 6;
@@ -1023,4 +1032,17 @@ fn a_project_file_that_cannot_be_read_is_why_and_not_a_file_that_is_not_there() 
         "{why}"
     );
     std::fs::remove_dir_all(&checkout).expect("the checkout is taken away");
+}
+
+// Decision a-question-says-whether-its-cell-waits, "where its flow allows": the engineer's flow does, the architect's,
+// whose wait would hold the keeping of a project's items, does not. Read of the repository's own flows.
+#[test]
+fn the_engineer_s_form_of_return_has_the_field_of_named_waits_and_the_architect_s_has_none() {
+    let agents = beside();
+    for (flow, has) in [(engineer(), true), (architect(), false)] {
+        for line in flow.lines.keys() {
+            let form = flow::form::form(&flow, &agents, line).expect("the form is made");
+            assert_eq!(form.contains("\"waits_for_questions\""), has, "the line {line}");
+        }
+    }
 }

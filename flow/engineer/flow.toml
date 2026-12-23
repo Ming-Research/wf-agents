@@ -28,6 +28,9 @@ tools = ["fork", "query", "run_tests", "version", "conversation", "item_text"]
 # (decision the-table-of-earlier-ids-is-a-list-of-renumberings). Only added to.
 earlier_ids = [{ ids = { M2 = "M3" } }, { ids = { M1 = "M3", M2 = "M4", M3 = "M5" } }]
 
+# A return may name, in `waits_for_questions`, questions its cell waits for.
+named_waits = true
+
 # Share formal questions and answers. The owner's words reach a cell through its line's owner messages, given to that line alone.
 [every_agent]
 reads = ["{each}_questions"]

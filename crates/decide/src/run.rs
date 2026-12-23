@@ -36,7 +36,7 @@
 //!
 //! The walk says which cell runs and which run goes on; this says what going on is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -239,6 +239,8 @@ pub enum Return {
         /// cell's run hands the branch in as its round ends, which runs the act. What is seen may be the waiting cell's
         /// own commit, which does not change that. None where the carrier looked at nothing.
         seen: Vec<BlockId>,
+        /// The questions it says its cell waits for, by their names; none where it left them out.
+        waits_for_questions: Option<Vec<String>>,
     },
     /// The round failed: nothing came back, for this kind of cause, said so.
     Failed {
@@ -301,8 +303,9 @@ pub struct Told {
     /// Of each block the cell may write, the version the round was told of and the latest.
     pub outputs: BTreeMap<BlockId, Standing>,
     /// Whether the round's cell still waits for the results of calls its runs asked for, or for the answer to a question
-    /// of its asked before the run began: the round was entered for the owner turning to the cell meanwhile, answers
-    /// and goes on waiting, and so is held to no block its cell must write (design document `data-and-context`, 36).
+    /// as the run began, one it asked or one it named and the run keeps waiting for: the round was entered for the
+    /// owner turning to the cell meanwhile, answers and goes on waiting, and so is held to no block its cell must write
+    /// (design document `data-and-context`, 36).
     pub waits: bool,
     /// Whether it is the results of calls its cell still waits for, among what `waits` says.
     pub owes: bool,
@@ -313,6 +316,9 @@ pub struct Told {
     /// Each question of the work that stands with no answer to its latest version, by its name, as the round's cell
     /// stands to it; another a return names is looked up by its name as the return is checked ([`Requires::asked`]).
     pub questions: BTreeMap<String, Asked>,
+    /// The names of the questions that stood with no answer as the run began: a return may still name one as waited for
+    /// that was answered while its round ran.
+    pub unanswered_as_began: BTreeSet<String>,
     /// Whether the work is held back, by the engine's pause, the item's hold or the running scope, the run began while
     /// it was ([`crate::began_while_held_back`]), and the owner's messages to the cell's line ran it: the round replies to them and changes nothing, and does what they ask once the work goes on
     /// (decision a-held-back-work-holds-an-answer-and-answers-messages).
@@ -351,10 +357,11 @@ pub struct Standing {
 /// are one list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReturnRules {
-    /// The blocks among those the cell may write that every return that asks for no call includes, but one with a
-    /// question that waits for the owner's answer, one of a round whose cell still waits for the results of calls
-    /// ([`Told::waits`]), one of a round told to hand in what it has ([`Told::hurried`]), and one that deals with the
-    /// cell's own words alone, writes nothing but its answer in them and asks nothing ([`Requires::words`]).
+    /// The blocks among those the cell may write that every return that asks for no call includes, but one whose cell
+    /// then waits for the owner's answer to a question, asked with `waits` or named, one of a round whose cell still
+    /// waits for the results of calls ([`Told::waits`]), one of a round told to hand in what it has
+    /// ([`Told::hurried`]), and one that deals with the cell's own words alone, writes nothing but its answer in them
+    /// and asks nothing ([`Requires::words`]).
     pub must_write: Vec<BlockId>,
     /// Of each choice the cell may write, by a value of it, the other blocks a return that writes it with that value
     /// may hold beside it, and no more of what its cell may write: no other block, and no question it asks or
@@ -517,8 +524,8 @@ pub enum Unmet {
     /// The return named the block, or the group of this name, as dealt with twice. Returns are no longer sent back for
     /// it, as for [`Unmet::NotRunBy`].
     DealtWithTwice { block: BlockId },
-    /// Something ran the round, and the return deals with none of it, asks for no call, has no question that waits for
-    /// the owner's answer and writes a version that gives its block a meaning: what it wrote would reach the cells
+    /// Something ran the round, and the return deals with none of it, asks for no call, leaves its cell waiting for no
+    /// answer of the owner's and writes a version that gives its block a meaning: what it wrote would reach the cells
     /// after it while the cell is entered again at once for the same. A return that writes nothing new is taken: what
     /// ran the round stays new, and the limit of leaves holds a cell that leaves it three times.
     DealtWithNothing,
@@ -570,6 +577,11 @@ pub enum Unmet {
     /// The return names a block as written with its meaning unchanged, and that is none of the blocks its cell writes.
     /// (Named, and a block of the cell's, it changes nothing when it is not written: no return is sent back for it.)
     UnchangedNotWritten { block: BlockId },
+    /// The return says its cell waits for a question of this name, and none of the work stands under it.
+    NoSuchWait { name: String },
+    /// The return says its cell waits for a question and leaves nothing that ran the round new to the cell: no answer
+    /// would run it again.
+    NothingLeftToWait,
     /// The return writes a question of this name that is not its cell's own: another cell's, or one the engine asks,
     /// whether or not it has asked it yet.
     QuestionTaken { name: String },
@@ -738,6 +750,8 @@ impl Unmet {
             Unmet::TooManyRequests { .. } => "too_many_requests",
             Unmet::TooManyLines { .. } => "too_many_lines",
             Unmet::UnchangedNotWritten { .. } => "unchanged_not_written",
+            Unmet::NoSuchWait { .. } => "no_such_wait",
+            Unmet::NothingLeftToWait => "nothing_left_to_wait",
             Unmet::QuestionTaken { .. } => "question_taken",
             Unmet::NoSuchQuestion { .. } => "no_such_question",
             Unmet::QuestionAnswered { .. } => "question_answered",
@@ -774,7 +788,7 @@ impl Unmet {
         let text = |name: &'static str, value: &str| (name, Recorded::Text(value.to_string()));
         let block = |block: &BlockId| ("block", Recorded::Text(block.to_string()));
         match self {
-            Unmet::AsksNothing | Unmet::DealtWithNothing | Unmet::AsksAndWorks => vec![],
+            Unmet::AsksNothing | Unmet::DealtWithNothing | Unmet::AsksAndWorks | Unmet::NothingLeftToWait => vec![],
             Unmet::NotAnOutput { block: b }
             | Unmet::WrittenTwice { block: b }
             | Unmet::NoValue { block: b }
@@ -827,6 +841,7 @@ impl Unmet {
             }
             Unmet::NotWatched { name }
             | Unmet::NotATool { name }
+            | Unmet::NoSuchWait { name }
             | Unmet::QuestionTaken { name }
             | Unmet::NoSuchQuestion { name }
             | Unmet::QuestionAnswered { name }
@@ -935,6 +950,7 @@ pub struct Together {
     pub questions: Vec<Asking>,
     pub read: Vec<BlockId>,
     pub seen: Vec<BlockId>,
+    pub waits_for_questions: Option<Vec<String>>,
 }
 
 impl Unmet {
@@ -972,6 +988,8 @@ impl Unmet {
             | Unmet::NotATool { .. }
             | Unmet::TooManyRequests { .. }
             | Unmet::UnchangedNotWritten { .. }
+            | Unmet::NoSuchWait { .. }
+            | Unmet::NothingLeftToWait
             | Unmet::QuestionTaken { .. }
             | Unmet::NoSuchQuestion { .. }
             | Unmet::QuestionAnswered { .. }
@@ -1032,6 +1050,21 @@ impl Together {
         let dealt_with: Vec<&str> = faults.iter().filter_map(Unmet::wrongly_dealt_with).collect();
         self.dealt_with
             .retain(|d| !dealt_with.contains(&d.to_string().as_str()));
+        // What leaves nothing to wait with is named anew. A wait sent back is taken as not written, which leaves one that
+        // stood as it was: not as the empty list, which would end it.
+        if faults.contains(&Unmet::NothingLeftToWait) {
+            self.dealt_with = Vec::new();
+            self.waits_for_questions = None;
+        }
+        let wrong = |n: &String| faults.contains(&Unmet::NoSuchWait { name: n.clone() });
+        if let Some(names) = &mut self.waits_for_questions
+            && names.iter().any(wrong)
+        {
+            names.retain(|n| !wrong(n));
+            if names.is_empty() {
+                self.waits_for_questions = None;
+            }
+        }
         let mut wrong: Vec<&BlockId> = Vec::new();
         for fault in faults {
             let (named, besides) = fault.blocks();
@@ -1072,7 +1105,10 @@ impl Together {
         self.questions
             .retain(|q| !later.questions.iter().any(|l| l.name == q.name));
         self.questions.extend(later.questions);
-        self.waits = self.questions.iter().any(|q| q.waits && !q.withdrawn) || later.waits;
+        self.waits_for_questions = later.waits_for_questions.or(self.waits_for_questions);
+        self.waits = self.questions.iter().any(|q| q.waits && !q.withdrawn)
+            || self.waits_for_questions.as_ref().is_some_and(|names| !names.is_empty())
+            || later.waits;
         self.calls = later.calls;
         self.found = later.found;
         self.read = later.read;
@@ -1088,7 +1124,10 @@ impl Together {
         self.questions
             .retain(|q| !later.questions.iter().any(|l| l.name == q.name));
         self.questions.extend(later.questions);
-        self.waits = self.questions.iter().any(|q| q.waits && !q.withdrawn) || later.waits;
+        self.waits_for_questions = later.waits_for_questions.or(self.waits_for_questions);
+        self.waits = self.questions.iter().any(|q| q.waits && !q.withdrawn)
+            || self.waits_for_questions.as_ref().is_some_and(|names| !names.is_empty())
+            || later.waits;
         self.calls = later.calls;
         self.found = later.found;
         self.read = later.read;
@@ -1113,6 +1152,7 @@ fn fold<'r>(rounds: &'r [Round], asked_in: Option<&BlockId>) -> Option<(Together
             questions,
             read,
             seen,
+            waits_for_questions,
         }) = &round.returned
         else {
             continue;
@@ -1126,6 +1166,7 @@ fn fold<'r>(rounds: &'r [Round], asked_in: Option<&BlockId>) -> Option<(Together
             questions: questions.clone(),
             read: read.clone(),
             seen: seen.clone(),
+            waits_for_questions: waits_for_questions.clone(),
         };
         let now = match (last.take(), now.calls) {
             (Some((before, faults)), 0) => before.carried(faults, asked_in).completed_by(now),
@@ -1274,10 +1315,16 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
                 writes: read_writes,
                 calls: taken.calls,
                 found: &taken.found,
-                waits: taken.waits,
+                // A question the return names as waited for stops the work at the cell as one that waits does.
+                waits: taken.waits
+                    || taken
+                        .waits_for_questions
+                        .as_ref()
+                        .is_some_and(|names| !names.is_empty()),
                 questions: &taken.questions,
                 read: &taken.read,
                 seen: &taken.seen,
+                waits_for_questions: taken.waits_for_questions.as_deref(),
                 // A return that asks for calls holds only what stood before it, so it is the return's own words that
                 // say whether it asks for more.
                 works: !(own_dealt_with.is_empty() && own_writes.is_empty()),
@@ -1305,12 +1352,12 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
                 let dealt_with = consumed(&taken.dealt_with, requires);
                 let writes: Vec<Write> = taken.writes.iter().cloned().chain(committed).collect();
                 // With the return taken the work could not go on: a block its cell may write, which has no version
-                // yet, would let it. Asked of a return that asks for no call and writes no question that waits, since
-                // a call's result and the answer to a question waited for may run what nothing else would; a question
-                // that does not wait runs nothing. A run entered by messages alone, or while its cell waited for an
-                // answer, is asked too: its return may end that wait and leave the work nothing to go on. One whose cell
-                // still waits for the results of calls, one told to hand in what it has, and one held back to reply are
-                // not.
+                // yet, would let it. Asked of a return that asks for no call and leaves its cell waiting for no answer,
+                // since a call's result and the answer to a question waited for may run what nothing else would; a
+                // question that does not wait runs nothing. A run entered by messages alone, or while its cell waited
+                // for an answer, is asked too: its return may end that wait and leave the work nothing to go on. One
+                // whose cell still waits for the results of calls, one told to hand in what it has, and one held back
+                // to reply are not.
                 let told = &requires.told;
                 let asks =
                     came.calls == 0 && !came.waits && !told.owes && !told.hurried && !told.held_back_for_messages;
@@ -1441,12 +1488,12 @@ pub fn pausing(log: &Log) -> Option<Pausing> {
 /// answer in them, what it names that did not run the round being left out ([`standing_names`]); then one
 /// for each write, in the order of the writes; then, of each choice it writes with a value that stands with nothing but
 /// some blocks, what else it holds; then whether it asks for calls beside doing the cell's work; then whether it deals
-/// with nothing while something ran its round, asks for no call and has no question that waits for the owner's answer;
-/// then each block the cell must hand in and did not, in the order the cell lists them, where the return asks for no
-/// call, has no question that waits, its cell waits for no result and it does more than answer the owner in the cell's
-/// own words, but one found written in a shape it does not take; then each question it writes that it may not, in the
-/// order it wrote them; then each block an act wrote that it deals with and leaves unanswered, in the order it dealt
-/// with them.
+/// with nothing while something ran its round, asks for no call and leaves its cell waiting for no answer of the
+/// owner's; then each block the cell must hand in and did not, in the order the cell lists them, where the return asks
+/// for no call, leaves its cell waiting for no answer, its cell waits for no result and it does more than answer the
+/// owner in the cell's own words, but one found written in a shape it does not take; then each question it writes that
+/// it may not, in the order it wrote them; then each block an act wrote that it deals with and leaves unanswered, in
+/// the order it dealt with them.
 fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     let Came {
         dealt_with,
@@ -1457,6 +1504,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         questions,
         read,
         seen,
+        waits_for_questions,
         works,
     } = *came;
     let told = requires.told;
@@ -1534,7 +1582,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
                 besides.push(other.clone());
             }
         }
-        let asks = waits || !questions.is_empty();
+        let asks = !questions.is_empty();
         if let Some(own) = requires.questions.filter(|q| asks && !only.contains(*q)) {
             besides.push(own.clone());
         }
@@ -1561,7 +1609,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         let marked = w.meaning_unchanged && !in_dialogue(&w.block) && has_before(&w.block);
         crate::meaning::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
     };
-    // A question that waits stops the work at the cell, which may leave all that ran it for after the answer. A return
+    // A wait for an answer stops the work at the cell, which may leave all that ran it for after the answer. A return
     // that writes nothing new is taken as it is: it leaves what ran the round new, and the cell is entered again for it
     // until the limit of leaves holds it.
     if calls == 0
@@ -1634,6 +1682,23 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             }
         }
     }
+    // A wait names questions of the work that stand, one answered since the round began among them, and leaves the
+    // cell something to be entered for once they are answered.
+    let named = waits_for_questions.filter(|names| calls == 0 && !names.is_empty());
+    if let Some(names) = named {
+        for name in names {
+            let asked = (told.questions.get(name).copied()).or_else(|| requires.asked.and_then(|of| (of.0)(name)));
+            let here = questions.iter().any(|q| !q.withdrawn && q.name == *name);
+            let to_wait_for = |a: Asked| a.stands && (a.unanswered || told.unanswered_as_began.contains(name));
+            if !here && !asked.is_some_and(to_wait_for) {
+                unmet.push(Unmet::NoSuchWait { name: name.clone() });
+            }
+        }
+        let dealt = consumed(dealt_with, requires);
+        if !told.waits && !told.hurried && told.ran_by.iter().all(|b| dealt.contains(b)) {
+            unmet.push(Unmet::NothingLeftToWait);
+        }
+    }
     // A question is one cell's: its agent alone writes it anew or withdraws it, under a name no other question has.
     for (i, q) in questions.iter().enumerate() {
         let name = || q.name.clone();
@@ -1704,6 +1769,7 @@ struct Came<'r> {
     questions: &'r [Asking],
     read: &'r [BlockId],
     seen: &'r [BlockId],
+    waits_for_questions: Option<&'r [String]>,
     /// Whether the return itself deals with something or writes a block, which a return that asks for calls does not.
     /// Its `writes` hold what stood before it beside what it wrote, so they cannot say.
     works: bool,

@@ -565,6 +565,7 @@ fn runs(count: u64) -> Work {
             }],
             dealt_with: None,
             waits_for: None,
+            waits_for_questions: None,
         });
         work.contents
             .insert(("text".into(), Seq(at + 5)), format!("the text of {k}").into());

@@ -254,7 +254,9 @@ fn made(flow: &Compiled, agents: &Agents, line: &str) -> Result<Made, String> {
     let mut fields = Vec::new();
     let mut required = Vec::new();
     for name in &agents.returns.form.outcome {
-        let Some(field) = agents.fields.get(name) else { continue };
+        let Some(field) = agents.fields.get(name).filter(|field| field.in_flow(flow.named_waits)) else {
+            continue;
+        };
         fields.push((name.clone(), field.shape.clone()));
         if field.required {
             required.push(toml::Value::String(name.clone()));

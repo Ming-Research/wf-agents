@@ -1220,6 +1220,9 @@ pub struct Said {
     /// What its agent came across beyond the work, each a text.
     #[serde(default)]
     pub observations: Vec<Arc<str>>,
+    /// The questions it says its cell waits for, by their names; none where it left them out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for_questions: Option<Vec<Arc<str>>>,
 }
 
 impl Said {

@@ -121,6 +121,8 @@ fn a_line_s_form_lists_in_outputs_exactly_the_blocks_its_cells_write_each_in_its
         .unwrap()
         .iter()
         .map(|name| name.as_str().unwrap().to_string())
+        // A field of named waits is only of a flow that says `named_waits`, which the small flow does not.
+        .filter(|name| raw(&format!("return/fields/{name}.toml"))["named_waits"] != json!(true))
         .collect();
     let mut properties = serde_json::Map::new();
     let mut required = Vec::new();
@@ -403,6 +405,7 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
         in_order(&form, "\"outcome\": {", &outcome["properties"]),
         [
             "dealt_with",
+            "waits_for_questions",
             "meaning_unchanged",
             "observations",
             "protected_changes",
@@ -419,6 +422,15 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
             "{field}"
         );
     }
+}
+
+// Only a flow that says `named_waits` has `waits_for_questions`, in its form and in the words on returning: the
+// architect's, which keeps a project's items, does not.
+#[test]
+fn a_flow_with_no_named_waits_has_no_field_for_them() {
+    let beside = beside();
+    let without = form::form(&small_with_tools("[\"query\"]"), &beside, "engineer").expect("the form is made");
+    assert!(!without.contains("waits_for_questions"), "{without}");
 }
 
 // Each request can name tests, checks, workflow files and jobs whose log to give as lists of strings, and give a commit

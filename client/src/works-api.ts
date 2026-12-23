@@ -237,7 +237,8 @@ export type Waited =
   | { kind: 'providerLimit'; account: string; since: number; until: number | null; windows?: string[] }
   /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
   | { kind: 'stopping'; since: number }
-  /// The owner's answer to the latest version of this question, which the cell asked and waits for.
+  /// The owner's answer to the latest version of this question, which the cell waits for: one it asked with
+  /// `waits`, or one it named.
   | { kind: 'answer'; question: string }
   /// A source outside the work, as main moving: only this cell can make a precondition hold, and what its latest run
   /// wrote, `why` in its own words, waits for that source before the cell runs again.

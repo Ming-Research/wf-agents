@@ -1,5 +1,6 @@
 # A return: one of two kinds, which the form holds apart. The form is the shape alone, the same for every cell of a
-# line, so the same on every call of a session: the engine's fields, which every agent cell has alike; the blocks the
+# line, so the same on every call of a session: the engine's fields, which every agent cell of a flow has alike (a
+# field with `named_waits = true` only where the flow says it); the blocks the
 # line's cells write, each a field of `outputs` under its name, in its own shape; and the tools the flow names (`tools`
 # in its `flow.toml`). Each field is a file in `fields/`, each block a file of its flow's or of `../../data/`, each tool
 # a file in `../tools/`.
@@ -13,7 +14,7 @@
 # names none; `outcome`, which does the cell's work, holds the fields of `outcome` in this order, short ones first and
 # long texts last.
 [form]
-outcome = ["dealt_with", "meaning_unchanged", "observations", "protected_changes", "expected_changes", "outputs"]
+outcome = ["dealt_with", "waits_for_questions", "meaning_unchanged", "observations", "protected_changes", "expected_changes", "outputs"]
 tools = ["protected_changes", "expected_changes"]
 
 # The part on returning of a line's system prompt, after the engine's words (`../session.toml`): the same for every
@@ -32,7 +33,7 @@ only its requests and, for each changed file still without a reason, `protected_
 # An item of the list of the fields, and of the tools.
 item = "- {text}"
 # The fields told `listed`, in this order.
-listed = ["observations", "protected_changes", "expected_changes"]
+listed = ["waits_for_questions", "observations", "protected_changes", "expected_changes"]
 fields = '''
 Fields that are not blocks of the work:'''
 owner_reads = "The owner reads {fields}: write it in `owner.language`, with technical terms in their English original."

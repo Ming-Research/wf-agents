@@ -1388,6 +1388,8 @@ reasons! {
     ChangedWhileHeldBack { blocks: vec![BlockId::from("b")] } => "changed_while_held_back",
     WaitStands { block: BlockId::from("b"), reference: "r".into() } => "wait_stands",
     OwnerMessage { block: BlockId::from("b"), reference: "#4/3".into() } => "owner_message",
+    NoSuchWait { name: "q".into() } => "no_such_wait",
+    NothingLeftToWait => "nothing_left_to_wait",
     WaitAnswerable { block: BlockId::from("b"), reference: "r".into() } => "wait_answerable",
 }
 

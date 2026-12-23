@@ -138,6 +138,7 @@ fn a_finish_before_its_run_started_is_a_fault() {
         writes: Vec::new(),
         dealt_with: None,
         waits_for: None,
+        waits_for_questions: None,
     });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::BeforeStart(run)));
 }

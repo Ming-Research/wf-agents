@@ -565,6 +565,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
                 writes: Vec::new(),
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
         }),
         ("a run finished and abandoned", |w, run| {
@@ -632,6 +633,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
                 writes: vec![write.clone(), write],
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
         }),
         ("a finish dealing with a block it was never given", |w, _| {
@@ -644,6 +646,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
                 writes: Vec::new(),
                 dealt_with: Some(vec!["r".into()]),
                 waits_for: None,
+                waits_for_questions: None,
             });
         }),
     ];
@@ -993,6 +996,7 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
             writes: vec![write.clone(), write],
             dealt_with: None,
             waits_for: None,
+            waits_for_questions: None,
         }]
         .into(),
         ..Lists::default()

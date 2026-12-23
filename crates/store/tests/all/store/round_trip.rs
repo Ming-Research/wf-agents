@@ -347,6 +347,35 @@ fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
     assert_eq!(loaded, new);
 }
 
+// The names of the questions a finished run waits for load back as kept, left out, empty and named each as itself: what
+// a wait that stands is read of. Well under a second alone, a store on disk.
+#[test]
+fn the_questions_a_finished_run_waits_for_load_back_left_out_empty_and_named_apart() {
+    for names in [None, Some(Vec::new()), Some(vec!["way".to_string()])] {
+        let mut new = of_the_new_form();
+        new.records.change_in_place(|r| {
+            let last = r.finished.last_mut().expect("a finished run");
+            last.waits_for_questions = names.clone();
+        });
+        let db = Db::new();
+        let mut store = db.open();
+        first_work(&mut store);
+        let (_, work) = store
+            .add(
+                &first("second", "2", &[]),
+                "judged",
+                Time(START),
+                &Work::default(),
+                Dependents::default(),
+            )
+            .expect("the item is added");
+        store.save(work, &new).expect("the work is saved");
+        let loaded = db.open().load(work).expect("it loads");
+        let kept = (loaded.records.finished.last()).and_then(|f| f.waits_for_questions.clone());
+        assert_eq!(kept, names);
+    }
+}
+
 // A work loaded from the store has its records built whole from its rows, with no index kept, whatever index the work
 // saved had: its first reading reads as records built whole from the same lists, building the whole index once and
 // reading every entry. Fails where the load leaves the loaded records an index kept, of these records or of others,
@@ -458,6 +487,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             said: Box::new(work::Said {
                 questions: vec![asked("marked"), asked("marked_not"), asked("unmarked")],
                 observations: vec![],
+                waits_for_questions: None,
             }),
             engine: vec![],
             waits_for: None,

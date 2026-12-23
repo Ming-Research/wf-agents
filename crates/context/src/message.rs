@@ -1148,6 +1148,8 @@ impl Build<'_> {
             Unmet::UnchangedDialogue { block: b } => vec![block(b)],
             Unmet::UnchangedFirst { block: b } => vec![block(b)],
             Unmet::AsksAndWorks => vec![],
+            Unmet::NoSuchWait { name } => vec![("name", name.clone())],
+            Unmet::NothingLeftToWait => vec![],
             Unmet::NotWatched { name } => vec![("name", name.clone())],
             Unmet::NotATool { name } => vec![("name", name.clone())],
             Unmet::UnchangedNotWritten { block: b } => vec![block(b)],

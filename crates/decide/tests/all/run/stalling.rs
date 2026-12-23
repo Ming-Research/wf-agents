@@ -71,6 +71,7 @@ fn reading(blocks: &[&str]) -> Round {
             questions: Vec::new(),
             read: blocks.iter().map(|&b| b.into()).collect(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     }

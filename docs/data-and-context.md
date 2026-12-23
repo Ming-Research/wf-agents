@@ -81,7 +81,8 @@ the owner's pauses, when a work is at its end.
    the cell that leaves it as many times in a row as its limit of leaves allows, with nothing new to it, waits for the
    owner (6). One that writes such a
    version while it deals with nothing is sent back, since what it wrote would reach the cells after it while its own
-   cell is entered again for the same.
+   cell is entered again for the same. A return whose cell waits for a question (32) is neither sent back so nor counted
+   toward that limit: it leaves what ran it for after the answer.
 
 9. What the round hands in becomes new versions of the cell's outputs. They are new to the other cells that watch them,
    and not to the cell that wrote them. A round that hands in nothing new makes nothing new, and no cell runs because of
@@ -347,7 +348,8 @@ new session lacks it.
     nowhere: one to a question as it was asked before it was asked anew, and one that takes again the option the
     question as last asked is answered with.
 
-32. A question the work waits for holds the work at the cell whose question it is, while the cell applies and no
+32. A question the work waits for holds the work at the cell whose question it is, or at a cell that named it as
+    below, while the cell applies and no
     answer stands to the question as last asked: no later cell runs, and the cell is entered meanwhile only for the
     owner's words or answer (35), for the results of calls a round of it asked for, and for what has come to it from
     before it or from outside the work after the latest version of that block a run of it was told, or as a message
@@ -362,6 +364,15 @@ new session lacks it.
     cell does not run; once the cell applies again it holds the work again. A cell asks or revises a question under `name`.
     To withdraw one of its own unanswered questions it gives the name in `withdraw` and the reason in `why`. The engine
     sends back a withdrawal of a question that does not stand or that the owner has already answered.
+
+    A return of a flow that says `named_waits` may also name, in `waits_for_questions`, unanswered questions its cell
+    cannot go on without, whoever asked them: each holds the work at that cell as above. The engine keeps the names with
+    the finished run. A later run entered for the owner's words or answer or for results alone keeps them where its
+    return leaves the field out; an empty list ends the wait; a run that new input released ends it unless its return
+    names them again. A name of no question that stood unanswered as the round began is sent back, and so is a wait that
+    leaves nothing that ran the cell new to it; what is sent back is taken as not written, so a wait that stood goes on.
+    A question answered while the round ran is dropped from the list, and only questions with no answer are kept. Such a
+    wait counts toward neither the limit of send-backs nor the limit of leaves.
 
 33. Every agent's cell reads every cell's questions, so that what was asked and how it was answered is known to all:
     each question as it stands and each answer given (17), or, in the architect's flow, whose work never ends, those
@@ -545,7 +556,8 @@ new session lacks it.
     back ask only for an answer or a question. So too a maker's, woken by `check`, that leaves nothing that runs the check
     again (40). Likewise one that names what it writes in a dialogue, or a block with no version before it, as handed in
     changing nothing in meaning (9): it is sent back for that mark alone, and the version it marks is read as one that
-    matters. A return with a question the work waits for is not sent back for a block it leaves out.
+    matters. A return whose cell waits for a question, one it asks or one it names (32), is not sent back for a block it
+    leaves out.
 
 43. A maker woken by anything else, such as what the item asks, an answer or a session reopened, that finds nothing to
     change hands in nothing, and no judge runs (9). Woken by the owner's message, it replies to it (35).

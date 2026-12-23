@@ -261,6 +261,7 @@ fn one_more_run(records: &mut Records, k: u64) {
         }],
         dealt_with: None,
         waits_for: None,
+        waits_for_questions: None,
     });
     records.push_questions(Questioned {
         name: format!("way {k}"),

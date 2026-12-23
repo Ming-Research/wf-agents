@@ -270,6 +270,7 @@ fn what_a_return_says_beside_its_work_is_kept() {
                 },
             ],
             observations: vec!["The greeting has no test.".into()],
+            waits_for_questions: None,
         }
     );
     assert!(said.waits());
@@ -769,6 +770,28 @@ fn a_return_in_its_form_is_read_as_it_was() {
     assert_eq!(normalised(&r, &["write_questions"], &outputs), r);
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
     assert_eq!(normalised(&tools, &["write_questions"], &outputs), tools);
+}
+
+// Left out, `waits_for_questions` keeps the names of a wait that stands, and the empty list ends it, so the two are
+// read apart; a flow that does not say `named_waits` has no such field.
+#[test]
+fn the_questions_a_return_waits_for_are_read_apart_where_left_out_and_where_empty() {
+    let flow = compiled(&format!("named_waits = true\n{FLOW}"), WRITE, &[]);
+    let waited = |waits_for: Option<Value>| {
+        let mut r = work();
+        if let Some(waits_for) = waits_for {
+            r["outcome"]["waits_for_questions"] = waits_for;
+        }
+        let reading = came(&r, &flow, cell(&flow), &beside()).expect("it is read");
+        reading.came.said.waits_for_questions
+    };
+    assert_eq!(waited(None), None);
+    assert_eq!(waited(Some(json!(null))), None);
+    assert_eq!(waited(Some(json!([]))), Some(vec![]));
+    assert_eq!(waited(Some(json!(["way"]))), Some(vec!["way".into()]));
+    let mut r = work();
+    r["outcome"]["waits_for_questions"] = json!(["way"]);
+    assert!(read(&r).is_err(), "a flow with no named waits takes the field");
 }
 
 #[test]

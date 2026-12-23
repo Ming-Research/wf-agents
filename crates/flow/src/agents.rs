@@ -3040,7 +3040,17 @@ pub struct Field {
     pub words: String,
     /// What is told after the list of the fields, of a field told `listed`.
     pub also: Option<String>,
+    /// Only the returns of a flow that says `named_waits` hold it.
+    #[serde(default)]
+    pub named_waits: bool,
     pub shape: toml::Value,
+}
+
+impl Field {
+    /// Whether the returns of a flow hold it, which says `named_waits` or does not.
+    pub fn in_flow(&self, named_waits: bool) -> bool {
+        named_waits || !self.named_waits
+    }
 }
 
 /// A kind of return.
@@ -3129,6 +3139,13 @@ pub struct SentBackFaults {
     /// `{block}` a text written in `{lines}` lines, `{over}` more than the `{most}` its file lets a version hold.
     pub too_many_lines: String,
     pub unchanged_not_written: String,
+    /// `{name}` a name in `waits_for_questions` that is no question unanswered as the round began, nor one it asks. Flow files kept from before have none.
+    #[serde(default)]
+    pub no_such_wait: String,
+    /// Of a return that names questions it waits for and leaves nothing new that runs its cell, when no answer or
+    /// input could start it. Flow files kept from before have none.
+    #[serde(default)]
+    pub nothing_left_to_wait: String,
     pub question_taken: String,
     pub no_such_question: String,
     pub question_answered: String,

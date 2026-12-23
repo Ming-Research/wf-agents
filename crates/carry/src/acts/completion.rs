@@ -1342,6 +1342,7 @@ mod tests {
                     empty: false,
                 })
                 .collect(),
+            waits_for_questions: None,
         });
         kept.contents
             .insert((conclusion.into(), Seq(4)), "Completed without changes.".into());
@@ -1457,6 +1458,7 @@ mod tests {
                     empty: false,
                 })
                 .collect(),
+            waits_for_questions: None,
         });
         round.kept = Arc::new(kept);
         let take = |round: &Round| submission(round, &repo.project, (&result, &plan, &evidence));
@@ -1495,6 +1497,7 @@ mod tests {
                 meaning_unchanged: true,
                 empty: false,
             }],
+            waits_for_questions: None,
         });
         assert!(
             take(&reworded).is_some(),

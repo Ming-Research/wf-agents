@@ -1932,6 +1932,7 @@ fn finish(
     }
     let mut questions = Vec::new();
     let mut waits = None;
+    let mut waits_for_questions = None;
     let mut read = Vec::new();
     let round = rounds_ended(work, run);
     let (asks, handed) = match work.back.get(&(run, round)).map(|back| &**back) {
@@ -1950,6 +1951,7 @@ fn finish(
                 .filter_map(|asked| work.asked_by(run, round, &asked.name).cloned())
                 .collect();
             waits = waits_for.clone();
+            waits_for_questions = taken.waits_for_questions;
             read = on_branch.clone();
             let handed: Vec<work::Handed<Text>> = (writes.iter())
                 .filter_map(|w| latest_handed(work, run, round, &w.block))
@@ -2004,12 +2006,21 @@ fn finish(
     let cell = work.records.started_of(run).map(|s| s.cell.clone());
     let handed_in = !dealt_with.is_empty();
     let written: Vec<BlockId> = writes.iter().map(|w| w.block.clone()).collect();
+    let asked_here: Vec<run::Asking> = (questions.iter())
+        .map(|question| run::Asking {
+            name: question.name().to_string(),
+            waits: matches!(question, work::Question::Asked { waits: true, .. }),
+            withdrawn: matches!(question, work::Question::Withdrawn { .. }),
+        })
+        .collect();
+    let waits_for_questions = decide::standing_waits(&flow.flow, &work.records, run, waits_for_questions, &asked_here);
     work.records.push_finished(Finished {
         run,
         at,
         writes,
         dealt_with: Some(dealt_with),
         waits_for: waits,
+        waits_for_questions,
     });
     work::observations::keep(work, run);
     if handed_in && let Some(cell) = &cell {
@@ -2422,6 +2433,8 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> Resu
             calls: asks.len(),
             found: found.clone(),
             waits: said.waits(),
+            waits_for_questions: (said.waits_for_questions.as_ref())
+                .map(|names| names.iter().map(|name| name.to_string()).collect()),
             questions: (said.questions.iter())
                 .map(|q| run::Asking {
                     name: q.name().to_string(),
@@ -2446,6 +2459,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> Resu
             calls: asks.len(),
             found: Vec::new(),
             waits: false,
+            waits_for_questions: None,
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
@@ -2456,6 +2470,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> Resu
             calls: 0,
             found: Vec::new(),
             waits: false,
+            waits_for_questions: None,
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),

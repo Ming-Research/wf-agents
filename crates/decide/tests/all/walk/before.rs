@@ -103,6 +103,7 @@ pub(super) fn every_kind() -> Records {
             }],
             dealt_with: Some(vec!["p".into(), "words".into()]),
             waits_for: None,
+            waits_for_questions: None,
         }]
         .into(),
         abandoned: vec![Abandoned {

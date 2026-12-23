@@ -174,3 +174,9 @@ fn a_study_that_hands_in_no_conclusion_and_asks_nothing_it_waits_for_is_sent_bac
     );
     assert!(!matches!(w.decision(), Decision::Ended(_)));
 }
+
+// Several cells of a study ask the owner, so its returns may name a question another of them asked.
+#[test]
+fn a_return_of_the_study_flow_may_name_the_questions_its_cell_waits_for() {
+    assert!(study().named_waits);
+}

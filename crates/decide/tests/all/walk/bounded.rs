@@ -506,6 +506,7 @@ fn runs_writing(w: &mut World, cell: &str, block: &str, times: usize) {
             }],
             dealt_with: Some(Vec::new()),
             waits_for: None,
+            waits_for_questions: None,
         });
     }
 }
@@ -683,6 +684,7 @@ fn runs_asking(w: &mut World, cell: &str, times: usize) {
             writes: Vec::new(),
             dealt_with: Some(Vec::new()),
             waits_for: None,
+            waits_for_questions: None,
         });
         let at = w.tick();
         w.records.push_done(decide::Done { halt: call, at });

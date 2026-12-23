@@ -36,6 +36,10 @@ use work::{Ask, Handed, Question, Said, Way};
 /// The fields of the kind that does the cell's work that are lists, as the engine reads them.
 const LISTS: [&str; 3] = ["dealt_with", "meaning_unchanged", "observations"];
 
+/// The field that names the questions the cell waits for, which only a flow that says `named_waits` has. Left out, it
+/// is not the empty list, so it is none of [`LISTS`].
+const WAITS_FOR_QUESTIONS: &str = "waits_for_questions";
+
 /// The field that holds the blocks a cell writes, as the engine reads it.
 const OUTPUTS: &str = flow::agents::OUTPUTS;
 
@@ -77,6 +81,8 @@ struct Return {
 #[serde(deny_unknown_fields)]
 struct Outcome {
     dealt_with: Vec<String>,
+    #[serde(default)]
+    waits_for_questions: Option<Vec<String>>,
     meaning_unchanged: Vec<String>,
     observations: Vec<String>,
     protected_changes: BTreeMap<String, String>,
@@ -267,6 +273,9 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
             let list = list_of(outcome.remove(name));
             outcome.insert(name.to_string(), list);
         }
+        if let Some(names) = outcome.remove(WAITS_FOR_QUESTIONS).filter(|names| !names.is_null()) {
+            outcome.insert(WAITS_FOR_QUESTIONS.to_string(), list_of(Some(names)));
+        }
         for name in [OUTPUTS, PROTECTED_CHANGES, EXPECTED_CHANGES] {
             let table = table_of(outcome.remove(name));
             outcome.insert(name.to_string(), table);
@@ -275,7 +284,10 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
         // it is written.
         let to_move: Vec<&str> = match outcome.get(OUTPUTS) {
             Some(Value::Object(written)) => (outputs.iter().copied())
-                .filter(|n| !LISTS.contains(n) && ![OUTPUTS, PROTECTED_CHANGES, EXPECTED_CHANGES].contains(n))
+                .filter(|n| {
+                    !LISTS.contains(n)
+                        && ![WAITS_FOR_QUESTIONS, OUTPUTS, PROTECTED_CHANGES, EXPECTED_CHANGES].contains(n)
+                })
                 .filter(|n| outcome.contains_key(*n) && !written.contains_key(*n))
                 .collect(),
             _ => Vec::new(),
@@ -322,6 +334,10 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     // default: a return of neither kind says why of no file.
     let (mut protected, mut expected) = (BTreeMap::new(), BTreeMap::new());
     if let Some(mut outcome) = r.outcome {
+        if outcome.waits_for_questions.is_some() && !flow.named_waits {
+            let error = format!("unknown field `{WAITS_FOR_QUESTIONS}`");
+            return Err(fill(&unread.not_of_its_form, &[("error", &error)]));
+        }
         let said = std::mem::take(&mut outcome.protected_changes);
         protected = said;
         expected = std::mem::take(&mut outcome.expected_changes);
@@ -347,6 +363,7 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         came.said = Box::new(Said {
             questions,
             observations: outcome.observations.into_iter().map(Into::into).collect(),
+            waits_for_questions: (outcome.waits_for_questions).map(|names| names.into_iter().map(Into::into).collect()),
         });
         self::questions(&came.said.questions, flow, words, &mut found);
     }

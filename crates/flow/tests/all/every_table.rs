@@ -539,6 +539,8 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/return/fields/outputs.toml: shape (0 lines name it)",
     "agents/return/fields/protected_changes.toml: shape (0 lines name it)",
     "agents/return/fields/protected_changes.toml: shape.additionalProperties (0 lines name it)",
+    "agents/return/fields/waits_for_questions.toml: shape (0 lines name it)",
+    "agents/return/fields/waits_for_questions.toml: shape.items (0 lines name it)",
     "agents/rules/rules.toml:  (0 lines name it)",
     "agents/tools/act.toml: request (0 lines name it)",
     "agents/tools/act.toml: request.properties (0 lines name it)",

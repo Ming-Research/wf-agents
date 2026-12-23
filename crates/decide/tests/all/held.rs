@@ -32,6 +32,7 @@ fn run(records: &mut Records, n: u64, at: u64, finished: bool) -> u64 {
         writes: Vec::new(),
         dealt_with: Some(Vec::new()),
         waits_for: None,
+        waits_for_questions: None,
     });
     at + 4
 }

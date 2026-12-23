@@ -777,6 +777,12 @@ pub struct Finished {
     /// what the run wrote waits for nothing, as of every run but the engine's own act that says so.
     #[serde(default)]
     pub waits_for: Option<BlockId>,
+    /// The questions the cell waits for by name once the run has finished, as the engine judged them from its return
+    /// ([`crate::standing_waits`]): those it named, or those that stood before it where it left them out and was entered
+    /// while its cell waited, of either only those with no answer then. The empty list where the return ended the wait or
+    /// every question it named had its answer; none where it named none and none stood.
+    #[serde(default)]
+    pub waits_for_questions: Option<Vec<String>>,
 }
 
 /// A block a run wrote as it finished.

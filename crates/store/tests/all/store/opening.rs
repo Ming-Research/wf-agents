@@ -1878,6 +1878,21 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             assert_eq!(after.get(table), Some(&with_no_roles), "the rows of {table}");
             continue;
         }
+        // The migration that keeps the questions a finished run waits for adds a column to `finished`, null in each row
+        // kept before: no run kept then waited for a question by name.
+        if table == "finished" {
+            let mut with_no_waits: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.push("Null".to_string());
+                    row
+                })
+                .collect();
+            with_no_waits.sort();
+            assert_eq!(after.get(table), Some(&with_no_waits), "the rows of {table}");
+            continue;
+        }
         // What a halt is kept in is `halted` and `halts`, where the file made before had `called` and `calls`, and
         // what an item was added depending on is in `depends_when_added`, where it had `depends`.
         let now = match table.as_str() {

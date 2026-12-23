@@ -274,6 +274,7 @@ fn a_runs_own_versions_are_those_the_rule_of_who_wrote_a_version_gives_it() {
         }],
         dealt_with: None,
         waits_for: None,
+        waits_for_questions: None,
     });
     p.written("notes", Person, finish);
     p.answers("tone", other);

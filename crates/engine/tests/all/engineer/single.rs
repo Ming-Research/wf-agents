@@ -222,7 +222,7 @@ impl W {
 
     /// A return of the agent cell that names these as dealt with and hands in these blocks, read against the cell as
     /// the agents' rounds read one.
-    fn read(&self, cell: &str, dealt_with: &[&str], blocks: &[(&str, Option<&str>)]) -> Came {
+    pub(super) fn read(&self, cell: &str, dealt_with: &[&str], blocks: &[(&str, Option<&str>)]) -> Came {
         let names: Vec<String> = dealt_with.iter().map(|n| n.to_string()).collect();
         let (dealt_with, none) = self.spec(cell).dealt_with(&names);
         assert!(none.is_empty(), "{cell} watches none of {none:?}");

@@ -301,6 +301,27 @@ fn the_walk_and_the_independent_reading_agree_on_what_a_message_enters_a_held_ce
     assert!(!entered_by_walk_and_reading(&mut w), "the second is behind the first");
 }
 
+// The independent reading, on a history with a run that waits for a question by name, which the random ones have none
+// of: the question, asked with no cell waiting for it, holds the cell that named it until it is answered.
+#[test]
+fn the_walk_and_the_independent_reading_agree_on_a_wait_for_a_question_by_name() {
+    let mut w = World::with_gate(vec![hearing_research(), cell("implement", &["plan"], &["code"])]);
+    w.answering("research answered");
+    w.written_outside("messages", "conversation");
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.person_writes("brief");
+    w.start("research");
+    w.finish_dealing("research", &[], &[("plan", Matters)]);
+    let version = w.questions("research", "which", false);
+    w.records.change_in_place(|lists| {
+        let finished = lists.finished.last_mut().expect("the run finished");
+        finished.waits_for_questions = Some(vec!["which".to_string()]);
+    });
+    assert!(!entered_by_walk_and_reading(&mut w), "named");
+    w.answers("which", version, 1);
+    assert!(entered_by_walk_and_reading(&mut w), "answered");
+}
+
 #[test]
 fn a_held_cell_that_asks_again_without_waiting_lets_the_work_go_on() {
     let mut w = asked_hearing(&["brief"]);

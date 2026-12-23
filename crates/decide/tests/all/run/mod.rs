@@ -21,7 +21,7 @@ mod stalling;
 mod unchanged;
 mod withdrawing;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{
     Answer, Asked, Asking, Failure, Hold, Limit, Log, Made, Requires, Return, ReturnRules, Round, Standing, Step, Told,
@@ -94,6 +94,7 @@ fn spec() -> Spec {
             waits: false,
             hurried: false,
             questions: BTreeMap::new(),
+            unanswered_as_began: BTreeSet::new(),
             held_back_for_messages: false,
             owes: false,
         },
@@ -254,6 +255,7 @@ fn came(dealt_with: &[&str], writes: Vec<Write>, found: Vec<Unmet>, waits: bool)
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     }
@@ -276,6 +278,7 @@ fn asks_beside(dealt_with: &[&str], writes: Vec<Write>, waits: bool) -> Round {
             }],
             read: Vec::new(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     }
@@ -315,6 +318,7 @@ fn asks(calls: usize) -> Round {
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     }

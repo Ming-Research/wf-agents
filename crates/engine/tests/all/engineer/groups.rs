@@ -179,6 +179,7 @@ fn each_datum_or_group_a_cell_watches_named_as_dealt_with_is_taken_for_any_block
                             questions: Vec::new(),
                             read: Vec::new(),
                             seen: Vec::new(),
+                            waits_for_questions: None,
                         }),
                         sent_back: Vec::new(),
                     }],

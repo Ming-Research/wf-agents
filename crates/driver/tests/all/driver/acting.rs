@@ -3569,6 +3569,32 @@ fn go_on_and_resume_leave_a_work_that_waits_only_for_an_answer_as_it_is() {
     assert_eq!(kept(&h), before, "the work's records are as they were");
 }
 
+// A cell that names a question as waited for holds its work there, whether or not the question waits by itself, and the
+// owner is shown it as a wait on them (decision a-question-says-whether-its-cell-waits).
+#[test]
+fn a_question_a_return_names_as_waited_for_is_a_wait_on_the_owner() {
+    let mut h = harness();
+    let (root, _) = root(&mut h);
+    let (_, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Plan the greeting", &[], "splitting")
+    });
+    h.let_on(work);
+    let mut other = asked("other");
+    if let Question::Asked { waits, .. } = &mut other {
+        *waits = false;
+    }
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![other];
+    // It deals with nothing that ran it, which it leaves for after the answer.
+    came.dealt_with = Some(Vec::new());
+    came.said.waits_for_questions = Some(vec!["other".into()]);
+    let todos = h.returns(work, came);
+    assert!(!todos.iter().any(|todo| matches!(todo.effect, Effect::Round { .. })));
+    let keys: Vec<String> = owner_waits(&h, work).into_iter().map(|wait| wait.key).collect();
+    assert_eq!(keys, ["answer-other"]);
+}
+
 // With the switch off the owner alone lets a work go on past its limit, and with it on `go_on` of a work that waits at
 // none is refused: here a work at the limit of its calls, and one the owner has not let on. Fails where either is let
 // go on, or refused for another reason.

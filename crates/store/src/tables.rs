@@ -481,7 +481,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
         db,
         query!(
             part,
-            "SELECT at, run, dealt_with, waits_for FROM finished WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, dealt_with, waits_for, waits_for_questions FROM finished WHERE work = ?1 ORDER BY at",
             End::at("finished"),
         ),
         &values,
@@ -491,10 +491,11 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
                 RunId(row.get(1)?),
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
             ))
         },
     )?;
-    for (at, run, dealt_with, waits_for) in finished {
+    for (at, run, dealt_with, waits_for, waits_for_questions) in finished {
         // default: a finish with no rows of writes wrote nothing, which is a legal list.
         let writes = writes.remove(&run).unwrap_or_default();
         let dealt_with = dealt_with.map(|names| parse("finished", &names)).transpose()?;
@@ -504,6 +505,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
             writes,
             dealt_with,
             waits_for: waits_for.map(BlockId),
+            waits_for_questions: waits_for_questions.map(|names| parse("finished", &names)).transpose()?,
         });
     }
 
@@ -2439,10 +2441,14 @@ pub(crate) fn save(
     for f in finished {
         let dealt_with = f.dealt_with.as_ref().map(|names| json("finished", names)).transpose()?;
         let waits_for = f.waits_for.as_ref().map(|block| block.0.as_str());
+        let waits_for_questions = (f.waits_for_questions.as_ref())
+            .map(|names| json("finished", names))
+            .transpose()?;
         execute(
             db,
-            "INSERT INTO finished (work, at, run, dealt_with, waits_for) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, f.at.0, f.run.0, dealt_with, waits_for],
+            "INSERT INTO finished (work, at, run, dealt_with, waits_for, waits_for_questions) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, f.at.0, f.run.0, dealt_with, waits_for, waits_for_questions],
         )?;
         for (n, write) in (1..).zip(&f.writes) {
             execute(

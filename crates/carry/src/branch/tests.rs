@@ -459,6 +459,7 @@ fn asked_for_a_call(entered: bool) -> Work {
         writes: Vec::new(),
         dealt_with: Some(Vec::new()),
         waits_for: None,
+        waits_for_questions: None,
     });
     if entered {
         let run = RunId(2);
@@ -484,6 +485,7 @@ fn asked_for_a_call(entered: bool) -> Work {
             writes: Vec::new(),
             dealt_with: Some(vec!["request".into()]),
             waits_for: None,
+            waits_for_questions: None,
         });
     }
     Work {
@@ -545,6 +547,7 @@ fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
         writes: Vec::new(),
         dealt_with: Some(Vec::new()),
         waits_for: None,
+        waits_for_questions: None,
     });
     work
 }
@@ -634,6 +637,7 @@ async fn where_two_cells_wait_the_first_run_to_end_hands_in_nothing_and_the_last
         writes: Vec::new(),
         dealt_with: Some(Vec::new()),
         waits_for: None,
+        waits_for_questions: None,
     });
     finished.records.push_done(decide::Done {
         halt: HaltId(8),

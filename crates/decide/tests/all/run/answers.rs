@@ -40,6 +40,7 @@ fn answer(dealt_with: &[&str], writes: Vec<Write>, read: &[&str], questions: Vec
             questions,
             read: read.iter().map(|&b| b.into()).collect(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     }

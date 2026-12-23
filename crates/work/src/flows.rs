@@ -160,6 +160,7 @@ mod tests {
             }],
             dealt_with: Some(vec![block.into()]),
             waits_for: Some(block.into()),
+            waits_for_questions: None,
         }
     }
 

@@ -18,6 +18,7 @@ fn committed(dealt_with: &[&str], calls: usize) -> Round {
             questions: Vec::new(),
             read: vec!["head".into()],
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     }

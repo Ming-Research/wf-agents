@@ -1145,7 +1145,8 @@ pub enum Waited {
     },
     /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
     Stopping { since: u64 },
-    /// The owner's answer to the latest version of this question, which the cell asked and waits for.
+    /// The owner's answer to the latest version of this question, which the cell waits for: one it asked with
+    /// `waits`, or one it named.
     Answer { question: String },
     /// A source outside the work, as main moving: only this cell can make a precondition hold, and what its latest run
     /// wrote, `why` in the run's own words, waits for that source before the cell runs again.
@@ -8322,6 +8323,7 @@ pub(crate) mod tests {
                 }],
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
         });
         assert_eq!(no_content.0, no_content.1);
@@ -9170,6 +9172,7 @@ pub(crate) mod tests {
                         reasons: BTreeMap::new(),
                     }],
                     observations: Vec::new(),
+                    waits_for_questions: None,
                 }),
                 engine: Vec::new(),
                 waits_for: None,
@@ -9278,6 +9281,7 @@ pub(crate) mod tests {
                 said: Box::new(work::Said {
                     questions: vec![question],
                     observations: Vec::new(),
+                    waits_for_questions: None,
                 }),
                 engine: Vec::new(),
                 waits_for: None,
@@ -9504,6 +9508,7 @@ pub(crate) mod tests {
             }],
             dealt_with: None,
             waits_for: None,
+            waits_for_questions: None,
         });
         // The run's return asks a question; the owner answers it; the engine asks one of its own at the round's end.
         let asked = |name: &str, engine: bool, at: u64| Questioned {
@@ -9595,6 +9600,7 @@ pub(crate) mod tests {
                 writes: Vec::new(),
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
             if n % 10 == 0 {
                 work.sessions.push(work::Session {
@@ -9732,6 +9738,7 @@ pub(crate) mod tests {
                 writes: Vec::new(),
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
         }
 
@@ -10017,6 +10024,7 @@ pub(crate) mod tests {
                 }],
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
             let content = if empty { "" } else { "Written." };
             self.work.contents.insert((block.into(), at), content.into());
@@ -10643,6 +10651,7 @@ pub(crate) mod tests {
             }],
             dealt_with: None,
             waits_for: None,
+            waits_for_questions: None,
         });
         work.contents.insert(("text".into(), Seq(3)), "Written.".into());
         for (at, why) in [(4, Why::Owner), (8, Why::Compacted), (9, Why::Flagged), (10, Why::Lost)] {
@@ -10922,6 +10931,7 @@ pub(crate) mod tests {
                     writes: Vec::new(),
                     dealt_with: None,
                     waits_for: None,
+                    waits_for_questions: None,
                 });
                 place += 2;
             }
@@ -13485,6 +13495,7 @@ pub(crate) mod tests {
                 }],
                 dealt_with: None,
                 waits_for: None,
+                waits_for_questions: None,
             });
             let answer = if empty { String::new() } else { format!("Answer {n}.") };
             work.contents

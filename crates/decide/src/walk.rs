@@ -59,8 +59,8 @@ use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestNa
 use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
 use crate::meaning::{gives_meaning, says_nothing};
 use crate::records::{
-    CallsLine, Cause, Finished, HaltId, Halted, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
-    cancelled_of, merge_landed_of, merged_outside_of,
+    CallsLine, Cause, Finished, HaltId, Halted, Pause, Pauser, Questioned, RecordFault, Records, RunId, Seq, Started,
+    Who, Write, cancelled_of, merge_landed_of, merged_outside_of,
 };
 use crate::room::{Room, Stay, TurnWait, stays_before};
 use crate::run::{Asked, Asking, Hold, Standing, Told};
@@ -227,7 +227,8 @@ pub enum Waited {
     /// longer: whose it is, and since when the work has wanted it, as the room says. The engine gives it to the work
     /// that has wanted it longest once the work that holds it lets go.
     Turn(TurnWait),
-    /// The owner's answer to the latest version of this question, which the cell asked and waits for.
+    /// The owner's answer to the latest version of this question, which the cell waits for: one it asked with
+    /// `waits`, or one it named.
     Answer { question: String },
     /// A precondition does not hold, and only this run's cell can make it hold, which it does not before the source
     /// outside the work writes a new version of a block that runs it: the run said that what it wrote, this block among
@@ -766,6 +767,7 @@ pub fn stuck_blocks(
             writes: writes.to_vec(),
             dealt_with: Some(dealt_with.to_vec()),
             waits_for: None,
+            waits_for_questions: None,
         };
         if checked.result().is_err() || finish_fault(&ix, &finish) {
             #[cfg(debug_assertions)]
@@ -1086,11 +1088,19 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
         })
         .map(|(_, dialogue)| dialogue.clone())
         .collect();
-    // And one entered while a question of its cell waited for its answer (36): as the work stood when the run began,
+    // And one entered while its cell waited for the answer to a question (36): as the work stood when the run began,
     // which is what its round was entered for, whatever is answered while it runs.
     let place = flow.place(&r.started.cell);
     let owes = place.is_some_and(|i| walk.owed(i).0.iter().any(|c| !given.contains(c)));
-    let waits = owes || place.is_some_and(|i| !began.held(i).is_empty());
+    // A wait for a question by its name ends with a run that new input released and that does not name it again, so
+    // such a run is held to everything.
+    let waits = owes
+        || place.is_some_and(|i| {
+            let id = &flow.cells()[i].id;
+            began.applies(i)
+                && (!began.ix().held(id).is_empty()
+                    || (walk.keeps_waits(r.started) && !began.named_waits(id).is_empty()))
+        });
     // The round was given, after it began, a version of a block the owner writes to turn to a cell, which does not run
     // its own cell: it was told to hand in what it has now.
     let began_at = ix.last_round(run);
@@ -1133,6 +1143,9 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
             (name.to_string(), asked)
         })
         .collect();
+    let unanswered_as_began = (began.ix().unanswered_questions().into_iter())
+        .map(|(name, _)| name.to_string())
+        .collect();
     // Held back as the run began, and since, by the engine's pause, the item's hold or the running scope, and run by
     // the owner's messages to its line, which is all such a work lets run then: the round
     // replies to them and changes nothing (decision a-held-back-work-holds-an-answer-and-answers-messages).
@@ -1150,6 +1163,7 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
         owes,
         hurried,
         questions,
+        unanswered_as_began,
     }
 }
 
@@ -1299,6 +1313,38 @@ pub enum CompletionInvalidated {
     Input(BlockId),
     /// The cell no longer applies or one of its preconditions no longer holds.
     Conditions,
+}
+
+/// The questions a run's cell waits for by name once the run finishes, where its return named these and asked
+/// `asked_here`: the engine keeps them with the finish, as it judged them then. Those the return named; where it left them
+/// out and the run was entered while its cell waited, those that stood before it; none otherwise. Of either, only those
+/// with no answer: a question answered holds nothing, and a run that names one is not waiting.
+pub fn standing_waits(
+    flow: &Flow,
+    records: &Records,
+    run: RunId,
+    named: Option<Vec<String>>,
+    asked_here: &[Asking],
+) -> Option<Vec<String>> {
+    // A question the return asks is recorded after the finish, and one it asks anew has no answer by then.
+    let asked = |name: &str| asked_here.iter().any(|q| !q.withdrawn && q.name == name);
+    let withdrawn = |name: &str| asked_here.iter().any(|q| q.withdrawn && q.name == name);
+    let unanswered =
+        |name: &String| asked(name) || (!withdrawn(name) && records.standing_of(name).is_some_and(|q| q.unanswered()));
+    if let Some(named) = named {
+        return Some(named.into_iter().filter(unanswered).collect());
+    }
+    let before = records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let run = walk.ix().run(run)?;
+        if !walk.keeps_waits(run.started) {
+            return None;
+        }
+        let before = walk.ix().finished_of(&run.started.cell).next_back()?;
+        before.finish.waits_for_questions.clone()
+    })?;
+    let standing: Vec<String> = before.into_iter().filter(unanswered).collect();
+    (!standing.is_empty()).then_some(standing)
 }
 
 /// Check whether a completion's declared inputs still authorize finishing its run.
@@ -1906,19 +1952,50 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// The questions of the cell at this place that hold the work there, each the owner's answer to it waited for, in
-    /// the order of their names. None of a cell that is skipped: a question holds the work only while its cell applies.
+    /// The questions that hold the work at the cell at this place, its own that wait and those it named, each the
+    /// owner's answer to it waited for, in the order of their names. None of a cell that is skipped: a question holds
+    /// the work only while its cell applies.
     fn held(&self, i: usize) -> Vec<Waited> {
         if !self.applies(i) {
             return Vec::new();
         }
         let cell = &self.flow.cells()[i].id;
-        (self.ix().held(cell).into_iter())
+        let names: BTreeSet<&str> = (self.ix().held(cell).into_iter())
+            .chain(self.named_waits(cell))
             .filter(|q| !self.unheld.contains(&q.name))
-            .map(|q| Waited::Answer {
-                question: q.name.clone(),
+            .map(|q| q.name.as_str())
+            .collect();
+        (names.into_iter())
+            .map(|name| Waited::Answer {
+                question: name.to_string(),
             })
             .collect()
+    }
+
+    /// The questions with no answer that the cell waits for by having named them, as its latest finished run left
+    /// them ([`standing_waits`]).
+    fn named_waits(&self, cell: &CellId) -> Vec<&'a Questioned> {
+        let latest = self.ix().finished_of(cell).next_back();
+        (latest
+            .and_then(|run| run.finish.waits_for_questions.as_ref())
+            .into_iter()
+            .flatten())
+        .filter_map(|name| self.ix().question(name))
+        .filter(|q| q.unanswered())
+        .map(|q| q.latest)
+        .collect()
+    }
+
+    /// Whether the run was entered while a wait held its cell, and so keeps it unless its return says otherwise: for the
+    /// owner turning to the cell, for the results it was owed, or both. New input that released the wait is among the
+    /// causes of the run it released.
+    fn keeps_waits(&self, started: &Started) -> bool {
+        !started.because.is_empty()
+            && started.because.iter().all(|cause| match cause {
+                Cause::Changed { block, .. } => self.flow.interrupts(block),
+                Cause::Results { .. } => true,
+                Cause::NoRecord => false,
+            })
     }
 
     fn reached(&self, cells: &[CellId]) -> Option<CellId> {
@@ -1945,7 +2022,7 @@ impl<'a> Walk<'a> {
                 continue;
             };
             let Some(i) = ready(cell) else { continue };
-            if !ix.held(cell).is_empty() || !self.owed(i).1.is_empty() {
+            if !self.held(i).is_empty() || !self.owed(i).1.is_empty() {
                 return Some(cell.clone());
             }
             let start = run.started;
@@ -2648,7 +2725,7 @@ impl<'a> Walk<'a> {
     /// the question was asked on), what it waits for still waited for (design document `data-and-context`, 32, 35), by a
     /// version no run of the cell has seen: none that finished was told it, and none still open holds it. A run so
     /// entered that asks for calls in turn leaves what the owner wrote for the run their results begin; one abandoned
-    /// saw nothing, and the cell is entered for it again. A cell its question holds that is owed results all of which
+    /// saw nothing, and the cell is entered for it again. A cell a question holds that is owed results all of which
     /// are in is entered for them, with what the owner wrote that is new to it, as one its question does not hold is:
     /// it answers the owner at once (34); one entered for input that came after its question is given the results it
     /// is owed with that input, as is one no question holds.
@@ -3097,7 +3174,10 @@ impl<'a> Walk<'a> {
             if let_go.is_some_and(|at| run.started.at <= at) {
                 break;
             }
-            if self.ix().hurried_of(run.started.run).next().is_some() || !left(&run) {
+            // A run that said its cell waits left what ran it for after the answer, and ends the row.
+            let waited =
+                (run.finished).is_some_and(|f| f.waits_for_questions.as_ref().is_some_and(|names| !names.is_empty()));
+            if waited || self.ix().hurried_of(run.started.run).next().is_some() || !left(&run) {
                 break;
             }
             row += 1;
@@ -3188,6 +3268,14 @@ impl<'a> Walk<'a> {
                         continue;
                     }
                     if !sends(&f.run) {
+                        // Nor is a run that waits for an answer and sent nothing a pass.
+                        if f.finish
+                            .waits_for_questions
+                            .as_ref()
+                            .is_some_and(|names| !names.is_empty())
+                        {
+                            continue;
+                        }
                         break;
                     }
                     row += 1;

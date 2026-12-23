@@ -295,6 +295,10 @@ pub struct FlowFile {
     /// item at a root.
     #[serde(default)]
     pub root: bool,
+    /// A return of the flow may name, in `waits_for_questions`, questions its cell waits for. A flow that does not say
+    /// so has no such field in its returns.
+    #[serde(default)]
+    pub named_waits: bool,
     /// How many hours apart the engine tells a work of the flow that keeps what happened in its project which items of
     /// the project are on hold, counted from the latest policy the work adopted (decision
     /// `the-architect-looks-at-the-holds-again`). None where the flow says none, and no such entry is written.

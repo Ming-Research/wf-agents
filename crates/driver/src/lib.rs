@@ -11691,6 +11691,7 @@ mod tests {
             writes: Vec::new(),
             dealt_with: Some(Vec::new()),
             waits_for: None,
+            waits_for_questions: None,
         });
         held.drop_given(&not_kept);
         let left: BTreeSet<HaltId> = [HaltId(902), HaltId(903), HaltId(904)].into();
@@ -11774,6 +11775,7 @@ mod tests {
                 writes: Vec::new(),
                 dealt_with: Some(Vec::new()),
                 waits_for: None,
+                waits_for_questions: None,
             });
         }
     }

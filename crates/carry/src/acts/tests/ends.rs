@@ -1541,6 +1541,7 @@ fn checked_before(mut round: Round, checked: &str) -> Round {
         }],
         dealt_with: None,
         waits_for: None,
+        waits_for_questions: None,
     });
     let said = fill(&words.first, &[("commit", checked)]);
     kept.contents.insert(("passed".into(), at), said.into());
@@ -2246,6 +2247,7 @@ fn reviewed_lists(mut kept: Work, lists: &[(String, String)]) -> Work {
         writes: Vec::new(),
         dealt_with: Some(dealt_with),
         waits_for: None,
+        waits_for_questions: None,
     });
     kept
 }
@@ -2409,6 +2411,7 @@ fn passed_check(kept: &mut Work, commit: &str, main: &str) {
         }],
         dealt_with: None,
         waits_for: None,
+        waits_for_questions: None,
     });
     let places = [("commit", commit), ("main", main), ("head", commit)];
     kept.contents

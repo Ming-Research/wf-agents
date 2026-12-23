@@ -395,7 +395,8 @@ impl<'a> Reading<'a> {
     }
 
     /// The questions that hold the work before this place, each by its name with the cell it holds: its latest version
-    /// before the place asks, its cell waits for the answer, and no answer to that version was given before the place.
+    /// before the place asks, its cell waits for the answer or a cell's latest finished run keeps its name as waited
+    /// for, and no answer to that version was given before the place.
     /// A question is the cell's of its latest version, and an answer to an earlier version answers it no more (design
     /// document `data-and-context`, 30, 32).
     pub fn holding(&self, place: Seq) -> Vec<(&str, &CellId)> {
@@ -409,10 +410,24 @@ impl<'a> Reading<'a> {
         let answered = |name: &str, q: &Questioned| {
             (self.records.answers.iter()).any(|a| a.question == name && a.version == q.at && a.at < place)
         };
-        (latest.into_iter())
+        let mut holding: BTreeSet<(&str, &CellId)> = (latest.iter())
             .filter(|(name, q)| q.waits && !q.withdrawn && !answered(name, q))
-            .map(|(name, q)| (name, &q.cell))
-            .collect()
+            .map(|(name, q)| (*name, &q.cell))
+            .collect();
+        // And each question a cell waits for by name, as its latest finished run keeps them.
+        let mut runs: Vec<(&Finished, &CellId)> = (self.records.finished.iter())
+            .filter(|f| f.at < place)
+            .filter_map(|f| Some((f, &self.started.get(&f.run)?.cell)))
+            .collect();
+        runs.sort_by_key(|(f, _)| f.at);
+        let last: BTreeMap<&CellId, &Finished> = runs.into_iter().map(|(f, cell)| (cell, f)).collect();
+        for (cell, finished) in last {
+            holding.extend(finished.waits_for_questions.iter().flatten().filter_map(|name| {
+                let (name, q) = latest.get_key_value(name.as_str())?;
+                (!q.withdrawn && !answered(name, q)).then_some((*name, cell))
+            }));
+        }
+        holding.into_iter().collect()
     }
 
     /// Whether a question of the cell holds the work at it before this place ([`Reading::holding`]).
@@ -421,12 +436,12 @@ impl<'a> Reading<'a> {
     }
 
     /// Why the cell would be entered at this place: what is new to it, and the results it is owed once all are in.
-    /// While one has no result, or a question of its that it waits for holds it, only the owner turning to it (a block
+    /// While one has no result, or a question it waits for holds it, only the owner turning to it (a block
     /// that interrupts: the owner's words or answer) and, of a question alone, a version new to it that no cell after
     /// it alone wrote, of a block that is not the owner's turning to it, and later than what a run of the cell was told
     /// of that block, enters it, by a version no run of the cell started before the place and not abandoned before it
     /// was told, and then for the results it is owed, as a cell no question holds is; once every result is in, a cell
-    /// its question holds is entered for them with every version of the owner's turning to it new to it.
+    /// a question holds is entered for them with every version of the owner's turning to it new to it.
     pub fn entering(&self, flow: &Flow, cell: &Cell, place: Seq) -> Vec<Reason> {
         let mut reasons = self.reasons(cell, place);
         let owed = self.owed(&cell.id, place);

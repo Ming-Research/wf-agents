@@ -470,6 +470,7 @@ impl World {
             writes,
             dealt_with: Some(dealt_with.iter().map(|b| (*b).into()).collect()),
             waits_for: None,
+            waits_for_questions: None,
         });
         at
     }

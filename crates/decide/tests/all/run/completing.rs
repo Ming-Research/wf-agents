@@ -161,6 +161,7 @@ fn nothing_is_carried_out_of_a_return_that_asks_for_calls_beside_work() {
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: vec![Unmet::AsksAndWorks],
     };
@@ -233,6 +234,7 @@ fn a_return_that_asks_for_calls_and_writes_beside_them_is_still_sent_back_where_
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
+            waits_for_questions: None,
         }),
         sent_back: Vec::new(),
     };
