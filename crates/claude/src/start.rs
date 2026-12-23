@@ -27,16 +27,21 @@ pub const PERMISSION_ADVICE: &str = "what agents may do is said in allowed.toml 
 /// subagent left in the background has the command line ask for the return before it is back; the service checks each
 /// tool's input as JSON before it streams it, since inputs it did not check came cut off; the command line asks the
 /// model again three times, not five, for a return that does not fit its form, each try writing the whole return again;
-/// no command an agent runs is given the token of the account the round runs under ([`SCRUB`]); and the program adds
+/// no command an agent runs is given the token of the account the round runs under ([`SCRUB`]); the program adds
 /// to no session the git status at its start or its own words on commits and pull requests, among them a line that asks
 /// the agent to end each commit with the program's attribution (principle agents-get-only-what-the-flow-gives;
-/// research/program-additions.md).
-pub const ENVIRONMENT: [(&str, &str); 5] = [
+/// research/program-additions.md); and the program never goes on with another model than the round's: by default it
+/// runs a request that the service's safety check flagged again on an older model, and stays on it, and it picks another
+/// model where the account is refused the round's. Under these variables the request ends as an error, which pauses the
+/// work with why (principle nothing-passes-for-normal).
+pub const ENVIRONMENT: [(&str, &str); 7] = [
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
     ("CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING", "0"),
     ("MAX_STRUCTURED_OUTPUT_RETRIES", "3"),
     (SCRUB, "1"),
     ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1"),
+    ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"),
+    ("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1"),
 ];
 
 /// The prefixes of the variables the program reads itself, such as the account's token and the program's directory of
@@ -386,6 +391,19 @@ mod tests {
     fn every_start_keeps_the_programs_git_status_and_attribution_out_of_the_session() {
         let given = ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS".to_string(), "1".to_string());
         assert!(environment().contains(&given), "{:?}", environment());
+    }
+
+    // The program goes on with another model by itself, for a flagged request or a model the account is refused, unless
+    // these variables are set. Fails where a start is not given one of them.
+    #[test]
+    fn every_start_keeps_the_program_on_the_rounds_model() {
+        for name in [
+            "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK",
+            "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK",
+        ] {
+            let given = (name.to_string(), "1".to_string());
+            assert!(environment().contains(&given), "{name}: {:?}", environment());
+        }
     }
 
     #[test]

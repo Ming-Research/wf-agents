@@ -32,6 +32,10 @@ A provider safety refusal pauses the work as any failed round that trying again 
 - replaced: A provider safety refusal holding the work through reopen, with no pin, new session or let-on and cancellation only by the owner or overseer for a recorded reason, was on main; the owner changed it, because one wrong refusal should not stop a work for good.
 - rejected: an agent proposed trying the round again once at once in a new session and pausing only at the second refusal; the owner rejected it, because every refusal should be seen and the same content should not be sent again automatically.
 
+### decision a-round-never-changes-its-model
+The engine turns off `claude`'s own switches to another model, for a flagged request and for a model the account is refused: the request ends as an error, and the round fails by its kind.
+- replaced: The program's default, which goes on with an older model by itself, was on main; the owner changed it, because a round that changes to an older model halfway may not be noticed, and a plain error is better.
+
 ### decision a-missing-runner-holds-what-asks-for-it
 A `run_tests` call or a check before a merge that needs a runner this installation lacks is held as one no runner takes, and is asked again after a wait.
 - replaced: `run_tests` giving the cell the words that nothing was run was on main; the owner changed it, because the cell can neither install a runner nor mend it in code, so its round was spent for nothing.
