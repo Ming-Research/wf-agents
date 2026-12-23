@@ -206,11 +206,11 @@ fn move_the_works(h: &mut H, at: Time) -> Standing {
     if h.checking {
         h.check();
     }
-    let of_the_two = |k: &driver::Kept<'_>| !matches!(k.head.flow.as_str(), support::HOME | "deliver");
+    let of_the_two = |k: &driver::Listed<'_>| !matches!(k.head.flow.as_str(), support::HOME | "deliver");
     Standing {
         stayed: h.d().works().filter(|k| of_the_two(k) && !k.on.installed()).count(),
         put_on: (h.d().works())
-            .filter(|k| of_the_two(k) && k.on.installed() && k.work.flows.len() > 1)
+            .filter(|k| of_the_two(k) && k.on.installed() && support::read(h.d(), k).work.flows.len() > 1)
             .count(),
     }
 }
@@ -252,7 +252,7 @@ fn play(cuts: Option<&Case>, checking: bool) -> Played {
         assert!(s < 500, "the history does not end");
     }
     h.check();
-    let works = (h.d().works())
+    let works = support::every(h.d())
         .map(|k| (k.head.clone(), as_kept_by_time(k.work), h.decision(k.head.number)))
         .collect();
     let ending = Ending {

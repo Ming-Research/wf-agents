@@ -164,7 +164,8 @@ impl Views for Shown {
     }
 
     fn item(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
-        let said = (driver.works().find(|kept| kept.item.number == item)).map(|kept| work::talk::latest(kept.work));
+        let said =
+            (driver.work_of_item(item).and_then(|work| driver.work(work))).map(|kept| work::talk::latest(kept.work));
         let asked = (
             asking.0,
             asking.1.map(str::to_string),

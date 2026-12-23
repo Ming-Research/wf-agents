@@ -260,8 +260,8 @@ pub(super) fn one(
     };
     let item = observation
         .taken_in_by
-        .and_then(|number| driver.works().find(|kept| kept.item.number == number))
-        .map(|kept| kept.item);
+        .and_then(|number| driver.work_listed(driver.work_of_item(number)?))
+        .map(|listed| listed.item);
     let heading = Heading {
         said,
         observation: &observation,

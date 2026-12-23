@@ -9,6 +9,7 @@ use service::Levels;
 use store::standing::ItemStanding;
 
 use super::{Said, fit};
+use crate::ended::Shown;
 use crate::works::{EveryWork, Item, stuck_now};
 
 /// How an item stands, in the words of the tool's file: what its work does now and whether it holds a slot; that it
@@ -25,8 +26,8 @@ pub(super) fn standing(
     let stuck_now = stuck_now(driver, every, kept);
     let stuck = stuck_now.is_some();
     let state = || match &stuck_now {
-        Some(now) => said.doing_now(kept, now, None, true),
-        None => said.doing(kept, &item.work, true),
+        Some(now) => said.doing_now(&Shown::Whole(kept), now, None, true),
+        None => said.doing(&Shown::Whole(kept), &item.work, true),
     };
     let standing = match &ordered.standing {
         ItemStanding::OnHold(hold) if hold.from == kept.item.number => {

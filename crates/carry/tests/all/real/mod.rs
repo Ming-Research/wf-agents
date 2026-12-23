@@ -2114,6 +2114,7 @@ impl Real {
     fn standing(&self) -> String {
         let driver = self.service.driver();
         (driver.works())
+            .filter_map(|listed| driver.work(listed.head.number))
             .map(|kept| {
                 let number = kept.head.number;
                 let decision = driver.view(number).map(|view| view.decision);

@@ -657,7 +657,7 @@ fn a_driver_hold_cannot_confirm_a_recognized_wait() {
     let on = crate::On::installed_flow(&plain);
     let mut sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
     engine::handle(
-        &sample.flow,
+        &sample.brief.flow,
         &mut sample.work,
         Time(2).into(),
         engine::Event::Paused {

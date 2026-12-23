@@ -11,7 +11,7 @@ use serde::Deserialize;
 use store::{ItemNumber, WorkNumber};
 use work::{Actor, Ask, Halt, Time, talk::Who};
 
-use crate::{Fault, Service, Source};
+use crate::{Fault, Refusal, Service, Source};
 
 const PAGE: usize = 16;
 
@@ -26,7 +26,8 @@ struct Request {
     other: serde_json::Map<String, serde_json::Value>,
 }
 
-enum Action {
+#[derive(Debug)]
+pub(super) enum Action {
     Read(String),
     Send(Who, String),
 }
@@ -88,7 +89,13 @@ fn page(
     ))
 }
 
-fn read(tool: &Tool, driver: &Driver, work: WorkNumber, actor: Option<Actor>, input: &str) -> Result<Action, String> {
+pub(super) fn read(
+    tool: &Tool,
+    driver: &Driver,
+    work: WorkNumber,
+    actor: Option<Actor>,
+    input: &str,
+) -> Result<Action, String> {
     let invalid = || tool.texts["invalid"].clone();
     let unavailable = || tool.texts["unavailable"].clone();
     let req: Request = serde_json::from_str(input).map_err(|_| invalid())?;
@@ -112,7 +119,10 @@ fn read(tool: &Tool, driver: &Driver, work: WorkNumber, actor: Option<Actor>, in
         }
         _ => return Err(unavailable()),
     };
-    let kept = driver.work(target).ok_or_else(unavailable)?;
+    let kept = driver.work_or_why(target).map_err(|failed| match failed {
+        Failed::Unreadable { .. } => Refusal::Failed(failed).to_string(),
+        _ => unavailable(),
+    })?;
     match (req.before, req.to, req.text) {
         (Some(before), None, None) => page(
             tool,

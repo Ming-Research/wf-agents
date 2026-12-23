@@ -271,6 +271,10 @@ impl Storage for Failing {
         self.store.observations(selection)
     }
 
+    fn talk_texts(&self, item: store::ItemNumber) -> Result<Vec<(u64, String)>, store::Fault> {
+        self.store.talk_texts(item)
+    }
+
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
         self.store.slots_set()
     }

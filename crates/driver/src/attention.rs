@@ -43,7 +43,7 @@ use crate::red_main::{RedCheck, RedTest, RedWorkflow};
 use store::{ItemNumber, WorkNumber};
 use work::{Moment, Time};
 
-use crate::{DEPENDENCIES, Driver, Fault, Held, Kept, Outage};
+use crate::{Brief, DEPENDENCIES, Driver, Fault, Held, Kept, Outage};
 
 /// Something for the planner, and since when it stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,7 +202,7 @@ impl Driver {
     }
 
     /// The works of the items of the item's project that depend on it.
-    fn dependents_in_project(&self, item: ItemNumber) -> impl Iterator<Item = (WorkNumber, &Held)> {
+    fn dependents_in_project(&self, item: ItemNumber) -> impl Iterator<Item = (WorkNumber, &Brief)> {
         let project = (self.of_item.get(&item))
             .and_then(|work| self.works.get(work))
             .map(|held| held.item.project.as_deref());
@@ -223,7 +223,7 @@ impl Driver {
     }
 
     /// Takes what the works changed since gained into what is kept of the settled works and of the items at a root.
-    fn bring_settled(&self) {
+    pub(crate) fn bring_settled(&self) {
         let mut kept = self.settled_lines.borrow_mut();
         let kept = &mut *kept;
         let (changed, seen) = self.works.changed_since(kept.seen);
@@ -231,6 +231,10 @@ impl Driver {
         kept.seen = seen;
         let mut recheck = BTreeSet::new();
         for number in changed {
+            // A work whose records were let go was taken in as it is.
+            if self.works.left(&number).is_some() {
+                continue;
+            }
             if let Some(at) = kept.ended_at.remove(&number) {
                 kept.ended.remove(&(at, number));
             }
@@ -256,13 +260,16 @@ impl Driver {
                         .flat_map(|taken| taken.depends_on.iter().copied()),
                 ),
             }
-            let (Some(held), Some(now)) = (self.works.get(&number), now) else {
+            let Some(now) = now else {
                 continue;
             };
             kept.depends.insert(number, now);
             if self.works.is_unsettled(&number) || self.fault().is_some() {
                 continue;
             }
+            let Some(held) = self.works.whole(&number) else {
+                continue;
+            };
             let mut stood = BTreeMap::new();
             let mut reader = self.reader_of(&mut stood, std::iter::once(held));
             let Some((rank, line)) = reader.line(number) else {
@@ -298,7 +305,8 @@ impl Driver {
             .collect();
         read.extend(waited);
         let held = (read.iter())
-            .filter_map(|number| self.works.read(*number))
+            // A settled work waits for nothing.
+            .filter_map(|number| self.works.read_going(*number))
             .filter(|_| self.fault().is_none());
         let mut stood = self.stood.borrow_mut();
         let reader = self.reader_of(&mut stood, held);
@@ -310,7 +318,10 @@ impl Driver {
     /// The works read for the planner, by how each work stood as these keep it, which are brought up to the works as
     /// the driver holds them now, with what each waits for that is not going on.
     fn reader<'a>(&'a self, stood: &'a mut BTreeMap<WorkNumber, Stood>) -> Reader<'a> {
-        self.reader_of(stood, self.shown())
+        let every = (self.works.every_numbered())
+            .filter(|_| self.fault().is_none())
+            .filter_map(|(number, _)| self.whole(*number));
+        self.reader_of(stood, every)
     }
 
     /// The [`Driver::reader`] of these works alone.
@@ -383,7 +394,7 @@ impl Driver {
                     .map(|(number, _)| *number)
                     .chain(waited)
                     .collect();
-                let mut reader = self.reader_of(stood, read.iter().filter_map(|number| self.works.read(*number)));
+                let mut reader = self.reader_of(stood, read.iter().filter_map(|number| self.works.read_going(*number)));
                 let settled = self.settled_lines.borrow();
                 reader.skipped_at = (reader.skipped.iter())
                     .filter_map(|item| Some((*item, *settled.ended_at.get(self.of_item.get(item)?)?)))
@@ -491,7 +502,7 @@ struct Taken {
 }
 
 /// Whether the work has ended: one at a fault has not.
-fn has_ended(held: &Held) -> bool {
+fn has_ended(held: &Brief) -> bool {
     matches!(held.standing, crate::Standing::Ended(_))
 }
 

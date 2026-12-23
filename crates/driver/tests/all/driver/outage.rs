@@ -917,7 +917,7 @@ fn a_limit_met_before_the_owners_take_holds_after_a_restart_until_the_check() {
 }
 
 /// A reading of the week of an account that resets at `resets`: this share of it used, and at its limit where `refused`.
-fn week(used: f64, refused: bool, resets: Time) -> Said {
+pub(super) fn week(used: f64, refused: bool, resets: Time) -> Said {
     Said::Windows(vec![Window {
         name: "seven_day".to_string(),
         utilization: Some(used),

@@ -9,6 +9,7 @@ use service::Levels;
 use store::WorkNumber;
 
 use super::{Said, cut_at, fit, shortened};
+use crate::ended::Shown;
 use crate::works::{Ends, EveryWork, Item, waiting_on_owner};
 
 const ELLIPSIS: &str = "…";
@@ -18,7 +19,8 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usiz
     let every = EveryWork::with(driver, said.at_once(driver));
     let items: Vec<Item> = (driver.works())
         .filter(|kept| kept.item.project.as_deref() == said.project)
-        .map(|kept| Item::of(kept, driver, &every, levels, said.now))
+        .filter_map(|listed| Shown::of(driver, &listed))
+        .map(|of| Item::of_listed(&of, driver, &every, levels, said.now))
         .collect();
     let waits = waiting_on_owner(&items, said.project);
     let project = said.project_name();
@@ -75,31 +77,22 @@ pub(super) fn reserved(
         .works()
         .filter(|kept| kept.item.project.as_deref() == said.project && kept.on.end().is_none())
         .filter(|kept| after.as_ref().is_none_or(|(work, ..)| kept.head.number >= *work))
-        .flat_map(|kept| {
-            let mut reservations = decide::questions::unanswered(&kept.work.records, None)
-                .into_iter()
-                .filter_map(|(name, question)| {
-                    let at = question.latest.at;
-                    let remark = work::remark::reservation_on(kept.work, at)?;
-                    let version = kept.question_version(&question.latest.cell, at)?;
-                    let datum = kept.cell(&question.latest.cell)?.questions.as_ref()?;
-                    let cursor = (kept.head.number, datum.clone(), version);
-                    after.as_ref().is_none_or(|after| &cursor > after).then_some((
-                        cursor,
-                        kept.item.number,
-                        name,
-                        &remark.text,
-                    ))
+        .filter_map(|listed| Shown::of(driver, &listed))
+        .flat_map(|of| {
+            let (work, item) = (of.head().number, of.item().number);
+            (of.reserved().iter())
+                .map(|reservation| {
+                    let cursor = (work, reservation.block.clone(), reservation.version);
+                    (cursor, item, reservation.clone())
                 })
-                .collect::<Vec<_>>();
-            reservations.sort_unstable_by(|(left, ..), (right, ..)| left.cmp(right));
-            reservations
+                .filter(|(cursor, ..)| after.as_ref().is_none_or(|after| cursor > after))
+                .collect::<Vec<_>>()
         });
     let mut candidates = candidates.peekable();
     let mut lines = Vec::new();
     let mut positions = Vec::new();
     let mut bytes = head.len() + 1;
-    while let Some((cursor, item, question, basis)) = candidates.next() {
+    while let Some((cursor, item, reservation)) = candidates.next() {
         let item = item.to_string();
         let version = cursor.2.to_string();
         let row = |question, basis| {
@@ -113,8 +106,8 @@ pub(super) fn reserved(
                 ],
             )
         };
-        let question = clip_field(question, 400);
-        let basis = shortened(basis, 400);
+        let question = clip_field(&reservation.question, 400);
+        let basis = shortened(&reservation.said, 400);
         let mut line = row(&question, &basis);
         if lines.is_empty() {
             // A later row can move to the next page. The first must fit alongside its continuation.

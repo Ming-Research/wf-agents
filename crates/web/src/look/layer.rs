@@ -41,7 +41,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, parent: u6
             Layered::Going { ordered, .. } => ordered.work,
             Layered::Ended { work, .. } => *work,
         };
-        let Some(kept) = driver.work(work) else {
+        let Some(kept) = driver.work_listed(work) else {
             continue;
         };
         let named = said.named(kept.item.number.0, &kept.item.title, kept.item.project.as_deref());
@@ -50,6 +50,10 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, parent: u6
         let flow = kept.head.flow.as_str();
         lines.push(match row {
             Layered::Going { place, ordered } => {
+                // The driver holds a work that has not ended whole.
+                let Some(kept) = kept.kept else {
+                    continue;
+                };
                 going += 1;
                 let standing = standing(driver, levels, said, &every, (kept, ordered));
                 said.text(

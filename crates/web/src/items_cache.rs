@@ -10,7 +10,8 @@
 //! every work at once. Time changes the bar of a work that has begun and has not ended. A read that names its item
 //! works it out again once the bound has passed.
 //! [`Item::of`] is what a summary is worked out by, and stays the one reading of it: the cache only decides when to
-//! call it again.
+//! call it again. Of a work that ended it was called as the work's records were let go ([`crate::ended`]), and the cache
+//! takes what it gave: no check loads a work.
 //!
 //! What git says of a work (the lines its work changed) is not worked out in a read. A read gives what the last look
 //! gave and, where that is old, starts one look off the loop and does not wait for it ([`ItemsCache::look`]); where it
@@ -32,7 +33,8 @@ use store::WorkNumber;
 use work::Time;
 
 use crate::attention::{Failed, Gathered, Stamp};
-use crate::works::{Broken, EveryWork, Item, Items, Now, Others, Outages, Summary, asked};
+use crate::ended::Shown;
+use crate::works::{Broken, EveryWork, Item, Items, Now, Others, Outages, Pull, Summary, asked};
 
 /// How long a summary of a work with something under way is kept before it is worked out again, for its time bar: the
 /// page reads again at this interval while such a work is on its screen. What git says of the work is not kept by it.
@@ -118,9 +120,10 @@ struct Entry {
     due: Option<Time>,
     /// Whether the work's bar changes with the clock.
     live_bar: bool,
-    /// The item as [`Item::of`] gives it, with no lines of what git says.
-    base: Item,
-    /// The item as the pages are given it, shared with what reads every item.
+    /// The pull request the work's own records name, which what git says stands in for where they name none.
+    pull: Option<Pull>,
+    /// The item as the pages are given it, shared with what reads every item: as [`Item::of`] gives it, with the lines
+    /// of what git says.
     given: Arc<Item>,
     looked: LastLook,
     /// Whether a look at the work is under way, off the loop.
@@ -276,10 +279,10 @@ impl ItemsCache {
     }
 
     /// Checks the items against the driver, as the loop's read does: only those that may say otherwise than at the
-    /// last check ([`Driver::works_to_look_at`]), unless what every summary is made from changed. works out again each whose inputs changed, and
-    /// starts the looks at the repositories that are due. It reads nothing but the driver and the cache, and runs on the
-    /// loop. A look is marked as under way and started together, here, so that a read the page gave up after the loop
-    /// ran this leaves no item marked with no look under way.
+    /// last check ([`Driver::works_to_look_at`]), unless what every summary is made from changed. It works out again
+    /// each whose inputs changed, and starts the looks at the repositories that are due. It reads nothing but the
+    /// driver and the cache, and runs on the loop. A look is marked as under way and started together, here, so that a
+    /// read the page gave up after the loop ran this leaves no item marked with no look under way.
     pub(crate) fn check(self: &Arc<Self>, driver: &Driver, now: Time, bar: Option<u64>) -> Result<Checked, Broken> {
         let at_once = driver.at_once();
         let outages = Outages::of(&at_once);
@@ -297,20 +300,26 @@ impl ItemsCache {
         let named = bar.into_iter().chain(due.map(|(_, item)| *item).collect::<Vec<_>>());
         numbers.extend(named.filter_map(|item| Some(inner.entries.get(&item)?.number)));
         let every_work = everything_changed || wait_makers_changed;
-        let looked_at: Box<dyn Iterator<Item = driver::Kept<'_>>> = match every_work {
+        let looked_at: Box<dyn Iterator<Item = driver::Listed<'_>>> = match every_work {
             true => Box::new(driver.works()),
-            false => Box::new(numbers.iter().filter_map(|number| driver.work(*number))),
+            false => Box::new(numbers.iter().filter_map(|number| driver.work_listed(*number))),
         };
-        for kept in looked_at {
+        for listed in looked_at {
+            let Some(of) = Shown::of(driver, &listed) else {
+                continue;
+            };
             self.items_looked.fetch_add(1, Ordering::Relaxed);
-            let (number, item) = (kept.head.number, kept.item.number.0);
-            let moments = kept.work.moments.len();
+            let (number, item) = (listed.head.number, listed.item.number.0);
+            let moments = match &of {
+                Shown::Whole(kept) => kept.work.moments.len(),
+                Shown::Ended(_, ended) => ended.moments,
+            };
             let key = Inputs::of(
                 driver,
                 number,
-                kept.item.number,
+                listed.item.number,
                 moments,
-                kept.item.changes().len(),
+                listed.item.changes().len(),
                 (&at_once, &standings),
             );
             let stale = match inner.entries.get(&item) {
@@ -318,34 +327,39 @@ impl ItemsCache {
                 Some(entry) => {
                     everything_changed
                         || entry.key != key
-                        || (wait_makers_changed && !entry.base.work.waits.is_empty())
+                        || (wait_makers_changed && !entry.given.work.waits.is_empty())
                         || (bar == Some(item)
                             && entry.live_bar
                             && (now.0.saturating_sub(entry.built_at.0) >= self.bound
-                                || (entry.base.work.bar.is_empty() && now > entry.built_at)))
+                                || (entry.given.work.bar.is_empty() && now > entry.built_at)))
                         || entry.due.is_some_and(|due| now >= due)
                 }
             };
             if stale {
                 let every = every.get_or_insert_with(|| EveryWork::with(driver, &at_once));
-                let base = Item::of(kept, driver, every, &levels, now);
+                let base = Item::of_listed(&of, driver, every, &levels, now);
                 // A work whose state or summary cannot be worked out is given as such; saying why here, where the entry
                 // is worked out and not where it is read, says it once for each time it is worked out.
                 if let Now::Broken { words } = &base.work.now {
                     engine_log::say!("{number} cannot be shown as it is: {words}");
                 }
-                let live_bar = kept.on.installed()
-                    && !matches!(
-                        base.work.now,
-                        Now::Merged { .. }
-                            | Now::Cancelled { .. }
-                            | Now::Completed { .. }
-                            | Now::Fault { .. }
-                            | Now::Broken { .. }
-                    )
-                    && (!kept.work.records.rounds.is_empty()
-                        || driver.tally(number).is_some_and(|tally| tally.first_let_on().is_some())
-                        || decide::first_let_go_on(&kept.flow.flow, &kept.work.records).is_some());
+                let live_bar = match &of {
+                    Shown::Whole(kept) => {
+                        kept.on.installed()
+                            && !matches!(
+                                base.work.now,
+                                Now::Merged { .. }
+                                    | Now::Cancelled { .. }
+                                    | Now::Completed { .. }
+                                    | Now::Fault { .. }
+                                    | Now::Broken { .. }
+                            )
+                            && (!kept.work.records.rounds.is_empty()
+                                || driver.tally(number).is_some_and(|tally| tally.first_let_on().is_some())
+                                || decide::first_let_go_on(&kept.flow.flow, &kept.work.records).is_some())
+                    }
+                    Shown::Ended(..) => false,
+                };
                 self.built.fetch_add(1, Ordering::Relaxed);
                 let (looked, looking, rev, old) = match inner.entries.remove(&item) {
                     Some(entry) => {
@@ -362,8 +376,8 @@ impl ItemsCache {
                     built_at: now,
                     due: (driver.spent_lately(number, now)).and_then(|lately| lately.until),
                     live_bar,
-                    given: Arc::new(base.clone()),
-                    base,
+                    pull: base.work.pull.clone(),
+                    given: Arc::new(base),
                     looked,
                     looking,
                     json: String::new(),
@@ -394,7 +408,7 @@ impl ItemsCache {
             };
             if old
                 && !entry.looking
-                && let Some(of) = asked(driver, &entry.base.work)
+                && let Some(of) = asked(driver, &as_worked_out(entry).work)
             {
                 entry.looking = true;
                 self.look(item, moments, of);
@@ -589,7 +603,7 @@ impl ItemsCache {
         self.fresh(None).await?;
         let inner = self.lock();
         Ok(Items {
-            items: inner.entries.values().map(shown).collect(),
+            items: inner.entries.values().map(|entry| Item::clone(&entry.given)).collect(),
             outage: inner.outages.as_ref().and_then(|outages| outages.agents.clone()),
         })
     }
@@ -599,18 +613,27 @@ impl ItemsCache {
     pub(crate) async fn summary(&self, item: u64) -> Option<Summary> {
         self.waited_for(&[item]).await;
         let inner = self.lock();
-        inner.entries.get(&item).map(|entry| shown(entry).work)
+        inner.entries.get(&item).map(|entry| entry.given.work.clone())
     }
 
     pub(crate) fn base_summary(&self, item: u64) -> Option<Summary> {
-        self.lock().entries.get(&item).map(|entry| entry.base.work.clone())
+        self.lock().entries.get(&item).map(|entry| as_worked_out(entry).work)
     }
+}
+
+/// The item as [`Item::of`] gave it, with no lines of what git says.
+fn as_worked_out(entry: &Entry) -> Item {
+    let mut item = Item::clone(&entry.given);
+    item.work.pull = entry.pull.clone();
+    item.work.changed = None;
+    item.work.look_failed = None;
+    item
 }
 
 /// The item as the pages are given it: as it was worked out, with the lines the last look found where it ended well,
 /// and why it could not where it failed.
 fn shown(entry: &Entry) -> Item {
-    let mut item = entry.base.clone();
+    let mut item = as_worked_out(entry);
     match &entry.looked {
         LastLook::Looked { seen, .. } => item.work.saw(seen.clone()),
         LastLook::Failed { why, .. } => item.work.look_failed(why.clone()),

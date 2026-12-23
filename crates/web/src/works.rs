@@ -43,6 +43,7 @@ use work::{
     Ask as AskOf, Back as BackOf, Fill as FillOf, Given as GivenOf, Halt as HaltOf, Stretch, Time, Went, Why, Work,
 };
 
+use crate::ended::Shown;
 use crate::view::{Flow, OutlineView};
 
 /// Every item, in the order of their numbers, each with its work.
@@ -3769,35 +3770,43 @@ impl Item {
     /// whose summary cannot be worked out is given with what is certain of it ([`Summary::broken`]), so that it keeps
     /// no other item from being given.
     pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, levels: &Levels, now: Time) -> Item {
-        let number = kept.head.number;
-        let incomplete = |broken, waits| {
-            let now = Now::after_failed_read(driver, kept, broken);
-            Summary::broken(kept, now, levels, waits)
-        };
-        let work = match viewed_at(driver, number, every.at_once) {
-            Ok(view) => match Summary::of(kept, &view, driver, every, levels, now) {
-                Ok(summary) => summary,
-                Err(broken) => {
-                    let held = driver.held_at(number, every.at_once);
-                    incomplete(broken, waits_of(driver, kept, &view, held, every.at_once))
-                }
-            },
-            Err(broken) => incomplete(broken, Vec::new()),
-        };
+        let mut work = Summary::worked_out(kept, driver, every, now);
+        work.at_levels(levels, kept.item, kept.flow);
+        Item::with(kept.item, work, driver, every)
+    }
+
+    /// The same of a work as the pages read it among many: of one that ended, from what is kept of it.
+    pub(crate) fn of_listed(
+        of: &Shown<'_>,
+        driver: &Driver,
+        every: &EveryWork<'_>,
+        levels: &Levels,
+        now: Time,
+    ) -> Item {
+        match of {
+            Shown::Whole(kept) => Item::of(*kept, driver, every, levels, now),
+            Shown::Ended(listed, ended) => {
+                Item::with(listed.item, ended.summary(driver, listed, levels, now), driver, every)
+            }
+        }
+    }
+
+    /// The item with its work in brief, as the items stand among the others.
+    fn with(item: &store::Item, work: Summary, driver: &Driver, every: &EveryWork<'_>) -> Item {
         Item {
-            number: kept.item.number.0,
-            title: kept.item.title.clone(),
-            level: kept.item.level.clone(),
-            project: kept.item.project.clone(),
-            added: kept.item.added.0,
-            depends_on: kept.item.depends_on.iter().map(|on| on.0).collect(),
-            main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
-            tags: kept.item.tags.clone(),
-            continues: kept.item.continues.as_ref().map(Continues::of),
-            account: kept.item.account.as_ref().map(Pin::of),
-            holds_before_merge: kept.item.holds_before_merge,
-            order: kept.item.order.iter().map(|on| on.0).collect(),
-            hold: ItemHold::of(&every.standings, kept.item.number),
+            number: item.number.0,
+            title: item.title.clone(),
+            level: item.level.clone(),
+            project: item.project.clone(),
+            added: item.added.0,
+            depends_on: item.depends_on.iter().map(|on| on.0).collect(),
+            main_dependent: driver.main_dependent(item.number).map(|main| main.0),
+            tags: item.tags.clone(),
+            continues: item.continues.as_ref().map(Continues::of),
+            account: item.account.as_ref().map(Pin::of),
+            holds_before_merge: item.holds_before_merge,
+            order: item.order.iter().map(|on| on.0).collect(),
+            hold: ItemHold::of(every.standings(), item.number),
             work,
         }
     }
@@ -4014,6 +4023,32 @@ impl WholeLife {
 }
 
 impl Summary {
+    /// The work in brief as the driver holds it, at no level: one that cannot be worked out is given with what is
+    /// certain of it ([`Summary::broken`]).
+    pub(crate) fn worked_out(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, now: Time) -> Summary {
+        let number = kept.head.number;
+        let incomplete = |broken, waits| {
+            let now = Now::after_failed_read(driver, kept, broken);
+            Summary::certain(kept, now, waits)
+        };
+        match viewed_at(driver, number, every.at_once) {
+            Ok(view) => match Summary::at_no_level(kept, &view, driver, every, now) {
+                Ok(summary) => summary,
+                Err(broken) => {
+                    let held = driver.held_at(number, every.at_once);
+                    incomplete(broken, waits_of(driver, kept, &view, held, every.at_once))
+                }
+            },
+            Err(broken) => incomplete(broken, Vec::new()),
+        }
+    }
+
+    /// The summary with the levels its work's rounds run at, of what these levels say of its item and flow.
+    pub(crate) fn at_levels(&mut self, levels: &Levels, item: &store::Item, flow: &flow::Compiled) {
+        (self.level, self.cell_level, self.raise, self.held) =
+            levels_of(levels, item.level.as_deref(), flow, &self.now);
+    }
+
     /// The work in brief, from what the driver holds of it, the deciding code's view of it, what every work reads
     /// alike as the driver works it out, and what the driver says of the rest: what holds back the round it would
     /// begin next, where each round or call under way stands, as what carries it out says, and what it waits on the
@@ -4024,6 +4059,19 @@ impl Summary {
         driver: &Driver,
         every: &EveryWork<'_>,
         levels: &Levels,
+        when: Time,
+    ) -> Result<Summary, Broken> {
+        let mut summary = Summary::at_no_level(kept, view, driver, every, when)?;
+        summary.at_levels(levels, kept.item, kept.flow);
+        Ok(summary)
+    }
+
+    /// [`Summary::of`], but the levels.
+    fn at_no_level(
+        kept: Kept<'_>,
+        view: &View,
+        driver: &Driver,
+        every: &EveryWork<'_>,
         when: Time,
     ) -> Result<Summary, Broken> {
         let work = kept.work;
@@ -4095,7 +4143,6 @@ impl Summary {
                 })
                 .collect(),
         };
-        let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
         let pull = own_pull(work);
         let waits = waits_of(driver, kept, view, held, every.at_once);
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
@@ -4153,10 +4200,10 @@ impl Summary {
             bar_span: drawn.span,
             bar_lots,
             sent_back: whole.sent_back,
-            level,
-            cell_level,
-            raise,
-            held: capped,
+            level: None,
+            cell_level: None,
+            raise: None,
+            held: None,
             pull,
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
@@ -4170,8 +4217,14 @@ impl Summary {
     /// why: what its head, its item, its pause, its moments and its pull request say, and the levels its rounds run
     /// at, and what waits on the owner. The current state carries the known fault or the reason the read failed.
     pub(crate) fn broken(kept: Kept<'_>, now: Now, levels: &Levels, waits: Vec<Wait>) -> Summary {
+        let mut summary = Summary::certain(kept, now, waits);
+        summary.at_levels(levels, kept.item, kept.flow);
+        summary
+    }
+
+    /// [`Summary::broken`], but the levels.
+    fn certain(kept: Kept<'_>, now: Now, waits: Vec<Wait>) -> Summary {
         let work = kept.work;
-        let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
         let state = State::of(&now, &waits, &[]);
         Summary {
             number: kept.head.number.0,
@@ -4204,10 +4257,10 @@ impl Summary {
             seen: 0,
             talked: work::talk::latest(work),
             did_changed: None,
-            level,
-            cell_level,
-            raise,
-            held: capped,
+            level: None,
+            cell_level: None,
+            raise: None,
+            held: None,
             pull: own_pull(work),
             changed: None,
             look_failed: None,
@@ -4254,24 +4307,35 @@ pub(crate) fn own_pull(work: &Work) -> Option<Pull> {
 /// beside the records ([`Summary::saw`]): with what its merge wrote, where it merged and keeps no pull request. None
 /// where the driver has no such work.
 pub fn asked(driver: &Driver, summary: &Summary) -> Option<service::OfWork> {
-    let number = WorkNumber(summary.number);
-    let kept = driver.work(number)?;
-    let merged = match (&summary.pull, &summary.now) {
-        // What the run that merged the work wrote tells the pull request only of a work the engine merged.
-        (None, Now::Merged { .. }) if kept.work.records.merged_outside().is_none() => merge_wrote(&kept),
+    Some(match Shown::number(driver, WorkNumber(summary.number))? {
+        Shown::Whole(kept) => service::OfWork::of(&kept, names_pull(&kept, summary).map(read_or_why)),
+        Shown::Ended(listed, ended) => ended.asked(&listed),
+    })
+}
+
+/// What the run that merged the work wrote, where that is what names its pull request: of a work the engine merged that
+/// keeps none.
+pub(crate) fn names_pull<'k>(kept: &Kept<'k>, summary: &Summary) -> Option<&'k work::Text> {
+    match (&summary.pull, &summary.now) {
+        (None, Now::Merged { .. }) if kept.work.records.merged_outside().is_none() => merge_wrote(kept),
         _ => None,
-    };
-    Some(service::OfWork::of(&kept, merged))
+    }
+}
+
+/// The text, or, where it cannot be read, that it cannot and why, as the entry that shows it says.
+pub(crate) fn read_or_why(text: &work::Text) -> String {
+    // default: of a text that cannot be read, why.
+    text.read().map_or_else(|why| why.to_string(), |text| text.to_string())
 }
 
 /// What the run that merged the work wrote, of a work that merged: its latest finished run, the merge's finish being
 /// the last of all, as the engine reads where a work merged (`engine::release`), whatever version the work is on; none
 /// where it wrote nothing.
-fn merge_wrote(kept: &Kept<'_>) -> Option<String> {
+fn merge_wrote<'k>(kept: &Kept<'k>) -> Option<&'k work::Text> {
     let records = &kept.work.records;
     let merged = records.finished.iter().max_by_key(|f| f.at)?;
     let write = merged.writes.first()?;
-    said_at(kept.work, &write.block, merged.at).map(|said| said.to_string())
+    kept.work.contents.get(&(write.block.clone(), merged.at))
 }
 
 /// What the version of the block written at this place says; of one that cannot be read, that it cannot, and why, so
@@ -4777,7 +4841,7 @@ impl Now {
             &view.decision,
             held,
             driver,
-            (every.at_once, &every.standings),
+            (every.at_once, every.standings()),
             &every.outages,
         )
     }
@@ -7022,7 +7086,7 @@ pub(crate) fn stuck_now(driver: &Driver, every: &EveryWork<'_>, kept: Kept<'_>) 
             &view.decision,
             driver.held_at(number, every.at_once),
             driver,
-            (every.at_once, &every.standings),
+            (every.at_once, every.standings()),
             &every.outages,
         ),
         Err(broken) => Now::after_failed_read(driver, kept, broken),
@@ -7773,9 +7837,10 @@ pub(crate) struct EveryWork<'d> {
     pub(crate) at_once: &'d driver::AtOnce,
     pub(crate) outages: Outages,
     held: Holding<'d>,
+    driver: &'d Driver,
     /// The items as they stand among the others, read once for every item: an item's hold may come from the items
-    /// that depend on it.
-    standings: store::standing::Items<'d>,
+    /// that depend on it ([`EveryWork::standings`]).
+    standings: std::cell::OnceCell<store::standing::Items<'d>>,
 }
 
 impl<'d> EveryWork<'d> {
@@ -7785,9 +7850,15 @@ impl<'d> EveryWork<'d> {
         EveryWork {
             outages: Outages::of(at_once),
             held: Holding::of(driver),
-            standings: driver.standings(),
+            driver,
+            standings: std::cell::OnceCell::new(),
             at_once,
         }
+    }
+
+    /// The items as they stand among the others.
+    fn standings(&self) -> &store::standing::Items<'d> {
+        self.standings.get_or_init(|| self.driver.standings())
     }
 }
 

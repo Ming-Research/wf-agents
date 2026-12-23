@@ -36,6 +36,7 @@ impl fmt::Display for Fault {
                     Missing::Run(run) => format!("run {}, which never started", run.0),
                     Missing::Given(run) => format!("a round under way of run {} that was given nothing", run.0),
                     Missing::Halt(halt) => format!("halt {}, which was never made", halt.0),
+                    Missing::Records(why) => format!("a work that cannot be read: {why}"),
                 };
                 write!(
                     f,
@@ -176,7 +177,7 @@ pub(crate) fn pull_why(why: &PullNot) -> String {
 }
 
 /// Why the driver did not do what it was asked, as a clause.
-pub(crate) fn failed_words(failed: &Failed) -> String {
+pub fn failed_words(failed: &Failed) -> String {
     match failed {
         Failed::NoSuchItem(item) => format!("there is no item {item}"),
         // One change asked is refused in its own words; of several, each refused is named by its place, and none was
@@ -211,6 +212,7 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
              {root_level}"
         ),
         Failed::NoSuchWork(work) => format!("there is no work {work}"),
+        Failed::Unreadable { work, fault } => format!("the records of {work} cannot be read: {}", driver_fault(fault)),
         Failed::NoSuchFlow(flow) => format!("there is no flow named {flow}"),
         // Said in the words beside the flow, which the driver filled as it refused ([`driver::refused_clause`]).
         Failed::Refused { said, .. } => said.clone(),

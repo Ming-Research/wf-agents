@@ -133,7 +133,7 @@ impl Driver {
             .filter(|(_, item)| *item != root)
             .filter_map(|(_, item)| {
                 let work = *self.of_item.get(&item)?;
-                let held = self.works.get(&work)?;
+                let held = self.works.going(&work)?;
                 (!matches!(held.standing, Standing::Ended(_))).then(|| Ordered {
                     work,
                     standing: items.standing(item),
@@ -158,9 +158,11 @@ impl Driver {
             let Some(kept) = self.works.get(work) else {
                 continue;
             };
-            match kept.standing {
-                Standing::Ended(end) => ended.push(Layered::Ended { work: *work, end }),
-                _ => going.push(Layered::Going {
+            match (&kept.standing, self.works.going(work)) {
+                (Standing::Ended(end), _) => ended.push(Layered::Ended { work: *work, end: *end }),
+                // A work that has not ended is not settled.
+                (_, None) => continue,
+                (_, Some(kept)) => going.push(Layered::Going {
                     place: going.len() + 1,
                     ordered: Ordered {
                         work: *work,
@@ -206,7 +208,7 @@ impl Driver {
         let mut awaited: BTreeMap<ItemNumber, Awaited> = BTreeMap::new();
         let newly = self.running_items();
         for number in newly.difference(before) {
-            let Some(held) = self.of_item.get(number).and_then(|work| self.works.get(work)) else {
+            let Some(held) = self.of_item.get(number).and_then(|work| self.works.going(work)) else {
                 continue;
             };
             let count = projects.entry(held.item.project.clone()).or_default();

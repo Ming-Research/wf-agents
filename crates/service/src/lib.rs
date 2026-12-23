@@ -111,7 +111,7 @@ pub use script::Script;
 pub use scripted::Scripted;
 pub use standing::{Standing, Times};
 pub use titles::{title_fits, word_count};
-pub use words::{crowded_words, store_fault_words};
+pub use words::{crowded_words, failed_words, store_fault_words};
 
 /// How many changes are kept for a listener that has not read them yet. One that falls further behind is told that
 /// everything may have changed.
@@ -978,6 +978,8 @@ pub enum Missing {
     /// What the round under way of the run was given.
     Given(decide::RunId),
     Halt(HaltId),
+    /// The records of the work, which ended, for this reason, a clause.
+    Records(String),
 }
 
 /// Why what was asked of the loop was not done.
@@ -1234,13 +1236,27 @@ impl Service {
         clock: Arc<dyn Clock>,
         launch: Launch,
     ) -> Result<(Service, Inbox), Fault> {
+        Service::open_with(store, flows, carriers, clock, launch, None)
+    }
+
+    /// [`Service::open`], keeping of each work that ended what `pages` works out of it for whoever shows the works
+    /// ([`Driver::open_with`]).
+    pub fn open_with(
+        store: Box<dyn Storage + Send>,
+        flows: Vec<Compiled>,
+        carriers: Carriers,
+        clock: Arc<dyn Clock>,
+        launch: Launch,
+        pages: Option<driver::PageOf>,
+    ) -> Result<(Service, Inbox), Fault> {
         let now = clock.now().map_err(Fault::Clock)?;
         let by_name = (flows.iter())
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
+        let slots = carriers.slots.clone();
         let (mut driver, todos) =
-            Driver::open(store, flows, carriers.slots.clone(), policy, now, launch).map_err(Fault::Driver)?;
+            Driver::open_with(store, flows, slots, policy, now, launch, pages).map_err(Fault::Driver)?;
         engine_log::say!("{}", driver.texts_left());
         if let Some(children) = carriers.children {
             driver.hold_children(children);
@@ -1318,7 +1334,7 @@ impl Service {
         let mut outstanding = saved.clone();
         let calls: Vec<_> = self
             .driver
-            .works()
+            .unsettled()
             .flat_map(|kept| {
                 kept.work.records.open_halts().into_iter().filter_map(move |halted| {
                     let project = kept.item.project.as_deref()?;
@@ -1466,13 +1482,19 @@ impl Service {
             let payer = fork.start.payer;
             let ForkRecovery { took, reading, on } = self.carriers.agents.recover_fork(left).await;
             let now = self.now()?;
+            // A work that cannot be read stops the start, as a charge that is not kept does: the charge must be kept
+            // before the next fork's. A work with an open fork is held whole, so none is expected here.
+            let first_new = (self.driver.work_or_why(number))
+                .map_err(|failed| answer(number, failed))?
+                .work
+                .forked
+                .len();
             let not_kept = || Fault::ForkEndNotKept {
                 work: number,
                 run,
                 round,
                 n,
             };
-            let first_new = self.driver.work(number).ok_or_else(not_kept)?.work.forked.len();
             let event = fork_end(run, round, took, reading.clone(), payer, on);
             let given = match self.driver.happened(now, number, event.clone()) {
                 given @ (Ok(_) | Err(Failed::Refused { .. })) => given,
@@ -1505,6 +1527,13 @@ impl Service {
         let kind = self.busy.kind(first, second);
         let began = self.stopwatch.nanos();
         let taken = self.take_it(message);
+        self.driver.rest();
+        // A read told whoever asked it; of what a change or a step of the engine met, the settling after it included,
+        // the log is told.
+        for (work, fault) in self.driver.take_unread() {
+            let why = words::failed_words(&Failed::Unreadable { work, fault });
+            engine_log::say!("What was taken went on without a work: {why}.");
+        }
         self.busy.add(kind, self.stopwatch.nanos().saturating_sub(began));
         taken
     }
@@ -2770,10 +2799,7 @@ impl Service {
             }
             Act::Cancel { why } => {
                 // A cancel is a change of the item, judged as every change is.
-                let item = (self.driver.work(work))
-                    .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?
-                    .item
-                    .number;
+                let item = (self.driver.work_or_why(work)).map_err(Refusal::Failed)?.item.number;
                 let asked = vec![(item, Asked::Cancel)];
                 let mains = self.driver.mains().clone();
                 let (_, todos, crowded) =
@@ -2789,7 +2815,7 @@ impl Service {
                 if why.trim().is_empty() {
                     return Err(Refusal::EndRoundNeedsWhy);
                 }
-                let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let kept = (self.driver.work_or_why(work)).map_err(Refusal::Failed)?;
                 let records = &kept.work.records;
                 let runs: Vec<RunId> = (records.unended_runs().into_iter())
                     .filter(|run| records.run_open(*run))
@@ -2816,7 +2842,7 @@ impl Service {
                 if why.trim().is_empty() {
                     return Err(Refusal::CancelMeasureNeedsWhy);
                 }
-                let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let kept = (self.driver.work_or_why(work)).map_err(Refusal::Failed)?;
                 let place = measurement_of(kept.work, call, &name, place)?;
                 let cancel = MeasureCancel {
                     work,
@@ -2833,7 +2859,7 @@ impl Service {
                 Event::CancelMeasure { call, place }
             }
             Act::Say { to, words } => {
-                let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let kept = (self.driver.work_or_why(work)).map_err(Refusal::Failed)?;
                 // The owner's words go to a cell that takes the owner's messages, a session's to one that takes agents'.
                 let owner = *by == Actor::Owner;
                 // default: `receiver_of(..).ok()` only fills `reached`, and where it is an error the `Said` event that
@@ -2904,7 +2930,8 @@ impl Service {
                 // Read back once the driver has kept it, as a message of the talk is: a work held at fault keeps
                 // nothing more of what happens to it.
                 let remarks = |driver: &Driver| driver.work(work).map(|kept| kept.work.remarks.len());
-                let before = remarks(&self.driver).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let kept = (self.driver.work_or_why(work)).map_err(Refusal::Failed)?;
+                let before = kept.work.remarks.len();
                 let remarked = Event::Remarked {
                     reservation: None,
                     question,
@@ -2929,9 +2956,8 @@ impl Service {
                 };
                 // The message is the talk's next, and is read back once the driver has kept it: a work held at fault
                 // keeps nothing more of what happens to it.
-                let latest = (self.driver.work(work))
-                    .map(|kept| work::talk::latest(kept.work))
-                    .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
+                let kept = (self.driver.work_or_why(work)).map_err(Refusal::Failed)?;
+                let latest = work::talk::latest(kept.work);
                 let todos = (self
                     .driver
                     .happened_by(now, work, Some(&person), Event::Talked { who, to, after, text }))
@@ -3381,6 +3407,7 @@ impl Service {
                 self.observed |= paused.observed;
                 Ok(paused.todos)
             }
+            Err(failed @ Failed::Unreadable { work: unread, .. }) => self.unread(now, unread, from, &failed),
             Err(failed) => Err(answer(work, failed)),
             Ok(todos) => Ok(todos),
         }
@@ -3413,8 +3440,9 @@ impl Service {
     /// event. A work that refuses it is paused by the engine, saying from where it came and why it was refused, or,
     /// where it had ended, the engine adds an observation which says it, and the other works go on. Where the store
     /// did not take it as the work was held, the work is paused or the observation is added in the same way, and the
-    /// event is given again once the owner lets the work on. Only a driver that stopped, or a carrier that gave of a
-    /// work there is none of, stops the loop.
+    /// event is given again once the owner lets the work on. Where the records of a work that ended cannot be read, an
+    /// observation says it and the event is dropped ([`Service::unread`]). Only a driver that stopped, or a carrier that
+    /// gave of a work there is none of, stops the loop.
     fn carried(
         &mut self,
         now: Time,
@@ -3432,8 +3460,23 @@ impl Service {
                 Ok(paused.todos)
             }
             Err(Failed::Unsaved(fault)) => self.unsaved(now, work, &fault, Some(event)),
+            Err(failed @ Failed::Unreadable { work: unread, .. }) => self.unread(now, unread, from, &failed),
             Err(failed) => Err(answer(work, failed)),
         }
+    }
+
+    /// The engine's answer to what came of a work that ended and whose records cannot be read: it adds an observation
+    /// which says from where it came, why it was not taken, and that nothing of it was kept. It is not held to be given
+    /// again, since nothing lets an ended work on. The end of a fork is not lost so: a work with an open fork is held
+    /// whole.
+    fn unread(&mut self, now: Time, work: WorkNumber, from: &Source, failed: &Failed) -> Result<Vec<Todo>, Fault> {
+        let why = format!("{}. Nothing of what came was kept", words::failed_words(failed));
+        let engine = &self.carriers.engine_project;
+        let paused = (self.driver)
+            .pause_refused(now, work, from, &engine::Refused::Unreadable(why), engine)
+            .map_err(Fault::Driver)?;
+        self.observed |= paused.observed;
+        Ok(paused.todos)
     }
 
     /// The engine's answer to a save the store did not take as the work was held, nothing of what happened being kept:
@@ -3471,6 +3514,7 @@ impl Service {
             Missing::Run(run) => Lacks::Run(run),
             Missing::Given(run) => Lacks::Given(run),
             Missing::Halt(call) => Lacks::Halt(call),
+            Missing::Records(why) => Lacks::Records(why),
         };
         let engine = &self.carriers.engine_project;
         let paused = (self.driver.pause_stray(now, todo.work, &todo.effect, &lacks, engine)).map_err(Fault::Driver)?;
@@ -3503,7 +3547,10 @@ impl Service {
         measurement: Option<MeasurementWatch>,
     ) -> Result<Option<Event>, Missing> {
         let work = todo.work;
-        let kept = self.driver.work(work).ok_or(Missing::Work)?;
+        let kept = self.driver.work_or_why(work).map_err(|failed| match failed {
+            Failed::Unreadable { .. } => Missing::Records(words::failed_words(&failed)),
+            _ => Missing::Work,
+        })?;
         let flow = (self.flows.get(&kept.head.flow).cloned()).ok_or_else(|| Missing::Flow(kept.head.flow.clone()))?;
         let records = &kept.work.records;
         let round = |run, cell: &CellId, number, given| -> Result<(Round, Kind), Missing> {
@@ -3797,6 +3844,21 @@ impl Service {
             .collect()
     }
 
+    /// The work of the item, where the item is of this project.
+    fn of_project(&self, item: ItemNumber, project: Option<&str>) -> Option<WorkNumber> {
+        let number = self.driver.work_of_item(item)?;
+        let listed = self.driver.work_listed(number)?;
+        (listed.item.project.as_deref()? == project?).then_some(number)
+    }
+
+    /// Why the records of the work cannot be read, as a sentence; none where they can.
+    fn unreadable(&self, number: WorkNumber) -> Option<String> {
+        match self.driver.work_or_why(number) {
+            Err(failed @ Failed::Unreadable { .. }) => Some(Refusal::Failed(failed).to_string()),
+            _ => None,
+        }
+    }
+
     /// The message a talk entry names, read independently of the paged item view, with the header that says what to do
     /// with it: of the owner's, whether the architect's answers on the item cover it already.
     fn talk_message(&self, round: &Round, version: &(BlockId, Seq), item: ItemNumber) -> Option<String> {
@@ -3808,14 +3870,15 @@ impl Service {
         // default: of an entry that cannot be read nothing is said, and the round is refused as it is given that
         // version.
         let content = round.kept.content(&version.0, version.1).ok()?;
+        let number = self.of_project(item, round.item.project.as_deref());
+        if let Some(why) = number.and_then(|number| self.unreadable(number)) {
+            return Some(why);
+        }
         let referenced = || {
             let content = content.as_deref()?;
             let n = talk_number(block, content)?;
-            let number = self.driver.work_of_item(item)?;
+            let number = number?;
             let target = self.driver.work(number)?;
-            if target.item.project.as_ref()? != round.item.project.as_ref()? {
-                return None;
-            }
             let message = work::talk::message(target.work, n).filter(|m| m.to == work::talk::Who::Architect)?;
             // default: a work whose words cannot be read has no answer of the architect's that covers the message.
             let answered =
@@ -3864,11 +3927,12 @@ impl Service {
         let option = part("option")?;
         // default: an entry written by a flow that named no chooser was the owner's.
         let chooser = filled_place(reference, content.trim_end_matches('\n'), "chooser").unwrap_or("The owner");
+        let number = self.of_project(item, round.item.project.as_deref());
+        if let Some(why) = number.and_then(|number| self.unreadable(number)) {
+            return Some(why);
+        }
         let read = || {
-            let found = self.driver.work(self.driver.work_of_item(item)?)?;
-            if found.item.project != round.item.project {
-                return None;
-            }
+            let found = self.driver.work(number?)?;
             let question = work::talk::question(found.work, message)?;
             let accepted = work::talk::answer(found.work, message, question_version)?;
             if question.version != question_version || accepted.option != option {
@@ -4565,7 +4629,8 @@ impl Handle {
         self.read_named(of, read).await
     }
 
-    /// Reads as [`Handle::read_at`] does, the loop counting the time under the name `of`.
+    /// Reads as [`Handle::read_at`] does, the loop counting the time under the name `of`. A read that met a work whose
+    /// records cannot be read is refused with why, as what it gives leaves that work out.
     async fn read_named<T: Send + 'static>(
         &self,
         of: &'static str,
@@ -4575,12 +4640,13 @@ impl Handle {
         let read = Reader {
             of,
             run: Box::new(move |driver: &Driver, now: Time| {
+                let given = driver.reading(|| read(driver, now)).map_err(Refusal::Failed);
                 // default: the reply fails only where the asker stopped waiting, so there is no one to give the read to.
-                let _ = reply.send(read(driver, now));
+                let _ = reply.send(given);
             }),
         };
         self.to.send(Message::Read(read)).map_err(|_| Refusal::Gone)?;
-        answer.await.map_err(|_| Refusal::Gone)
+        answer.await.map_err(|_| Refusal::Gone)?
     }
 
     /// The time now by the loop's clock, which nothing else reads (principle `outside-behind-interfaces`).
@@ -6094,7 +6160,7 @@ fn prepare_fork_with_trial(
 fn trial_project(driver: &Driver, caller: WorkNumber, target: WorkNumber) -> Result<&str, ForkPreparation> {
     let project = |work| {
         driver
-            .work(work)?
+            .work_listed(work)?
             .item
             .project
             .as_deref()
@@ -7645,7 +7711,7 @@ mod tests {
         _dir: tempfile::TempDir,
         path: std::path::PathBuf,
         service: Service,
-        _inbox: Inbox,
+        inbox: Inbox,
         work: WorkNumber,
     }
 
@@ -7734,7 +7800,7 @@ mod tests {
                 _dir: dir,
                 path,
                 service,
-                _inbox: inbox,
+                inbox,
                 work,
             }
         }
@@ -7752,6 +7818,67 @@ mod tests {
                 })
                 .expect("the loop takes it");
             answer.try_recv().expect("answered").expect("the act is done");
+        }
+
+        /// The work is cancelled and has let go of what it held, the driver holds its records no more, and what the store
+        /// keeps of it cannot be read ([`Going::readable`]). Gives why, as the driver says it.
+        async fn unreadable(&mut self) -> Failed {
+            self.acts(Act::Cancel {
+                why: Some("It is not needed.".to_string()),
+            });
+            loop {
+                let message = tokio::time::timeout(std::time::Duration::from_secs(3_600), self.inbox.recv())
+                    .await
+                    .expect("something comes")
+                    .expect("the channel stays open");
+                let let_go = matches!(
+                    &message,
+                    Message::Happened {
+                        event: Event::Released,
+                        ..
+                    }
+                );
+                self.service.take(message).expect("the loop takes it");
+                if let_go {
+                    break;
+                }
+            }
+            self.service.driver.rest_with(0);
+            assert_eq!(self.service.driver.settled_whole(), 0);
+            self.sets_why("x'ff'");
+            let failed = self.service.driver.work_or_why(self.work).map(drop);
+            self.service.driver.take_unread();
+            let failed = failed.expect_err("the work cannot be read");
+            assert!(matches!(&failed, Failed::Unreadable { work, .. } if *work == self.work));
+            failed
+        }
+
+        /// The store gives the records of the work again.
+        fn readable(&self) {
+            self.sets_why("'It is not needed.'");
+        }
+
+        /// Sets the reason of the cancel in the store to this SQL value: bytes that are no text cannot be read.
+        fn sets_why(&self, value: &str) {
+            let changed = rusqlite::Connection::open(&self.path)
+                .expect("the database opens")
+                .execute(
+                    &format!("UPDATE cancelled SET why = {value} WHERE work = ?1"),
+                    [self.work.0],
+                )
+                .expect("the reason is set");
+            assert_eq!(changed, 1);
+        }
+
+        /// What the engine observed of the work.
+        fn observed(&self) -> Vec<store::Observation> {
+            store::Observations::open(&self.path)
+                .expect("they open")
+                .all()
+                .expect("they read")
+                .into_iter()
+                .filter(|observation| observation.engine_work == Some(self.work))
+                .collect()
         }
 
         /// The pause that holds the work, with who paused it and the reason, where it is paused.
@@ -7902,6 +8029,207 @@ mod tests {
         assert!(o.text.contains(&format!("the work {}", going.work)), "{}", o.text);
         assert!(o.text.contains("the stopping of run 9"), "{}", o.text);
         assert!(o.text.contains("the work has no run 9"), "{}", o.text);
+    }
+
+    // What comes of an ended work whose records cannot be read, however it comes, is said by an observation with the
+    // reason and stops nothing: whoever waits to know whether it was kept is told that it was not, an event of another
+    // work is taken after it, and the ended work is as it was once the store gives it. Fails where the loop stops, where
+    // an event is dropped with nothing said, or where the observation needs the work's records.
+    #[tokio::test(start_paused = true)]
+    async fn what_comes_of_an_ended_work_that_cannot_be_read_is_said_and_stops_no_other_work() {
+        let mut going = Going::new();
+        let other = WorkNumber(1);
+        assert_ne!(going.work, other);
+        let lost = going.work;
+        let before = going.service.driver().work(lost).expect("the work").work.timed.len();
+        let why = words::failed_words(&going.unreadable().await);
+        let timed = |work| Message::Happened {
+            work,
+            event: stepped(work::Source::Fast, 1, 0, None, 1_000),
+        };
+        let taken = going.service.take(timed(lost));
+        assert_eq!(taken, Ok(()), "one unreadable work stopped the loop");
+        let reading: work::fork_tree::Reading = serde_json::from_value(serde_json::json!({
+            "caller": 1, "call": 2, "target": lost.0, "project": "trial", "run": 1, "round": 1, "attempt": 1,
+            "message": "m-1", "program": "claude", "model": "sonnet", "commit": "commit", "tree": "tree",
+            "fork": 1, "into": "found", "form_digest": "form", "starts": []
+        }))
+        .expect("the reading reads");
+        let waited_for = [
+            Event::MergeSent {
+                pull: 7,
+                checked: "0123abc".to_string(),
+            },
+            Event::ForkRead {
+                payer: None,
+                run: RunId(1),
+                round: 1,
+                took: work::Took::NOTHING,
+                reading: Box::new(reading),
+                on: None,
+            },
+        ];
+        for event in waited_for {
+            let (kept, mut answer) = oneshot::channel();
+            let message = Message::HappenedAndKept {
+                work: lost,
+                event,
+                kept,
+            };
+            assert_eq!(going.service.take(message), Ok(()));
+            assert_eq!(answer.try_recv(), Ok(false), "it was said to be kept");
+        }
+        let todo = going.stray();
+        assert_eq!(going.hands(todo), Ok(()));
+        let observed = going.observed();
+        assert_eq!(observed.len(), 4, "{observed:?}");
+        for said in &observed {
+            assert!(
+                said.text.contains(&lost.to_string()) && said.text.contains(&why),
+                "{}",
+                said.text
+            );
+            assert_eq!(said.reported_by.as_deref(), Some("trial"));
+        }
+        assert!(going.service.held_events.is_empty() && going.service.held_back.is_empty());
+        going.service.take(timed(other)).expect("the loop takes it");
+        let timed_of = |going: &Going, work| going.service.driver().work(work).expect("the work").work.timed.len();
+        assert_eq!(timed_of(&going, other), 1, "the event of the other work is not kept");
+        going.readable();
+        assert_eq!(timed_of(&going, lost), before);
+        assert_eq!(going.service.driver().fault(), None);
+    }
+
+    // Each act that names an ended work whose records cannot be read is refused with that and the reason. Fails where an
+    // act says that there is no such work.
+    #[tokio::test(start_paused = true)]
+    async fn an_act_on_an_ended_work_that_cannot_be_read_is_refused_as_that_and_not_as_no_work() {
+        let mut going = Going::new();
+        let failed = going.unreadable().await;
+        let text = || "It is done.".to_string();
+        let acts = [
+            Act::Cancel { why: None },
+            Act::EndRound { why: text() },
+            Act::CancelMeasure {
+                call: HaltId(1),
+                name: "rebuild".to_string(),
+                place: None,
+                why: text(),
+            },
+            Act::Say {
+                to: engine::spoken::To::Line("engineer".to_string()),
+                words: text(),
+            },
+            Act::Remark {
+                question: "a-question".to_string(),
+                version: 1,
+                text: text(),
+            },
+            Act::Talk {
+                to: work::talk::Who::Architect,
+                after: 0,
+                text: text(),
+            },
+            Act::GoOn { halt: HaltId(1) },
+            Act::Unfollow { why: Some(text()) },
+        ];
+        for act in acts {
+            let said = format!("{act:?}");
+            let (reply, mut answer) = oneshot::channel();
+            let message = Message::Act {
+                work: going.work,
+                act,
+                by: Actor::Owner,
+                reply,
+            };
+            assert_eq!(going.service.take(message), Ok(()), "{said}");
+            let refused = answer.try_recv().expect("answered").map(drop);
+            assert_eq!(refused, Err(Refusal::Failed(failed.clone())), "{said}");
+        }
+    }
+
+    // An agent that reads the texts or the conversation of an ended item whose records cannot be read, and the
+    // architect given a message of its talk or the owner's choice there, are told that, with the reason. Fails where one
+    // is told that the item, the role, the message or the choice is unavailable, or is sent to check the recipients.
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_is_told_that_the_records_of_an_ended_item_cannot_be_read() {
+        let mut going = Going::new();
+        let (item, given) = {
+            let kept = going.service.driver().work(going.work).expect("the work");
+            let run = kept.work.records.rounds.first().expect("a round began").run;
+            (kept.item.clone(), kept.work.given[&(run, 1)].clone())
+        };
+        let why = Refusal::Failed(going.unreadable().await).to_string();
+        let driver = &going.service.driver;
+        let tools = &repo_flows::beside().tools;
+        let asked = serde_json::json!({ "item": item.number.0 }).to_string();
+        let texts = item_text::answer(driver, &tools[item_text::NAME], &asked);
+        let architect = Actor::Architect {
+            project: "trial".to_string(),
+            work: 1,
+            run: RunId(1),
+            call: HaltId(1),
+        };
+        let asked = serde_json::json!({ "item": item.number.0, "before": 0 }).to_string();
+        let tool = &tools[driver::entries::CONVERSATION];
+        let read = conversation::read(tool, driver, WorkNumber(1), Some(architect), &asked);
+        let conversation = read.expect_err("it cannot be read");
+
+        let flow = keeper();
+        let block = BlockId::from(driver::entries::TALKS);
+        let mut kept = Work::default();
+        let message = "The owner wrote message 1";
+        let choice = "The owner chose option 1 of version 1 of question 1";
+        for (at, entry) in [(Seq(1), message), (Seq(2), choice)] {
+            let entry = format!("{entry} in the talk of {}.", item.number);
+            kept.contents.insert((block.clone(), at), entry.as_str().into());
+        }
+        let round = Round {
+            work: WorkNumber(1),
+            cell: flow.cells[0].clone(),
+            flow: Arc::new(flow),
+            run: RunId(1),
+            number: 1,
+            given,
+            item: item.clone(),
+            kept: Arc::new(kept),
+            lines: Default::default(),
+            known_tests: Default::default(),
+            account: None,
+            named_items: BTreeMap::new(),
+        };
+        let message = going
+            .service
+            .talk_message(&round, &(block.clone(), Seq(1)), item.number);
+        let choice = going.service.talk_answer(&round, &(block, Seq(2)), item.number);
+        // All four together, so that one run shows each place that says something else.
+        assert_eq!(
+            [Some(texts), Some(conversation), message, choice],
+            [(); 4].map(|()| Some(why.clone()))
+        );
+    }
+
+    /// A flow whose one cell is given the messages of the items' talks, as the repository's file defines them.
+    fn keeper() -> Compiled {
+        let flow = "name = \"keeper\"\nroot = true\norder = [\"keep\"]\ndata = [\"talks\"]\n\
+                    [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
+        let keep = "title = \"Keep\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Keep the items.\"\n\
+                    watches = [\"talks\"]\noutputs = [\"kept\"]\n[kinds]\ntalks = { latest_entries = 20 }\n";
+        let source = flow::Source {
+            flow: flow.to_string(),
+            cells: test_support::texts(&[("keep", keep)]),
+            files: test_support::texts(&[
+                ("lines/main.toml", ""),
+                ("blocks/kept.toml", "shown = true\n"),
+                ("../data/talks.toml", include_str!("../../../flow/data/talks.toml")),
+            ]),
+        };
+        let has = Has {
+            sources: [driver::entries::TALKS.to_string()].into(),
+            texts: driver::texts(),
+            ..Has::default()
+        };
+        flow::compile(&source, &has).expect("the flow compiles")
     }
 
     /// The run of this number of the fast workflow, read as `source`, which stood on the commit `c<n>` of main, made at

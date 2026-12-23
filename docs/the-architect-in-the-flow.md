@@ -750,14 +750,15 @@ is given are in the data's table above; the page's are in part 2.
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
   it reads the work before the walk, whether a line begins a new session, what its session was begun on and last
   held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
-  misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, for as
-  long as the engine's process runs; the store keeps none of it.
+  misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, while the
+  work is held whole; the store keeps none of it, and a work read again from the store has it worked out again.
   The lines a round is judged by, the line of an act and the limit of calls are drawn from the history of every work on
   the flow: the driver keeps each flow's values in order, smallest first, each put in its place as a work's tally adds
   it, and a line reads its places with no sort (`history::InOrder`). A read after one more round reads that round's
-  values alone; only where a tally starts over, as where a work is read again from the store, or a work leaves the flow,
-  is the flow's history read anew from every tally. Each read still asks every work on the flow how far its tally
-  stands.
+  values alone; only where a tally starts over, as where a work under way is read again from the store, or a work leaves
+  the flow, are that work's values taken out and put in again. A read asks only the works that changed since the read
+  before how far their tallies stand, and the values of an ended work stay in their places once its records are let go
+  (decision an-ended-works-records-are-held-only-while-read).
 - The waits every work shares: what they read of each work's rounds (the latest round that came back under each
   account, each round that did not, and when each began) is caught up with the entries the work adds after each step,
   not read again from every round (`outage::Rounds`); what came back of a round that failed is shared with the work,

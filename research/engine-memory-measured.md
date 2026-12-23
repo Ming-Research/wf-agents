@@ -1,6 +1,7 @@
 # What the engine's memory holds, measured
 
-For: item 1728, which reduces the engine's memory, and the items it is split into.
+For: item 1728, which reduces the engine's memory, the items it is split into, and item 1803, which stops holding
+ended works whole.
 Kept: until those items have merged; the numbers a decision cites stay in git.
 
 ## Questions
@@ -34,16 +35,14 @@ words are the numbers.
 | What is held of each run beside texts | about 1.1 | about 10.6 | trial, times 1,760 works |
 | Merged checks' history, 2 projects | 0.16 | 2.2 | trial, times 2 |
 | Texts of the blocks' versions (`contents`) | 0.35 | 0.3 | query |
-| The rest | about 1.9 | few | what is left of 5.3 GB |
+| The rest, of which 1.40 is long texts | about 1.9 | few | what is left of 5.3 GB; item 1772 counted the texts |
 
 - Test rows: 6,379,194 rows in 13,430 readings. Their lists have room for 9,030,960 rows of 96 bytes (0.87 GB), as a
   list doubles when it is full. The names take 0.65 GB, the units 0.15 GB and the machines up to 0.10 GB. There are
   23,294 distinct tests, so each name is held 274 times on average. 90% of the rows are of works that ended.
-- The rest is in few allocations: the parts above already come to as many as the process has, or a little more. So it is
-  large texts, not small structures. The texts not counted above are those of what each round handed in, of the results
-  of calls and of the calls themselves, which a query may not read. Two parts of them are known: 0.19 GB of texts handed
-  in, each also in `contents`, and at most about 0.25 GB of results of `run_tests`. The rest of them is inferred, not
-  measured.
+- The rest is in few allocations: the parts above already come to as many as the process has, or a little more. Item
+  1772 counted the long texts in it at 1.40 GB: 1.114 GB of results of calls, 0.202 GB of texts handed in and 0.084 GB
+  of the calls themselves. That leaves about 0.5 GB, which "Ended works" below divides.
 - The copy of the results of `run_tests` in the datum `test_runs` is 0.10 GB of `contents`, in 21,798 versions. By the
   words that say a result was cut, 697 versions in 202 works were cut to 20,000 bytes or less, of results that come to
   163 MB whole, the largest 34 MB.
@@ -111,6 +110,82 @@ Queries of the installed store on 22 December 2026. A work counts as ended where
 | of which the datum `test_runs` | 106 million | not split | query |
 | Filled and given (`filled`, `given`) | 18 million | not split | query |
 
-A query may not read the returns (`back`), the calls (`halts`) or their results (`results`), so their sizes are not
-measured here. The 0.19 GB of texts handed in and the at most 0.25 GB of results of `run_tests` above are the figures
-there are. The long texts are therefore not shown to make up the 1.9 GB left over by the table of parts.
+A query may not read the returns (`back`), the calls (`halts`) or their results (`results`). Item 1772 counted those:
+they are the 1.40 GB named under "The parts", so long texts were most of the 1.9 GB left over there.
+
+## Ended works (item 1803)
+
+A made-up store at the proportions the store's ended works had on 23 December 2026: 20 works of 53 runs and one of 590,
+1,650 runs in all, on a version of the engineer's flow that is not installed, with one-byte texts. Each work's records
+end in a cancel, and the engine reads each as merged. A run of the trial has one round.
+
+### Before
+
+Every ended work was held whole. The trial ran on the commit 24be15ae23, in CI (run 51277760758). The last column
+multiplies by the 75,313 rounds of the 1,351 ended works that have rounds; it is worked out, not measured in the
+installed engine.
+
+| Held of ended works | Bytes a run | In the store, GB |
+|---|---|---|
+| By the driver as it opened | 18,398 | 1.39 |
+| of which the CI's readings | 5,150 | 0.39 |
+| Added when the rounds are judged | 801 | 0.060 |
+| Added when a flow's history is put in order | 60 | 0.005 |
+| The items' summaries, three copies of each (16 KB a work) | 206 | 0.02 |
+| The parts of the System view | 812 | 0.061 |
+| In all | 20,277 | about 1.5 |
+
+Of the 0.5 GB with no owner, this names about 0.3 GB, for all works: the page's summaries and parts and the judged
+rounds take about 0.17 GB, and the jobs and steps of the CI's readings, which the first table left out, about 0.13 GB
+(4.6 KB a reading). The store's own page cache may hold up to 64 MiB more (`CACHE_KIB`); how full it is was not
+measured. The rest, 0.1 to 0.2 GB, has no owner found, and is within the error of an estimate made from average works.
+
+### Built
+
+An ended work's records are held only while they are read. The trial is `engine-memory-measured/ended-works.patch`, on
+the commit 4b48ab1fb8, in CI (run 51312856419). It gives each work the release that a work must have recorded before
+its records are let go; the trial before had none, which made no difference then. It also counts the merged checks' history,
+which the trial before did not make.
+
+| Held of ended works, with none of their records held | Bytes a run |
+|---|---|
+| The merged checks' history, 2.46 MB in all | 1,492 |
+| What the page keeps of each work: the System view's part, and what the usage and the charts read | 1,161 |
+| What each work adds to the judged rounds | 801 |
+| The readings of runs | 188 |
+| The flow's history in order | 88 |
+| The works themselves, and what the shared waits and turns keep | 130 |
+| The items' summaries | 157 |
+| In all, with what no line names | 4,187 |
+
+The merged checks' history does not grow with the works: it holds the times of the latest 21 checks. The same trial
+with 51 works of 53 runs, 3,293 runs in all, has 2.49 MB of it and 11.07 MB in all against 6.91 MB (run 51306748970, on
+the commit f3e8c14694). So each run more takes 2,530 bytes, where it took about 20,277.
+
+A small work takes more for each of its runs. With works of 4 runs, 1,200 works more take 43.0 MB more, 36 KB a work,
+of which about 26 KB does not depend on its runs (runs 51306758206 and 51306753444, 400 and 1,600 works). Worked out for
+the store, not measured in the installed engine: 0.19 GB for the runs and 0.035 GB for the works, about 0.2 GB where it
+was about 1.5 GB.
+
+The largest work, of 590 runs, takes 9.5 MB while it is held whole. The engine holds the ended works read last, up to
+2,000 runs, so about 32 MB at the trial's proportions.
+
+### How long an ended work takes to be read
+
+In the same trials, built without optimization, from a file just written and so in the system's cache.
+
+| | 53 runs | 590 runs |
+|---|---|---|
+| Read from its rows, before | 9.4 ms (mean of 20) | 97 ms |
+| Read from its rows, built | 8.4 ms (mean of 20) | 88 ms |
+
+Opening the driver over all 21 works took 450 ms before and 622 ms built, as it now also works out what the page keeps
+of each work, which the first read of the page did before. The time grows with the works and no faster: 1.31 s for 400
+works of 4 runs and 5.17 s for 1,600, 1.30 s for 3,293 runs. A file that is not in the system's cache was not measured.
+
+## What a round reads of its session (observation O4029)
+
+Each round reads again what its session holds, from the session's start (`held` in `crates/context/src/manager.rs`).
+After 443 rounds in one session, as many as the longest an architect's session had, one such reading took 3.8 ms in the
+same run of CI, without optimization. It is done beside the engine's loop, and a session that begins anew starts it
+over. The code is left as it is.

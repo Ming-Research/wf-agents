@@ -80,7 +80,7 @@ use work::{Actor, Time};
 use crate::entries::{HAPPENED, OWNER_WAITS};
 use crate::nightly::Reason;
 use crate::owner::{self, Ends};
-use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention, cell_now, judged};
+use crate::{Brief, Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention, cell_now, judged};
 
 /// The texts the engine fills for an entry of [`HAPPENED`], which its block gives in its `writes`: one for each kind of
 /// thing that happened, and the words they are made of. In each, `{item}` is an item by its number and title.
@@ -606,6 +606,26 @@ impl OfWork {
     }
 }
 
+/// What the architect watches of a settled work, worked out of its records before they are let go: the rounds past
+/// their lines left to be judged; and the waits that stand on the owner, where the engine paused it.
+#[derive(Clone, Debug)]
+pub(crate) struct OfSettled {
+    of: OfWork,
+    waits: BTreeMap<WaitKey, String>,
+}
+
+impl OfSettled {
+    pub(crate) fn of(held: &Held) -> OfSettled {
+        OfSettled {
+            of: OfWork::of(held),
+            waits: match decide::engine_hold(&held.work.records) {
+                Some(_) => work_waits(held, decide::Room::FREE),
+                None => BTreeMap::new(),
+            },
+        }
+    }
+}
+
 /// A work whose end a set of what the architects watch held, which is told, kept apart from the works the sets are
 /// worked out of: its revision, so that a change of it is seen; its item and its project, and how it ended, which the
 /// items of other projects cancelled read; what else the sets read of
@@ -744,7 +764,7 @@ impl Driver {
     /// cannot be read, by block and place, which may each be one of them.
     fn messages_of_run(&self, work: WorkNumber, run: RunId) -> (Vec<OwnerMessage>, Vec<(BlockId, Seq)>) {
         let none = || (Vec::new(), Vec::new());
-        let Some(held) = self.works.get(&work).filter(|held| held.on.stands_at_root()) else {
+        let Some(held) = self.whole(work).filter(|held| held.on.stands_at_root()) else {
             return none();
         };
         let records = &held.work.records;
@@ -776,8 +796,8 @@ impl Driver {
                 };
                 if let Some(item) = block.item_named(&text).and_then(ItemNumber::from_written)
                     && let Some(number) = crate::entries::talk_number(block, &text)
+                    && (self.brief_of(item)).is_some_and(|target| target.item.project == held.item.project)
                     && let Some(target) = self.held_of(item)
-                    && target.item.project == held.item.project
                     && let Some(message) = work::talk::message(&target.work, number)
                     && message.who == work::talk::Who::Owner
                     && message.to == work::talk::Who::Architect
@@ -805,7 +825,7 @@ impl Driver {
         names: &[BlockId],
         asks: bool,
     ) -> Option<Vec<Unmet>> {
-        let held = self.works.get(&work).filter(|held| !held.on.stands_at_root())?;
+        let held = self.whole(work).filter(|held| !held.on.stands_at_root())?;
         let records = &held.work.records;
         let started = records.started_of(run)?;
         let block = held.flow.flow.line_input(&started.cell, true)?;
@@ -1097,7 +1117,7 @@ impl Driver {
     }
 
     fn wait_call_run(&self, work: WorkNumber, halt: HaltId) -> Option<RunId> {
-        Some(self.works.get(&work)?.work.records.halted_of(halt)?.run)
+        Some(self.whole(work)?.work.records.halted_of(halt)?.run)
     }
 
     /// The block of waits the flow says the dispositions of are verified (`verifies_dispositions`) that the run of the
@@ -1111,7 +1131,7 @@ impl Driver {
                 let reference = text.lines().next()?;
                 let (item, _) = reference.split_once('/')?;
                 let item = ItemNumber::from_written(item)?;
-                let source = self.held_of(item)?;
+                let source = self.brief_of(item)?;
                 if source.item.project != held.item.project {
                     return None;
                 }
@@ -1131,7 +1151,7 @@ impl Driver {
     }
 
     fn wait_slice(&self, work: WorkNumber, run: RunId) -> Option<(&Held, BlockId, Seq, Seq)> {
-        let held = self.works.get(&work).filter(|held| held.on.stands_at_root())?;
+        let held = self.whole(work).filter(|held| held.on.stands_at_root())?;
         let records = &held.work.records;
         let decide::records::CallEvidence::Track {
             block, from, through, ..
@@ -1292,7 +1312,7 @@ impl Driver {
         let decide::Decision::Wait { at, on } = decision else {
             return None;
         };
-        let held = self.works.get(&work)?;
+        let held = self.whole(work)?;
         let run = match ends {
             Ends::GoOn { halt } => held.work.records.halted_of(*halt).map(|record| record.run),
             Ends::LetGo { cell }
@@ -1337,7 +1357,7 @@ impl Driver {
     }
 
     fn index_wait_queue(&mut self, work: WorkNumber) {
-        if let Some(held) = self.works.get(&work)
+        if let Some(held) = self.works.going(&work)
             && let Some((block, _)) = record_of(&held.flow, OWNER_WAITS)
         {
             self.beside_watched
@@ -1542,12 +1562,22 @@ impl Driver {
         let mut to_work_out: BTreeSet<WorkNumber> = changed.collect();
         to_work_out.extend(self.beside_watched.architects.difference(&architects));
         for number in &to_work_out {
-            let Some(held) = self.works.get(number) else {
+            // What the sets read of a work whose records were let go was worked out before they were.
+            let (Some(held), kept) = (
+                self.works.get(number),
+                self.works.left(number).map(|(_, left)| &left.watched),
+            ) else {
                 continue;
             };
-            if architects.contains(number) {
+            let whole = self.works.whole(number);
+            if architects.contains(number) || (whole.is_none() && kept.is_none()) {
                 continue;
             }
+            let engine_waits = || match (kept, whole) {
+                (Some(kept), _) => kept.waits.clone(),
+                (None, Some(held)) => OfSettled::of(held).waits,
+                (None, None) => BTreeMap::new(),
+            };
             let watches_wait = || held.item.project.as_deref().is_some_and(|p| watch_waits.contains(p));
             // A work whose end was told stays apart while nothing the sets read of it changed, though its records did,
             // as by words in its talk; one whose end changed, as one reopened, or whose key of main or count of rounds
@@ -1558,13 +1588,18 @@ impl Driver {
                     continue;
                 }
                 let same = held.standing == Standing::Ended(told.end)
-                    && main_key(held) == told.main
-                    && held.work.records.returned.len() == told.rounds_ended;
+                    && match (kept, whole) {
+                        (Some(kept), _) => (kept.of.main, kept.of.rounds_ended) == (told.main, told.rounds_ended),
+                        (None, Some(held)) => {
+                            (main_key(held), held.work.records.returned.len()) == (told.main, told.rounds_ended)
+                        }
+                        (None, None) => false,
+                    };
                 if same {
                     told.revision = held.revision;
                     ended_waits.remove(number);
-                    if watches_wait() && decide::engine_hold(&held.work.records).is_some() {
-                        let waits = work_waits(held, decide::Room::FREE);
+                    if watches_wait() {
+                        let waits = engine_waits();
                         if !waits.is_empty() {
                             ended_waits.insert(*number, waits);
                         }
@@ -1580,16 +1615,22 @@ impl Driver {
             if old.is_some_and(|of| of.revision == held.revision) {
                 continue;
             }
-            let mut of = OfWork::of(held);
+            let mut of = match (kept, whole) {
+                (Some(kept), _) => OfWork {
+                    // A change of the item, as a new title, gives the work another revision and leaves its records.
+                    revision: held.revision,
+                    ..kept.of.clone()
+                },
+                (None, Some(held)) => OfWork::of(held),
+                (None, None) => continue,
+            };
             if watches_wait() {
-                match held.standing {
-                    Standing::Going => {
+                match (held.standing.clone(), whole) {
+                    (Standing::Going, Some(held)) => {
                         let at = at_once.get_or_insert_with(|| self.at_once());
                         of.owner_waits = work_waits(held, self.room_at(*number, at));
                     }
-                    Standing::Ended(_) if decide::engine_hold(&held.work.records).is_some() => {
-                        of.owner_waits = work_waits(held, decide::Room::FREE);
-                    }
+                    (Standing::Ended(_), _) => of.owner_waits = engine_waits(),
                     _ => {}
                 }
                 // A key names one occurrence of a wait, normally told once even if it stands again after a run.
@@ -1599,7 +1640,7 @@ impl Driver {
                 }
                 for (_, version, _) in &of.questions {
                     let key = WaitKey::Question(*version);
-                    if is_reserved(&held.work, &key) {
+                    if whole.is_some_and(|held| is_reserved(&held.work, &key)) {
                         of.stood.remove(&key);
                     }
                 }
@@ -1788,7 +1829,7 @@ impl Driver {
         // The architect's own works say the head of main as well, in their blocks of main, which whether it is red is
         // read by.
         for number in architect {
-            if let Some(held) = self.works.get(number) {
+            if let Some(held) = self.works.going(number) {
                 keys.insert(*number, main_key(held));
             }
         }
@@ -1798,7 +1839,7 @@ impl Driver {
     /// The review of the project's items on hold it is in at the time `now` ([`Review`]), of the works of its
     /// architect: none where the flow of none sets how far apart the reviews begin.
     fn review(&self, architect: &BTreeSet<WorkNumber>, now: Time) -> Option<Review> {
-        let held: Vec<&Held> = architect.iter().filter_map(|number| self.works.get(number)).collect();
+        let held: Vec<&Held> = architect.iter().filter_map(|number| self.works.going(number)).collect();
         let hours = held.iter().find_map(|held| held.flow.holds_review_hours)?;
         // default: a work that adopted no policy counts its reviews from the start of the clock.
         let from = held.iter().filter_map(|held| adopted(held)).max().unwrap_or(Time(0));
@@ -1862,8 +1903,8 @@ impl Driver {
         let model = crate::model_of(Some(policy));
         let (changed, seen) = self.works.changed_since(kept.seen);
         for number in changed {
-            if let Some(held) = (self.works.get(&number)).filter(|held| kept.taken.contains(&held.head.flow)) {
-                kept.put(number, &held.head.flow, held.part(model));
+            if let Some(seen) = (self.works.seen(&number)).filter(|seen| kept.taken.contains(&seen.brief().head.flow)) {
+                kept.put(number, &seen.brief().head.flow, seen.part(model));
             }
         }
         kept.seen = seen;
@@ -1875,14 +1916,7 @@ impl Driver {
         if !new.is_empty() {
             // A flow asked of for the first time: every work of it is taken in, and the works asked of are judged all
             // at once. A work of a flow no one is asked of has nothing of it worked out.
-            let of: Vec<judged::Of<'_>> = (self.shown())
-                .filter(|held| new.contains(held.head.flow.as_str()))
-                .map(|held| judged::Of {
-                    number: held.head.number,
-                    flow: &held.head.flow,
-                    part: held.part(model),
-                })
-                .collect();
+            let of = self.judged_of(|flow| new.contains(flow), model);
             for work in &of {
                 kept.put(work.number, work.flow, work.part);
             }
@@ -1890,8 +1924,8 @@ impl Driver {
             kept.taken.extend(new.iter().map(|flow| flow.to_string()));
         }
         for &number in works {
-            if let Some(held) = self.works.get(&number).filter(|_| self.fault().is_none()) {
-                kept.judge(number, &held.head.flow, held.part(model), now);
+            if let Some(seen) = self.works.seen(&number).filter(|_| self.fault().is_none()) {
+                kept.judge(number, &seen.brief().head.flow, seen.part(model), now);
                 let rounds: Vec<Past> = kept.past(number).collect();
                 if !rounds.is_empty() {
                     past.insert(number, rounds);
@@ -2283,7 +2317,7 @@ impl Driver {
         }
         let mut said = Vec::new();
         for (item, hold) in held.iter().filter(|(item, hold)| hold.from == *item) {
-            let by = (self.held_of(*item).into_iter())
+            let by = (self.brief_of(*item).into_iter())
                 .flat_map(|of| of.item.changes().iter().rev())
                 .find(|change| matches!(change.what, ItemChange::Hold(Some(_))))
                 .and_then(|change| change.by.as_ref());
@@ -2324,14 +2358,19 @@ impl Driver {
         (who, why.unwrap_or_default())
     }
 
-    /// The work of the item, as the driver holds it.
+    /// The work of the item, whole.
     fn held_of(&self, item: ItemNumber) -> Option<&Held> {
+        self.of_item.get(&item).and_then(|work| self.whole(*work))
+    }
+
+    /// What is held of the item's work whether or not its records are.
+    fn brief_of(&self, item: ItemNumber) -> Option<&Brief> {
         self.of_item.get(&item).and_then(|work| self.works.get(work))
     }
 
     /// The item as an entry names it: its number, and its title in quotes.
     fn named(&self, item: ItemNumber) -> String {
-        match self.held_of(item) {
+        match self.brief_of(item) {
             Some(held) => format!("{item} \"{}\"", held.item.title),
             None => item.to_string(),
         }

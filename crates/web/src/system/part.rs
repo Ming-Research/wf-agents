@@ -2,6 +2,7 @@
 //! worked out from the work's records alone, and the parts of every work kept between reads.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use decide::{CellId, Decision, End, RunId};
 use driver::history::{ListRead, Tally};
@@ -10,6 +11,7 @@ use store::WorkNumber;
 use work::Time;
 
 use super::{LeftOf, RanOn, WaitReason};
+use crate::ended::Shown;
 use crate::outside::{self, MergedBy};
 use crate::works::{
     Back, Broken, Failure, Given, Halt, Holding, Run, Spent, Unmet, WholeLife, beside_after, beside_rounds,
@@ -20,7 +22,7 @@ use crate::works::{
 /// and each round and call of a tool, by which the judgments of the time it is read are looked up. Worked out from the
 /// work's records alone ([`Part::of`]).
 #[derive(Clone, Debug)]
-pub(super) struct Part {
+pub(crate) struct Part {
     pub(super) work: u64,
     pub(super) item: u64,
     pub(super) project: Option<String>,
@@ -705,6 +707,11 @@ impl Part {
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
         let how = ended(driver, kept, at_once)?;
         Part::worked_out(kept, tally, how, held, changed, now, before)
+    }
+
+    /// What a work that ended adds to the System view, read whole at `now`, its own last moment: it waits for nothing.
+    pub(crate) fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce, now: Time) -> Result<Part, Broken> {
+        Part::of(driver, kept, at_once, &Holding::of(driver), None, now, None)
     }
 
     /// What the work kept adds to the System view, its tally as the driver keeps it and ended as `how` says. Its runs,
@@ -1442,7 +1449,7 @@ fn joined(mut stretches: Vec<(u64, Option<u64>)>) -> Vec<(u64, Option<u64>)> {
 pub struct Parts {
     /// Each work's part, with the revision of the work and the generation of what held every work at once that it was
     /// worked out from: the latter matters only to a part read from the flow installed ([`Part::live`]).
-    pub(super) kept: BTreeMap<WorkNumber, (u64, u64, Part)>,
+    pub(super) kept: BTreeMap<WorkNumber, (u64, u64, Arc<Part>)>,
     /// How many times what held every work at once changed, as the reads that asked the driver found it: the stops of a
     /// work that has not ended, which it is read by, are worked out again as it changes.
     pub(super) generation: u64,
@@ -1461,6 +1468,11 @@ impl Parts {
     /// How many works' parts the latest read worked out again, the others' being as they were kept.
     pub fn worked_out(&self) -> usize {
         self.worked_out
+    }
+
+    /// The part of the work of this number, which the parts were brought up to hold.
+    pub(super) fn part(&self, number: WorkNumber) -> &Part {
+        &self.kept[&number].2
     }
 
     /// The works whose parts can reach a span from `since` on, in the order of their numbers: those whose latest time is
@@ -1484,30 +1496,32 @@ impl Parts {
     /// at, among `kept`, and finds it by its latest time.
     fn keep(
         &mut self,
-        kept: &mut BTreeMap<WorkNumber, (u64, u64, Part)>,
+        kept: &mut BTreeMap<WorkNumber, (u64, u64, Arc<Part>)>,
         number: WorkNumber,
         (revision, generation): (u64, u64),
-        part: Part,
+        part: Arc<Part>,
     ) {
         self.by_latest.insert((part.latest, number));
         kept.insert(number, (revision, generation, part));
     }
 
     /// Brings the parts to every work the driver shows as it holds them now: a part kept of a work whose revision is
-    /// not the one it was worked out from is worked out again, and one of a work the driver no longer shows dropped.
+    /// not the one it was worked out from is worked out again, and one of a work the driver no longer shows dropped. The
+    /// part of a work that ended is the one kept in the place of its records ([`crate::ended`]), shared and not worked
+    /// out here.
     pub(super) fn bring_up(&mut self, driver: &Driver, now: Time) -> Result<(), Broken> {
-        let works: Vec<_> = driver
-            .works()
-            .map(|work| (work, driver.revision(work.head.number)))
+        let works: Vec<(Shown<'_>, u64)> = (driver.works())
+            .filter_map(|listed| Some((Shown::of(driver, &listed)?, listed.revision)))
             .collect();
         // What holds every work at once is read only where a part is to be worked out, or one of a work that has not ended
         // is to be told still current: a read that finds every part kept of works that ended asks the driver for nothing
         // beyond their revisions.
         let asks = works
             .iter()
-            .any(|(work, revision)| match self.kept.get(&work.head.number) {
-                Some((was, _, part)) => Some(*was) != *revision || part.live,
-                None => true,
+            .any(|(work, revision)| match (work, self.kept.get(&work.head().number)) {
+                (Shown::Ended(..), _) => false,
+                (_, Some((was, _, part))) => was != revision || part.live,
+                (_, None) => true,
             });
         if asks {
             let changed = driver.take_held_changed();
@@ -1530,11 +1544,23 @@ impl Parts {
         let mut at_once = None;
         self.worked_out = 0;
         for (work, revision) in works {
-            let number = work.head.number;
-            match self.kept.remove(&number) {
-                Some((was, generation, part))
-                    if Some(was) == revision && (!part.live || generation == self.generation) =>
-                {
+            let number = work.head().number;
+            let before = self.kept.remove(&number);
+            let work = match work {
+                Shown::Whole(kept) => kept,
+                Shown::Ended(_, ended) => {
+                    let part = ended.part.as_ref().map_err(Broken::clone)?;
+                    if let Some((_, _, before)) = &before
+                        && before.latest != part.latest
+                    {
+                        self.by_latest.remove(&(before.latest, number));
+                    }
+                    self.keep(&mut kept, number, (revision, self.generation), part.clone());
+                    continue;
+                }
+            };
+            match before {
+                Some((was, generation, part)) if was == revision && (!part.live || generation == self.generation) => {
                     kept.insert(number, (was, generation, part));
                 }
                 before => {
@@ -1557,14 +1583,10 @@ impl Parts {
                         held,
                         changed,
                         now,
-                        before.map(|(_, _, part)| part),
+                        before.map(|(_, _, part)| Arc::unwrap_or_clone(part)),
                     )?;
                     self.worked_out += 1;
-                    // A work with no revision is worked out again at every read: no revision given is nought.
-                    // default: a work with no revision is worked out again at every read, so no revision given is
-                    // nought.
-                    let revision = revision.unwrap_or_default();
-                    self.keep(&mut kept, number, (revision, self.generation), part);
+                    self.keep(&mut kept, number, (revision, self.generation), Arc::new(part));
                 }
             }
         }
@@ -3084,7 +3106,7 @@ mod tests {
             let mut part = crate::system::fixtures::part(Some(Vec::new()), Some(Vec::new()), Some(Vec::new()));
             part.ending = end.map(|at| Ended::Cancelled { at, why: None });
             part.latest = latest_of(&part);
-            parts.keep(&mut kept, WorkNumber(n as u64 + 1), (0, 0), part);
+            parts.keep(&mut kept, WorkNumber(n as u64 + 1), (0, 0), Arc::new(part));
         }
         parts.kept = kept;
         parts

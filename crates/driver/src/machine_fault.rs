@@ -24,8 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flow::agents::{ObservedWords, fill};
 use store::{MachineFaultKey, WorkNumber};
-use work::Work;
-use work::timed::Source;
+use work::timed::{Reading, Source};
 
 /// How many characters of a commit are said.
 const COMMIT_SAID: usize = 10;
@@ -87,56 +86,53 @@ enum Came {
     Failed(Option<(String, String)>),
 }
 
-/// Judges the faults that stand in the readings of measurements of the works of `project`, in the order of their
+/// Judges the faults that stand in these readings, each of a work of `project`, in the order of their
 /// machine, workflow, job and step. A failed job whose reading names no machine, no time or no step says where it failed
 /// nowhere, and is no part of any fault; neither is one created at or before the time `handled` says its place's fault
 /// was last handled, which whoever handled it has taken in.
 pub fn judge<'a>(
     project: &str,
-    works: impl Iterator<Item = (WorkNumber, &'a Work)>,
+    readings: impl Iterator<Item = (WorkNumber, &'a Reading)>,
     handled: &[(MachineFaultKey, u64)],
 ) -> Vec<MachineFault> {
     // What each measurement of a workflow came to on a machine, by when its job was created.
     let mut came: BTreeMap<(String, String, String), Vec<(u64, Came)>> = BTreeMap::new();
     let mut failures: BTreeMap<MachineFaultKey, Vec<Failure>> = BTreeMap::new();
-    for (number, work) in works {
-        for timed in &work.timed {
-            let reading = &timed.reading;
-            if reading.source != Source::Measure {
+    for (number, reading) in readings {
+        if reading.source != Source::Measure {
+            continue;
+        }
+        for job in &reading.jobs {
+            let (Some(passed), Some(machine), Some(created)) = (job.passed, job.machine.as_ref(), job.created_at)
+            else {
+                continue;
+            };
+            let place = (reading.workflow.clone(), machine.clone(), reading.measure.clone());
+            if passed {
+                came.entry(place).or_default().push((created, Came::Passed));
                 continue;
             }
-            for job in &reading.jobs {
-                let (Some(passed), Some(machine), Some(created)) = (job.passed, job.machine.as_ref(), job.created_at)
-                else {
-                    continue;
-                };
-                let place = (reading.workflow.clone(), machine.clone(), reading.measure.clone());
-                if passed {
-                    came.entry(place).or_default().push((created, Came::Passed));
-                    continue;
-                }
-                let step = job.failed_step.as_ref().map(|step| (job.name.clone(), step.clone()));
-                came.entry(place)
-                    .or_default()
-                    .push((created, Came::Failed(step.clone())));
-                let Some((job_name, step)) = step else {
-                    continue;
-                };
-                let key = MachineFaultKey {
-                    project: project.to_string(),
-                    machine: machine.clone(),
-                    workflow: reading.workflow.clone(),
-                    job: job_name,
-                    step,
-                };
-                failures.entry(key).or_default().push(Failure {
-                    work: number,
-                    commit: reading.commit.clone(),
-                    run: reading.run,
-                    measure: reading.measure.clone(),
-                    created,
-                });
-            }
+            let step = job.failed_step.as_ref().map(|step| (job.name.clone(), step.clone()));
+            came.entry(place)
+                .or_default()
+                .push((created, Came::Failed(step.clone())));
+            let Some((job_name, step)) = step else {
+                continue;
+            };
+            let key = MachineFaultKey {
+                project: project.to_string(),
+                machine: machine.clone(),
+                workflow: reading.workflow.clone(),
+                job: job_name,
+                step,
+            };
+            failures.entry(key).or_default().push(Failure {
+                work: number,
+                commit: reading.commit.clone(),
+                run: reading.run,
+                measure: reading.measure.clone(),
+                created,
+            });
         }
     }
     let mut faults = Vec::new();

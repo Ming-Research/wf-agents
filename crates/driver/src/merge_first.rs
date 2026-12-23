@@ -7,9 +7,9 @@
 use decide::{BlockId, Records, Seq, VersionView};
 use flow::Compiled;
 use store::WorkNumber;
-use work::{Time, Work};
+use work::{Text, Time, Work};
 
-use crate::Driver;
+use crate::{Driver, Held};
 
 /// The value of the block while the work merges first.
 pub const OPEN: &str = "open";
@@ -110,6 +110,36 @@ pub struct Said {
     pub until: Option<Time>,
 }
 
+/// A beginning or end of merging first as it was written into a work, its words left where the work's are.
+#[derive(Clone)]
+pub(crate) struct Written {
+    at: Time,
+    words: Text,
+    until: Option<Time>,
+}
+
+/// Each beginning and end of merging first written into the work, in the order they were written.
+pub(crate) fn written(held: &Held) -> Vec<Written> {
+    if held.work.main_conflicts.is_empty() {
+        return Vec::new();
+    }
+    let Some((block, _)) = block_of(&held.flow) else {
+        return Vec::new();
+    };
+    (versions(&held.work, block).into_iter())
+        .filter_map(|version| {
+            let at = held.work.time_of(version.at)?;
+            Some(Written {
+                at,
+                words: held.work.contents.get(&(block.clone(), version.at))?.clone(),
+                until: (version.value.as_deref() == Some(OPEN))
+                    .then(|| until(&held.flow, at))
+                    .flatten(),
+            })
+        })
+        .collect()
+}
+
 impl Driver {
     /// The latest time the work merges first until, where it does.
     pub fn merges_first_until(&self, number: WorkNumber) -> Option<Time> {
@@ -128,29 +158,19 @@ impl Driver {
         let going = self.works.unsettled_numbered().map(|(&number, _)| number);
         let numbers: std::collections::BTreeSet<WorkNumber> = going.chain(ended).collect();
         for number in numbers {
-            let Some(held) = self.works.get(&number) else {
+            let left = self.works.left(&number).map(|(_, left)| left.merged_first.clone());
+            let Some(all) = left.or_else(|| self.works.whole(&number).map(written)) else {
                 continue;
             };
-            if held.work.main_conflicts.is_empty() {
-                continue;
-            }
-            let Some((block, _)) = block_of(&held.flow) else {
-                continue;
-            };
-            for version in versions(&held.work, block) {
-                let Some(at) = held.work.time_of(version.at).filter(|at| *at >= from) else {
-                    continue;
-                };
+            for written in all.into_iter().filter(|written| written.at >= from) {
                 // default: a version whose words cannot be read says nothing; the work's own line says it cannot be
                 // read.
-                if let Ok(Some(words)) = held.work.content(block, version.at) {
+                if let Ok(words) = written.words.read() {
                     said.push(Said {
                         work: number,
-                        at,
+                        at: written.at,
                         words: words.to_string(),
-                        until: (version.value.as_deref() == Some(OPEN))
-                            .then(|| until(&held.flow, at))
-                            .flatten(),
+                        until: written.until,
                     });
                 }
             }

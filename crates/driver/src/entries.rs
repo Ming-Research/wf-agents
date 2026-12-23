@@ -14,6 +14,8 @@
 //! are kept among the overseer's messages, which say how far the overseer had read the project's requests, so that a
 //! stop keeps both or neither ([`Driver::tell`]).
 
+use std::collections::BTreeSet;
+
 use engine::Event;
 use flow::agents::fill;
 use store::{ItemNumber, WorkNumber};
@@ -310,7 +312,7 @@ impl Driver {
     /// option of the architect's question there. This is what the entry of [`TALKS`] that tells the project's architect
     /// of it points to. Messages between other participants do not wake the architect.
     pub(crate) fn talked(&self, work: WorkNumber, event: &Event, by: Option<&Actor>) -> Option<Talk> {
-        let held = self.works.get(&work)?;
+        let held = self.whole(work)?;
         let (message, sender, answer) = match event {
             Event::Talked {
                 who,
@@ -339,25 +341,31 @@ impl Driver {
     /// Saves the item and the notice recipients before an answer changes them. Some of their live call results exist
     /// only in memory, so reloading from the store after a rollback would lose them.
     pub(super) fn copies_for_talk_answer(&self, item_work: WorkNumber, talk: &Talk) -> Vec<(WorkNumber, Held)> {
-        self.works
-            .every_numbered()
-            .filter(|&(&number, held)| {
-                number == item_work
-                    || (held.standing == Standing::Going
-                        && held.item.project.as_deref() == Some(talk.project.as_str())
-                        && record_of(&held.flow, TALKS).is_some())
+        // Only a work that goes on is told, and the item's own is whole, as the answer is being given to it.
+        let mut numbers: BTreeSet<WorkNumber> = (self.works.unsettled_numbered())
+            .filter(|(_, held)| {
+                held.standing == Standing::Going
+                    && held.item.project.as_deref() == Some(talk.project.as_str())
+                    && record_of(&held.flow, TALKS).is_some()
             })
-            .map(|(&number, held)| (number, held.clone()))
+            .map(|(number, _)| *number)
+            .collect();
+        numbers.insert(item_work);
+        (numbers.into_iter())
+            .filter_map(|number| Some((number, self.works.whole(&number)?.clone())))
             .collect()
     }
 
     /// Restores the participants and their scheduling state after the answer's store scope rolled back.
     pub(super) fn restore_talk_answer(&mut self, before: Vec<(WorkNumber, Held)>) {
         if !before.is_empty() {
-            for (number, held) in before {
+            for (number, mut held) in before {
+                // What holds every work at once may have taken what the answer added, which is no longer there.
+                held.rounds.read_anew();
+                held.turn_changed.set(Some(0));
                 self.works.insert(number, held);
             }
-            self.held_all_anew();
+            self.held_all_changed();
         }
     }
 

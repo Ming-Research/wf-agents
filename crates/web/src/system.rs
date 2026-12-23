@@ -34,9 +34,12 @@ pub(crate) mod charts;
 mod fixtures;
 mod part;
 mod span;
+mod taken;
 pub mod usage;
 
+pub(crate) use part::Part;
 pub use part::Parts;
+pub(crate) use taken::Taken;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,6 +53,7 @@ use driver::{Driver, Kept};
 use serde::{Deserialize, Serialize};
 use service::Handle;
 
+use crate::ended::Shown;
 use crate::interface::{fail, refused};
 use crate::outside::OutsideMain;
 use crate::works::{Against, Broken, Failure, Judged, Line, Spent, Unmet};
@@ -1421,9 +1425,9 @@ impl Parts {
                     .get(number)
                     .is_some_and(|(_, _, part)| part.by_time.round_ended_since(from))
             })
-            .filter_map(|number| driver.work(number))
-            .filter(|kept| !kept.flow.flow.never_ends())
-            .map(|kept| driver::budget::spent(kept.work))
+            .filter_map(|number| driver.work_listed(number))
+            .filter(|listed| !listed.flow.flow.never_ends())
+            .filter_map(|listed| Some(Shown::of(driver, &listed)?.spent()))
             .collect::<Vec<_>>();
         Ok(WorksSpent::of(costs))
     }

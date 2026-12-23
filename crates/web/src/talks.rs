@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use service::{Act, Actor, Handle};
 use store::{ItemNumber, TalkListed, TalkStanding, Who};
 
+use crate::ended::Shown;
 use crate::fail;
 use crate::interface::refused;
 
@@ -346,8 +347,9 @@ async fn all(State(inner): State<Inner>, asked: Result<Query<Listed>, QueryRejec
     let project = asked.project.clone();
     let followed = inner.handle.read(move |driver| {
         (driver.works())
-            .filter(|kept| kept.work.records.followed() && (project.is_none() || kept.item.project == project))
-            .map(|kept| (kept.head.item, kept.head.number))
+            .filter(|listed| project.is_none() || listed.item.project == project)
+            .filter(|listed| Shown::of(driver, listed).is_some_and(|of| of.followed()))
+            .map(|listed| (listed.head.item, listed.head.number))
             .collect::<BTreeMap<_, _>>()
     });
     let followed = match followed.await {
@@ -701,11 +703,7 @@ async fn say(
         );
     }
     // The item's one work, whose entry the message is.
-    let work = inner.handle.read(move |driver| {
-        (driver.works())
-            .find(|kept| kept.head.item == item)
-            .map(|kept| kept.head.number)
-    });
+    let work = inner.handle.read(move |driver| driver.work_of_item(item));
     let work = match work.await {
         Ok(Some(work)) => work,
         Ok(None) => return fail(StatusCode::NOT_FOUND, format!("There is no item {item}.")),

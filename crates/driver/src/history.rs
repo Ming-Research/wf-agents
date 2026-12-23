@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::run::Failure;
 use decide::{CellId, RunId};
 use flow::Compiled;
+use store::WorkNumber;
 use work::{Back, Measures, RanOn, Spent, Why, Work};
 
 use crate::prices::ModelOf;
@@ -387,7 +388,7 @@ pub const PAST_DAYS: u64 = 28;
 
 /// What a call of a work cost, with when it ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Spend {
+pub(crate) struct Spend {
     /// When it ended, in milliseconds since 1970.
     ended: u64,
     usd_micros: u64,
@@ -1108,6 +1109,12 @@ impl Tally {
         self.id
     }
 
+    /// Takes the number of the tally that was worked out of the same records before, as where a work that ended is read
+    /// again: whoever keeps what it read of that one has read this one as far.
+    pub(crate) fn as_before(&mut self, id: TallyId) {
+        self.id = id;
+    }
+
     /// The work's rounds that are history, in the order of the list of rounds.
     pub fn samples(&self) -> &[Sample] {
         &self.samples
@@ -1249,39 +1256,12 @@ impl Tally {
     /// they give no line above nothing, or where `least` is none, as with no policy. With the next time it may change
     /// with nothing recorded. Read by halving, from the spends of those days alone.
     pub fn lately(&self, now: work::Time, since: work::Time, least: Option<usize>) -> Lately {
-        // What was spent over the stretch after `from` to `to`, and whether some of it is not known.
-        let within = |from: u64, to: u64| -> (u64, bool) {
-            let first = self.spends.partition_point(|spend| spend.ended <= from);
-            let end = self.spends.partition_point(|spend| spend.ended <= to);
-            (self.spends[first..end].iter()).fold((0, false), |(usd, unpriced), spend| {
-                (usd + spend.usd_micros, unpriced || spend.unpriced)
-            })
-        };
-        let (usd_micros, unpriced) = within(now.0.saturating_sub(DAY_MS), now.0);
-        let past: Vec<f64> = (1..=PAST_DAYS)
-            .map(|k| (now.0.saturating_sub((k + 1) * DAY_MS), now.0.saturating_sub(k * DAY_MS)))
-            .filter(|&(from, _)| from >= since.0 && from > 0)
-            .map(|(from, to)| within(from, to).0 as f64)
-            .collect();
-        // The next time a spend crosses the edge of a day, the last 24 hours' or a past day's, which is when it leaves
-        // the day it stood in: an edge `j` days back reaches the first spend after it in `j` days less what is between.
-        let crossing = (1..=PAST_DAYS + 1).filter_map(|j| {
-            let edge = now.0.checked_sub(j * DAY_MS)?;
-            let next = self.spends.partition_point(|spend| spend.ended <= edge);
-            self.spends.get(next).map(|spend| spend.ended + j * DAY_MS)
-        });
-        // The next time one more of its past days becomes whole, while fewer than [`PAST_DAYS`] are.
-        let whole = ((past.len() as u64 + 2) * DAY_MS).checked_add(since.0);
-        let whole = whole.filter(|at| *at > now.0 && past.len() < PAST_DAYS as usize);
-        let until = crossing.chain(whole).min().map(work::Time);
-        Lately {
-            usd_micros,
-            unpriced,
-            line: least.and_then(|least| judged(&past, &past, least, Scope::Days, Scope::Days)),
-            days: past.len(),
-            least,
-            until,
-        }
+        lately(&self.spends, now, since, least)
+    }
+
+    /// What each call of the work cost, in the order they ended.
+    pub(crate) fn spends(&self) -> &[Spend] {
+        &self.spends
     }
 
     /// Counts what a fork the work pays for took.
@@ -2430,6 +2410,43 @@ fn unwritten(block: &decide::BlockId, at: decide::Seq) -> String {
     format!("the work has no version of {block} at {}", at.0)
 }
 
+/// [`Tally::lately`], of a work whose calls cost these, in the order they ended.
+pub(crate) fn lately(spends: &[Spend], now: work::Time, since: work::Time, least: Option<usize>) -> Lately {
+    // What was spent over the stretch after `from` to `to`, and whether some of it is not known.
+    let within = |from: u64, to: u64| -> (u64, bool) {
+        let first = spends.partition_point(|spend| spend.ended <= from);
+        let end = spends.partition_point(|spend| spend.ended <= to);
+        (spends[first..end].iter()).fold((0, false), |(usd, unpriced), spend| {
+            (usd + spend.usd_micros, unpriced || spend.unpriced)
+        })
+    };
+    let (usd_micros, unpriced) = within(now.0.saturating_sub(DAY_MS), now.0);
+    let past: Vec<f64> = (1..=PAST_DAYS)
+        .map(|k| (now.0.saturating_sub((k + 1) * DAY_MS), now.0.saturating_sub(k * DAY_MS)))
+        .filter(|&(from, _)| from >= since.0 && from > 0)
+        .map(|(from, to)| within(from, to).0 as f64)
+        .collect();
+    // The next time a spend crosses the edge of a day, the last 24 hours' or a past day's, which is when it leaves
+    // the day it stood in: an edge `j` days back reaches the first spend after it in `j` days less what is between.
+    let crossing = (1..=PAST_DAYS + 1).filter_map(|j| {
+        let edge = now.0.checked_sub(j * DAY_MS)?;
+        let next = spends.partition_point(|spend| spend.ended <= edge);
+        spends.get(next).map(|spend| spend.ended + j * DAY_MS)
+    });
+    // The next time one more of its past days becomes whole, while fewer than [`PAST_DAYS`] are.
+    let whole = ((past.len() as u64 + 2) * DAY_MS).checked_add(since.0);
+    let whole = whole.filter(|at| *at > now.0 && past.len() < PAST_DAYS as usize);
+    let until = crossing.chain(whole).min().map(work::Time);
+    Lately {
+        usd_micros,
+        unpriced,
+        line: least.and_then(|least| judged(&past, &past, least, Scope::Days, Scope::Days)),
+        days: past.len(),
+        least,
+        until,
+    }
+}
+
 /// Keeps what a call cost, at the time it ended, in the order of the times: one whose time the records do not tell
 /// is in no stretch of time.
 fn keep_spend(spends: &mut Vec<Spend>, ended: Option<work::Time>, took: &work::Took) {
@@ -2629,16 +2646,35 @@ impl Lines {
     }
 }
 
-/// Values smallest first, each put in its place as it comes, so that a line reads them with no sort ([`Sorted`]).
+/// Values smallest first, each put in its place as it comes, so that a line reads them with no sort ([`Sorted`]), with
+/// the work each is of.
 #[derive(Clone, Debug, Default)]
-struct Ranked(Vec<f64>);
+struct Ranked {
+    values: Vec<f64>,
+    /// The work each value is of, in the order of the values, so that what one work gave can be taken back.
+    works: Vec<u32>,
+}
 
 impl Ranked {
-    /// The value, put after every smaller one.
-    fn add(&mut self, value: f64) {
-        let place = self.0.partition_point(|v| v.total_cmp(&value).is_lt());
-        self.0.insert(place, value);
+    /// The value of the work, put after every smaller one.
+    fn add(&mut self, work: WorkNumber, value: f64) {
+        let place = self.values.partition_point(|v| v.total_cmp(&value).is_lt());
+        self.values.insert(place, value);
+        self.works.insert(place, as_kept(work));
     }
+
+    /// Takes back every value of the work.
+    fn take_back(&mut self, work: WorkNumber) {
+        let work = as_kept(work);
+        let mut of = self.works.iter();
+        self.values.retain(|_| of.next().is_some_and(|of| *of != work));
+        self.works.retain(|of| *of != work);
+    }
+}
+
+/// The number of the work in the room the values keep for it: works are numbered from 1, one after another.
+fn as_kept(work: WorkNumber) -> u32 {
+    u32::try_from(work.0).expect("a store holds fewer than four thousand million works")
 }
 
 /// One kind of value of the rounds, or rows of runs, of a flow's history, smallest first: every one's, and each cell's
@@ -2651,21 +2687,26 @@ struct OfKind {
 
 impl OfKind {
     /// The value of a round or row of the cell, where it has one: none where the round does not tell it.
-    fn add(&mut self, cell: Option<&CellId>, value: Option<f64>) {
+    fn add(&mut self, work: WorkNumber, cell: Option<&CellId>, value: Option<f64>) {
         let Some(value) = value else {
             return;
         };
-        self.every.add(value);
+        self.every.add(work, value);
         if let Some(cell) = cell {
-            self.cells.entry(cell.clone()).or_default().add(value);
+            self.cells.entry(cell.clone()).or_default().add(work, value);
         }
+    }
+
+    fn take_back(&mut self, work: WorkNumber) {
+        self.every.take_back(work);
+        self.cells.values_mut().for_each(|own| own.take_back(work));
     }
 
     /// The line of the cell's own values, or of every one's ([`judged`]).
     fn judged(&self, cell: &CellId, least: usize) -> Option<Line> {
         // default: a cell with no value of this kind has none of its own, and is judged by every one's.
-        let own = self.cells.get(cell).map_or(&[][..], |own| own.0.as_slice());
-        judged_sorted(own, self.every.0.as_slice(), least, Scope::Cell, Scope::Flow)
+        let own = self.cells.get(cell).map_or(&[][..], |own| own.values.as_slice());
+        judged_sorted(own, self.every.values.as_slice(), least, Scope::Cell, Scope::Flow)
     }
 }
 
@@ -2686,35 +2727,43 @@ pub struct InOrder {
 
 impl InOrder {
     /// The rounds that are history, of a work's tally ([`Tally::samples`]), each value put in its place.
-    pub fn add_samples(&mut self, samples: &[Sample]) {
+    pub fn add_samples(&mut self, work: WorkNumber, samples: &[Sample]) {
         count_in_order(samples.len());
         for s in samples {
             let cell = s.cell.as_ref();
-            self.time.add(cell, s.ms.map(|ms| ms as f64));
+            self.time.add(work, cell, s.ms.map(|ms| ms as f64));
             // A round some of whose cost is not known tells no cost.
             if let Some(model) = s.model.as_ref().filter(|_| !s.spent.took.unpriced) {
                 let cost = self.cost.entry(model.clone()).or_default();
-                cost.add(cell, Some(s.spent.took.usd_micros as f64));
+                cost.add(work, cell, Some(s.spent.took.usd_micros as f64));
             }
         }
     }
 
     /// The rounds that came back, of a work's tally ([`Tally::act_rounds`]), each of a cell put in its place.
-    pub fn add_act_rounds(&mut self, rounds: &[ActRound]) {
+    pub fn add_act_rounds(&mut self, work: WorkNumber, rounds: &[ActRound]) {
         count_in_order(rounds.len());
         for round in rounds {
             if let Some(cell) = &round.cell {
-                self.acts.entry(cell.clone()).or_default().add(round.ms as f64);
+                self.acts.entry(cell.clone()).or_default().add(work, round.ms as f64);
             }
         }
     }
 
     /// The rows of runs, of a work's tally ([`Tally::streaks`]), each put in its place.
-    pub fn add_streaks(&mut self, streaks: &[Streaked]) {
+    pub fn add_streaks(&mut self, work: WorkNumber, streaks: &[Streaked]) {
         count_in_order(streaks.len());
         for streak in streaks {
-            self.runs.add(streak.cell.as_ref(), Some(f64::from(streak.runs)));
+            self.runs.add(work, streak.cell.as_ref(), Some(f64::from(streak.runs)));
         }
+    }
+
+    /// Takes back every value of the work, as where its tally started over ([`TallyId`]).
+    pub fn take_back(&mut self, work: WorkNumber) {
+        self.time.take_back(work);
+        self.cost.values_mut().for_each(|cost| cost.take_back(work));
+        self.acts.values_mut().for_each(|own| own.take_back(work));
+        self.runs.take_back(work);
     }
 
     /// The lines of a round of the cell on the model, as [`Lines::of`] draws them from the same rounds.
@@ -2729,7 +2778,7 @@ impl InOrder {
     /// The line a round of the cell's act is stopped at, as [`act_line`] draws it from the same rounds.
     pub fn act_line(&self, cell: &CellId, least: usize) -> Option<f64> {
         // default: a cell with no round that came back has no history, and so no line, as [`act_line`] gives.
-        let own = self.acts.get(cell).map_or(&[][..], |own| own.0.as_slice());
+        let own = self.acts.get(cell).map_or(&[][..], |own| own.values.as_slice());
         let none: &[f64] = &[];
         judged_sorted(own, none, least, Scope::Cell, Scope::Flow).map(|line| line.value)
     }

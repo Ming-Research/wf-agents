@@ -143,8 +143,11 @@ pub(crate) fn keep(store: &mut dyn Storage, flow: Compiled) -> Result<Installed,
     })
 }
 
+/// The outline of each version of a flow the store keeps, by the version.
+pub(crate) type Outlines = BTreeMap<String, Arc<Outline>>;
+
 /// The outline of every version the store keeps, by the version, or the version whose outline does not read, with why.
-pub(crate) fn outlines(store: &dyn Storage) -> Result<BTreeMap<String, Arc<Outline>>, crate::Fault> {
+pub(crate) fn outlines(store: &dyn Storage) -> Result<Outlines, crate::Fault> {
     let mut outlines = BTreeMap::new();
     for kept in store.outlines().map_err(crate::Fault::Store)? {
         let outline = Outline::from_json(&kept.outline).map_err(|why| crate::Fault::Outline {
@@ -319,7 +322,7 @@ impl<'a> WasOn<'a> {
 }
 
 /// The outline of each version kept that the work was on before the one it is on, in the order it was on them.
-pub(crate) fn passed(work: &Work, outlines: &BTreeMap<String, Arc<Outline>>) -> Vec<Arc<Outline>> {
+pub(crate) fn passed(work: &Work, outlines: &Outlines) -> Vec<Arc<Outline>> {
     let before = work.flows.len().saturating_sub(1);
     (work.flows[..before].iter())
         .filter_map(|on| on.version.as_ref().and_then(|version| outlines.get(version).cloned()))
@@ -327,11 +330,7 @@ pub(crate) fn passed(work: &Work, outlines: &BTreeMap<String, Arc<Outline>>) -> 
 }
 
 /// The outline of the version a work was put on, or the fault of a work on a version the store does not keep.
-pub(crate) fn outline_of(
-    outlines: &BTreeMap<String, Arc<Outline>>,
-    work: WorkNumber,
-    version: &str,
-) -> Result<Arc<Outline>, crate::Fault> {
+pub(crate) fn outline_of(outlines: &Outlines, work: WorkNumber, version: &str) -> Result<Arc<Outline>, crate::Fault> {
     (outlines.get(version).cloned()).ok_or_else(|| crate::Fault::NoSuchVersion {
         work,
         version: version.to_string(),
@@ -340,11 +339,7 @@ pub(crate) fn outline_of(
 
 /// Reads what the work recorded through each of its moves in turn, as the outlines of the versions before and after
 /// each say: a move from no version kept reads every name as it was recorded.
-pub(crate) fn read(
-    work: &mut Work,
-    number: WorkNumber,
-    outlines: &BTreeMap<String, Arc<Outline>>,
-) -> Result<(), crate::Fault> {
+pub(crate) fn read(work: &mut Work, number: WorkNumber, outlines: &Outlines) -> Result<(), crate::Fault> {
     let moves = work.flows.clone();
     for pair in moves.windows(2) {
         let (Some(from), Some(to)) = (&pair[0].version, &pair[1].version) else {

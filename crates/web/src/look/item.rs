@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use service::Levels;
 
 use super::{Said, ago, char_start, cut_at};
+use crate::ended::Shown;
 use crate::record::{Entry, Found, Record, RecordChange, Walk};
 use crate::works::{
     Back, Broken, Continues, ItemChanged, Now, QuestionPage, Run, RunEnd, Step, WorkPage, Writer, actor_of, added_by,
@@ -90,7 +91,8 @@ pub(super) fn view(
     (item, part): (u64, Option<Asked>),
     room: usize,
 ) -> String {
-    let Some(kept) = driver.works().find(|kept| kept.item.number.0 == item) else {
+    let work = driver.work_of_item(store::ItemNumber(item));
+    let Some(kept) = work.and_then(|work| driver.work(work)) else {
         let why = said.text("no_item", &[("item", &store::ItemNumber(item).to_string())]);
         return said.text("refused", &[("why", &why)]);
     };
@@ -231,7 +233,7 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, befo
     let broken = |head: Part, error: Broken| {
         let now = Now::after_failed_read(driver, kept, error.clone());
         let refused = (!matches!(now, Now::Broken { .. })).then(|| said.text("refused", &[("why", &error.0)]));
-        let now = said.doing_now(kept, &now, None, false);
+        let now = said.doing_now(&Shown::Whole(kept), &now, None, false);
         let mut now = format!("{}\n", said.text("now", &[("now", &now)]));
         if let Some(refused) = refused {
             now.push_str(&refused);
@@ -304,7 +306,10 @@ fn head(said: &Said<'_>, kept: Kept<'_>) -> Part {
 /// What its work does now, and what it waits on the owner for.
 fn now(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
     let summary = &page.summary;
-    let head = format!("{}\n", said.text("now", &[("now", &said.doing(kept, summary, false))]));
+    let head = format!(
+        "{}\n",
+        said.text("now", &[("now", &said.doing(&Shown::Whole(kept), summary, false))])
+    );
     let mut entries = Vec::new();
     if !summary.waits.is_empty() {
         entries.push(format!("{}\n", said.text("waits_on_owner", &[])));

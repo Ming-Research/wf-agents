@@ -8,8 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{Decision, End};
+use decide::End;
 use driver::Driver;
+
+use crate::ended::end_of;
 
 /// How an item stands, as the tree tells items apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,11 +74,11 @@ pub fn listed(driver: &Driver) -> Vec<Listed> {
             depends_on: kept.item.depends_on.iter().map(|on| on.0).collect(),
             order: kept.item.order.iter().map(|on| on.0).collect(),
             main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
-            standing: match kept.decision() {
-                Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
-                Decision::Ended(End::Completed) => Standing::Completed,
-                Decision::Ended(End::Cancelled) => Standing::Cancelled,
-                _ => Standing::Open,
+            standing: match end_of(&kept) {
+                Some(End::Merged | End::MergedOutside) => Standing::Merged,
+                Some(End::Completed) => Standing::Completed,
+                Some(End::Cancelled) => Standing::Cancelled,
+                None => Standing::Open,
             },
         })
         .collect()

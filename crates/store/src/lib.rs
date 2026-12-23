@@ -1049,6 +1049,10 @@ pub trait Storage {
     /// wrote, where a connection of its own would not.
     fn observations(&self, selection: &Selection) -> Result<Listing, Fault>;
 
+    /// The number and the text of each message of the item's talk, in their order: what a search of the talks reads of
+    /// a work whose records are not held.
+    fn talk_texts(&self, item: ItemNumber) -> Result<Vec<(u64, String)>, Fault>;
+
     /// Every number the slots of a project were set to, in the order they were kept, those kept while every project
     /// shared one number with no project; none in a store that never kept one.
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault>;
@@ -2331,6 +2335,12 @@ impl Storage for Store {
 
     fn observations(&self, selection: &Selection) -> Result<Listing, Fault> {
         Observations::read_kept(&self.db, false, selection)
+    }
+
+    fn talk_texts(&self, item: ItemNumber) -> Result<Vec<(u64, String)>, Fault> {
+        let mut query = cached(&self.db, "SELECT n, text FROM item_talk WHERE item = ?1 ORDER BY n")?;
+        let rows = query.query_map([item.0], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {

@@ -7,11 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use decide::{Decision, End, Writer};
-use driver::{Driver, Kept, Layered};
+use decide::{Decision, End};
+use driver::{Driver, Kept, Layered, Listed};
 use serde::{Deserialize, Serialize};
 use store::standing::ItemStanding;
 
+use crate::ended::{Did, Shown};
 use crate::works::{EveryWork, ItemChanged, stuck_reason};
 
 /// The most lines of changes an answer holds; the rest come again from the mark it gives.
@@ -60,10 +61,18 @@ pub enum Standing {
 }
 
 impl Standing {
-    pub(crate) fn of(driver: &Driver, kept: &Kept<'_>) -> Standing {
-        if driver.fault_hold(kept.head.number).is_some() {
+    fn of(driver: &Driver, listed: &Listed<'_>) -> Standing {
+        if driver.fault_hold(listed.head.number).is_some() {
             return Standing::Fault;
         }
+        let kept = match (listed.kept, listed.end) {
+            (Some(kept), _) => kept,
+            (None, Some(End::Merged | End::MergedOutside)) => return Standing::Merged,
+            (None, Some(End::Completed)) => return Standing::Completed,
+            (None, Some(End::Cancelled)) => return Standing::Cancelled,
+            // Only a work that ended is held without its records.
+            (None, None) => return Standing::Going,
+        };
         match kept.decision() {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Completed) => Standing::Completed,
@@ -341,7 +350,7 @@ impl Layer {
     pub fn page(driver: &Driver, item: u64, from: usize, most: usize) -> Option<Layer> {
         let number = store::ItemNumber(item);
         let layer = driver.layer(number)?;
-        let parent = driver.work(driver.work_of_item(number)?)?;
+        let parent = driver.work_listed(driver.work_of_item(number)?)?;
         let going = layer
             .items
             .iter()
@@ -379,7 +388,7 @@ impl Layer {
                         (*work, None, standing)
                     }
                 };
-                let kept = driver.work(work)?;
+                let kept = driver.work_listed(work)?;
                 Some(LayerItem {
                     item: kept.item.number.0,
                     title: kept.item.title.clone(),
@@ -491,6 +500,10 @@ impl Hits {
         let mut found: Vec<(u8, std::cmp::Reverse<u64>, Hit)> = Vec::new();
         let mut unreadable: Vec<Hit> = Vec::new();
         for kept in driver.works() {
+            let Some(of) = Shown::of(driver, &kept) else {
+                continue;
+            };
+            let people = of.people();
             let item = kept.item.number.0;
             let mut place = |rank: u8, field: Field, text: &str| {
                 if let Some((snippet, again)) = snippet(text, &needle) {
@@ -506,15 +519,11 @@ impl Hits {
                 }
             };
             place(0, Field::Title, &kept.item.title);
-            for (block, versions) in decide::versions(&kept.work.records) {
-                let people = people_write(kept, &block);
-                let Some(latest) = versions.last().filter(|v| people && v.by == Writer::Person) else {
-                    continue;
-                };
+            for (block, text) in &people.texts {
                 let field = Field::Block {
                     block: block.to_string(),
                 };
-                match kept.work.content(&block, latest.at) {
+                match text.as_ref().map(work::Text::read).transpose() {
                     Ok(Some(content)) => place(1, field, &content),
                     Ok(None) => {}
                     // A version that cannot be read is given among the hits, saying so, as it may mention the text.
@@ -533,21 +542,12 @@ impl Hits {
                     place(2, Field::Why { time: change.at.0 }, why);
                 }
             }
-            let timed = |at: decide::Seq| {
-                (kept.work.time_of(at).map(|time| time.0)).ok_or_else(|| {
-                    format!(
-                        "the records of the work of item {item} keep no time for the entry at place {}",
-                        at.0
-                    )
-                })
-            };
-            let whys = (kept.work.why_cancelled.iter()).chain(kept.work.why_reopened.iter());
-            for (at, why) in whys {
-                place(2, Field::Why { time: timed(*at)? }, why);
-            }
-            for merge in &kept.work.records.outside_merges {
-                if let Some(why) = &merge.why {
-                    place(2, Field::Why { time: timed(merge.at)? }, why);
+            let ends = (people.cancels.iter().chain(&people.reopens)).map(|did| (did.place, did.time, &did.why));
+            let outside = people.outside.iter().map(|did| (did.place, did.time, &did.why));
+            for (at, time, why) in ends.chain(outside) {
+                if let Some(why) = why {
+                    let time = time.ok_or_else(|| no_time(item, at))?;
+                    place(2, Field::Why { time }, why);
                 }
             }
         }
@@ -563,6 +563,14 @@ impl Hits {
             more,
         })
     }
+}
+
+/// That the records of the item's work keep no time for the entry at this place.
+fn no_time(item: u64, at: decide::Seq) -> String {
+    format!(
+        "the records of the work of item {item} keep no time for the entry at place {}",
+        at.0
+    )
 }
 
 /// The text around the first mention of the needle, already in small letters, and how many more mentions there are;
@@ -777,18 +785,15 @@ impl PlanChanges {
         let mut queues: Vec<Queue> = Vec::new();
         for kept in driver.works() {
             let number = kept.item.number.0;
-            let r = &kept.work.records;
+            let Some(of) = Shown::of(driver, &kept) else {
+                continue;
+            };
+            let people = of.people();
             // default: an item the mark does not name has had nothing read of it.
             let read = since.read.get(&number).copied().unwrap_or((0, 0, 0));
-            // The texts a person wrote to the item with a reason, in the order they were written.
-            let written: Vec<(decide::Seq, String)> = (r.written.iter())
-                .filter(|written| written.by == decide::Outsider::Person)
-                .filter(|written| kept.work.acted_for(written.at).is_some_and(|acted| acted.why.is_some()))
-                .map(|written| (written.at, written.block.as_str().to_string()))
-                .collect();
             if read.0 > kept.item.changes().len()
-                || read.1 > r.cancels.len() + r.reopens.len() + r.outside_merges.len()
-                || read.2 > written.len()
+                || read.1 > people.cancels.len() + people.reopens.len() + people.outside.len()
+                || read.2 > people.wrote.len()
             {
                 return Err(Unreadable(format!(
                     "the mark says more was read of {} than it has: it is no mark of this plan",
@@ -804,7 +809,6 @@ impl PlanChanges {
                 by,
                 what,
             };
-            let acted_by = |at: decide::Seq| kept.work.acted_for(at).map(|acted| acted.by.clone());
             let mut adding = std::collections::VecDeque::new();
             if !since.known(number) {
                 let first = &kept.item.first;
@@ -813,7 +817,7 @@ impl PlanChanges {
                     depends_on: first.depends_on.iter().map(|on| on.0).collect(),
                     tags: first.tags.clone(),
                 };
-                let by = crate::works::added_by(kept.work);
+                let by = people.added_by.clone();
                 adding.push_back((kept.item.added.0, line(kept.item.added.0, None, by, added)));
             }
             let changes = (kept.item.changes().iter().skip(read.0))
@@ -829,42 +833,24 @@ impl PlanChanges {
                 .collect();
             // Each end of the work or reopening of it: a cancel, a merge outside the engine with its pull request, or a
             // reopen, by its place.
-            let mut ends: Vec<(decide::Seq, Option<u64>, bool)> = (r.cancels.iter().map(|at| (*at, None, true)))
-                .chain(r.reopens.iter().map(|at| (*at, None, false)))
-                .chain(r.outside_merges.iter().map(|merge| (merge.at, Some(merge.pull), true)))
+            let mut ends: Vec<Did<PlanChange>> = (people.cancels.iter().map(|did| did.of(PlanChange::Cancelled)))
+                .chain(people.reopens.iter().map(|did| did.of(PlanChange::Reopened)))
+                .chain((people.outside.iter()).map(|did| did.of(PlanChange::MergedOutside { pull: did.what })))
                 .collect();
-            ends.sort();
+            ends.sort_by_key(|did| did.place);
+            let texts = (people.wrote.iter().skip(read.2)).map(|did| {
+                did.of(PlanChange::Written {
+                    block: did.what.to_string(),
+                })
+            });
+            let told = |did: Did<PlanChange>| {
+                let time = did.time.ok_or_else(|| Unreadable(no_time(number, did.place)))?;
+                Ok((time, line(time, did.why, did.by, did.what)))
+            };
             let ends = (ends.into_iter().skip(read.1))
-                .map(|(at, pull, cancel)| {
-                    let time = (kept.work.time_of(at).map(|t| t.0)).ok_or_else(|| {
-                        Unreadable(format!(
-                            "the records of the work of item {number} keep no time for the entry at place {}",
-                            at.0
-                        ))
-                    })?;
-                    let (why, what) = match (pull, cancel) {
-                        (Some(pull), _) => (
-                            (r.outside_merges.iter().find(|merge| merge.at == at)).and_then(|merge| merge.why.clone()),
-                            PlanChange::MergedOutside { pull },
-                        ),
-                        (None, true) => (kept.work.why_cancelled.get(&at).cloned(), PlanChange::Cancelled),
-                        (None, false) => (kept.work.why_reopened.get(&at).cloned(), PlanChange::Reopened),
-                    };
-                    Ok((time, line(time, why, acted_by(at), what)))
-                })
+                .map(told)
                 .collect::<Result<_, Unreadable>>()?;
-            let texts = (written.into_iter().skip(read.2))
-                .map(|(at, block)| {
-                    let time = (kept.work.time_of(at).map(|t| t.0)).ok_or_else(|| {
-                        Unreadable(format!(
-                            "the records of the work of item {number} keep no time for the entry at place {}",
-                            at.0
-                        ))
-                    })?;
-                    let why = kept.work.acted_for(at).and_then(|acted| acted.why.clone());
-                    Ok((time, line(time, why, acted_by(at), PlanChange::Written { block })))
-                })
-                .collect::<Result<_, Unreadable>>()?;
+            let texts = texts.map(told).collect::<Result<_, Unreadable>>()?;
             for (kind, left) in [(0, adding), (1, changes), (2, ends), (3, texts)] {
                 queues.push(Queue {
                     item: number,

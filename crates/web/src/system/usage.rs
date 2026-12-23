@@ -1,7 +1,7 @@
 //! What rounds, keep-warm pings and forks took, grouped as the command line asks, and against the cycles of each
 //! account's windows: each call read from the works' records, over the parts that can reach the span.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Json;
@@ -15,9 +15,10 @@ use driver::history::TookInAll;
 use driver::prices::Shape;
 use serde::{Deserialize, Serialize};
 use service::{Handle, Pricing};
-use store::{AccountReading, WorkNumber};
+use store::AccountReading;
 
 use super::part::{Of, Parts};
+use super::taken::{BesideKind, Taken};
 use crate::interface::{fail, refused};
 use crate::works::Broken;
 
@@ -162,57 +163,19 @@ struct Entry {
     report: bool,
 }
 
-/// How far a step back of the clock may put an entry's time before that of an entry kept earlier: a list is read from
-/// this much before the time asked, and each entry is then taken by its own time.
-const CLOCK_STEP_MS: u64 = 60 * 60 * 1000;
-
-/// The entries of a list of the work, kept in the order of their places, from the first thing taken at or after `from`
-/// on, so that a read takes of a list what its span can show (decision
-/// `a-read-of-the-system-view-takes-of-each-part-what-its-span-can-show`).
-fn since<'w, T>(work: &work::Work, list: &'w decide::List<T>, from: u64, at: impl Fn(&T) -> decide::Seq) -> &'w [T] {
-    let from = from.saturating_sub(CLOCK_STEP_MS);
-    let first = work.moments.partition_point(|moment| moment.at.0 < from);
-    match work.moments.get(first) {
-        Some(moment) => list.since(moment.from, at),
-        None => &[],
-    }
-}
-
 /// Every call that ended at or after `from`, and how many rounds ended that say nothing.
 fn entries(driver: &Driver, parts: &Parts, from: u64) -> Result<(Vec<Entry>, usize), Broken> {
     let mut entries = Vec::new();
     let mut empty = 0;
     for number in parts.reaching(Some(from)) {
-        let part = &parts.kept[&number].2;
-        let Some(kept) = driver.work(number) else {
+        let part = parts.part(number);
+        let Some(taken) = Taken::read(driver, number, part, from)? else {
             continue;
         };
-        let work = kept.work;
-        let rounds = part.in_span(Some(from)).runs;
-        // The tries and measures of a round are kept after it began, so those of the rounds of the span are read from
-        // the earliest of their beginnings on.
-        let began = (rounds.iter())
-            .filter_map(|&(at, of)| match of {
-                Of::Round(k) => Some(&part.runs[at].rounds[k]),
-                Of::Call(_) => None,
-            })
-            .filter(|round| round.ended.is_some_and(|ended| ended >= from))
-            .map(|round| round.began)
-            .min();
-        let mut ran: HashMap<(RunId, usize), &work::RanOn> = HashMap::new();
-        let mut priced_rounds: HashMap<(RunId, usize), bool> = HashMap::new();
-        if let Some(began) = began {
-            for r in since(work, &work.ran, began, |r| r.at) {
-                ran.insert((r.run, r.round), &r.on);
-            }
-            for m in since(work, &work.measured, began, |m| m.at) {
-                priced_rounds.insert((m.run, m.round), m.measures.priced);
-            }
-        }
         let cell_of = |part: &super::part::Part, run: RunId| {
             (part.placed.get(&run.0)).map(|&at| format!("{}/{}", part.flow, part.runs[at].cell))
         };
-        for (at, of) in rounds {
+        for (at, of) in part.in_span(Some(from)).runs {
             let Of::Round(k) = of else {
                 continue;
             };
@@ -224,16 +187,14 @@ fn entries(driver: &Driver, parts: &Parts, from: u64) -> Result<(Vec<Entry>, usi
             if ended < from {
                 continue;
             }
-            let key = (RunId(run.run), round.number);
-            // default: a round that keeps no spend took nothing, as `spent` above said it did.
-            let took = work.spent.get(&key).map_or(work::Took::NOTHING, |spent| spent.took);
-            let on = ran.get(&key);
-            if on.is_none() && took == work::Took::NOTHING {
+            let Some(round) = taken.round(at, k) else {
+                continue;
+            };
+            let on = round.on.as_deref();
+            if on.is_none() && round.took == work::Took::NOTHING {
                 empty += 1;
                 continue;
             }
-            // default: a round with no measure kept is not marked, as the footer of the command says.
-            let priced = priced_rounds.get(&key).copied().unwrap_or(false);
             entries.push(Entry {
                 at: ended,
                 kind: Kind::Round,
@@ -242,43 +203,33 @@ fn entries(driver: &Driver, parts: &Parts, from: u64) -> Result<(Vec<Entry>, usi
                 program: on.map(|on| on.program.clone()),
                 model: on.map(|on| on.model.clone()),
                 account: on.and_then(|on| on.account.clone()),
-                took,
-                priced,
-                report: !priced,
+                took: round.took,
+                priced: round.priced,
+                report: !round.priced,
             });
         }
-        let beside = |at: decide::Seq, kind, cell, took, on: &Option<work::RanAs>, report| {
-            let at = work.time_of(at)?.0;
-            (at >= from).then(|| Entry {
-                at,
+        for beside in taken.beside_from(from) {
+            let (kind, cell, report) = match beside.kind {
+                BesideKind::Ping { reported } => (Kind::Ping, None, reported),
+                BesideKind::Fork(run) => (Kind::Fork, cell_of(part, run), false),
+                BesideKind::Paid(of, run) => {
+                    let of = parts.kept.get(&of).map(|(_, _, of)| of);
+                    (Kind::Fork, of.and_then(|of| cell_of(of, run)), false)
+                }
+            };
+            let on = beside.on.as_deref();
+            entries.push(Entry {
+                at: beside.at,
                 kind,
                 project: part.project.clone(),
                 cell,
-                program: on.as_ref().map(|on| on.program.clone()),
-                model: on.as_ref().map(|on| on.model.clone()),
-                account: on.as_ref().and_then(|on| on.account.clone()),
-                took,
+                program: on.map(|on| on.program.clone()),
+                model: on.map(|on| on.model.clone()),
+                account: on.and_then(|on| on.account.clone()),
+                took: beside.took,
                 priced: false,
                 report,
-            })
-        };
-        for ping in since(work, &work.pinged, from, |ping| ping.at) {
-            entries.extend(beside(
-                ping.at,
-                Kind::Ping,
-                None,
-                ping.spent.took,
-                &ping.on,
-                ping.failed.is_none(),
-            ));
-        }
-        for fork in (since(work, &work.forked, from, |fork| fork.at).iter()).filter(|fork| fork.payer.is_none()) {
-            let cell = cell_of(part, fork.run);
-            entries.extend(beside(fork.at, Kind::Fork, cell, fork.took, &fork.on, false));
-        }
-        for paid in since(work, &work.paid, from, |paid| paid.at) {
-            let cell = (parts.kept.get(&WorkNumber(paid.of))).and_then(|(_, _, of)| cell_of(of, paid.run));
-            entries.extend(beside(paid.at, Kind::Fork, cell, paid.took, &paid.on, false));
+            });
         }
     }
     Ok((entries, empty))
@@ -884,32 +835,6 @@ mod tests {
             cycles.iter().map(|cycle| (cycle.start, cycle.end)).collect::<Vec<_>>(),
             [(0, Some(100_000_000)), (100_000_000, None)]
         );
-    }
-
-    // A read of a span takes of a list only what was kept in it, however long the list: 100 pings an hour apart, read
-    // from the last one's time, give it and the one the clock's allowance reaches.
-    #[test]
-    fn a_span_reads_of_a_list_only_what_was_kept_in_it() {
-        const HOUR: u64 = 60 * 60 * 1000;
-        let mut work = work::Work::default();
-        for i in 0..100 {
-            work.moments.push(work::Moment {
-                from: decide::Seq(i + 1),
-                at: Time((i + 1) * HOUR),
-                launch: None,
-                applied: None,
-            });
-            work.pinged.push(work::Pinged {
-                at: decide::Seq(i + 1),
-                line: "engineer".to_string(),
-                session: 0,
-                spent: work::Spent::NOTHING,
-                failed: None,
-                on: None,
-            });
-        }
-        let read = since(&work, &work.pinged, 100 * HOUR, |ping| ping.at);
-        assert_eq!(read.iter().map(|ping| ping.at.0).collect::<Vec<_>>(), [99, 100]);
     }
 
     // Writes of a known duration that no report prices are of unknown cost, never of none; where only one model's are

@@ -26,7 +26,7 @@ mod text;
 use std::cell::OnceCell;
 use std::sync::Arc;
 
-use driver::{AtOnce, Driver, Kept, OwnerWaitStatus, UncheckedWait};
+use driver::{AtOnce, Driver, OwnerWaitStatus, UncheckedWait};
 use flow::agents::{Tool, ViewBounds, fill};
 use serde_json::{Map, Value};
 use service::item_text::cut_at;
@@ -34,7 +34,8 @@ use service::{AccountProgram, HostRead};
 use store::{ItemNumber, WorkNumber};
 use work::{Actor, Time};
 
-use crate::works::{Failure, Halt, Maker, Now, Obstacle, Outages, Pauser, Summary, Waited, actor_of, pause_actor};
+use crate::ended::Shown;
+use crate::works::{Failure, Halt, Maker, Now, Obstacle, Outages, Pauser, Summary, Waited, pause_actor};
 
 /// The least room a view is run in: enough for the view of an item to say, for each of its parts, that it is cut and
 /// how to ask for the rest. A view that would have less is not run, and is named as past the bound of the request.
@@ -266,7 +267,12 @@ impl Looking {
                 continue;
             }
             let alone = || room(intro, past_total(&names[at..=at]).len() + 2);
-            let given = self.view(driver, &said, view, (left, alone), (work, halt), &mut waits);
+            // A view that met a work whose records cannot be read says that, and not what it made of the others.
+            let given = match driver.reading(|| self.view(driver, &said, view, (left, alone), (work, halt), &mut waits))
+            {
+                Ok(given) => given,
+                Err(failed) => said.text("refused", &[("why", &service::failed_words(&failed))]),
+            };
             out.push_str("\n\n");
             out.push_str(&heading);
             out.push('\n');
@@ -368,7 +374,7 @@ impl Looking {
                 };
                 if !held_at_fault && let Some((kept, now)) = current {
                     let paused_by = pause_actor(kept.work);
-                    let state = said.doing_now(kept, &now, paused_by.as_ref(), true);
+                    let state = said.doing_now(&Shown::Whole(kept), &now, paused_by.as_ref(), true);
                     line.push('\n');
                     line.push_str(&said.text("now", &[("now", &state)]));
                 }
@@ -788,7 +794,8 @@ impl Said<'_> {
     /// The item of this number as [`Said::named`] writes it, as the driver holds it; its title not known where the
     /// driver holds no such item.
     fn item_named(&self, driver: &Driver, item: u64) -> String {
-        match driver.works().find(|kept| kept.item.number.0 == item) {
+        let work = driver.work_of_item(store::ItemNumber(item));
+        match work.and_then(|work| driver.work_listed(work)) {
             Some(kept) => self.named(item, &kept.item.title, kept.item.project.as_deref()),
             None => {
                 let unknown = self.text("unknown", &[]);
@@ -872,20 +879,19 @@ impl Said<'_> {
 
     /// What the work does now, as a clause; texts someone wrote in it shortened where `short` says, as in a line of the
     /// tree.
-    fn doing(&self, kept: Kept<'_>, summary: &Summary, short: bool) -> String {
-        self.doing_now(kept, &summary.now, summary.paused_by.as_ref(), short)
+    fn doing(&self, of: &Shown<'_>, summary: &Summary, short: bool) -> String {
+        self.doing_now(of, &summary.now, summary.paused_by.as_ref(), short)
     }
 
-    fn doing_now(&self, kept: Kept<'_>, now: &Now, paused_by: Option<&Actor>, short: bool) -> String {
-        let work = kept.work;
+    fn doing_now(&self, of: &Shown<'_>, now: &Now, paused_by: Option<&Actor>, short: bool) -> String {
         match now {
             Now::Fault { words } => self.text("now_fault", &[("words", &self.free(words, short))]),
             Now::Broken { words } => self.text("now_broken", &[("words", &self.free(words, short))]),
-            Now::Merged { time } => match work.records.outside_merges.last() {
+            Now::Merged { time } => match of.people().outside.last() {
                 Some(merge) => self.text(
                     "now_merged_outside",
                     &[
-                        ("by", &self.actor(actor_of(work, merge.at).as_ref())),
+                        ("by", &self.actor(merge.by.as_ref())),
                         ("at", &self.moment_of(*time)),
                         ("why", &self.why(merge.why.as_deref(), short)),
                     ],
@@ -894,13 +900,14 @@ impl Said<'_> {
             },
             Now::Completed { time } => self.text("now_completed", &[("at", &self.moment_of(*time))]),
             Now::Cancelled { time } => {
-                let cancel = work.records.cancels.last();
-                let why = cancel.and_then(|at| work.why_cancelled.get(at)).map(String::as_str);
-                let by = cancel.and_then(|at| actor_of(work, *at));
+                let people = of.people();
+                let cancel = people.cancels.last();
+                let why = cancel.and_then(|cancel| cancel.why.as_deref());
+                let by = cancel.and_then(|cancel| cancel.by.as_ref());
                 self.text(
                     "now_cancelled",
                     &[
-                        ("by", &self.actor(by.as_ref())),
+                        ("by", &self.actor(by)),
                         ("at", &self.moment_of(*time)),
                         ("why", &self.why(why, short)),
                     ],
@@ -914,11 +921,12 @@ impl Said<'_> {
                     Pauser::Engine => self.text("engine", &[]),
                     Pauser::Owner => self.actor(paused_by),
                 };
-                let since = work
-                    .records
-                    .paused_since()
-                    .and_then(|at| work.time_of(at))
-                    .map(|time| time.0);
+                let since = match of {
+                    Shown::Whole(kept) => (kept.work.records.paused_since()).and_then(|at| kept.work.time_of(at)),
+                    // A work that ended is not paused.
+                    Shown::Ended(..) => None,
+                };
+                let since = since.map(|time| time.0);
                 let name = if *ran { "now_paused" } else { "now_not_begun" };
                 self.text(
                     name,

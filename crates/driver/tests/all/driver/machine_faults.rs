@@ -67,7 +67,8 @@ fn works_with(readings: Vec<(u64, Vec<Reading>)>) -> Vec<(WorkNumber, Work)> {
 }
 
 fn judged(works: &[(WorkNumber, Work)]) -> Vec<machine_fault::MachineFault> {
-    machine_fault::judge(PROJECT, works.iter().map(|(number, work)| (*number, work)), &[])
+    let readings = (works.iter()).flat_map(|(number, work)| work.timed.iter().map(|timed| (*number, &timed.reading)));
+    machine_fault::judge(PROJECT, readings, &[])
 }
 
 // Two different works failing at one step of one job of one workflow on one machine are a fault of that place, whichever

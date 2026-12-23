@@ -4,7 +4,11 @@
 //! a whole when it has readings or merges it did not have.
 //!
 //! Only what a run on main has found failing or slow is held: nothing else can be red. The first time a subject fails or
-//! is slow, its earlier readings are read from every work of the project, once.
+//! is slow, its earlier readings are read, once: those of the runs on main, which are few, as the check before a merge
+//! runs there again only what failed, are kept of every work; those a merge gives, which name every test of the
+//! project, are read of the works held whole. Those of a work whose records were let go are read only where they
+//! matter, which is where the work landed a head main has ([`Index::came`]): before a subject first failed it was not
+//! red, so that no span of red is told otherwise without them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -119,6 +123,13 @@ struct Contributed {
     entries: BTreeMap<Arc<str>, Vec<(usize, Key)>>,
     /// The commits it has a reading on main on, or landed.
     commits: BTreeSet<Arc<str>>,
+    /// What its runs on main said.
+    runs: Arc<Vec<Said>>,
+    /// The commits its merges landed, each with when and where the merge was kept.
+    landed: Vec<(Arc<str>, Key)>,
+    /// How many subjects were held when what its merges give was last put in: of those held since, its merges' passes
+    /// are not in.
+    subjects: usize,
 }
 
 /// The subjects held, and the readings of each.
@@ -141,7 +152,7 @@ impl Subjects {
     }
 
     /// Holds each subject a run on main found failing or slow that is not held yet.
-    fn hold(&mut self, saids: &[Said<'_>]) {
+    fn hold(&mut self, saids: &[Said]) {
         for said in saids {
             for &(unit, name, outcome) in &said.tests {
                 if matches!(outcome, Outcome::Failed | Outcome::Marked(_)) && self.test(unit, name).is_none() {
@@ -149,14 +160,14 @@ impl Subjects {
                     (self.tests.entry(unit.to_string()).or_default()).insert(name.to_string(), id);
                 }
             }
-            for &(name, passed) in &said.checks {
-                if !passed && !self.checks.contains_key(name) {
+            for (name, passed) in &said.checks {
+                if !passed && !self.checks.contains_key(&**name) {
                     let id = self.new_history();
                     self.checks.insert(name.to_string(), id);
                 }
             }
-            for &(name, passed) in &said.workflows {
-                if !passed && !self.workflows.contains_key(name) {
+            for (name, passed) in &said.workflows {
+                if !passed && !self.workflows.contains_key(&**name) {
                     let id = self.new_history();
                     self.workflows.insert(name.to_string(), id);
                 }
@@ -178,12 +189,15 @@ pub(crate) struct Index {
 }
 
 /// What a work says: its runs on main, and what its merges give the heads they landed.
-fn says<'a>(work: &'a Work) -> (Vec<Said<'a>>, Vec<Said<'a>>) {
-    let runs = runs_on_main(work, &|_| true);
-    let merges = (work.merges.iter())
-        .filter_map(|merged| merge_said(work, merged, &|_, _| true, &|_| true, &|_| true))
-        .collect();
-    (runs, merges)
+fn says(work: &Work) -> (Arc<Vec<Said>>, Vec<Said>) {
+    (Arc::new(runs_on_main(work)), merges_of(work))
+}
+
+/// What the merges of the work give the heads they landed.
+fn merges_of(work: &Work) -> Vec<Said> {
+    (work.merges.iter())
+        .filter_map(|merged| merge_said(work, merged))
+        .collect()
 }
 
 /// The commits the words of the heads name, among those `known` holds.
@@ -242,8 +256,8 @@ impl Index {
     fn put(
         &mut self,
         number: WorkNumber,
-        runs: &[Said<'_>],
-        merges: &[Said<'_>],
+        runs: &[Said],
+        merges: Option<&[Said]>,
         from: usize,
         taken: &mut BTreeMap<(usize, Key), Entry>,
         touched: &mut BTreeSet<usize>,
@@ -252,10 +266,14 @@ impl Index {
             subjects, works, on, ..
         } = self;
         let part = works.entry(number).or_default();
-        for (said, merge) in (runs.iter().map(|s| (s, false))).chain(merges.iter().map(|s| (s, true))) {
-            let commit: Arc<str> = match on.get_key_value(said.commit) {
+        if merges.is_some() {
+            part.subjects = subjects.histories.len();
+        }
+        let merges = merges.into_iter().flatten();
+        for (said, merge) in (runs.iter().map(|s| (s, false))).chain(merges.map(|s| (s, true))) {
+            let commit: Arc<str> = match on.get_key_value(&said.commit) {
                 Some((commit, _)) => commit.clone(),
-                None => said.commit.into(),
+                None => said.commit.clone(),
             };
             on.entry(commit.clone()).or_default().insert(number);
             part.commits.insert(commit.clone());
@@ -290,18 +308,18 @@ impl Index {
                 let id = subjects.tests.get(unit).and_then(|names| names.get(name)).copied();
                 add(id, outcome);
             }
-            for &(name, passed) in &said.checks {
-                add(subjects.checks.get(name).copied(), Outcome::of_check(passed));
+            for (name, passed) in &said.checks {
+                add(subjects.checks.get(&**name).copied(), Outcome::of_check(*passed));
             }
-            for &(name, passed) in &said.workflows {
-                add(subjects.workflows.get(name).copied(), Outcome::of_check(passed));
+            for (name, passed) in &said.workflows {
+                add(subjects.workflows.get(&**name).copied(), Outcome::of_check(*passed));
             }
         }
     }
 
     /// Takes in the works that changed, each whole in place of what it had put in; `gone` are the works that are no
-    /// longer the project's. `member` gives any other work of the project, which is read only where a subject is found
-    /// failing or slow for the first time.
+    /// longer the project's. `member` gives any other work of the project that is held whole, which is read only where a
+    /// subject is found failing or slow for the first time.
     pub(crate) fn update<'a>(
         &mut self,
         changed: &[Member<'a>],
@@ -330,16 +348,19 @@ impl Index {
         if held < self.subjects.histories.len() {
             let others: Vec<WorkNumber> = self.works.keys().copied().collect();
             for number in others {
-                if let Some(work) = member(number) {
-                    let (runs, merges) = says(work);
-                    self.put(number, &runs, &merges, held, &mut taken, &mut touched);
-                }
+                let runs = self.works[&number].runs.clone();
+                let merges = member(number).map(merges_of);
+                self.put(number, &runs, merges.as_deref(), held, &mut taken, &mut touched);
             }
         }
         for (number, signature, (runs, merges)) in &parts {
-            self.put(*number, runs, merges, 0, &mut taken, &mut touched);
+            self.put(*number, runs, Some(merges), 0, &mut taken, &mut touched);
             if let Some(part) = self.works.get_mut(number) {
                 part.signature = *signature;
+                part.runs = runs.clone();
+                part.landed = (merges.iter())
+                    .map(|said| (said.commit.clone(), (said.time, *number, said.place, 0)))
+                    .collect();
             }
         }
         // What was taken out and not put back changed its history as well.
@@ -478,8 +499,13 @@ impl Index {
     }
 
     /// Where each subject that is red came to fail: the head of the latest reading that left it not red before the run
-    /// of readings that makes it red, none where none did, and the head of the first of those.
-    pub(crate) fn came(&self, heads: &BTreeSet<Arc<str>>) -> Vec<Came> {
+    /// of readings that makes it red, none where none did, and the head of the first of those. `member` gives a work of
+    /// the project, asked only of one that landed a head main has before the subject first failed.
+    pub(crate) fn came<'a>(
+        &self,
+        heads: &BTreeSet<Arc<str>>,
+        member: &dyn Fn(WorkNumber) -> Option<&'a Work>,
+    ) -> Vec<Came> {
         let current = current(heads, &self.on);
         let latest = self.latest(&current);
         // Every reading on a head main has, of each subject: a merge's pass there is told as well.
@@ -492,15 +518,36 @@ impl Index {
                 }
             }
         }
+        // What the merges that landed a head main has gave it, of the works whose merges' passes are not all in.
+        let mut landed: BTreeMap<WorkNumber, Vec<Said>> = BTreeMap::new();
         let mut came = Vec::new();
         for (id, failing) in self.each() {
             let Some(&at) = latest.get(&id) else { continue };
             let history = &self.subjects.histories[id];
             let Some(first) = history.red_at(at).1 else { continue };
             let on_head = (on_heads.get(&id).into_iter().flatten()).filter(|key| **key < first);
-            let passed = (history.told.range(..first).next_back().into_iter().chain(on_head))
+            let mut passed = (history.told.range(..first).next_back().into_iter().chain(on_head))
                 .max()
-                .map(|key| history.entries[key].commit.to_string());
+                .map(|key| (*key, history.entries[key].commit.clone()));
+            for commit in &current {
+                for number in self.on.get(*commit).into_iter().flatten() {
+                    let part = &self.works[number];
+                    let before = (part.landed.iter())
+                        .filter(|(landed, key)| &**landed == *commit && *key < first && id >= part.subjects)
+                        .filter(|(_, key)| passed.as_ref().is_none_or(|(at, _)| at < key));
+                    for (_, key) in before.collect::<Vec<_>>() {
+                        let said = landed.entry(*number).or_insert_with(|| {
+                            // default: a work whose records cannot be read gives no pass; the driver says that it
+                            // could not be read.
+                            member(*number).map(merges_of).unwrap_or_default()
+                        });
+                        if (said.iter()).any(|said| said.place == key.2 && says_passed(said, &failing)) {
+                            passed = Some((*key, Arc::from(*commit)));
+                        }
+                    }
+                }
+            }
+            let passed = passed.map(|(_, commit)| commit.to_string());
             came.push(Came {
                 failing,
                 passed,
@@ -525,31 +572,39 @@ impl Index {
         let mut tests: BTreeMap<(&str, &str, &str), (Kept, bool)> = BTreeMap::new();
         let mut checks: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
         let mut workflows: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
+        let mut saids = Vec::new();
         for number in works {
-            let Some(work) = member(number) else { continue };
-            let mut saids = runs_on_main(work, &|commit| current.contains(commit));
-            let landed = (work.merges.iter()).filter(|merged| current.contains(merged.commit.as_str()));
-            saids.extend(landed.filter_map(|merged| merge_said(work, merged, &|_, _| true, &|_| true, &|_| true)));
-            for said in saids {
-                let key = (said.time, number, said.place);
-                for (unit, name, outcome) in &said.tests {
-                    let read = (key, matches!(outcome, Outcome::Passed(_)));
-                    let entry = tests.entry((said.commit, *unit, *name)).or_insert(read);
-                    if key >= entry.0 {
-                        *entry = read;
-                    }
+            let part = &self.works[&number];
+            let ran = part.runs.iter().filter(|said| current.contains(&*said.commit));
+            saids.extend(ran.map(|said| (number, said.clone())));
+            if (part.landed.iter()).any(|(commit, _)| current.contains(&**commit)) {
+                let gave = member(number).map(merges_of).into_iter().flatten();
+                saids.extend(
+                    gave.filter(|said| current.contains(&*said.commit))
+                        .map(|said| (number, said)),
+                );
+            }
+        }
+        for (number, said) in &saids {
+            let commit: &str = &said.commit;
+            let key = (said.time, *number, said.place);
+            for (unit, name, outcome) in &said.tests {
+                let read = (key, matches!(outcome, Outcome::Passed(_)));
+                let entry = tests.entry((commit, *unit, *name)).or_insert(read);
+                if key >= entry.0 {
+                    *entry = read;
                 }
-                for (name, passed) in &said.checks {
-                    let entry = checks.entry((said.commit, *name)).or_insert((key, *passed));
-                    if key >= entry.0 {
-                        *entry = (key, *passed);
-                    }
+            }
+            for (name, passed) in &said.checks {
+                let entry = checks.entry((commit, &**name)).or_insert((key, *passed));
+                if key >= entry.0 {
+                    *entry = (key, *passed);
                 }
-                for (name, passed) in &said.workflows {
-                    let entry = workflows.entry((said.commit, *name)).or_insert((key, *passed));
-                    if key >= entry.0 {
-                        *entry = (key, *passed);
-                    }
+            }
+            for (name, passed) in &said.workflows {
+                let entry = workflows.entry((commit, &**name)).or_insert((key, *passed));
+                if key >= entry.0 {
+                    *entry = (key, *passed);
                 }
             }
         }
@@ -583,6 +638,15 @@ impl Index {
             }
         }
         known.into_values().collect()
+    }
+}
+
+/// Whether what a merge gave the head it landed says that the subject passed there.
+fn says_passed(said: &Said, subject: &Failing) -> bool {
+    match subject {
+        Failing::Test { unit, name } => said.tests.iter().any(|(of, test, _)| of == unit && test == name),
+        Failing::Check { name } => said.checks.iter().any(|(check, _)| **check == **name),
+        Failing::Workflow { name } => said.workflows.iter().any(|(workflow, _)| **workflow == **name),
     }
 }
 

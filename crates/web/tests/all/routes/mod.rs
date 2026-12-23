@@ -18,6 +18,7 @@ mod declarations;
 mod definition;
 mod did;
 mod directories;
+mod ended;
 mod engine;
 mod failing;
 mod given;
@@ -451,8 +452,21 @@ pub fn running_compiled_flows(
     levels: service::Levels,
     bound: u64,
 ) -> (Running, Arc<web::items_cache::ItemsCache>, service::Handle) {
+    running_with_pages(store, dir, carriers, flows, (levels, bound), Some(web::pages()))
+}
+
+/// [`running_compiled_flows`], the engine keeping of each work that ended what `pages` works out of it for the pages:
+/// with none, every read of the pages works it out of the work's records.
+pub fn running_with_pages(
+    store: Box<dyn store::Storage + Send>,
+    dir: tempfile::TempDir,
+    carriers: service::Carriers,
+    flows: Vec<flow::Compiled>,
+    (levels, bound): (service::Levels, u64),
+    pages: Option<driver::PageOf>,
+) -> (Running, Arc<web::items_cache::ItemsCache>, service::Handle) {
     let clock = Arc::new(TokioClock::new(work::Time(START)));
-    let (service, inbox) = Service::open(
+    let (service, inbox) = Service::open_with(
         store,
         flows
             .into_iter()
@@ -461,6 +475,7 @@ pub fn running_compiled_flows(
         carriers,
         clock,
         driver::Launch::new("test", &["claude"]),
+        pages,
     )
     .unwrap();
     let handle = service.handle();

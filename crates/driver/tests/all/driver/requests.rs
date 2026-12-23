@@ -610,7 +610,7 @@ fn recorded() -> Vec<Request> {
                 jobs: Vec::new(),
                 names: Vec::new(),
                 checks: Default::default(),
-                tests: Vec::new(),
+                timed: false,
             }
         })
         .collect()

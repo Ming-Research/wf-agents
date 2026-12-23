@@ -20,6 +20,7 @@ mod declarations;
 mod delivering;
 mod dependencies;
 mod detours;
+mod ended;
 mod entries;
 mod events;
 mod faults;

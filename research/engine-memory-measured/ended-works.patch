@@ -1,0 +1,748 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index ada823888d..167e85550a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,7 +11,7 @@ publish = false
+ repository = "https://github.com/Ming-Research/wf-agents"
+ 
+ [workspace.lints.rust]
+-unsafe_code = "forbid"
++unsafe_code = "deny"
+ 
+ [workspace.lints.clippy]
+ all = { level = "warn", priority = -1 }
+diff --git a/crates/context/src/manager.rs b/crates/context/src/manager.rs
+index ae1225ced6..8a6905522f 100644
+--- a/crates/context/src/manager.rs
++++ b/crates/context/src/manager.rs
+@@ -1438,6 +1438,32 @@ mod tests {
+         );
+     }
+ 
++    // For the memory trial alone: how long reading what a session holds takes after as many rounds as the longest session
++    // of a project's architect had.
++    #[test]
++    fn how_long_reading_a_long_session_takes() {
++        let mut sim = talking();
++        sim.anew("one", Why::Owner);
++        for n in 0..443 {
++            sim.writes("request", &format!("Say hello {n}."));
++            carry(&mut sim, &[("said", "Hello.", None)]);
++            carry(&mut sim, &[]);
++        }
++        sim.writes("request", "Say it again.");
++        let round = sim.round().expect("a round is given");
++        let began = began_at(&sim.work, round.run, round.number).unwrap_or_else(|| sim.work.tick());
++        let clock = std::time::Instant::now();
++        let mut versions = 0;
++        for _ in 0..20 {
++            let held = held(&sim.flow, &sim.work, "one", round.run, began);
++            versions = held.versions.values().map(BTreeSet::len).sum();
++        }
++        panic!(
++            "443 rounds, {versions} versions held: {:?} a reading",
++            clock.elapsed() / 20
++        );
++    }
++
+     /// One more request, in a new session of the line `one`, carried out by `talk` and then `hear`: how many entries
+     /// entering `talk`'s round reads, in its session as it stands.
+     fn entered_after_one_more(sim: &mut Sim, n: usize) -> u64 {
+diff --git a/crates/driver/src/left.rs b/crates/driver/src/left.rs
+index 85660ac217..15fec3bbb7 100644
+--- a/crates/driver/src/left.rs
++++ b/crates/driver/src/left.rs
+@@ -243,3 +243,39 @@ impl Driver {
+         self.works.settled_runs()
+     }
+ }
++
++impl Driver {
++    /// For the memory trial alone: takes off what the driver keeps, one thing after another, and says what each weighed.
++    pub fn weighed(&mut self, live: fn() -> i64) -> Vec<(&'static str, i64)> {
++        let mut said = Vec::with_capacity(64);
++        let mut at = live();
++        macro_rules! off {
++            ($name:literal, $take:expr) => {
++                $take;
++                let now = live();
++                said.push(($name, at - now));
++                at = live();
++            };
++        }
++        off!("the merged checks", drop(self.checks.take()));
++        off!("the flows' histories in order", drop(self.in_order.take()));
++        off!("the fast requests", drop(self.fast.take()));
++        off!("the readings of runs", drop(self.readings.take()));
++        off!("the judgments", drop(self.judgments.take()));
++        off!("main's red book", drop(self.red_book.take()));
++        off!("the settled lines", drop(self.settled_lines.take()));
++        off!("the stood", drop(self.stood.take()));
++        off!("the shared waits and turns", drop(self.every.take()));
++        off!("the watched of works", self.of_works.clear());
++        off!("each: the page", self.works.each_left(|left| left.page = None));
++        off!("each: judged", self.works.each_left(|left| left.part = Arc::default()));
++        off!("each: watched and rounds and spends", self.works.each_left(|left| {
++            left.rounds = None;
++            left.spends = Vec::new();
++            left.merged_first = Vec::new();
++        }));
++        off!("the works themselves", drop(std::mem::take(&mut self.works)));
++        let _at = at;
++        said
++    }
++}
+diff --git a/crates/driver/src/works.rs b/crates/driver/src/works.rs
+index bf0565969e..bf012fe7c0 100644
+--- a/crates/driver/src/works.rs
++++ b/crates/driver/src/works.rs
+@@ -677,3 +677,14 @@ impl Works {
+         }
+     }
+ }
++
++impl Works {
++    /// For the memory trial alone.
++    pub(crate) fn each_left(&mut self, take: impl Fn(&mut Left)) {
++        for slot in self.held.values_mut() {
++            if let Slot::Settled(settled) = slot {
++                take(&mut settled.left);
++            }
++        }
++    }
++}
+diff --git a/crates/web/src/system.rs b/crates/web/src/system.rs
+index 8e1c6b141e..b8905fbcd6 100644
+--- a/crates/web/src/system.rs
++++ b/crates/web/src/system.rs
+@@ -32,6 +32,8 @@ pub(crate) mod charts;
+ #[cfg(test)]
+ #[path = "system/tests/fixtures.rs"]
+ mod fixtures;
++#[cfg(test)]
++mod memory_trial;
+ mod part;
+ mod span;
+ mod taken;
+diff --git a/crates/web/src/system/memory_trial.rs b/crates/web/src/system/memory_trial.rs
+new file mode 100644
+index 0000000000..45d5d05af8
+--- /dev/null
++++ b/crates/web/src/system/memory_trial.rs
+@@ -0,0 +1,616 @@
++//! What ended works of the store's real proportions take in memory, in the driver and in what the pages keep of them,
++//! and how long one takes to be read from its rows: the trial of `research/engine-memory-measured.md`. It ends in a
++//! failure whose words are the numbers. It is in no commit of main.
++#![allow(unsafe_code, clippy::all, reason = "the allocator that counts, in this trial alone")]
++
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::collections::BTreeMap;
++use std::fmt::Write as _;
++use std::path::Path;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
++use std::time::Instant;
++
++use decide::{BlockId, Cause, CellId, HaltId, Outsider, RunId, Seq, Write};
++use flow::Compiled;
++use store::{Storage, Store, WorkNumber};
++use work::timed::{Job, MachineName, NamedTest, Reading, Source, Step, Test, Timed};
++use work::{Ask, Back, Given, Halt, Handed, Measures, Moment, RanOn, Spent, Time, Work};
++
++use super::part::Parts;
++use crate::ended::Shown;
++use crate::works::{EveryWork, Item};
++
++static BYTES: AtomicI64 = AtomicI64::new(0);
++static BLOCKS: AtomicI64 = AtomicI64::new(0);
++
++/// What an allocator of size classes gives for a request: steps of 16 bytes up to 256, then of an eighth of the power
++/// of two below.
++fn given(size: usize) -> i64 {
++    let step = if size <= 256 {
++        16
++    } else {
++        (size.next_power_of_two() / 16).max(16)
++    };
++    size.div_ceil(step).max(1).saturating_mul(step) as i64
++}
++
++struct Counting;
++
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        BYTES.fetch_add(given(layout.size()), Relaxed);
++        BLOCKS.fetch_add(1, Relaxed);
++        unsafe { System.alloc(layout) }
++    }
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        BYTES.fetch_sub(given(layout.size()), Relaxed);
++        BLOCKS.fetch_sub(1, Relaxed);
++        unsafe { System.dealloc(ptr, layout) }
++    }
++}
++
++#[global_allocator]
++static COUNTING: Counting = Counting;
++
++fn live() -> (i64, i64) {
++    (BYTES.load(Relaxed), BLOCKS.load(Relaxed))
++}
++
++/// Says what was taken since `before`, in all and for each run, and gives what is live now.
++fn took(said: &mut String, name: &str, before: (i64, i64), runs: usize) -> (i64, i64) {
++    let now = live();
++    let (bytes, blocks) = (now.0 - before.0, now.1 - before.1);
++    writeln!(
++        said,
++        "  {name}: {bytes} bytes, {blocks} blocks; {} bytes a run",
++        bytes / runs as i64
++    )
++    .unwrap();
++    live()
++}
++
++struct Growing {
++    work: Work,
++    place: u64,
++    latest: BTreeMap<BlockId, Seq>,
++}
++
++impl Growing {
++    /// The next place, in the moment of the entry before it.
++    fn with(&mut self) -> Seq {
++        self.place += 1;
++        Seq(self.place)
++    }
++
++    /// The next place, in a moment of its own.
++    fn next(&mut self) -> Seq {
++        let from = self.with();
++        self.work.moments.push(Moment {
++            from,
++            at: Time(1_700_000_000_000 + 1_000 * self.place),
++            launch: None,
++            applied: None,
++        });
++        from
++    }
++
++    fn wrote(&mut self, block: &BlockId) {
++        let at = self.next();
++        self.work.records.push_written(decide::Written {
++            block: block.clone(),
++            by: Outsider::Outside,
++            matters: true,
++            value: None,
++            empty: false,
++            said_to: None,
++            exchange: None,
++            at,
++        });
++        self.work.contents.insert((block.clone(), at), "x".into());
++        self.latest.insert(block.clone(), at);
++    }
++}
++
++fn reading(asking: String, source: Source, run: u64, tests: &[(String, String)]) -> Reading {
++    let machine = || Some("github".to_string());
++    Reading {
++        asking,
++        source,
++        commit: format!("{run:0>40}"),
++        workflow: "fast.yml".into(),
++        again: 0,
++        measure: String::new(),
++        slice: 0,
++        jobs: (0..3)
++            .map(|n| Job {
++                name: format!("a job of the run {n}"),
++                millis: Some(60_000),
++                queued_millis: Some(2_000),
++                passed: Some(true),
++                named_check: false,
++                machine: machine(),
++                runner: Some("GitHub Actions 1000001".into()),
++                created_at: Some(1_700_000_000_000),
++                failed_step: None,
++            })
++            .collect(),
++        tests: (tests.iter())
++            .map(|(unit, name)| Test {
++                test: NamedTest::of(unit, name),
++                passed: true,
++                millis: Some(5),
++                over_line: false,
++                machine: Some(MachineName::of("github")),
++            })
++            .collect(),
++        base: None,
++        steps: (0..6)
++            .map(|n| Step {
++                command: "cargo nextest".into(),
++                step: format!("compile {n}"),
++                unit: "carry".into(),
++                machine: machine(),
++                millis: 1_000,
++                job: Some("a job of the run 1".into()),
++                job_passed: Some(true),
++                status: None,
++            })
++            .collect(),
++        picked: None,
++        run: Some(run),
++        measured_slice: None,
++    }
++}
++
++/// An ended work of this many runs at the proportions of the ended works of the owner's store on 2026-12-23: for each
++/// run 1.7 versions from outside, 0.87 tries, 0.77 calls, and 10 versions it was based on; for each work 0.36 readings
++/// of the CI a run, holding 84 tests a run in all. Its texts are one byte long.
++fn work_of(flow: &Compiled, version: &str, runs: usize, tests: &[(String, String)]) -> Work {
++    let cells: Vec<CellId> = flow.cells.iter().map(|c| c.id.clone()).collect();
++    let blocks: Vec<BlockId> = flow.blocks.keys().cloned().take(10).collect();
++    let mut g = Growing {
++        work: Work::default(),
++        place: 0,
++        latest: BTreeMap::new(),
++    };
++    g.work.added_on(version.to_string());
++    for block in &blocks {
++        g.wrote(block);
++    }
++    for k in 0..runs {
++        let run = RunId(k as u64 + 1);
++        let cell = cells[k % cells.len()].clone();
++        for n in 0..(1 + usize::from(k % 3 != 0)) {
++            g.wrote(&blocks[(k + n) % blocks.len()]);
++        }
++        let at = g.next();
++        let basis = (g.latest.iter()).map(|(b, at)| (b.clone(), Some(*at))).collect();
++        g.work.records.push_started(decide::Started {
++            run,
++            cell,
++            at,
++            because: (0..2)
++                .map(|n| {
++                    let block = blocks[(k + n) % blocks.len()].clone();
++                    Cause::Changed {
++                        block,
++                        was: None,
++                        worked: None,
++                        behind: false,
++                    }
++                })
++                .collect(),
++            basis,
++        });
++        let at = g.with();
++        g.work.records.push_rounds(decide::Round { run, at });
++        g.work.given.insert((run, 1), Given::Task);
++        if k % 8 != 0 {
++            let at = g.next();
++            g.work.ran.push(work::Ran {
++                at,
++                run,
++                round: 1,
++                attempt: 1,
++                on: RanOn {
++                    program: "claude".into(),
++                    level: "2".into(),
++                    model: "claude-opus-5-5".into(),
++                    effort: Some("high".into()),
++                    directory: None,
++                    account: Some("account-one".into()),
++                },
++            });
++            let digest = "0123456789abcdef0123456789abcdef";
++            let at = g.next();
++            let mut fills = vec![
++                work::Fill::Part {
++                    part: "work".into(),
++                    digest: digest.into(),
++                    chars: Some(3_000),
++                },
++                work::Fill::Part {
++                    part: "task".into(),
++                    digest: digest.into(),
++                    chars: Some(3_000),
++                },
++            ];
++            for block in &blocks[..2] {
++                fills.push(work::Fill::Whole {
++                    block: block.clone(),
++                    version: g.latest[block],
++                });
++            }
++            g.work.filled.push(work::Filled {
++                at,
++                run,
++                round: 1,
++                attempt: 1,
++                fills,
++            });
++            let at = g.next();
++            g.work.said_sessions.push(work::SaidSession {
++                at,
++                run,
++                round: 1,
++                attempt: 1,
++                id: "01234567-89ab-cdef-0123-456789abcdef".into(),
++            });
++            let at = g.next();
++            g.work.measured.push(work::Measured {
++                at,
++                run,
++                round: 1,
++                attempt: 1,
++                measures: Measures {
++                    model_calls: 20,
++                    received: true,
++                    before: (["system", "tools", "form", "settings"].iter())
++                        .map(|name| (name.to_string(), digest.to_string()))
++                        .collect(),
++                    ..Measures::default()
++                },
++            });
++        }
++        let at = g.next();
++        g.work.records.push_returned(decide::Returned {
++            run,
++            at,
++            ended: decide::Ending::CameBack,
++            calls_line: None,
++            failed: None,
++        });
++        g.work.spent.insert((run, 1), Spent::NOTHING);
++        g.work.back.insert(
++            (run, 1),
++            Arc::new(Back::Returned {
++                dealt_with: blocks[..2].to_vec(),
++                handed: vec![Handed {
++                    block: blocks[2].clone(),
++                    content: "x".into(),
++                    matters: true,
++                    value: None,
++                }],
++                asks: Vec::new(),
++                found: Vec::new(),
++                said: Default::default(),
++                engine: Vec::new(),
++                waits_for: None,
++                read: Vec::new(),
++                seen: Vec::new(),
++                expected: Default::default(),
++                protected_reasons: Default::default(),
++            }),
++        );
++        if k % 4 != 0 {
++            let at = g.with();
++            let halt = HaltId(at.0);
++            g.work.records.push_halted(decide::Halted {
++                halt,
++                run,
++                on: None,
++                at,
++            });
++            g.work.halts.insert(
++                halt,
++                Halt::Asked(Ask::Tool {
++                    name: "run_tests".into(),
++                    input: "x".into(),
++                }),
++            );
++            let at = g.next();
++            g.work.records.push_done(decide::Done { halt, at });
++            if k % 2 == 0 {
++                g.work.results.insert(halt, "x".into());
++            }
++        }
++        if k % 3 == 0 {
++            // One reading in seven is of the full workflows and holds most of the tests.
++            let full = k % 21 == 0;
++            let held = if full { tests } else { &tests[..2] };
++            let at = g.next();
++            let source = if full { Source::Full } else { Source::Fast };
++            let reading = reading(format!("call/{}", at.0), source, at.0, held);
++            g.work.timed.push(Timed { at, reading });
++        }
++        let at = g.next();
++        g.work.records.push_finished(decide::Finished {
++            run,
++            at,
++            writes: vec![Write {
++                block: blocks[2].clone(),
++                meaning_unchanged: false,
++                value: None,
++                empty: false,
++            }],
++            dealt_with: Some(blocks[..2].to_vec()),
++            waits_for: None,
++        });
++        g.work.contents.insert((blocks[2].clone(), at), "x".into());
++        g.latest.insert(blocks[2].clone(), at);
++        if k % 10 == 0 {
++            let at = g.next();
++            g.work.pinged.push(work::Pinged {
++                at,
++                line: "engineer".into(),
++                session: 0,
++                spent: Spent::NOTHING,
++                failed: None,
++                on: None,
++            });
++        }
++    }
++    let at = g.next();
++    g.work.records.push_cancels(at);
++    // Without it the engine waits for what the work holds outside, and holds the work whole.
++    let at = g.next();
++    g.work.records.push_releases(at);
++    g.work
++}
++
++fn engineer() -> Compiled {
++    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
++    let source = flow::read(&dir).expect("the engineer's flow is read");
++    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
++    let has = flow::Has {
++        sources: names(&[
++            "completion_hold",
++            "answer",
++            "asked",
++            "handed_in",
++            "conversation",
++            "words",
++            "dependencies",
++            "main",
++            "start",
++            "running",
++            "head",
++            "test_times",
++            "expected_files",
++            "protected_reasons",
++            "lot",
++            "merge_first",
++            "fork_runs",
++            "test_runs",
++            "tree",
++        ]),
++        acts: names(&[
++            "start",
++            "check",
++            "mergeable",
++            "landable",
++            "merge",
++            "prepare_completion",
++            "check_completion",
++            "complete_unchanged",
++        ]),
++        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
++        ..Default::default()
++    };
++    flow::compile(&source, &has).expect("the engineer's flow compiles")
++}
++
++fn first(n: usize) -> store::First {
++    store::First {
++        title: format!("An item of the trial {n}"),
++        level: Some("2".into()),
++        project: Some("one".into()),
++        depends_on: Vec::new(),
++        tags: Vec::new(),
++        continues: None,
++    }
++}
++
++const WORKS: usize = 20;
++const RUNS: usize = 53;
++const LARGEST: usize = 590;
++
++#[test]
++fn what_ended_works_take() {
++    let compiled = engineer();
++    let tests: Vec<(String, String)> = (0..1650)
++        .map(|n| (format!("{:0>15}", "unit"), format!("{n:0>86}")))
++        .collect();
++    let dir = tempfile::tempdir().unwrap();
++    let path = dir.path().join("store.sqlite");
++    let version = "before-the-trial";
++    let mut said = String::from("\n");
++    let (mut numbers, mut largest) = (Vec::new(), WorkNumber(0));
++    {
++        let mut store = Store::open(&path).unwrap();
++        store
++            .keep_flow(&store::KeptFlow {
++                version: version.to_string(),
++                name: compiled.name.clone(),
++                files: Default::default(),
++                outline: flow::Outline::of(&compiled).to_json(),
++            })
++            .unwrap();
++        for n in 0..=WORKS {
++            let runs = if n == WORKS { LARGEST } else { RUNS };
++            let work = work_of(&compiled, version, runs, &tests);
++            let (_, number) = store
++                .add(&first(n), &compiled.name, Time(1), &work, Default::default())
++                .unwrap();
++            if n == WORKS {
++                largest = number;
++            } else {
++                numbers.push(number);
++            }
++        }
++    }
++    let runs = WORKS * RUNS + LARGEST;
++    {
++        let store = Store::open(&path).unwrap();
++        let from = live();
++        let began = Instant::now();
++        let mut works: Vec<Work> = numbers.iter().map(|n| store.load(*n).unwrap()).collect();
++        let each = began.elapsed() / WORKS as u32;
++        let began = Instant::now();
++        works.push(store.load(largest).unwrap());
++        writeln!(
++            said,
++            "read from the store: {each:?} for a work of {RUNS} runs, {:?} for one of {LARGEST}",
++            began.elapsed()
++        )
++        .unwrap();
++        let loaded = took(&mut said, "as loaded", from, runs);
++        for work in &mut works {
++            work.timed = Default::default();
++        }
++        let now = live();
++        writeln!(said, "  of which the CI's readings: {} bytes", loaded.0 - now.0).unwrap();
++    }
++    let policy = driver::Policy {
++        samples: 19,
++        program: Some("claude".to_string()),
++        model_of: Box::new(|_, model| model.to_string()),
++        model: Box::new(|_, _, _| Some("claude-opus-5-5".to_string())),
++        new_session_at: Box::new(|_, _, _| None),
++        changed: None,
++        warm: Default::default(),
++    };
++    let store = Store::open(&path).unwrap();
++    let flows = vec![compiled];
++    let from = live();
++    let began = Instant::now();
++    let now = Time(1_800_000_000_000);
++    let (mut driver, _) = driver::Driver::open_with(
++        Box::new(store),
++        flows,
++        [("one".to_string(), 1)].into(),
++        Some(policy),
++        now,
++        driver::Launch::new("test", &["claude"]),
++        Some(crate::ended::pages()),
++    )
++    .unwrap();
++    writeln!(said, "the driver opened in {:?}", began.elapsed()).unwrap();
++    let at = took(
++        &mut said,
++        "held by the driver as it opened, with what the pages keep of each work",
++        from,
++        runs,
++    );
++    let began = Instant::now();
++    drop(driver.judged(None, now));
++    writeln!(said, "judged in {:?}", began.elapsed()).unwrap();
++    let at = took(&mut said, "added as the rounds are judged", at, runs);
++    let cell = driver.flows().next().unwrap().cells[0].id.clone();
++    driver.calls_line(largest, &cell);
++    assert_eq!(driver.settled_whole(), 0, "an ended work is still held whole");
++    driver.work(largest).unwrap();
++    assert_eq!(driver.settled_whole(), 1, "the largest work was not loaded");
++    writeln!(
++        said,
++        "held whole: {} works, {} runs",
++        driver.settled_whole(),
++        driver.settled_runs()
++    )
++    .unwrap();
++    let whole = live();
++    driver.rest_with(0);
++    writeln!(
++        said,
++        "  of which the largest work held whole: {} bytes",
++        whole.0 - live().0
++    )
++    .unwrap();
++    let at = took(&mut said, "added as a flow's history is put in order", at, runs);
++    let levels = service::Levels::new(
++        [service::Level {
++            name: "2".into(),
++            desc: "Ordinary work".into(),
++        }],
++        "2",
++        None,
++        None,
++    )
++    .unwrap();
++    let items: Vec<(Arc<Item>, Item, String)> = {
++        let at_once = driver.at_once();
++        let every = EveryWork::with(&driver, &at_once);
++        (driver.works())
++            .map(|listed| {
++                let of = Shown::of(&driver, &listed).unwrap();
++                let item = Item::of_listed(&of, &driver, &every, &levels, now);
++                let json = serde_json::to_string(&item).unwrap();
++                (Arc::new(item.clone()), item, json)
++            })
++            .collect()
++    };
++    let at = took(&mut said, "the summaries of the items the pages keep", at, runs);
++    writeln!(
++        said,
++        "  of which JSON {} bytes; states {:?}",
++        items.iter().map(|(_, _, json)| json.len()).sum::<usize>(),
++        items
++            .iter()
++            .map(|(_, item, _)| format!("{:?}", item.work.state))
++            .collect::<std::collections::BTreeSet<_>>()
++    )
++    .unwrap();
++    let mut parts = Parts::default();
++    parts.bring_up(&driver, now).map_err(|broken| broken.0).unwrap();
++    took(&mut said, "the parts the System view keeps", at, runs);
++    took(&mut said, "in all", from, runs);
++    writeln!(
++        said,
++        "works loaded: {}; held whole now: {}",
++        driver.works_loaded(),
++        driver.settled_whole()
++    )
++    .unwrap();
++    drop((items, parts));
++
++    // What the page keeps of the largest work, piece by piece.
++    {
++        let kept = driver.work(largest).unwrap();
++        let mut weigh = |name: &str, make: &dyn Fn() -> Box<dyn std::any::Any>| {
++            let before = live();
++            let made = make();
++            let bytes = live().0 - before.0;
++            drop(made);
++            writeln!(said, "  of the largest work, {name}: {bytes} bytes, {} a run", bytes / LARGEST as i64).unwrap();
++        };
++        weigh("what people did", &|| Box::new(crate::ended::People::of(kept)));
++        let at_once = driver.at_once();
++        weigh("the System view's part", &|| {
++            Box::new(super::Part::ended(&driver, kept, &at_once, now).map_err(|broken| broken.0).unwrap())
++        });
++        let part = super::Part::ended(&driver, kept, &at_once, now).map_err(|broken| broken.0).unwrap();
++        weigh("what the usage and the charts read", &|| {
++            let tally = driver.tally(largest).unwrap();
++            Box::new(super::Taken::of(&part, kept, tally, None).map_err(|broken| broken.0).unwrap())
++        });
++    }
++    driver.rest_with(0);
++    let mut all = 0;
++    for (name, bytes) in driver.weighed(|| live().0) {
++        all += bytes;
++        writeln!(said, "  weighed, {name}: {bytes} bytes; {} a run", bytes / runs as i64).unwrap();
++    }
++    writeln!(said, "  weighed in all: {all} bytes").unwrap();
++    panic!("{said}");
++}

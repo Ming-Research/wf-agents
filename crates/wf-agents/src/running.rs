@@ -345,8 +345,14 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
-        let (mut service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock), launch)
-        {
+        let (mut service, inbox) = match Service::open_with(
+            Box::new(store),
+            flows,
+            carriers,
+            Arc::new(SystemClock),
+            launch,
+            Some(web::pages()),
+        ) {
             Ok(opened) => opened,
             Err(fault) => {
                 engine_log::say!("The engine cannot start: {fault}.");

@@ -119,6 +119,31 @@ paths = [
 requests = { page = ["the page’s sources that are not tests > take no missing value or failure for another without saying why beside the code"] }
 page = ["src/guard/page-sources.test.ts"]
 
+[group.ended-works]
+why = "The page's tests over a store of works that ended in each way: merged on a version no longer installed and on the one installed, cancelled, merged outside, completed, with one that goes on. They catch a page that says something else of an ended work from what is kept of it than from its records, a page of many works or a change of what holds them all that reads the records of an ended one, and one whose records cannot be read shown as empty; the driver's own tests, run before every merge, hold what is kept but draw no page. The driver's playing of the works takes half of each test and each engine started over them a tenth: 0.45 to 0.54 s a test in the fast run 51310237141, with the store in memory. A test for each way a work ends would play and start the same again, and still be over the limit. `paths` holds the crates the pages are built from, the schema and the flows they read, and the workspace's manifest and lock."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/engine_log/",
+  "crates/flow/",
+  "crates/program/",
+  "crates/repo_flows/",
+  "crates/service/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/web/",
+  "crates/work/",
+  "db/",
+  "flow/",
+]
+rust = ["binary_id(=web::all) & test(/^routes::ended::/)"]
+
 [group.carriers]
 why = "The tests that take works through the loop with the real carriers, real git and the tests' stand-in for the agents' program. Each starts some sixty programs, fifty of them git, and a round of the carriers looks at its processes with `ps` twice, so a case takes 0.1 to 0.3 s of one core and the whole module about 14 s. The completion tests drive preparation, Git verification and the final read through the engine to check that it saves the same main the reviewer received. The upgrade cases show that a submission or proof saved in the old format still passes the real Git acts and reaches completion. They took 0.268 s and 0.262 s in fast run 50587436134. Two tests of the check and the merge run the acts over a real repository until the review has seen a list of changed files with their reasons that the check's own read wrote, one for a reason of an expected value and one for a protected change let merge with none; they are the only ones that hold the two acts to such a list, make four and more acts each, with git read anew by each, and took 0.17 s and 0.23 s in fast run 51068465104. A third holds a lot to the same: it starts two works, one's commit made on the other's, and runs three rounds of the merge until both land by one push, so that a later work does not carry an unreviewed reason of an earlier one to main; no other test runs the merge of a lot through the act. It took 0.39 s in fast run 51073452165. A fourth holds the merge of a work that passed its reviews before the protected files had a list to landing with no first list written for the review; it runs the acts of a check and a merge over a real repository, and took 0.20 s in fast run 51075654074. `paths` holds the crates the carriers and the loop are made of, the flows, the store's tables, the declaration and what decides how they are built."
 paths = [

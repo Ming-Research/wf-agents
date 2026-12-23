@@ -57,8 +57,8 @@ pub struct Request {
     pub names: Vec<String>,
     /// The checks the call that asked for it named; none where no call asked for it.
     pub checks: BTreeSet<String>,
-    /// Each test its results name, with its time where they give one.
-    pub tests: Vec<(String, Option<u64>)>,
+    /// Whether its results give any test a time.
+    pub timed: bool,
 }
 
 /// What a call of `run_tests` that asked for a fast run named.
@@ -103,9 +103,7 @@ impl Request {
             names: names.into_iter().map(str::to_string).collect(),
             // default: a request no call asked for named no check.
             checks: asked.map(|asked| asked.checks).unwrap_or_default(),
-            tests: (reading.tests.iter())
-                .map(|test| (test.test.name.to_string(), test.millis))
-                .collect(),
+            timed: reading.tests.iter().any(|test| test.millis.is_some()),
         })
     }
 }
@@ -141,11 +139,16 @@ pub fn requests_of<'a>(works: impl Iterator<Item = (WorkNumber, &'a Work)>) -> V
             all.extend(Request::of(number, reading, asked_of(work, &reading.asking)));
         }
     }
+    in_order(&mut all);
+    all
+}
+
+/// Puts the requests in order, the oldest first, and keeps the newest [`REQUEST_HISTORY`] of them.
+pub(crate) fn in_order(all: &mut Vec<Request>) {
     all.sort_by(|a, b| (a.created, a.work, &a.asking).cmp(&(b.created, b.work, &b.asking)));
     if all.len() > REQUEST_HISTORY {
         all.drain(..all.len() - REQUEST_HISTORY);
     }
-    all
 }
 
 /// What a project's fast requests usually take, as a call of `run_tests` is given it: the line of the run times of the

@@ -367,6 +367,8 @@ pub enum Lacks {
     Given(RunId),
     /// The work has no such halt.
     Halt(HaltId),
+    /// Its records cannot be read, for this reason, a clause.
+    Records(String),
 }
 
 /// What the engine handed out for a work, in the flow's words.
@@ -392,6 +394,7 @@ fn lacks_said(waits: &Waits, lacks: &Lacks) -> String {
         Lacks::Run(run) => fill(&w.no_run, &[("run", &run.0.to_string())]),
         Lacks::Given(run) => fill(&w.no_given, &[("run", &run.0.to_string())]),
         Lacks::Halt(halt) => fill(&w.no_halt, &[("halt", &halt.0.to_string())]),
+        Lacks::Records(why) => why.clone(),
     }
 }
 

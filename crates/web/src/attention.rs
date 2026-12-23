@@ -64,6 +64,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 use work::Time;
 
+use crate::ended::Shown;
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::overseer_messages::OverseerMessages;
@@ -1047,8 +1048,8 @@ pub(crate) fn gather(
 
 /// The item of the work of this number, as the pages are given it.
 fn item_of_work(cache: &ItemsCache, driver: &Driver, work: u64) -> Result<Arc<Item>, Failed> {
-    (driver.work(WorkNumber(work)))
-        .and_then(|kept| cache.item(kept.item.number.0))
+    (driver.work_listed(WorkNumber(work)))
+        .and_then(|listed| cache.item(listed.item.number.0))
         .ok_or_else(|| {
             let work = WorkNumber(work);
             Failed::Broken(Broken(format!("there is no item of work {work}")))
@@ -1109,7 +1110,7 @@ fn every(
         match heeded.heed {
             Heed::Agents { outage } => {
                 let mend = (outage.down().0 == decide::run::Failure::CannotRun)
-                    .then(|| driver.work(outage.work))
+                    .then(|| driver.work_listed(outage.work))
                     .flatten()
                     .map(|kept| kept.flow.waits.owner.mend.clone());
                 things.push(thing(
@@ -1288,13 +1289,17 @@ fn every(
                 .unwrap_or(last);
             // A question, of a cell or in the item's talk, began as it was first asked as it is asked now, which no
             // round of the work moves; any other wait as the work came to wait on the owner.
-            let kept = kept_of(driver, item)?;
-            let began = (s.waits.iter())
-                .map(|wait| {
+            let first: Vec<Result<Option<u64>, Broken>> = match Shown::number(driver, WorkNumber(work)) {
+                Some(Shown::Whole(kept)) => s.waits.iter().map(|wait| first_asked(&kept, wait)).collect(),
+                Some(Shown::Ended(_, ended)) => ended.first_asked.clone(),
+                None => return Err(no_work(WorkNumber(work))),
+            };
+            let began = (s.waits.iter().zip(first))
+                .map(|(wait, first)| {
                     Ok(Began {
                         key: wait.key.clone(),
                         // default: a wait that is no question began as the work came to wait on the owner.
-                        since: first_asked(&kept, wait)?.unwrap_or(waited.0),
+                        since: first.map_err(Failed::Broken)?.unwrap_or(waited.0),
                     })
                 })
                 .collect::<Result<Vec<Began>, Failed>>()?;
@@ -1549,7 +1554,11 @@ fn questions(driver: &Driver, item: &Item) -> Result<Vec<(QuestionPage, u64)>, F
 /// The item's work, as the driver holds it.
 fn kept_of<'a>(driver: &'a Driver, item: &Item) -> Result<driver::Kept<'a>, Failed> {
     let work = WorkNumber(item.work.number);
-    (driver.work(work)).ok_or_else(|| Failed::Broken(Broken(format!("there is no work {work}"))))
+    (driver.work(work)).ok_or_else(|| no_work(work))
+}
+
+fn no_work(work: WorkNumber) -> Failed {
+    Failed::Broken(Broken(format!("there is no work {work}")))
 }
 
 /// The questions of the item's work the owner may answer ahead, as the page counts them ([`QuestionPage::ahead`]),
@@ -1575,7 +1584,7 @@ fn ahead(driver: &Driver, item: &Item) -> Result<Vec<Asked>, Failed> {
 /// question, at the version from which it has asked so ([`work::Work::asked_alike_since`]); of one in the item's talk,
 /// at the message ([`work::talk::asked_alike_since`]). None of a wait that is no question; a question the records do
 /// not place in time cannot be shown.
-fn first_asked(kept: &driver::Kept<'_>, wait: &Wait) -> Result<Option<u64>, Failed> {
+pub(crate) fn first_asked(kept: &driver::Kept<'_>, wait: &Wait) -> Result<Option<u64>, Broken> {
     let number = kept.head.number;
     let at = match &wait.ends {
         Ends::Answer { question, .. } => kept.work.asked_alike_since(question).map(|version| version.at),
@@ -1589,12 +1598,12 @@ fn first_asked(kept: &driver::Kept<'_>, wait: &Wait) -> Result<Option<u64>, Fail
     };
     match at.and_then(|at| kept.work.time_of(at)) {
         Some(at) => Ok(Some(at.0)),
-        None => Err(Failed::Broken(Broken(match &wait.ends {
+        None => Err(Broken(match &wait.ends {
             Ends::ItemAnswer { message, .. } => {
                 format!("{number} has no time its question {message} in the talk was asked at")
             }
             _ => format!("{number} has no time its question {} was asked at", wait.key),
-        }))),
+        })),
     }
 }
 

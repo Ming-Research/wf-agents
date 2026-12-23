@@ -124,7 +124,7 @@ impl System {
         // were kept on before it. The parts that end before then read nothing of it, and are not visited.
         let since = from.map(|from| sampled_days.iter().copied().fold(from, u64::min));
         let visited = parts.reaching(since);
-        let part_of = |number: &WorkNumber| &parts.kept[number].2;
+        let part_of = |number: &WorkNumber| parts.part(*number);
         for number in &visited {
             let part = part_of(number);
             let (number, work, item) = (*number, part.work, part.item);
@@ -344,7 +344,7 @@ impl System {
         // what the watch of main last read: each cut to the span and counted in its week.
         for (project, line) in driver.main_lines() {
             let works: Vec<outside::Work> = (parts.kept.values())
-                .map(|(_, _, part)| part)
+                .map(|(_, _, part)| &**part)
                 .filter(|part| part.project.as_deref() == Some(project.as_str()))
                 .map(Part::for_outside)
                 .collect();

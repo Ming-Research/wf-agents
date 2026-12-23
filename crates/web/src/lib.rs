@@ -44,6 +44,7 @@ pub mod attention;
 pub mod build;
 pub mod copies;
 pub mod did;
+pub(crate) mod ended;
 pub mod given;
 mod guard;
 pub mod interface;
@@ -81,6 +82,7 @@ use serde_json::json;
 use crate::view::{Definition, Fault, Flow, Installed, Listed, Row, Shown, Summary};
 
 pub use crate::copies::Copies;
+pub use crate::ended::pages;
 
 /// Reads a definition's files, or says why they cannot be read.
 pub type Read = Box<dyn Fn() -> Result<Source, String> + Send + Sync>;

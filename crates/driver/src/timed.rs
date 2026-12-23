@@ -110,14 +110,21 @@ impl Merge {
     /// are on no commit that merged. A work with no merge kept, as one merged before merges were kept, is read by its
     /// latest check.
     pub fn of(number: WorkNumber, work: &Work) -> Option<Merge> {
+        Merge::as_of(number, work, (work.merges.len(), work.timed.len()))
+    }
+
+    /// The check of the work as it was once its records held this many merges and this many readings of runs
+    /// ([`Merge::of`]): both are only added to, so what was read of a work then can be read of it again.
+    pub fn as_of(number: WorkNumber, work: &Work, (merges, readings): (usize, usize)) -> Option<Merge> {
         #[cfg(test)]
         MERGES_MADE.with(|made| made.set(made.get() + 1));
-        let checked = work.merges.last().map(|merged| merged.checked.as_str());
-        let latest = (work.timed.iter().rev())
+        let checked = (work.merges.iter().take(merges).next_back()).map(|merged| merged.checked.as_str());
+        let timed = || work.timed.iter().take(readings);
+        let latest = timed()
             .filter(|t| t.reading.source == Source::Full)
-            .find(|t| checked.is_none_or(|checked| t.reading.commit == checked))?;
+            .rfind(|t| checked.is_none_or(|checked| t.reading.commit == checked))?;
         let check = &latest.reading;
-        let runs: Vec<&Reading> = (work.timed.iter())
+        let runs: Vec<&Reading> = timed()
             .map(|t| &t.reading)
             .filter(|r| r.source == Source::Full && r.asking == check.asking && r.commit == check.commit)
             .collect();
@@ -183,13 +190,17 @@ thread_local! {
 /// number), and brought up by one check at a time ([`History::add`]) as works merge. Every check keeps what is said of
 /// it whole; the time and machine of each of its tests are kept only while a reader can compare them: the latest
 /// [`SERIES_ROWS`] + 1 checks, which the series reads, and each machine's latest `samples + 2`, which its suite and the
-/// standing of its latest check read. A check that left these never comes back into them by another check added, so
-/// what was let go of is never read again. The names of every test of every check are kept whatever the check's age.
+/// standing of its latest check read. A check that left these never comes back into them by another check added; where
+/// one is taken out, or more values are judged by, the works whose checks came back are given ([`History::lacking`]),
+/// for the times of each to be read again ([`History::give`]). The names of every test of every check are kept whatever
+/// the check's age, each with how many of the checks have it.
 #[derive(Debug, Default)]
 pub struct History {
     samples: usize,
     checks: Vec<Past>,
     names: Arc<BTreeSet<NamedTest>>,
+    having: BTreeMap<NamedTest, u32>,
+    lacking: Vec<WorkNumber>,
 }
 
 /// A merged check as [`History`] keeps it.
@@ -230,46 +241,98 @@ impl Past {
         }
     }
 
-    /// The times of a check that a comparison reads, which [`History`] keeps for as long as one can.
+    /// The times of a check that a comparison reads, which [`History`] keeps for as long as one can: none of a check
+    /// whose work could not be read again ([`History::lacking`]), which whoever reads the history is told of.
     fn times(&self) -> &Times {
-        self.read
-            .as_ref()
-            .expect("a check a comparison reads keeps the times of its tests")
+        static UNREAD: Times = Times {
+            tests: BTreeMap::new(),
+            machines: BTreeMap::new(),
+        };
+        // default: a history not read yet holds no times, and says so in what it lacks.
+        self.read.as_ref().unwrap_or(&UNREAD)
     }
 }
 
 impl History {
     /// The history of these merged checks, in any order, judged by at least `samples` values.
     pub fn of(samples: usize, merges: Vec<Merge>) -> History {
-        let mut names = BTreeSet::new();
-        let mut checks: Vec<Past> = (merges.into_iter())
-            .map(|merge| {
-                learn(&mut names, &merge);
-                Past::of(merge)
-            })
-            .collect();
-        checks.sort_by_key(|p| (p.time, p.work));
         let mut history = History {
             samples,
-            checks,
-            names: Arc::new(names),
+            ..History::default()
         };
+        for merge in merges {
+            history.learn(&merge);
+            history.checks.push(Past::of(merge));
+        }
+        history.checks.sort_by_key(|p| (p.time, p.work));
         history.let_go();
         history
     }
 
     /// Takes one more merged check into the history, in its place by its time.
     pub fn add(&mut self, merge: Merge) {
-        learn(Arc::make_mut(&mut self.names), &merge);
+        self.learn(&merge);
         let place = (self.checks).partition_point(|p| (p.time, p.work) <= (merge.time, merge.work));
         self.checks.insert(place, Past::of(merge));
         self.let_go();
     }
 
-    /// Lets go of the times of the tests of the checks no comparison can read.
+    /// Takes the check of a work, as it was taken in, out of the history.
+    pub fn take_out(&mut self, merge: &Merge) {
+        self.checks.retain(|past| past.work != merge.work);
+        for test in merge.tests.keys() {
+            let left = match self.having.get_mut(test) {
+                Some(having) => {
+                    *having -= 1;
+                    *having
+                }
+                None => continue,
+            };
+            if left == 0 {
+                self.having.remove(test);
+                Arc::make_mut(&mut self.names).remove(test);
+            }
+        }
+        self.let_go();
+    }
+
+    /// Judges by at least this many values from now on.
+    pub fn judge_by(&mut self, samples: usize) {
+        self.samples = samples;
+        self.let_go();
+    }
+
+    /// The works whose checks a comparison reads and whose times were let go of before.
+    pub fn lacking(&self) -> &[WorkNumber] {
+        &self.lacking
+    }
+
+    /// Gives the check of a work its times again.
+    pub fn give(&mut self, merge: Merge) {
+        self.lacking.retain(|work| *work != merge.work);
+        if let Some(past) = self.checks.iter_mut().find(|past| past.work == merge.work) {
+            *past = Past::of(merge);
+        }
+    }
+
+    /// Adds the names of the tests of one merged check to the names known.
+    fn learn(&mut self, merge: &Merge) {
+        #[cfg(test)]
+        NAMES_READ.with(|read| read.set(read.get() + 1));
+        for test in merge.tests.keys() {
+            let having = self.having.entry(*test).or_default();
+            *having += 1;
+            if *having == 1 {
+                Arc::make_mut(&mut self.names).insert(*test);
+            }
+        }
+    }
+
+    /// Lets go of the times of the tests of the checks no comparison can read, and finds those it can that have none.
     fn let_go(&mut self) {
         let wanted = self.samples.saturating_add(2);
         let mut later: BTreeMap<MachineName, usize> = BTreeMap::new();
+        self.lacking.clear();
         for (after, past) in self.checks.iter_mut().rev().enumerate() {
             let mut read = after <= SERIES_ROWS;
             for machine in &past.machines {
@@ -280,6 +343,8 @@ impl History {
             }
             if !read {
                 past.read = None;
+            } else if past.read.is_none() {
+                self.lacking.push(past.work);
             }
         }
     }
@@ -310,15 +375,6 @@ impl History {
     #[cfg(test)]
     pub(crate) fn keeping_times(&self) -> usize {
         self.checks.iter().filter(|p| p.read.is_some()).count()
-    }
-}
-
-/// Adds the names of the tests of one merged check to the names known.
-fn learn(names: &mut BTreeSet<NamedTest>, merge: &Merge) {
-    #[cfg(test)]
-    NAMES_READ.with(|read| read.set(read.get() + 1));
-    for key in merge.tests.keys() {
-        names.insert(*key);
     }
 }
 
@@ -725,34 +781,64 @@ impl History {
 /// takes, as where a commit is made to fail on purpose to show a test red; one the budget did not start has no time,
 /// and so no reading.
 pub fn fast_medians<'a>(works: impl Iterator<Item = &'a Work>) -> BTreeMap<String, f64> {
-    let mut times: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut times: BTreeMap<&'static str, Vec<u64>> = BTreeMap::new();
     for work in works {
-        let stopped: BTreeSet<(String, &str)> = (work.short_of_time.iter())
+        fast_times(work, (0, 0), &mut times);
+    }
+    medians_of(&times)
+}
+
+/// Adds the times of each test that the fast runs of the work gave ([`fast_medians`]), by the test's name, of what the
+/// work's records hold past this many readings of runs and this many calls short of time, which were taken before.
+pub(crate) fn fast_times(work: &Work, (readings, short): (usize, usize), times: &mut BTreeMap<&'static str, Vec<u64>>) {
+    let stopped = |from: usize| -> BTreeSet<(String, &str)> {
+        (work.short_of_time.iter().skip(from))
             .flat_map(|short| {
                 let asking = format!("call/{}", short.call.0);
                 (short.tests.iter())
                     .filter(|test| test.how == work::ShortHow::Stopped)
                     .map(move |test| (asking.clone(), test.name.as_str()))
             })
-            .collect();
-        for reading in each_run_once(work.timed.iter().map(|t| &t.reading)).filter(|r| r.source == Source::Fast) {
-            let mut took: BTreeMap<&str, u64> = BTreeMap::new();
-            for test in &reading.tests {
-                // A test the run gave no time for has no reading.
-                let Some(millis) = test.millis else {
-                    continue;
-                };
-                if test.passed || stopped.contains(&(reading.asking.clone(), test.test.name)) {
-                    *took.entry(test.test.name).or_default() += millis;
-                }
+            .collect()
+    };
+    let (all, new) = (stopped(0), stopped(short));
+    let mut read = HashSet::new();
+    let runs = (work.timed.iter().map(|timed| &timed.reading).enumerate())
+        .filter(|(_, reading)| reading.run.is_none_or(|run| read.insert(run)))
+        .filter(|(_, reading)| reading.source == Source::Fast);
+    for (at, reading) in runs {
+        // Of a reading taken before, only what a call said to be short of time since adds to it.
+        let counts = |passed: bool, name: &str| match at < readings {
+            true => {
+                let key = (reading.asking.clone(), name);
+                !passed && new.contains(&key)
             }
-            for (name, millis) in took {
-                times.entry(name.to_string()).or_default().push(millis as f64);
+            false => passed || all.contains(&(reading.asking.clone(), name)),
+        };
+        let mut took: BTreeMap<&'static str, u64> = BTreeMap::new();
+        for test in &reading.tests {
+            // A test the run gave no time for has no reading.
+            let Some(millis) = test.millis else {
+                continue;
+            };
+            let name: &'static str = test.test.name;
+            if counts(test.passed, name) {
+                *took.entry(name).or_default() += millis;
             }
         }
+        for (name, millis) in took {
+            times.entry(name).or_default().push(millis);
+        }
     }
-    (times.into_iter())
-        .filter_map(|(name, values)| median(&values).map(|m| (name, m)))
+}
+
+/// The median of each test's times.
+pub(crate) fn medians_of(times: &BTreeMap<&'static str, Vec<u64>>) -> BTreeMap<String, f64> {
+    (times.iter())
+        .filter_map(|(name, values)| {
+            let values: Vec<f64> = values.iter().map(|millis| *millis as f64).collect();
+            median(&values).map(|median| (name.to_string(), median))
+        })
         .collect()
 }
 
@@ -819,18 +905,112 @@ pub struct StepRun {
     pub status: Option<Status>,
 }
 
-/// The run a reading is of, as a step of it names it.
-fn step_run(reading: &Reading, step: &Step) -> StepRun {
-    let run = match (reading.run, reading.asking.strip_prefix("nightly/")) {
-        (Some(run), _) => run.to_string(),
-        (None, Some(run)) => run.to_string(),
-        (None, None) => reading.asking.clone(),
-    };
-    StepRun {
-        run,
-        job: step.job.clone(),
-        job_passed: reading.job_result(step),
-        status: step.status,
+/// Which step it is, on which machine it ran.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct StepOf {
+    machine: String,
+    command: String,
+    step: String,
+    unit: String,
+}
+
+/// The steps and the jobs' names that the runs kept have, each held once.
+#[derive(Debug, Default)]
+pub(crate) struct StepNames {
+    steps: BTreeSet<Arc<StepOf>>,
+    jobs: BTreeSet<Arc<str>>,
+}
+
+/// A step of a run as [`StepsOf`] keeps it.
+#[derive(Debug)]
+struct StepRow {
+    of: Arc<StepOf>,
+    millis: u64,
+    job: Option<Arc<str>>,
+    job_passed: Option<bool>,
+    status: Option<Status>,
+    /// Whether what it took is what the step takes ([`judged`]).
+    judged: bool,
+}
+
+/// What the judging of steps reads of a run of the fast workflow, or of a reading of main, that stood on a known commit
+/// of main: its steps that name a machine.
+#[derive(Debug)]
+pub(crate) struct StepsOf {
+    nightly: bool,
+    base: work::timed::Base,
+    /// The run as a step of it names it.
+    run: String,
+    steps: Vec<StepRow>,
+}
+
+impl StepsOf {
+    /// What is read of this reading; none where nothing of it is judged.
+    pub(crate) fn of(reading: &Reading, names: &mut StepNames) -> Option<StepsOf> {
+        let nightly = reading.source == Source::Nightly;
+        if !nightly && !reading.source.of_fast_workflow() {
+            return None;
+        }
+        let base = reading.base.clone()?;
+        let run = match (reading.run, reading.asking.strip_prefix("nightly/")) {
+            (Some(run), _) => run.to_string(),
+            (None, Some(run)) => run.to_string(),
+            (None, None) => reading.asking.clone(),
+        };
+        let steps = (reading.steps.iter())
+            .filter_map(|step| {
+                let of = StepOf {
+                    machine: step.machine.clone()?,
+                    command: step.command.clone(),
+                    step: step.step.clone(),
+                    unit: step.unit.clone(),
+                };
+                let of = match names.steps.get(&of) {
+                    Some(of) => of.clone(),
+                    None => {
+                        let of = Arc::new(of);
+                        names.steps.insert(of.clone());
+                        of
+                    }
+                };
+                let job = step.job.as_deref().map(|job| match names.jobs.get(job) {
+                    Some(job) => job.clone(),
+                    None => {
+                        let job: Arc<str> = job.into();
+                        names.jobs.insert(job.clone());
+                        job
+                    }
+                });
+                Some(StepRow {
+                    of,
+                    millis: step.millis,
+                    job,
+                    job_passed: reading.job_result(step),
+                    status: step.status,
+                    judged: judged(reading, step),
+                })
+            })
+            .collect();
+        Some(StepsOf {
+            nightly,
+            base,
+            run,
+            steps,
+        })
+    }
+
+    /// The commit of main the run stood on: when it was made, and which it is.
+    pub(crate) fn stood(&self) -> (u64, &str) {
+        (self.base.time, self.base.commit.as_str())
+    }
+
+    fn step_run(&self, step: &StepRow) -> StepRun {
+        StepRun {
+            run: self.run.clone(),
+            job: step.job.as_deref().map(str::to_string),
+            job_passed: step.job_passed,
+            status: step.status,
+        }
     }
 }
 
@@ -880,6 +1060,18 @@ pub fn steps_slower<'a>(
     readings: impl Iterator<Item = (Option<&'a str>, &'a Reading)>,
     only: Option<(Option<&str>, &Reading)>,
 ) -> Vec<StepSlower> {
+    let mut names = StepNames::default();
+    let kept: Vec<(Option<&str>, StepsOf)> = readings
+        .filter_map(|(project, reading)| Some((project, StepsOf::of(reading, &mut names)?)))
+        .collect();
+    slower_of(kept.iter().map(|(project, run)| (*project, run)), only)
+}
+
+/// [`steps_slower`] of what is kept of each run.
+pub(crate) fn slower_of<'a>(
+    readings: impl Iterator<Item = (Option<&'a str>, &'a StepsOf)>,
+    only: Option<(Option<&str>, &Reading)>,
+) -> Vec<StepSlower> {
     // The project, machine, command, step and unit of a step.
     type Key<'k> = (Option<&'k str>, &'k str, &'k str, &'k str, &'k str);
     // What a step took in each run of a commit of main that is judged: the commit's work, the seconds, and the runs.
@@ -905,20 +1097,11 @@ pub fn steps_slower<'a>(
             })
             .collect()
     });
-    let readings: Vec<(Option<&str>, &Reading)> = readings
-        .filter(|(_, reading)| {
-            (reading.source.of_fast_workflow() || reading.source == Source::Nightly) && reading.base.is_some()
-        })
-        .collect();
+    let readings: Vec<(Option<&str>, &StepsOf)> = readings.collect();
     // The oldest commit of main each project's runs are judged over: the newest [`STEP_HISTORY`] of those its runs stood on.
     let mut commits: BTreeMap<Option<&str>, BTreeSet<Commit>> = BTreeMap::new();
     for (project, reading) in &readings {
-        if let Some(base) = &reading.base {
-            commits
-                .entry(*project)
-                .or_default()
-                .insert((base.time, base.commit.as_str()));
-        }
+        commits.entry(*project).or_default().insert(reading.stood());
     }
     let oldest: BTreeMap<Option<&str>, Commit> = commits
         .into_iter()
@@ -932,45 +1115,40 @@ pub fn steps_slower<'a>(
     // group of the step, so that a commit with none judged has no value.
     let mut left: BTreeMap<Key, BTreeMap<Commit, Vec<StepRun>>> = BTreeMap::new();
     for (project, reading) in readings {
-        let Some(base) = &reading.base else {
-            continue;
-        };
-        let stood = (base.time, base.commit.as_str());
+        let stood = reading.stood();
         if oldest.get(&project).is_some_and(|oldest| stood < *oldest) {
             continue;
         }
         for step in &reading.steps {
-            let Some(machine) = step.machine.as_deref() else {
-                continue;
-            };
+            let of = &*step.of;
             let key = (
                 project,
-                machine,
-                step.command.as_str(),
-                step.step.as_str(),
-                step.unit.as_str(),
+                of.machine.as_str(),
+                of.command.as_str(),
+                of.step.as_str(),
+                of.unit.as_str(),
             );
             if wanted.as_ref().is_some_and(|wanted| !wanted.contains(&key)) {
                 continue;
             }
-            if reading.source == Source::Nightly {
+            if reading.nightly {
                 nightly_steps.insert(key);
             }
-            if !judged(reading, step) {
+            if !step.judged {
                 left.entry(key)
                     .or_default()
                     .entry(stood)
                     .or_default()
-                    .push(step_run(reading, step));
+                    .push(reading.step_run(step));
                 continue;
             }
             let group = found.entry(key).or_default().entry(stood).or_insert_with(|| Group {
-                work: base.work,
+                work: reading.base.work,
                 took: Vec::new(),
                 used: Vec::new(),
             });
             group.took.push(step.millis as f64);
-            group.used.push(step_run(reading, step));
+            group.used.push(reading.step_run(step));
         }
     }
     let mut slower = Vec::new();
@@ -2854,6 +3032,44 @@ mod tests {
         let whole = History::of(samples, all);
         assert_eq!(history.tested(None), whole.tested(None));
         assert_eq!(history.suites(), whole.suites());
+    }
+
+    // A history whose check of a work was taken out, or replaced by a later one of the same work, or that is judged by more
+    // values, says what one made whole of the checks it then has says, once the checks it names are given again, and
+    // names those alone: of 60 checks the latest 21 keep their times, and machine n's latest five, which are every tenth.
+    // Taking out the check 50 brings 39 back among the 21 and 10 among the five. With 25 values the latest 27 of machine m
+    // are compared, six more than kept. Fails where a check that is compared again is not named, where one that is not
+    // is, or where a name only the check taken out had stays.
+    #[test]
+    fn a_history_with_a_check_taken_out_or_replaced_or_judged_by_more_is_the_one_made_whole() {
+        fn is_whole(history: &mut History, all: &[Merge], samples: usize, lacking: &[u64]) {
+            let mut named: Vec<u64> = history.lacking().iter().map(|work| work.0).collect();
+            named.sort_unstable();
+            assert_eq!(named, lacking);
+            for merge in all.iter().filter(|merge| named.contains(&merge.work.0)) {
+                history.give(merge.clone());
+            }
+            assert!(history.lacking().is_empty(), "{:?}", history.lacking());
+            let whole = History::of(samples, all.to_vec());
+            assert_eq!(history.names(), whole.names());
+            assert_eq!(history.tested(None), whole.tested(None));
+            assert_eq!(history.suites(), whole.suites());
+            assert_eq!(history.test_time(), whole.test_time());
+            assert_eq!(history.keeping_times(), whole.keeping_times());
+        }
+        let mut all: Vec<Merge> = (1..=60).map(spread).collect();
+        let mut history = History::of(3, all.clone());
+        history.take_out(&all.remove(49));
+        is_whole(&mut history, &all, 3, &[10, 39]);
+        let was = all.remove(44);
+        assert_eq!(was.work, WorkNumber(45));
+        let later = on("m", 45, &[("a", 9_999), ("another", 5)]);
+        history.take_out(&was);
+        history.add(later.clone());
+        all.insert(44, later);
+        is_whole(&mut history, &all, 3, &[]);
+        history.judge_by(25);
+        is_whole(&mut history, &all, 25, &[33, 34, 35, 36, 37, 38]);
     }
 
     // The times of the tests are kept only of the checks a comparison can read: the series' latest and each machine's

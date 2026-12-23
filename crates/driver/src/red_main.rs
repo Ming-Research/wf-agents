@@ -235,24 +235,25 @@ impl Stand {
 type Kept = (Time, WorkNumber, Seq);
 
 /// A test a reading says, by its unit and its name, and what the reading said of it.
-type TestSaid<'a> = (&'a str, &'a str, Outcome);
+type TestSaid = (&'static str, &'static str, Outcome);
 
 /// A named check or a full workflow a reading says, by its name, and whether it passed.
-type CheckSaid<'a> = (&'a str, bool);
+type CheckSaid = (Arc<str>, bool);
 
 /// What a reading of a run on a head of main said, as red is read from it: when and at what place it was kept, the
 /// commit it ran on, each test it ran with whether it passed, each named check with whether it passed, and each full
 /// workflow with whether it passed.
-struct Said<'a> {
+#[derive(Clone)]
+struct Said {
     time: Time,
     /// The place of the entry that kept it.
     place: Seq,
-    commit: &'a str,
+    commit: Arc<str>,
     /// GitHub's number of the run, where the reading is of one.
     run: Option<u64>,
-    tests: Vec<TestSaid<'a>>,
-    checks: Vec<CheckSaid<'a>>,
-    workflows: Vec<CheckSaid<'a>>,
+    tests: Vec<TestSaid>,
+    checks: Vec<CheckSaid>,
+    workflows: Vec<CheckSaid>,
 }
 
 /// Whether a full workflow's run passed, as its jobs came to: none of them failed and one passed. None where no job came
@@ -264,7 +265,7 @@ fn workflow_passed(reading: &Reading) -> Option<bool> {
 }
 
 /// The tests and the named checks a reading says, each as it came to.
-fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
+fn says_of(reading: &Reading) -> (Vec<TestSaid>, Vec<CheckSaid>) {
     let tests = (reading.tests.iter())
         .map(|t| {
             let outcome = match (t.passed, t.over_line) {
@@ -279,15 +280,15 @@ fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
         .collect();
     let checks = (reading.jobs.iter())
         .filter(|job| job.named_check)
-        .filter_map(|job| job.passed.map(|passed| (job.name.as_str(), passed)))
+        .filter_map(|job| job.passed.map(|passed| (job.name.as_str().into(), passed)))
         .collect();
     (tests, checks)
 }
 
-/// Each reading of the work of a run on the head of main that `head` says yes to the commit of: the runs of the check on
+/// Each reading of the work of a run on the head of main: the runs of the check on
 /// the head of main, of the fast workflow and of the full workflows it ran there ([`Source::MainFull`]). A run a step of
 /// a lot's search asked for ([`Source::Search`]) is on a commit of the lot, and is none.
-fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>> {
+fn runs_on_main(work: &Work) -> Vec<Said> {
     let mut asked: BTreeMap<&str, Vec<&work::timed::Timed>> = BTreeMap::new();
     for timed in &work.timed {
         if timed.reading.asking.starts_with("run/") {
@@ -307,7 +308,7 @@ fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
         }
         for timed in readings {
             let reading = &timed.reading;
-            if checked.contains(reading.commit.as_str()) || !head(&reading.commit) {
+            if checked.contains(reading.commit.as_str()) {
                 continue;
             }
             // default: the store refuses a work with an entry no moment covers, so the time of a reading's place is
@@ -319,7 +320,7 @@ fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
                     found.push(Said {
                         time,
                         place: timed.at,
-                        commit: reading.commit.as_str(),
+                        commit: reading.commit.as_str().into(),
                         run: reading.run,
                         tests,
                         checks,
@@ -331,11 +332,11 @@ fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
                         found.push(Said {
                             time,
                             place: timed.at,
-                            commit: reading.commit.as_str(),
+                            commit: reading.commit.as_str().into(),
                             run: reading.run,
                             tests: Vec::new(),
                             checks: Vec::new(),
-                            workflows: vec![(reading.workflow.as_str(), passed)],
+                            workflows: vec![(reading.workflow.as_str().into(), passed)],
                         });
                     }
                 }
@@ -347,22 +348,16 @@ fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
 }
 
 /// What the merge of a work gives the head it landed, as the check's own runs found the commit that was checked (its full
-/// workflows, and the run of the checks the project runs first beside them): the tests that `test` says yes to and the
-/// named checks that `check` says yes to that passed in them and failed in none of them, and the full workflows that
-/// `workflow` says yes to none of whose runs there had a job that failed. None where it gives none.
-fn merge_said<'a>(
-    work: &'a Work,
-    merged: &'a work::Merged,
-    test: &dyn Fn(&str, &str) -> bool,
-    check: &dyn Fn(&str) -> bool,
-    workflow: &dyn Fn(&str) -> bool,
-) -> Option<Said<'a>> {
+/// workflows, and the run of the checks the project runs first beside them): the tests and
+/// the named checks that passed in them and failed in none of them, and the full workflows none of whose runs there had a
+/// job that failed. None where it gives none.
+fn merge_said(work: &Work, merged: &work::Merged) -> Option<Said> {
     let full: Vec<&Reading> = (work.timed.iter())
         .map(|t| &t.reading)
         .filter(|r| matches!(r.source, Source::Full | Source::First) && r.commit == merged.checked)
         .collect();
     // What failed in any of the runs is no pass of the head the merge landed, whatever another run of it found.
-    let failed_tests: BTreeSet<(&str, &str)> = (full.iter())
+    let failed_tests: BTreeSet<(&'static str, &'static str)> = (full.iter())
         .flat_map(|r| r.tests.iter())
         .filter(|t| !t.passed)
         .map(|t| (t.test.unit, t.test.name))
@@ -373,34 +368,34 @@ fn merge_said<'a>(
         .map(|job| job.name.as_str())
         .collect();
     // Each test with the longest time of its readings there, as the check takes the longest of a test's readings.
-    let mut slowest: BTreeMap<(&str, &str), Option<u64>> = BTreeMap::new();
+    let mut slowest: BTreeMap<(&'static str, &'static str), Option<u64>> = BTreeMap::new();
     let passed = (full.iter())
         .flat_map(|r| r.tests.iter())
-        .filter(|t| t.passed && test(t.test.unit, t.test.name) && !failed_tests.contains(&(t.test.unit, t.test.name)));
+        .filter(|t| t.passed && !failed_tests.contains(&(t.test.unit, t.test.name)));
     for t in passed {
         let at = slowest.entry((t.test.unit, t.test.name)).or_insert(None);
         *at = (*at).max(t.millis);
     }
-    let tests: Vec<TestSaid<'_>> = (slowest.into_iter())
+    let tests: Vec<TestSaid> = (slowest.into_iter())
         .map(|((unit, name), millis)| (unit, name, Outcome::Passed(millis)))
         .collect();
-    let checks: Vec<CheckSaid<'_>> = (full.iter())
+    let checks: Vec<CheckSaid> = (full.iter())
         .flat_map(|r| r.jobs.iter())
         .filter(|job| job.named_check && job.passed == Some(true))
-        .filter(|job| check(&job.name) && !failed_checks.contains(job.name.as_str()))
-        .map(|job| (job.name.as_str(), true))
+        .filter(|job| !failed_checks.contains(job.name.as_str()))
+        .map(|job| (job.name.as_str().into(), true))
         .collect();
     let mut workflows: BTreeMap<&str, bool> = BTreeMap::new();
-    for reading in full
-        .iter()
-        .filter(|r| r.source == Source::Full && workflow(&r.workflow))
-    {
+    for reading in full.iter().filter(|r| r.source == Source::Full) {
         if let Some(passed) = workflow_passed(reading) {
             let all = workflows.entry(reading.workflow.as_str()).or_insert(true);
             *all = *all && passed;
         }
     }
-    let workflows: Vec<CheckSaid<'_>> = (workflows.into_iter()).filter(|(_, passed)| *passed).collect();
+    let workflows: Vec<CheckSaid> = (workflows.into_iter())
+        .filter(|(_, passed)| *passed)
+        .map(|(name, passed)| (name.into(), passed))
+        .collect();
     if tests.is_empty() && checks.is_empty() && workflows.is_empty() {
         return None;
     }
@@ -409,7 +404,7 @@ fn merge_said<'a>(
         // known.
         time: work.time_of(merged.at).unwrap_or_default(),
         place: merged.at,
-        commit: merged.commit.as_str(),
+        commit: merged.commit.as_str().into(),
         run: None,
         tests,
         checks,
@@ -483,7 +478,7 @@ pub fn known_of_project(members: &[Member<'_>], limit: Option<u64>) -> Vec<Known
 /// their names; read from the same readings as [`of_project`], so that what is red here is what is red there. `limit` is
 /// the project's limit for one test, none where it declares none.
 pub fn came_of_project(members: &[Member<'_>], limit: Option<u64>) -> Vec<Came> {
-    index_of(members, limit).came(&told_heads(members))
+    index_of(members, limit).came(&told_heads(members), &|_| None)
 }
 
 /// The index of these works, read afresh.
@@ -572,14 +567,16 @@ impl Driver {
     /// ([`known_of_project`]).
     pub fn known_of(&self, project: &str) -> Vec<Known> {
         self.indexed(project, |index, heads| {
-            index.known(heads, &|number| self.works.get(&number).map(|held| &held.work))
+            index.known(heads, &|number| self.whole(number).map(|held| &held.work))
         })
     }
 
     /// Where each test, each named check and each full workflow that is red on the main of the project came to fail
     /// ([`came_of_project`]).
     pub fn red_came(&self, project: &str) -> Vec<Came> {
-        self.indexed(project, |index, heads| index.came(heads))
+        self.indexed(project, |index, heads| {
+            index.came(heads, &|number| self.whole(number).map(|held| &held.work))
+        })
     }
 
     /// The projects a work of which, not ended, was last told words of main's head that cannot be read now, since that
@@ -649,7 +646,7 @@ impl Driver {
     }
 
     /// Takes into the indexes what the works changed since they were last asked have gained.
-    fn bring_up_to_date(&self) {
+    pub(crate) fn bring_up_to_date(&self) {
         let mut book = self.red_book.borrow_mut();
         let book = &mut *book;
         let (changed, seen) = self.works.changed_since(book.seen);
@@ -674,10 +671,13 @@ impl Driver {
             let limit = self.test_limit_of(project);
             let index = (book.projects.entry(project.to_string())).or_insert_with(|| Index::new(limit));
             let members: Vec<Member<'_>> = (numbers.iter())
-                .filter_map(|number| self.works.get(number))
+                // A work whose records were let go was taken in as it is.
+                .filter_map(|number| self.works.whole(number))
                 .map(member)
                 .collect();
-            index.update(&members, &[], &|number| self.works.get(&number).map(|held| &held.work));
+            index.update(&members, &[], &|number| {
+                self.works.whole(&number).map(|held| &held.work)
+            });
         }
     }
 
@@ -761,7 +761,7 @@ impl Driver {
     /// Whether the work waits for the head of main to change, as the check before the merge found a test it failed to
     /// fail on main as well.
     fn waits_for_main(&self, number: WorkNumber) -> bool {
-        let Some(held) = self.works.get(&number) else {
+        let Some(held) = self.works.going(&number) else {
             return false;
         };
         match decide(&held.flow.flow, &held.work.records) {
@@ -2087,7 +2087,7 @@ mod tests {
                 "after place {at}"
             );
             assert_eq!(
-                kept.came(&heads),
+                kept.came(&heads, &|number| works.get(&number).copied()),
                 came_of_project(&members, Some(LIMIT)),
                 "after place {at}"
             );
@@ -2162,6 +2162,7 @@ mod tests {
             }
             let mut limit = Some(LIMIT);
             let mut kept = Index::new(limit);
+            let mut let_go = Index::new(limit);
             let mut gone = None;
             for step in 1..24_u64 {
                 let at = step * 10;
@@ -2222,6 +2223,7 @@ mod tests {
                 if step % 7 == 0 {
                     limit = [Some(LIMIT), Some(500), None][next(&mut seed, 3) as usize];
                     kept.limit(limit);
+                    let_go.limit(limit);
                 }
                 if step == 18 {
                     gone = Some(by);
@@ -2242,12 +2244,35 @@ mod tests {
                 reds += usize::from(red.is_some());
                 let after = format!("history {history}, step {step}");
                 assert_eq!(red, of_project("project", &members, limit, |_| false), "{after}");
-                assert_eq!(kept.came(&told), came_of_project(&members, limit), "{after}");
+                let given = |number: WorkNumber| by_number.get(&number).copied();
+                assert_eq!(kept.came(&told, &given), came_of_project(&members, limit), "{after}");
+                assert_eq!(kept.known(&told, &given), known_of_project(&members, limit), "{after}");
+                // The same index where every work but the changed one has let its records go: it asks for none of them
+                // as it is brought up, and only for one that landed a head main has as it is read.
+                let_go.update(&changed, &left, &|_| None);
+                assert_eq!(let_go.red("project", &told, Vec::new()), red, "{after}, let go");
+                let asked = std::cell::RefCell::new(BTreeSet::new());
+                let loaded = |number: WorkNumber| {
+                    asked.borrow_mut().insert(number);
+                    given(number)
+                };
                 assert_eq!(
-                    kept.known(&told, &|number| by_number.get(&number).copied()),
-                    known_of_project(&members, limit),
-                    "{after}"
+                    let_go.came(&told, &loaded),
+                    came_of_project(&members, limit),
+                    "{after}, let go"
                 );
+                assert_eq!(
+                    let_go.known(&told, &loaded),
+                    known_of_project(&members, limit),
+                    "{after}, let go"
+                );
+                let landed: BTreeSet<WorkNumber> = (members.iter())
+                    .filter(|m| {
+                        (m.work.merges.iter()).any(|merged| told.iter().any(|head| head.contains(&merged.commit)))
+                    })
+                    .map(|m| m.number)
+                    .collect();
+                assert!(asked.borrow().is_subset(&landed), "{after}: {asked:?} of {landed:?}");
             }
         }
         assert!(reds > 40, "the histories make main red often enough to tell: {reds}");

@@ -6,12 +6,12 @@
 //! those no item has taken in unless every one is. Past the view's room the lines are cut, and the total says how many
 //! there are.
 
-use decide::{Decision, Outsider, Writer};
-use driver::{Driver, Kept};
+use driver::{Driver, Listed};
 use store::{ObservationStatus, Selection};
 
 use super::{Said, fit};
-use crate::plan::{mention, people_write};
+use crate::ended::{Shown, end_of};
+use crate::plan::mention;
 
 /// Where in an item a text was found, in the order the view gives them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,7 +41,7 @@ pub(super) fn view(
     let of: Option<&str> = if own { said.project } else { project };
     // default: a work of an item of no project searches the items of none.
     let name = of.map_or_else(|| said.text("no_project", &[]), str::to_string);
-    let items: Vec<Kept<'_>> = (driver.works())
+    let items: Vec<Listed<'_>> = (driver.works())
         .filter(|kept| kept.item.project.as_deref() == of)
         .collect();
     if !own && items.is_empty() {
@@ -54,13 +54,18 @@ pub(super) fn view(
     // them.
     let mut unreadable: Vec<String> = Vec::new();
     for kept in items {
-        if !ended && matches!(kept.decision(), Decision::Ended(_)) {
+        if !ended && end_of(&kept).is_some() {
             continue;
         }
+        // A work whose records cannot be read is said in place of the whole view.
+        let Some(of) = Shown::of(driver, &kept) else {
+            continue;
+        };
         let mut found = Found {
+            driver,
             said,
             needle: &needle,
-            kept,
+            of,
             hits: &mut hits,
             unreadable: &mut unreadable,
         };
@@ -97,9 +102,10 @@ pub(super) fn view(
 
 /// The hits of one item, as they are found.
 struct Found<'a, 's> {
+    driver: &'a Driver,
     said: &'a Said<'s>,
     needle: &'a str,
-    kept: Kept<'a>,
+    of: Shown<'a>,
     hits: &'a mut Vec<Hit>,
     /// What could not be read, each in words: they follow the matches, and are none of them.
     unreadable: &'a mut Vec<String>,
@@ -110,15 +116,10 @@ impl Found<'_, '_> {
     /// and its talk.
     fn item(&mut self, own: bool) {
         let said = self.said;
-        let kept = self.kept;
-        let work = kept.work;
-        self.place(Place::Title, said.text("field_title", &[]), &kept.item.title);
-        for (block, versions) in decide::versions(&work.records) {
-            let people = people_write(kept, &block);
-            let Some(latest) = versions.last().filter(|v| people && v.by == Writer::Person) else {
-                continue;
-            };
-            match work.content(&block, latest.at) {
+        let (people, item) = (self.of.people(), self.of.item());
+        self.place(Place::Title, said.text("field_title", &[]), &item.title);
+        for (block, text) in &people.texts {
+            match text.as_ref().map(work::Text::read).transpose() {
                 Ok(Some(content)) => {
                     let field = said.text("field_block", &[("block", block.as_str())]);
                     self.place(Place::Block, field, &content);
@@ -134,43 +135,41 @@ impl Found<'_, '_> {
         // engine writes; for each pause and letting on, each text a person wrote, each cancel, reopen and end as merged
         // outside the engine.
         let mut reasons: Vec<(Option<u64>, String)> = Vec::new();
-        for change in kept.item.changes() {
+        for change in item.changes() {
             if let Some(why) = &change.why
                 && why != driver::ADDED_UNDER
             {
                 reasons.push((Some(change.at.0), why.clone()));
             }
         }
-        let records = &work.records;
-        let time = |at: decide::Seq| work.time_of(at).map(|time| time.0);
-        for pause in &records.pauses {
-            let why = match pause.paused {
-                true => pause.why.clone(),
-                false => work.acted_for(pause.at).and_then(|acted| acted.why.clone()),
-            };
-            if let Some(why) = why {
-                reasons.push((time(pause.at), why));
-            }
-        }
-        for written in records.written.iter().filter(|written| written.by == Outsider::Person) {
-            if let Some(why) = work.acted_for(written.at).and_then(|acted| acted.why.clone()) {
-                reasons.push((time(written.at), why));
-            }
-        }
-        let ends = (work.why_cancelled.iter()).chain(work.why_reopened.iter());
-        reasons.extend(ends.map(|(at, why)| (time(*at), why.clone())));
-        for merge in &records.outside_merges {
-            if let Some(why) = &merge.why {
-                reasons.push((time(merge.at), why.clone()));
-            }
-        }
+        let done = (people.pauses.iter().map(|did| (did.time, &did.why)))
+            .chain(people.wrote.iter().map(|did| (did.time, &did.why)))
+            .chain(people.cancels.iter().map(|did| (did.time, &did.why)))
+            .chain(people.reopens.iter().map(|did| (did.time, &did.why)))
+            .chain(people.outside.iter().map(|did| (did.time, &did.why)));
+        reasons.extend(done.filter_map(|(at, why)| Some((at, why.clone()?))));
         for (at, why) in reasons {
             let field = said.text("field_reason", &[("at", &said.moment_of(at))]);
             self.place(Place::Reason, field, &why);
         }
-        for message in &work.talked {
-            let field = said.text("field_talk", &[("n", &message.n.to_string())]);
-            self.place(Place::Talk, field, &message.text);
+        let messages: Vec<(u64, String)> = match &self.of {
+            Shown::Whole(kept) => (kept.work.talked.iter())
+                .map(|message| (message.n, message.text.clone()))
+                .collect(),
+            Shown::Ended(..) if people.talked == 0 => Vec::new(),
+            Shown::Ended(..) => match self.driver.talk_texts(item.number) {
+                Ok(messages) => messages,
+                Err(fault) => {
+                    let why = service::store_fault_words(&fault);
+                    self.unreadable
+                        .push(format!("the talk of {} cannot be read: {why}", item.number));
+                    Vec::new()
+                }
+            },
+        };
+        for (n, text) in messages {
+            let field = said.text("field_talk", &[("n", &n.to_string())]);
+            self.place(Place::Talk, field, &text);
         }
     }
 
@@ -184,7 +183,7 @@ impl Found<'_, '_> {
             0 => String::new(),
             count => said.text("again", &[("count", &count.to_string())]),
         };
-        let item = self.kept.item;
+        let item = self.of.item();
         let named = said.named(item.number.0, &item.title, item.project.as_deref());
         let text = said.text(
             "search_line",

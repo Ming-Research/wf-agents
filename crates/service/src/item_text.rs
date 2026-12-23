@@ -4,12 +4,14 @@ use std::sync::Arc;
 
 use decide::{BlockId, CellId, RunId, Seq, SharedVec, Writer as RecordedWriter};
 use driver::news::Words;
-use driver::{Driver, Kept};
+use driver::{Driver, Failed, Kept};
 use flow::agents::{Tool, fill};
 use serde::Deserialize;
 use serde_json::{Number, Value, json};
 use store::ItemNumber;
 use work::{Actor, Time};
+
+use crate::Refusal;
 
 #[cfg(test)]
 mod tests;
@@ -109,9 +111,12 @@ pub(super) fn answer(driver: &Driver, tool: &Tool, input: &str) -> String {
         None => None,
     };
     let item = ItemNumber(request.item);
-    let source = driver
-        .work_of_item(item)
-        .and_then(|work| driver.work(work).zip(driver.words(work)));
+    let source = match driver.work_of_item(item).map(|work| driver.work_or_why(work)) {
+        Some(Err(failed @ Failed::Unreadable { .. })) => return Refusal::Failed(failed).to_string(),
+        Some(Ok(kept)) => driver.words(kept.head.number).map(|words| (kept, words)),
+        // default: an item there is none of is unavailable, and a driver that stopped gives no item.
+        _ => None,
+    };
     let Some((kept, words)) = source else {
         return fill(&tool.texts["unavailable"], &[("item", &item.to_string())]);
     };

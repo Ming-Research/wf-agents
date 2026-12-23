@@ -931,7 +931,7 @@ async fn an_end_as_merged_outside_is_made_only_where_the_host_says_the_pull_requ
         let mut trial = trial(Script::read(&text(pull)).expect("the script reads"), None);
         let work = root(&mut trial);
         let results = until_acted(&mut trial, work, 1).await;
-        let ended = (trial.service.driver().works()).any(|kept| kept.work.records.outside_merges.iter().count() > 0);
+        let ended = (trial.service.driver().works()).any(|listed| listed.end == Some(decide::End::MergedOutside));
         assert_eq!(ended, merged, "PR{pull}: {results:?}");
         match merged {
             true => assert!(results[0].starts_with("Every act was made."), "{results:?}"),

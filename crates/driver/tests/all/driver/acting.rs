@@ -842,7 +842,7 @@ fn a_refused_batch_makes_nothing_and_says_every_refusal() {
     let (other, _) = of_another_project(&mut h, "Say goodbye");
     let call = asks(&mut h, keeper);
     let before: Vec<store::Item> = h.d().works().map(|kept| kept.item.clone()).collect();
-    let others_before: Vec<Work> = (h.d().works())
+    let others_before: Vec<Work> = crate::support::every(h.d())
         .filter(|kept| kept.head.number != keeper)
         .map(|kept| kept.work.clone())
         .collect();
@@ -872,7 +872,7 @@ fn a_refused_batch_makes_nothing_and_says_every_refusal() {
     );
     let after: Vec<store::Item> = h.d().works().map(|kept| kept.item.clone()).collect();
     assert_eq!(after, before, "the change before the refusals was not made");
-    let others_after: Vec<Work> = (h.d().works())
+    let others_after: Vec<Work> = crate::support::every(h.d())
         .filter(|kept| kept.head.number != keeper)
         .map(|kept| kept.work.clone())
         .collect();
@@ -1122,9 +1122,7 @@ fn a_start_question_is_taken_for_an_item_the_batch_adds_and_holds() {
     ];
     let result = h.act_batch(keeping, call, "Add it, hold it and ask whether it starts.", acts);
     assert!(result.made(), "{:?}", refusals(&result));
-    let kept = h
-        .d()
-        .works()
+    let kept = crate::support::every(h.d())
         .find(|kept| kept.head.item == added)
         .expect("the added item's work");
     assert!(kept.item.hold.is_some());

@@ -10,14 +10,13 @@
 
 use std::collections::BTreeSet;
 
-use decide::Decision;
-use driver::{Driver, Kept};
+use driver::Driver;
 use serde_json::{Value, json};
 use service::{HostBranch, OpenPull};
 use store::Continues;
 
 use super::{Said, ago, short};
-use crate::works::own_pull;
+use crate::ended::Shown;
 
 /// Where a view of the host starts: the pull requests numbered above `after`, or only the branches named after
 /// `after_branch`.
@@ -38,8 +37,9 @@ pub(super) fn view(driver: &Driver, said: &Said<'_>, from: &From, room: (usize, 
     let Some(read) = said.host.filter(|read| read.project == project) else {
         return said.text("host_unread", &[("project", project)]);
     };
-    let own: Vec<Kept<'_>> = (driver.works())
-        .filter(|kept| kept.item.project.as_deref() == Some(project))
+    let own: Vec<Shown<'_>> = (driver.works())
+        .filter(|listed| listed.item.project.as_deref() == Some(project))
+        .filter_map(|listed| Shown::of(driver, &listed))
         .collect();
     let mut lines: Vec<Line> = Vec::new();
     let plain = |line: String| (line, None);
@@ -164,14 +164,15 @@ fn paged(said: &Said<'_>, lines: &[Line], (room, bound): (usize, usize)) -> Stri
 
 /// The line of an open pull request: its number, title and branch, how long the host has seen nothing happen to it,
 /// and the items that continue it, each marked where its work has ended.
-fn pull_line(said: &Said<'_>, own: &[Kept<'_>], pull: &OpenPull) -> String {
+fn pull_line(said: &Said<'_>, own: &[Shown<'_>], pull: &OpenPull) -> String {
     let items: Vec<String> = (own.iter())
-        .filter(|kept| continues(kept, pull.number))
-        .map(|kept| {
-            let named = said.named(kept.item.number.0, &kept.item.title, kept.item.project.as_deref());
-            match kept.decision() {
-                Decision::Ended(_) => said.text("pull_item_ended", &[("named", &named)]),
-                _ => named,
+        .filter(|of| continues(of, pull.number))
+        .map(|of| {
+            let item = of.item();
+            let named = said.named(item.number.0, &item.title, item.project.as_deref());
+            match of.end() {
+                Some(_) => said.text("pull_item_ended", &[("named", &named)]),
+                None => named,
             }
         })
         .collect();
@@ -198,16 +199,16 @@ fn pull_line(said: &Said<'_>, own: &[Kept<'_>], pull: &OpenPull) -> String {
 
 /// Whether the item of the work continues the pull request of this number: its work keeps it as its own, or the item
 /// says it continues it.
-fn continues(kept: &Kept<'_>, number: u64) -> bool {
-    let kept_as_own = own_pull(kept.work).is_some_and(|pull| pull.number == number);
-    kept_as_own || kept.item.continues == Some(Continues::Pull(number))
+fn continues(of: &Shown<'_>, number: u64) -> bool {
+    let kept_as_own = of.pull().is_some_and(|pull| pull.number == number);
+    kept_as_own || of.item().continues == Some(Continues::Pull(number))
 }
 
 /// Whether the branch has an item: it is the branch of a work the driver holds, or an item of the project says it
 /// continues it.
-fn has_item(driver: &Driver, own: &[Kept<'_>], branch: &HostBranch) -> bool {
-    let of_a_work = branch.work.is_some_and(|work| driver.work(work).is_some());
+fn has_item(driver: &Driver, own: &[Shown<'_>], branch: &HostBranch) -> bool {
+    let of_a_work = branch.work.is_some_and(|work| driver.work_listed(work).is_some());
     let continued =
-        (own.iter()).any(|kept| kept.item.continues.as_ref() == Some(&Continues::Branch(branch.name.clone())));
+        (own.iter()).any(|of| of.item().continues.as_ref() == Some(&Continues::Branch(branch.name.clone())));
     of_a_work || continued
 }

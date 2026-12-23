@@ -9,12 +9,12 @@
 
 use std::collections::BTreeMap;
 
-use decide::{Decision, End, Outsider, Pauser, Seq};
-use driver::{Driver, Kept};
+use driver::Driver;
 use serde_json::json;
 
 use super::{Said, item};
-use crate::works::{ItemChanged, actor_of, add_pause, added_by};
+use crate::ended::{Did, EndedAt, People, Shown};
+use crate::works::ItemChanged;
 
 /// One day, in milliseconds.
 const DAY_MS: u64 = 86_400_000;
@@ -202,9 +202,15 @@ fn happened(driver: &Driver, said: &Said<'_>) -> Vec<Line> {
         .works()
         .filter(|kept| kept.item.project.as_deref() == said.project)
     {
+        // A work whose records cannot be read is said in place of the whole view.
+        let Some(of) = Shown::of(driver, &kept) else {
+            continue;
+        };
+        let people = of.people();
         let mut found = Found {
             said,
-            kept,
+            item: kept.item,
+            people: &people,
             lines: &mut lines,
         };
         // default: an item no item was added over stands at the top of its project's tree.
@@ -224,7 +230,8 @@ fn happened(driver: &Driver, said: &Said<'_>) -> Vec<Line> {
 /// The lines found of one item, as they are found.
 struct Found<'a, 's> {
     said: &'a Said<'s>,
-    kept: Kept<'a>,
+    item: &'a store::Item,
+    people: &'a People,
     lines: &'a mut Vec<Line>,
 }
 
@@ -232,7 +239,7 @@ impl Found<'_, '_> {
     /// A line of the item: at this time, what happened, by whom, and why where a reason was given.
     fn push(&mut self, time: u64, what: String, by: String, why: Option<&str>) {
         let said = self.said;
-        let item = self.kept.item;
+        let item = self.item;
         let named = said.named(item.number.0, &item.title, item.project.as_deref());
         self.lines.push(Line {
             time,
@@ -244,11 +251,6 @@ impl Found<'_, '_> {
         });
     }
 
-    /// The time of the entry at this place; none where the records keep none, as a work kept before times were kept.
-    fn time(&self, at: Seq) -> Option<u64> {
-        self.kept.work.time_of(at).map(|time| time.0)
-    }
-
     /// Its adding: under which items, by whom, and the reason given, which the pause its adding wrote keeps where it
     /// wrote one.
     fn added(&mut self, parents: &[u64]) {
@@ -257,9 +259,11 @@ impl Found<'_, '_> {
             [] => said.text("recent_root", &[]),
             parents => said.text("recent_added", &[("items", &said.items(parents))]),
         };
-        let why = add_pause(self.kept.work).and_then(|pause| pause.why.clone());
-        let by = said.actor(added_by(self.kept.work).as_ref());
-        self.push(self.kept.item.added.0, what, by, why.as_deref());
+        let why = (self.people.pauses.iter())
+            .find(|pause| pause.what.adds)
+            .and_then(|pause| pause.why.clone());
+        let by = said.actor(self.people.added_by.as_ref());
+        self.push(self.item.added.0, what, by, why.as_deref());
     }
 
     /// What its work's records say happened to it: each pause and letting on but the pause its adding wrote, each text
@@ -267,84 +271,58 @@ impl Found<'_, '_> {
     /// engine.
     fn records(&mut self) {
         let said = self.said;
-        let work = self.kept.work;
-        let records = &work.records;
-        let engine = said.text("engine", &[]);
-        // An entry whose time the records do not keep was kept before times were, long before the days the view looks
-        // back over, and is no line of it.
-        for pause in records.pauses.iter().skip(usize::from(add_pause(work).is_some())) {
-            let Some(time) = self.time(pause.at) else { continue };
-            let acted = work.acted_for(pause.at);
-            let (what, by, why) = match (pause.paused, pause.by) {
-                (true, Pauser::Engine) => (said.text("course_paused", &[]), engine.clone(), pause.why.clone()),
-                (true, Pauser::Person) => {
-                    let by = said.actor(actor_of(work, pause.at).as_ref());
-                    (said.text("course_paused", &[]), by, pause.why.clone())
-                }
-                (false, _) => {
-                    let by = said.actor(acted.map(|acted| &acted.by));
-                    let why = acted.and_then(|acted| acted.why.clone());
-                    (said.text("course_resumed", &[]), by, why)
-                }
+        let people = self.people;
+        for pause in people.pauses.iter().filter(|pause| !pause.what.adds) {
+            let what = match pause.what.paused {
+                true => said.text("course_paused", &[]),
+                false => said.text("course_resumed", &[]),
             };
-            self.push(time, what, by, why.as_deref());
+            match pause.what.paused && pause.what.engine {
+                true => self.happened(pause, what, Some(said.text("engine", &[]))),
+                false => self.happened(pause, what, None),
+            }
         }
-        for written in records.written.iter().filter(|written| written.by == Outsider::Person) {
-            let Some(why) = work.acted_for(written.at).and_then(|acted| acted.why.clone()) else {
-                continue;
+        for written in &people.wrote {
+            let what = said.text("course_wrote", &[("block", written.what.as_str())]);
+            self.happened(written, what, None);
+        }
+        for cancel in &people.cancels {
+            self.happened(cancel, said.text("course_cancelled", &[]), None);
+        }
+        for reopen in &people.reopens {
+            self.happened(reopen, said.text("course_reopened", &[]), None);
+        }
+        for merge in &people.outside {
+            let pull = said.text("pull", &[("number", &merge.what.to_string())]);
+            self.happened(merge, said.text("recent_outside", &[("pull", &pull)]), None);
+        }
+        if let Some(ended) = &people.ended {
+            let what = match ended.landed {
+                true => said.text("course_merged", &[]),
+                false => self.ended_at(ended),
             };
-            let Some(time) = self.time(written.at) else { continue };
-            let what = said.text("course_wrote", &[("block", written.block.as_str())]);
-            let by = said.actor(actor_of(work, written.at).as_ref());
-            self.push(time, what, by, Some(&why));
+            self.push(ended.time, what, said.text("engine", &[]), None);
         }
-        for at in &records.cancels {
-            let Some(time) = self.time(*at) else { continue };
-            let by = said.actor(actor_of(work, *at).as_ref());
-            let why = work.why_cancelled.get(at).cloned();
-            self.push(time, said.text("course_cancelled", &[]), by, why.as_deref());
-        }
-        for at in &records.reopens {
-            let Some(time) = self.time(*at) else { continue };
-            let by = said.actor(actor_of(work, *at).as_ref());
-            let why = work.why_reopened.get(at).cloned();
-            self.push(time, said.text("course_reopened", &[]), by, why.as_deref());
-        }
-        for merge in &records.outside_merges {
-            let Some(time) = self.time(merge.at) else { continue };
-            let pull = said.text("pull", &[("number", &merge.pull.to_string())]);
-            let what = said.text("recent_outside", &[("pull", &pull)]);
-            let by = said.actor(actor_of(work, merge.at).as_ref());
-            self.push(time, what, by, merge.why.as_deref());
-        }
-        if matches!(self.kept.decision(), Decision::Ended(End::Merged))
-            && let Some(time) = decide::ended_at(End::Merged, records).and_then(|at| self.time(at))
-        {
-            let what = match records.merge_landed() {
-                Some(_) => said.text("course_merged", &[]),
-                None => self.ended_at(),
-            };
-            self.push(time, what, engine, None);
+    }
+
+    /// The line of a thing done, by `by`, else by who the records say did it. An entry whose time the records do not
+    /// keep was kept before times were, long before the days the view looks back over, and is no line of it.
+    fn happened<T>(&mut self, did: &Did<T>, what: String, by: Option<String>) {
+        if let Some(time) = did.time {
+            // default: with no one named, whoever the records say did it.
+            let by = by.unwrap_or_else(|| self.said.actor(did.by.as_ref()));
+            self.push(time, what, by, did.why.as_deref());
         }
     }
 
     /// Where a work that ended with no merge of the engine's ended: at the cell of its last run that finished, which
     /// ends its work, as a study's ends at the cell that takes its conclusion.
-    fn ended_at(&self) -> String {
+    fn ended_at(&self, ended: &EndedAt) -> String {
         let said = self.said;
-        let records = &self.kept.work.records;
-        let last = records.finished.iter().max_by_key(|finished| finished.at);
-        let started = last.and_then(|finished| records.started.iter().find(|started| started.run == finished.run));
         let unknown = said.text("unknown", &[]);
-        let (cell, title) = match started {
-            Some(started) => {
-                let title = match self.kept.cell(&started.cell) {
-                    Some(cell) => cell.title.clone(),
-                    // A cell the version the work is on does not name, or a work on none kept, has a title not known.
-                    None => unknown.clone(),
-                };
-                (started.cell.to_string(), title)
-            }
+        let (cell, title) = match &ended.cell {
+            // default: a cell the version the work is on does not name, or a work on none kept, has a title not known.
+            Some((cell, title)) => (cell.clone(), title.clone().unwrap_or_else(|| unknown.clone())),
             None => (unknown.clone(), unknown),
         };
         said.text("recent_ended", &[("cell", &cell), ("title", &title)])

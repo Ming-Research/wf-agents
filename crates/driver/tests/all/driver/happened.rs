@@ -4157,8 +4157,8 @@ fn returned_before_and_after_two_end() -> [(u64, usize); 2] {
 #[test]
 fn a_returned_round_judged_against_its_flow_reads_no_value_of_the_works_ended_between_its_rounds() {
     let [none, two] = returned_before_and_after_two_end();
-    // The third's return takes in one change the first's does not, of the architect's own work, which four readers of
+    // The third's return takes in one change the first's does not, of the architect's own work, which three readers of
     // the changed works each go over once. Nothing else is gone over for the works that ended, and no value more is read.
     let (gone_over, values) = none;
-    assert_eq!(two, (gone_over + 4, values));
+    assert_eq!(two, (gone_over + 3, values));
 }

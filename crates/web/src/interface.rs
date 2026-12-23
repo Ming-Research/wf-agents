@@ -1290,6 +1290,7 @@ fn unreadable(rejection: &PathRejection) -> Response {
 pub(crate) fn refused(refusal: &service::Refusal) -> Response {
     let (status, kept) = match refusal {
         service::Refusal::Failed(Failed::NoSuchWork(_)) => (StatusCode::NOT_FOUND, None),
+        service::Refusal::Failed(Failed::Unreadable { .. }) => (StatusCode::INTERNAL_SERVER_ERROR, None),
         service::Refusal::Failed(Failed::Stopped { kept, .. }) => (StatusCode::SERVICE_UNAVAILABLE, Some(*kept)),
         service::Refusal::Gone => (StatusCode::SERVICE_UNAVAILABLE, None),
         // A host that could not answer for now says nothing of the pull request: asked again later, it may be taken.

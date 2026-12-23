@@ -6,12 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use driver::{Driver, Kept};
+use driver::Driver;
 use serde_json::json;
 use service::Levels;
 use store::WorkNumber;
 
 use super::{Said, ago};
+use crate::ended::Shown;
 use crate::tree::{self, Listed, Node, Standing};
 use crate::works::{EveryWork, Item, State};
 
@@ -32,7 +33,7 @@ struct Read<'a> {
     said: &'a Said<'a>,
     listed: BTreeMap<u64, &'a Listed>,
     /// The works of the items, by the items' numbers.
-    kept: BTreeMap<u64, Kept<'a>>,
+    works: BTreeMap<u64, driver::Listed<'a>>,
     every: EveryWork<'a>,
     /// How many of each work's rounds and calls went past the engine's lines.
     past: BTreeMap<WorkNumber, usize>,
@@ -113,18 +114,23 @@ impl<'a> Read<'a> {
             levels,
             said,
             listed: listed.iter().map(|l| (l.item, l)).collect(),
-            kept: driver.works().map(|kept| (kept.item.number.0, kept)).collect(),
+            works: (driver.works()).map(|listed| (listed.item.number.0, listed)).collect(),
             every: EveryWork::with(driver, said.at_once(driver)),
             past,
             items: BTreeMap::new(),
         }
     }
 
+    /// The item's work; none where the driver holds no such item, or cannot read the work's records.
+    fn shown(&self, item: u64) -> Option<Shown<'a>> {
+        Shown::of(self.driver, self.works.get(&item)?)
+    }
+
     /// The item as the page works it out, worked out once; none where the driver holds no such item.
     fn item(&mut self, item: u64) -> Option<&Item> {
         if !self.items.contains_key(&item) {
-            let kept = *self.kept.get(&item)?;
-            let worked = Item::of(kept, self.driver, &self.every, self.levels, self.said.now);
+            let of = self.shown(item)?;
+            let worked = Item::of_listed(&of, self.driver, &self.every, self.levels, self.said.now);
             self.items.insert(item, worked);
         }
         self.items.get(&item)
@@ -167,15 +173,15 @@ impl<'a> Read<'a> {
     fn whole(&mut self, node: &Node, indent: &str, named: &str) -> String {
         let said = self.said;
         // default: every item the tree draws is one the driver holds, as the tree was drawn from it.
-        let Some(kept) = self.kept.get(&node.item).copied() else {
+        let Some(of) = self.shown(node.item) else {
             return String::new();
         };
-        let progress = self.progress(kept);
+        let progress = self.progress(node.item);
         // default: as above, the driver holds the item, so it is worked out.
         let Some(item) = self.item(node.item) else {
             return String::new();
         };
-        let state = said.doing(kept, &item.work, true);
+        let state = said.doing(&of, &item.work, true);
         // default: nothing happened to a work since its item was added where nothing is said to have.
         let last = item.work.last.unwrap_or(item.added);
         let still = said.text("tree_still", &[("ago", &ago(said.now.0.saturating_sub(last)))]);
@@ -189,7 +195,7 @@ impl<'a> Read<'a> {
         if !node.completed.is_empty() {
             ended.push_str(&said.text("tree_completed", &[("count", &node.completed.len().to_string())]));
         }
-        let past = match self.past.get(&kept.head.number) {
+        let past = match self.past.get(&of.head().number) {
             Some(count) => said.text("tree_past", &[("count", &count.to_string())]),
             None => String::new(),
         };
@@ -209,13 +215,15 @@ impl<'a> Read<'a> {
 
     /// Of an item whose flow only delivers, what it delivers: of the items it depends on, how many merged, how many are
     /// open, and how many of those are stuck or broken. Of any other item, nothing.
-    fn progress(&mut self, kept: Kept<'_>) -> String {
-        let delivers = self.item(kept.item.number.0).is_some_and(|item| item.work.delivers);
+    fn progress(&mut self, item: u64) -> String {
+        let delivers = self.item(item).is_some_and(|item| item.work.delivers);
         if !delivers {
             return String::new();
         }
+        let depends_on = self.works.get(&item).map(|listed| listed.item.depends_on.as_slice());
         let (mut merged, mut open, mut stuck) = (0, 0, 0);
-        for on in &kept.item.depends_on {
+        // default: the item was just worked out, so its work is among those listed.
+        for on in depends_on.unwrap_or_default() {
             match self.listed.get(&on.0).map(|listed| listed.standing) {
                 Some(Standing::Merged) => merged += 1,
                 Some(Standing::Open) => {

@@ -620,6 +620,10 @@ pub struct Calls {
     pub failed: bool,
     /// Whether the process stopped, as the plan said.
     pub dead: bool,
+    /// How many scopes were opened, and how many are open now.
+    pub scopes: (usize, usize),
+    /// How many works were loaded while a scope was open.
+    pub loaded_in_scope: usize,
 }
 
 /// The fault the store of the tests gives when it fails.
@@ -649,6 +653,8 @@ impl Failing {
             ops: Vec::new(),
             failed: false,
             dead: false,
+            scopes: (0, 0),
+            loaded_in_scope: 0,
         }));
         let store = Self {
             store,
@@ -752,6 +758,10 @@ impl Storage for Failing {
 
     fn load(&self, work: WorkNumber) -> Result<Work, store::Fault> {
         self.call(Op::Load)?;
+        {
+            let mut calls = self.calls.lock().expect("the calls are noted");
+            calls.loaded_in_scope += usize::from(calls.scopes.1 > 0);
+        }
         let mut loaded = self.store.load(work)?;
         if self.calls.lock().expect("the calls are noted").plan == (Plan::Untimed { work }) {
             loaded.moments.clear();
@@ -769,15 +779,22 @@ impl Storage for Failing {
     }
 
     fn open_scope(&mut self) -> Result<(), store::Fault> {
-        self.store.open_scope()
+        self.store.open_scope()?;
+        let mut calls = self.calls.lock().expect("the calls are noted");
+        calls.scopes = (calls.scopes.0 + 1, calls.scopes.1 + 1);
+        Ok(())
     }
 
     fn commit_scope(&mut self) -> Result<(), store::Fault> {
-        self.store.commit_scope()
+        self.store.commit_scope()?;
+        self.calls.lock().expect("the calls are noted").scopes.1 -= 1;
+        Ok(())
     }
 
     fn roll_back_scope(&mut self) -> Result<(), store::Fault> {
-        self.store.roll_back_scope()
+        self.store.roll_back_scope()?;
+        self.calls.lock().expect("the calls are noted").scopes.1 -= 1;
+        Ok(())
     }
 
     fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
@@ -905,6 +922,10 @@ impl Storage for Failing {
 
     fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
         self.store.observations(selection)
+    }
+
+    fn talk_texts(&self, item: store::ItemNumber) -> Result<Vec<(u64, String)>, store::Fault> {
+        self.store.talk_texts(item)
     }
 
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
@@ -1419,6 +1440,16 @@ pub enum Outcome<T> {
     Stopped { kept: bool },
 }
 
+/// The work the driver lists, whole: a settled one is read by naming it.
+pub fn read<'a>(d: &'a Driver, listed: &driver::Listed<'a>) -> driver::Kept<'a> {
+    (listed.kept.or_else(|| d.work(listed.head.number))).expect("the records of a work of the driver are read")
+}
+
+/// Every work of the driver, whole.
+pub fn every(d: &Driver) -> impl Iterator<Item = driver::Kept<'_>> {
+    d.works().map(|listed| read(d, &listed))
+}
+
 /// Repeats [`H::holds_what_the_driver_does`] for every work when the test ends, including works at the same
 /// revision as their last check.
 impl Drop for H {
@@ -1540,8 +1571,16 @@ impl H {
             .collect()
     }
 
+    /// The driver, to be changed. Where the harness checks what the driver does and its store does all it is asked, the
+    /// records of every settled work are let go first, as they are in an engine that runs for long: what each call
+    /// needs of them is read from the store again.
     pub fn dm(&mut self) -> &mut Driver {
-        self.driver.as_mut().expect("the driver is open")
+        let lets_go = self.checking && self.plan() == Plan::Never;
+        let driver = self.driver.as_mut().expect("the driver is open");
+        if lets_go {
+            driver.rest_with(0);
+        }
+        driver
     }
 
     /// The time of the next call; the clock moves a second on.
@@ -1910,7 +1949,7 @@ impl H {
         let d = self.d();
         State {
             items: d.works().map(|k| k.item.clone()).collect(),
-            works: d.works().map(|k| (k.head.clone(), k.work.clone())).collect(),
+            works: every(d).map(|k| (k.head.clone(), k.work.clone())).collect(),
             pending: d.pending(),
             fault: d.fault().cloned(),
             file: dump(&self.db.path),
@@ -2517,7 +2556,7 @@ impl H {
             // gives: the stretches a cause every work shares held a service's rounds, as every work's rounds read
             // whole give them; and the works of each project whose stretches of the turn reach a time, as a pass over
             // every work's stretches finds them, at the start of all and at each start and end of a stretch.
-            let rounds: Vec<driver::outage::Rounds> = (d.works())
+            let rounds: Vec<driver::outage::Rounds> = every(d)
                 .map(|k| {
                     // default: a work whose rounds cannot be read is held with none, as the driver holds a work at fault.
                     driver::outage::Rounds::of(k.head.number, k.on.outline(), k.work, Some(k.item)).unwrap_or_default()
@@ -2594,7 +2633,7 @@ impl H {
         // A call of the driver leaves no main dependency going round that did not before, whichever way it was
         // chosen or made, by walking what each item depends on.
         // An item is cancelled, for its main dependency, where a cancel of its work stands, as its records say.
-        let cancels: BTreeSet<ItemNumber> = (d.works())
+        let cancels: BTreeSet<ItemNumber> = every(d)
             .filter(|k| k.work.records.cancelled().is_some())
             .map(|k| k.head.item)
             .collect();
@@ -2647,7 +2686,7 @@ impl H {
                  depends on it is not"
             );
         }
-        for kept in d.works() {
+        for kept in every(d) {
             let number = kept.head.number;
             let shown = decisions.remove(&number).expect("the work is shown");
             // Compare with the saved work when this revision has yet to be checked.
@@ -2784,7 +2823,7 @@ impl H {
                 holding.entry(kept.item.project.clone()).or_default().insert(number);
             }
         }
-        for kept in d.works().filter(|kept| kept.on.installed()) {
+        for kept in every(d).filter(|kept| kept.on.installed()) {
             let given = kept.work.records.slot_holds.last().is_some_and(|hold| hold.holds);
             let shown = decide::decide(&kept.flow.flow, &kept.work.records);
             if given && !matches!(shown, Decision::Ended(_) | Decision::Fault(_)) {
@@ -3713,12 +3752,13 @@ pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec
 
 /// Does the act as [`perform`] does, the store armed to be cut short as `cut` says at its `n`th call counted from the
 /// act's first, and never where `cut` is none. Gives none where the store was cut, and otherwise how many calls of the
-/// store the act made.
+/// store the act made, but for the works read again: a harness that checks lets go of the records of the settled works
+/// before each act ([`H::dm`]), which are then read as the act needs them, and one that is cut holds them.
 pub fn perform_cut(h: &mut H, now: Time, act: &Act, stops: &mut Stops, cut: Option<(Cut, usize)>) -> Option<usize> {
     h.arm(cut.map_or(Plan::Never, |(cut, n)| cut.at(n)));
     let before = stops.kept + stops.not_kept + stops.deaths;
     perform(h, now, act, stops);
-    (stops.kept + stops.not_kept + stops.deaths == before).then(|| h.ops().len())
+    (stops.kept + stops.not_kept + stops.deaths == before).then(|| h.ops().iter().filter(|op| **op != Op::Load).count())
 }
 
 /// The flow's dependencies block, which the driver writes, where it has one.

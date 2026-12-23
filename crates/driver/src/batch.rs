@@ -596,7 +596,7 @@ impl Driver {
     /// Whether a return of the work asked for another call of [`ACT`] before this one: the calls of one return are made
     /// together, after the round's last return, and a return holds one batch, so a second is refused.
     pub fn batch_asked_before(&self, work: WorkNumber, call: HaltId) -> bool {
-        let Some(held) = self.works.get(&work) else {
+        let Some(held) = self.whole(work) else {
             return false;
         };
         let records = &held.work.records;
@@ -649,7 +649,7 @@ impl Driver {
     /// of the work's project, where the work has the call and its item stands at a root, on a flow whose items do; none
     /// otherwise.
     fn architect_asking(&self, asking: WorkNumber, call: HaltId) -> Option<(String, Actor)> {
-        let held = self.works.get(&asking)?;
+        let held = self.whole(asking)?;
         let run = (held.work.records.halted.iter())
             .find(|halted| halted.halt == call)?
             .run;
@@ -681,7 +681,8 @@ impl Driver {
             Ok(closings) => (closings.iter()).any(|closing| closing.work == asking && closing.call == call),
             Err(fault) => return Err(self.stop(Fault::Store(fault), false)),
         };
-        let held = self.works.get(&asking).ok_or(Failed::NoSuchWork(asking))?;
+        self.make_whole(asking)?;
+        let held = self.whole(asking).ok_or(Failed::NoSuchWork(asking))?;
         let records = &held.work.records;
         let Some(halt) = records.halted_of(call) else {
             return Err(Failed::refused(&held.flow, Refused::NoSuchHalt(call)));
@@ -751,6 +752,18 @@ impl Driver {
                 }),
             }
             batched.refused.extend(on.drawn_under(&copies.leaves));
+            // Every item the batch changes is changed with its work, whichever act named it.
+            let changed = (copies.changes.iter().map(|(item, _)| *item))
+                .chain(copies.added.iter().flat_map(|new| new.under.iter().copied()))
+                .chain(copies.observations.iter().filter_map(|(_, change)| match change {
+                    ObservationChange::TakenIn(item) => Some(*item),
+                    _ => None,
+                }));
+            for item in changed.collect::<BTreeSet<_>>() {
+                if let Err(why) = on.readable(item) {
+                    batched.refused.push(Refusal { at: None, why });
+                }
+            }
         }
         if !batched.made() {
             batched.crowded.clear();
@@ -1232,11 +1245,11 @@ fn on_copy(
     };
     let effects = match held.on.end() {
         Some(end) => {
-            let let_go = &held.flow.waits.paused.let_go;
+            let let_go = &held.brief.flow.waits.paused.let_go;
             engine::handle_ended(end, let_go, &mut held.work, taken, event)?
         }
         None => engine::handle_then(
-            &held.flow,
+            &held.brief.flow,
             &mut held.work,
             taken,
             event,
@@ -1263,7 +1276,7 @@ impl OnCopies<'_> {
                 continue;
             };
             if let Some(work) = self.driver.of_item.get(item)
-                && let Some(held) = self.driver.works.get(work)
+                && let Some(held) = self.driver.works.going(work)
                 && let Some(cell) = &held.limited
                 && held.item.project.as_deref() == Some(self.project.as_str())
                 && !held.on.stands_at_root()
@@ -1816,7 +1829,8 @@ impl OnCopies<'_> {
     /// The item of the project whose work, as the whole batch leaves it, has not ended and has the pull request as its
     /// own, or whose item continues it; none where there is no such item.
     fn pull_of_work(&self, copies: &Copies, pull: u64) -> Option<ItemNumber> {
-        let works = (self.driver.works.every_numbered())
+        // Only a work that has not ended has a pull request that is its own still.
+        let works = (self.driver.works.unsettled_numbered())
             // default: a work no act of the batch reached is as the driver holds it.
             .map(|(number, held)| copies.works.get(number).unwrap_or(held))
             .chain(copies.added.iter().map(|new| &new.held));
@@ -1907,12 +1921,21 @@ impl OnCopies<'_> {
         Some(held.item.project.as_deref())
     }
 
-    /// Refused where there is no such item, or it is of another project or of none.
+    /// Refused where there is no such item, or it is of another project or of none, or the records of its work cannot be
+    /// read, by which an act on it is judged.
     fn own(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
         match self.project_of(copies, item) {
             None => Err(BatchRefused::Failed(Failed::NoSuchItem(item))),
-            Some(Some(project)) if project == self.project => Ok(()),
+            Some(Some(project)) if project == self.project => self.readable(item),
             Some(_) => Err(BatchRefused::OutOfReach(OutOfReach::OtherProject(item))),
+        }
+    }
+
+    /// Refused where the records of the item's work cannot be read.
+    fn readable(&self, item: ItemNumber) -> Result<(), BatchRefused> {
+        match self.driver.of_item.get(&item) {
+            Some(work) => self.driver.make_whole(*work).map_err(BatchRefused::Failed),
+            None => Ok(()),
         }
     }
 
@@ -1988,7 +2011,7 @@ impl OnCopies<'_> {
             return Some(&new.held);
         }
         let work = self.driver.of_item.get(&item)?;
-        copies.works.get(work).or_else(|| self.driver.works.get(work))
+        copies.works.get(work).or_else(|| self.driver.whole(*work))
     }
 
     /// The items as changes of them are judged, as the acts so far leave them: what the acts changed of an item and its

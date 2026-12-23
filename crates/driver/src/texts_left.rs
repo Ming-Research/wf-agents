@@ -6,6 +6,7 @@ use std::fmt;
 use work::{Ask, Back, Halt, Text, Work};
 
 use crate::Driver;
+use crate::works::Seen;
 
 /// Bytes of the long texts of every work that are left in the store, and of the requests of calls, which are held.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,15 +33,25 @@ impl Driver {
     /// text.
     pub fn texts_left(&self) -> TextsLeft {
         let mut left = TextsLeft::default();
-        for held in self.works.every() {
-            left.add(&held.work);
+        for seen in self.works.every_seen() {
+            match seen {
+                Seen::Whole(held) => left.add(&held.work),
+                Seen::Left(_, of) => left.sum(of.texts),
+            }
         }
         left
     }
 }
 
 impl TextsLeft {
-    fn add(&mut self, work: &Work) {
+    /// Adds what a work whose records are let go leaves in the store: its calls' requests are held no more.
+    fn sum(&mut self, other: TextsLeft) {
+        self.versions += other.versions;
+        self.results += other.results;
+        self.handed += other.handed;
+    }
+
+    pub(crate) fn add(&mut self, work: &Work) {
         let stored = |text: &Text| if text.is_stored() { text.len() } else { 0 };
         self.versions += work.contents.values().map(stored).sum::<usize>();
         self.results += work.results.values().map(stored).sum::<usize>();

@@ -10,13 +10,14 @@ use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use decide::RunId;
-use driver::{Driver, history::Tally};
+use driver::Driver;
 use serde::{Deserialize, Serialize};
 use service::Handle;
 use work::{Time, Work};
 
 use super::WaitReason;
 use super::part::{Cause, Ended, Of, Part, Parts};
+use super::taken::{BesideKind, Reading, Taken};
 use crate::interface::{fail, refused};
 use crate::works::{Broken, Failure, Spent};
 
@@ -150,13 +151,14 @@ fn page(driver: &Driver, parts: &mut Parts, now: Time, window: Window) -> Result
         ..Page::default()
     };
     for id in parts.reaching(Some(from)) {
-        let part = &parts.kept[&id].2;
+        let part = parts.part(id);
         if part.work_added >= until {
             continue;
         }
-        let kept = driver.work(id).ok_or_else(|| Broken(format!("{id} has no records")))?;
-        let tally = driver.tally(id).ok_or_else(|| Broken(format!("{id} has no tally")))?;
-        let series = series(part, kept.work, tally, from, until)?;
+        let Some(taken) = Taken::read(driver, id, part, from)? else {
+            continue;
+        };
+        let series = series(part, &taken, from, until);
         if series.merged.is_some()
             || !series.charges.is_empty()
             || !series.agents.is_empty()
@@ -175,7 +177,7 @@ fn fresh(s: &Spent) -> u64 {
     s.input_tokens + s.cache_written_tokens + s.unsplit_tokens
 }
 
-fn why(reason: &work::Why) -> Option<&'static str> {
+pub(super) fn why(reason: &work::Why) -> Option<&'static str> {
     use work::Why;
     Some(match reason {
         Why::Limit { .. } => "Limit",
@@ -193,29 +195,20 @@ fn why(reason: &work::Why) -> Option<&'static str> {
     })
 }
 
-fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Result<Series, Broken> {
+fn series(part: &Part, taken: &Taken, from: u64, until: u64) -> Series {
     let mut data = Series {
         work: part.work,
         item: part.item,
         project: part.project.clone(),
-        pull_url: work.pulls.last().map(|p| p.url.clone()),
+        pull_url: taken.pull_url.clone(),
         ..Series::default()
     };
     let within = |at| from <= at && at < until;
     let span = part.in_span(Some(from));
-    let time = |place| {
-        work.time_of(place)
-            .map(|t| t.0)
-            .ok_or_else(|| Broken(format!("{} has an entry without a time", store::WorkNumber(part.work))))
-    };
     let mut pings = BTreeMap::<u64, u32>::new();
-    for ping in &work.pinged[work
-        .pinged
-        .partition_point(|r| work.time_of(r.at).is_some_and(|t| t.0 < from))..]
-    {
-        let at = time(ping.at)?;
-        if within(at) {
-            *pings.entry(at).or_default() += ping.spent.compactions
+    for ping in taken.beside_from(from) {
+        if within(ping.at) && matches!(ping.kind, BesideKind::Ping { .. }) {
+            *pings.entry(ping.at).or_default() += ping.compactions
         }
     }
     for &(at, kind, spent) in span.beside {
@@ -292,9 +285,9 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
                 Vec::new(),
             ))
         }
-        let key = (RunId(run.run), r.number);
-        // default: an engine round did not use a program session.
-        let k = work.spent.get(&key).map_or(0, |s| s.compactions);
+        let took = taken.round(i, index);
+        // default: a round of which nothing was kept used no program session.
+        let k = took.map_or(0, |took| took.compactions);
         data.charges.push((
             at,
             s.usd_micros,
@@ -305,54 +298,46 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
             s.output_tokens,
             s.uncounted,
         ));
-        let Some(tries) = tally.detail().tries.get(&key) else {
+        // A round of the engine's own has no try, and is no agent's.
+        let Some((took, on)) = took.and_then(|took| Some((took, took.on.as_ref()?))) else {
             continue;
         };
-        let Some(&last) = tries.last() else { continue };
-        let program = &work.ran[last].on.program;
-        let first = (
-            r.began,
-            *tally
-                .detail()
-                .started
-                .get(&key.0)
-                .ok_or_else(|| Broken(format!("{} has a round without a run", store::WorkNumber(part.work))))?,
-            r.number,
-        );
-        let sessions = &tally.used().sessions;
-        let change = sessions
-            .get(sessions.partition_point(|session| session.first < first))
-            .filter(|session| session.first == first)
-            .and_then(|session| session.why.as_ref())
-            .and_then(why);
-        let added = tally.measures(work, key.0, key.1).map(|m| m.added);
         data.agents.push((
             at,
-            program.clone(),
+            on.program.clone(),
             s.cached_tokens,
             fresh(&s),
-            added,
+            took.added,
             k,
-            change,
-            tally.line_of_round(key.0, key.1).is_some(),
+            took.change,
+            took.line,
             s.uncounted == 0,
         ));
     }
     let merged = match &part.ending {
-        Some(Ended::Merged { at, from, spent }) if within(*at) => Some((*at, *from, *spent)),
+        Some(Ended::Merged { at, spent, .. }) if within(*at) => {
+            taken.merged.as_ref().map(|merged| (*at, *spent, merged))
+        }
         _ => None,
     };
-    let times = checks(
-        work,
-        if merged.is_some() { 0 } else { from },
-        until,
-        from,
-        &mut data.checks,
-    )?;
-    if let Some((at, start, spent)) = merged {
-        data.merged = Some(merge(part, work, at, start, spent, times)?)
+    let since = if merged.is_some() { 0 } else { from };
+    let times = checks(taken.readings_from(since), until, from, &mut data.checks);
+    if let Some((at, spent, merged)) = merged {
+        data.merged = Some(Merge {
+            at,
+            pull: part.pull,
+            queue: merged.queue,
+            fast: times.fast,
+            full: times.full.and_then(|(_, d)| d),
+            spent,
+            elapsed: merged.elapsed,
+            delivery: merged.delivery,
+            agent: merged.agent,
+            programs: merged.programs.clone(),
+            compactions: merged.compactions,
+        })
     }
-    Ok(data)
+    data
 }
 
 #[derive(Default)]
@@ -361,9 +346,10 @@ struct Durations {
     full: Option<(u64, Option<u64>)>,
 }
 
-#[derive(Default)]
-struct Request {
-    at: u64,
+/// What the readings of the runs of one request of checks say together.
+#[derive(Clone, Default)]
+pub(super) struct Request {
+    pub(super) at: u64,
     first: Option<u64>,
     last: Option<u64>,
     incomplete: bool,
@@ -372,9 +358,29 @@ struct Request {
 }
 
 impl Request {
-    fn include(&mut self, at: u64, r: &work::Reading) {
-        self.at = self.at.max(at);
-        self.incomplete |= r.jobs.is_empty();
+    /// What one reading says.
+    pub(super) fn of(at: u64, r: &work::Reading) -> Request {
+        let mut request = Request {
+            at,
+            incomplete: r.jobs.is_empty(),
+            ..Request::default()
+        };
+        request.jobs(r);
+        request
+    }
+
+    /// With what a later reading of the same request says.
+    fn include(&mut self, other: &Request) {
+        // default: the first timed job of the readings sets the start of the request, and the last its end.
+        self.first = self.first.into_iter().chain(other.first).min();
+        self.last = self.last.max(other.last);
+        self.at = self.at.max(other.at);
+        self.incomplete |= other.incomplete;
+        self.failed.extend(other.failed.iter().cloned());
+        self.run = self.run.or(other.run);
+    }
+
+    fn jobs(&mut self, r: &work::Reading) {
         for job in &r.jobs {
             if job.passed == Some(false) {
                 self.failed
@@ -405,31 +411,18 @@ impl Request {
 }
 
 /// One full check can have parallel workflows. Count it at its last reading and span their jobs.
-fn checks(work: &Work, since: u64, until: u64, from: u64, out: &mut Vec<Check>) -> Result<Durations, Broken> {
-    let mut requests = BTreeMap::new();
+fn checks(readings: &[Reading], until: u64, from: u64, out: &mut Vec<Check>) -> Durations {
+    let mut requests: BTreeMap<usize, (bool, Request)> = BTreeMap::new();
     let mut seen = BTreeSet::new();
-    let begin = work
-        .timed
-        .partition_point(|e| work.time_of(e.at).is_some_and(|t| t.0 < since));
-    for timed in &work.timed[begin..] {
-        let r = &timed.reading;
-        let full = match r.source {
-            work::Source::Fast => false,
-            work::Source::Full => true,
-            _ => continue,
-        };
-        let at = work
-            .time_of(timed.at)
-            .ok_or_else(|| Broken("A CI reading has no time".to_string()))?
-            .0;
-        if at >= until || r.run.is_some_and(|run| !seen.insert(run)) {
+    for reading in readings {
+        if reading.says.at >= until || reading.run.is_some_and(|run| !seen.insert(run)) {
             continue;
         }
-        let key = (full, &r.asking, &r.commit, r.again, (!full).then_some(&r.workflow));
-        requests.entry(key).or_insert_with(Request::default).include(at, r)
+        let request = requests.entry(reading.request);
+        (request.or_insert_with(|| (reading.full, Request::default())).1).include(&reading.says)
     }
     let mut times = Durations::default();
-    for ((full, ..), request) in requests {
+    for (full, request) in requests.into_values() {
         if full {
             if times.full.is_none_or(|(at, _)| request.at >= at) {
                 times.full = Some((request.at, request.duration()))
@@ -441,7 +434,7 @@ fn checks(work: &Work, since: u64, until: u64, from: u64, out: &mut Vec<Check>) 
             out.push((request.at, full, request.failed.into_iter().collect(), request.run))
         }
     }
-    Ok(times)
+    times
 }
 
 /// Concurrency within a work counts once.
@@ -456,101 +449,103 @@ fn length(mut intervals: Vec<(u64, u64)>) -> u64 {
     total
 }
 
-fn merge(
-    part: &Part,
-    work: &Work,
-    at: u64,
-    start: Option<u64>,
-    spent: Spent,
-    times: Durations,
-) -> Result<Merge, Broken> {
-    let mut programs = BTreeSet::new();
-    let mut active = Vec::new();
-    let mut incomplete = false;
-    let ends: BTreeMap<_, _> = work
-        .measured
-        .iter()
-        .map(|m| ((m.run, m.round, m.attempt), m.at))
-        .collect();
-    for ran in &work.ran {
-        let Some(a) = work.time_of(ran.at) else {
-            incomplete = true;
-            continue;
-        };
-        if a.0 > at {
-            continue;
-        }
-        programs.insert(ran.on.program.clone());
-        let Some(b) = ends
-            .get(&(ran.run, ran.round, ran.attempt))
-            .and_then(|end| work.time_of(*end))
-        else {
-            incomplete = true;
-            continue;
-        };
-        if b < a {
-            incomplete = true;
-            continue;
-        }
-        // default: with no recorded first round there is no lower boundary to clip to.
-        active.push((start.map_or(a.0, |s| a.0.max(s)), b.0.min(at)))
-    }
-    let elapsed = start.and_then(|t| at.checked_sub(t));
-    let agent = (!incomplete && !active.is_empty() && elapsed.is_some()).then(|| length(active.clone()));
-    let spans = |cause| {
-        part.stops
+/// What the merge of a work took, as its records tell it.
+#[derive(Clone)]
+pub(super) struct Merged {
+    queue: Option<u64>,
+    elapsed: Option<u64>,
+    delivery: Option<u64>,
+    agent: Option<u64>,
+    programs: BTreeSet<String>,
+    compactions: u64,
+}
+
+impl Merged {
+    /// Of the work merged at `at`, whose first round began at `start`.
+    pub(super) fn of(part: &Part, work: &Work, at: u64, start: Option<u64>) -> Result<Merged, Broken> {
+        let mut programs = BTreeSet::new();
+        let mut active = Vec::new();
+        let mut incomplete = false;
+        let ends: BTreeMap<_, _> = work
+            .measured
             .iter()
-            .flatten()
-            .filter(move |s| s.cause == Cause::Wait(cause))
-            // default: a wait keeps its own start when the first round is unknown.
-            .map(|s| (start.map_or(s.from, |a| a.max(s.from)), s.until.min(at)))
-            .collect::<Vec<_>>()
-    };
-    let queue = part.stops.as_ref().map(|_| length(spans(WaitReason::Turn)));
-    let delivery = elapsed.and_then(|ms| {
-        part.stops.as_ref()?;
-        let paused = spans(WaitReason::Paused);
-        if paused.is_empty() {
-            return Some(ms);
+            .map(|m| ((m.run, m.round, m.attempt), m.at))
+            .collect();
+        for ran in &work.ran {
+            let Some(a) = work.time_of(ran.at) else {
+                incomplete = true;
+                continue;
+            };
+            if a.0 > at {
+                continue;
+            }
+            programs.insert(ran.on.program.clone());
+            let Some(b) = ends
+                .get(&(ran.run, ran.round, ran.attempt))
+                .and_then(|end| work.time_of(*end))
+            else {
+                incomplete = true;
+                continue;
+            };
+            if b < a {
+                incomplete = true;
+                continue;
+            }
+            // default: with no recorded first round there is no lower boundary to clip to.
+            active.push((start.map_or(a.0, |s| a.0.max(s)), b.0.min(at)))
         }
-        if incomplete {
-            return None;
-        }
-        let running = length(active.clone());
-        active.extend(paused);
-        ms.checked_sub(length(active) - running)
-    });
-    let mut compactions = 0;
-    for run in &part.runs {
-        for round in &run.rounds {
-            if round.ended.is_some_and(|end| end <= at)
-                && let Some(s) = work.spent.get(&(RunId(run.run), round.number))
-            {
-                compactions += u64::from(s.compactions)
+        let elapsed = start.and_then(|t| at.checked_sub(t));
+        let agent = (!incomplete && !active.is_empty() && elapsed.is_some()).then(|| length(active.clone()));
+        let spans = |cause| {
+            part.stops
+                .iter()
+                .flatten()
+                .filter(move |s| s.cause == Cause::Wait(cause))
+                // default: a wait keeps its own start when the first round is unknown.
+                .map(|s| (start.map_or(s.from, |a| a.max(s.from)), s.until.min(at)))
+                .collect::<Vec<_>>()
+        };
+        let queue = part.stops.as_ref().map(|_| length(spans(WaitReason::Turn)));
+        let delivery = elapsed.and_then(|ms| {
+            part.stops.as_ref()?;
+            let paused = spans(WaitReason::Paused);
+            if paused.is_empty() {
+                return Some(ms);
+            }
+            if incomplete {
+                return None;
+            }
+            let running = length(active.clone());
+            active.extend(paused);
+            ms.checked_sub(length(active) - running)
+        });
+        let mut compactions = 0;
+        for run in &part.runs {
+            for round in &run.rounds {
+                if round.ended.is_some_and(|end| end <= at)
+                    && let Some(s) = work.spent.get(&(RunId(run.run), round.number))
+                {
+                    compactions += u64::from(s.compactions)
+                }
             }
         }
-    }
-    for ping in work.pinged.iter() {
-        let when = work
-            .time_of(ping.at)
-            .ok_or_else(|| Broken(format!("{} has a ping without a time", store::WorkNumber(part.work))))?;
-        if when.0 <= at {
-            compactions += u64::from(ping.spent.compactions)
+        for ping in work.pinged.iter() {
+            let when = work
+                .time_of(ping.at)
+                .ok_or_else(|| Broken(format!("{} has a ping without a time", store::WorkNumber(part.work))))?;
+            if when.0 <= at {
+                compactions += u64::from(ping.spent.compactions)
+            }
         }
+        Ok(Merged {
+            queue,
+            elapsed,
+            delivery,
+            agent,
+            programs,
+            compactions,
+        })
     }
-    Ok(Merge {
-        at,
-        pull: part.pull,
-        queue,
-        fast: times.fast,
-        full: times.full.and_then(|(_, d)| d),
-        spent,
-        elapsed,
-        delivery,
-        agent,
-        programs,
-        compactions,
-    })
 }
 
 #[cfg(test)]

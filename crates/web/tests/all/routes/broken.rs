@@ -5,6 +5,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use decide::{BlockId, Pauser};
 use engine::{Came, Effect, Event};
@@ -22,17 +23,26 @@ use crate::routes::{
 };
 
 /// What the store cannot give of the first work's history.
-enum MissingWorkData {
+pub(super) enum MissingWorkData {
     Given,
     Times,
     TimesBefore(Time),
     RemarkTime,
+    /// The works are given whole until the test says that this one is given no more, and then not at all.
+    Refused(Arc<Refusing>),
+}
+
+/// The work a store does not give once the test says so, and how many works were loaded.
+pub(super) struct Refusing {
+    pub(super) work: WorkNumber,
+    pub(super) refuses: AtomicBool,
+    pub(super) loads: AtomicUsize,
 }
 
 /// A store that gives the first work without one part needed to read its history.
-struct Unreadable {
-    store: Store,
-    missing: MissingWorkData,
+pub(super) struct Unreadable {
+    pub(super) store: Store,
+    pub(super) missing: MissingWorkData,
 }
 
 impl Storage for Unreadable {
@@ -92,15 +102,21 @@ impl Storage for Unreadable {
 
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         let mut loaded = self.store.load(work)?;
-        if work == WorkNumber(2) {
-            match self.missing {
+        if let MissingWorkData::Refused(refusing) = &self.missing {
+            refusing.loads.fetch_add(1, Ordering::Relaxed);
+            if work == refusing.work && refusing.refuses.load(Ordering::Relaxed) {
+                return Err(Fault::Database("the disk gives no more of it".to_string()));
+            }
+        } else if work == WorkNumber(2) {
+            match &self.missing {
                 MissingWorkData::Given => loaded.given.clear(),
                 MissingWorkData::Times => loaded.moments.clear(),
-                MissingWorkData::TimesBefore(kept) => loaded.moments.retain(|moment| moment.at >= kept),
+                MissingWorkData::TimesBefore(kept) => loaded.moments.retain(|moment| moment.at >= *kept),
                 MissingWorkData::RemarkTime => {
                     // Put only the remark outside the times the work keeps.
                     loaded.remarks[0].at = decide::Seq(loaded.moments[0].from.0 - 1);
                 }
+                MissingWorkData::Refused(_) => {}
             }
         }
         Ok(loaded)
@@ -241,6 +257,10 @@ impl Storage for Unreadable {
 
     fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
         self.store.observations(selection)
+    }
+
+    fn talk_texts(&self, item: store::ItemNumber) -> Result<Vec<(u64, String)>, store::Fault> {
+        self.store.talk_texts(item)
     }
 
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, Fault> {

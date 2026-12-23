@@ -67,8 +67,9 @@ fn of(driver: &Driver, project: &str, from: Option<u64>) -> ItemTexts {
     // default: with no item named to begin at, the page begins at the first.
     let from = from.unwrap_or(0);
     let mut going: Vec<Kept<'_>> = (driver.works())
-        .filter(|kept| kept.item.project.as_deref() == Some(project))
-        .filter(|kept| kept.item.number.0 >= from && !matches!(kept.decision(), decide::Decision::Ended(_)))
+        .filter(|listed| listed.item.project.as_deref() == Some(project))
+        .filter(|listed| listed.item.number.0 >= from && listed.end.is_none())
+        .filter_map(|listed| listed.kept)
         .collect();
     going.sort_by_key(|kept| kept.item.number);
     page(going.into_iter().map(|kept| item_text(&kept)))
