@@ -580,6 +580,9 @@ for arg in "$@"; do
     prev=$arg
 done
 cat > "$log/$n.stdin"
+# The record of the start is whole once its input is read: `$n.whole` is made last, and a reader counts a start only once
+# that file is there, so it never reads a record that is still being written.
+: > "$log/$n.whole"
 if [ -z "$resume" ]; then
     printf '{{"session":"stand-in-%s"}}\n' "$n"
 fi
@@ -689,6 +692,55 @@ fn starts_that_run_at_once_each_take_a_number_of_their_own() {
         let taken = (1..).take_while(|n| calls.join(format!("{n}.args")).exists()).count();
         assert_eq!(taken, STARTS, "round {round}: {STARTS} starts took {taken} numbers");
     }
+}
+
+// A start whose record is still being written is not counted, and it hides no start after it. The first start takes
+// number 1 and holds its standard input open, as a round's input is while the engine writes it, so its record is not
+// whole yet; the second start runs to its end and is counted alone, until the first's input is closed.
+#[test]
+fn a_start_still_being_written_is_not_counted_and_hides_none_after_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let calls = dir.path().join(CALLS);
+    std::fs::create_dir_all(&calls).expect("the directory of the calls is made");
+    let program = script(dir.path(), &calls);
+    let start = |input: std::process::Stdio| {
+        std::process::Command::new(&program)
+            .args(["--model", "m", "--calls"])
+            .arg(dir.path().join("hook"))
+            .current_dir(dir.path())
+            .stdin(input)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("the script starts")
+    };
+    let mut first = start(std::process::Stdio::piped());
+    let input = first.stdin.take().expect("the input is piped");
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while !calls.join("1.env").exists() {
+        assert!(std::time::Instant::now() < until, "the first start kept no environment");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    start(std::process::Stdio::null())
+        .wait()
+        .expect("the second start ends");
+    assert_eq!(
+        whole_starts(&calls),
+        vec![2],
+        "the start still being written is counted"
+    );
+    assert_eq!(
+        unfinished_starts(&calls),
+        vec![1],
+        "the start still being written is not said"
+    );
+    drop(input);
+    first.wait().expect("the first start ends");
+    assert_eq!(
+        whole_starts(&calls),
+        vec![1, 2],
+        "a start is counted once its record is whole"
+    );
 }
 
 /// The trial flow's loop, the account [`ACCOUNT`] in use, its rounds run with the stand-in, registered beside Claude's
@@ -833,7 +885,8 @@ async fn each_round_is_given_the_context_to_compact_at_of_the_level_it_runs_at()
         plans.push(work);
     }
     let compact = |n: usize| Given::of(&real, n).after("--compact-at").map(str::to_string);
-    let plans: Vec<Option<String>> = (1..=starts(&real))
+    let plans: Vec<Option<String>> = starts(&real)
+        .into_iter()
         .filter(|n| Given::of(&real, *n).stdin.lines().any(|line| line == "# Plan"))
         .map(compact)
         .collect();
@@ -980,25 +1033,53 @@ impl Given {
     }
 }
 
-/// How many starts of the program its script kept.
-fn starts(real: &Real) -> usize {
+/// The numbers of the starts whose record is whole in the calls directory, in order: a start counts once its script has
+/// made its `<n>.whole` file.
+fn whole_starts(calls: &Path) -> Vec<usize> {
+    let mut whole: Vec<usize> = std::fs::read_dir(calls)
+        .expect("the directory of the calls")
+        .filter_map(|entry| {
+            let name = entry.expect("an entry").file_name().into_string().ok()?;
+            name.strip_suffix(".whole")?.parse().ok()
+        })
+        .collect();
+    whole.sort_unstable();
+    whole
+}
+
+/// The numbers of the starts that have taken their number and not yet made their `<n>.whole` file, in order.
+fn unfinished_starts(calls: &Path) -> Vec<usize> {
     (1..)
-        .take_while(|n| calls(real).join(format!("{n}.args")).exists())
-        .count()
+        .take_while(|n| calls.join(format!("{n}.start")).exists())
+        .filter(|n| !calls.join(format!("{n}.whole")).exists())
+        .collect()
+}
+
+/// The numbers of the starts of the program whose record its script kept whole, in order.
+fn starts(real: &Real) -> Vec<usize> {
+    whole_starts(&calls(real))
 }
 
 /// The number of the one start of the program the script kept of which `which` holds.
 fn start_of(real: &Real, which: impl Fn(&Given) -> bool) -> usize {
-    let found: Vec<usize> = (1..=starts(real)).filter(|n| which(&Given::of(real, *n))).collect();
+    let found: Vec<usize> = starts(real)
+        .into_iter()
+        .filter(|n| which(&Given::of(real, *n)))
+        .collect();
     let [one] = found[..] else {
-        panic!("{} starts of the kind, not one", found.len())
+        panic!(
+            "{} starts of the kind, not one; started and not whole: {:?}",
+            found.len(),
+            unfinished_starts(&calls(real))
+        )
     };
     one
 }
 
 /// The numbers of the starts of the program the script kept whose arguments name the flag.
 fn starts_with(real: &Real, flag: &str) -> Vec<usize> {
-    (1..=starts(real))
+    starts(real)
+        .into_iter()
         .filter(|n| Given::of(real, *n).args.iter().any(|a| a == flag))
         .collect()
 }
@@ -1158,7 +1239,10 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
     assert_eq!(forked.took.cached_tokens, 1_000);
     assert_eq!((forked.took.usd_micros, forked.took.unpriced), (0, true));
     let [fork] = starts_with(&real, "--fork")[..] else {
-        panic!("one fork ran")
+        panic!(
+            "one fork ran; started and not whole: {:?}",
+            unfinished_starts(&calls(&real))
+        )
     };
     let forked = Given::of(&real, fork);
     assert_eq!(forked.after("--resume"), Some("stand-in-1"), "{:?}", forked.args);
@@ -1193,7 +1277,10 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
         .expect("the ping ends")
         .expect("it says how it ended");
     let [ping] = starts_with(&real, "--refuse-tools")[..] else {
-        panic!("one ping ran")
+        panic!(
+            "one ping ran; started and not whole: {:?}",
+            unfinished_starts(&calls(&real))
+        )
     };
     assert_eq!(Given::of(&real, ping).after("--resume"), Some("stand-in-1"));
     for (n, start) in [(plan, "plan"), (build, "build"), (fork, "fork"), (ping, "ping")] {
@@ -1378,11 +1465,13 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
         "{anew:?}"
     );
     // The build's second run is the stand-in's one start of the engineer's line: the review is another line's.
-    let builds: Vec<usize> = (1..=starts(&real))
+    let builds: Vec<usize> = starts(&real)
+        .into_iter()
         .filter(|n| !Given::of(&real, *n).stdin.lines().any(|line| line == "# Review"))
         .collect();
     let [build] = builds[..] else {
-        let heads: Vec<String> = (1..=starts(&real))
+        let heads: Vec<String> = starts(&real)
+            .into_iter()
             .map(|n| {
                 Given::of(&real, n)
                     .stdin
@@ -1392,7 +1481,11 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
                     .join(" | ")
             })
             .collect();
-        panic!("{} starts of the build, not one: {heads:?}", builds.len())
+        panic!(
+            "{} starts of the build, not one: {heads:?}; started and not whole: {:?}",
+            builds.len(),
+            unfinished_starts(&calls(&real))
+        )
     };
     let given = Given::of(&real, build);
     assert_eq!(given.after("--resume"), None, "{:?}", given.args);
@@ -1507,9 +1600,13 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_ho
     real.until(|real| ended(&real.decision(work))).await;
     // Each of the flow's three rounds starts the program at least once.
     let starts = starts(&real);
-    assert!(starts >= 3, "{starts} starts of the program");
+    assert!(
+        starts.len() >= 3,
+        "{starts:?} starts of the program; started and not whole: {:?}",
+        unfinished_starts(&calls(&real))
+    );
     let login = logins.dir("plan").display().to_string();
-    for n in 1..=starts {
+    for n in starts {
         let env = Given::of(&real, n).env;
         assert_eq!(
             env.get(HOME),
@@ -1562,7 +1659,7 @@ async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_a
         why.contains("the login directory of plan is gone: sign the program in again"),
         "{why}"
     );
-    assert_eq!(starts(&real), 0, "the program was run");
+    assert!(!calls(&real).join("1.start").exists(), "the program was run");
 }
 
 // A call made under an account of a program that says nothing of its usage in its stream and has a start of its own to

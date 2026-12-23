@@ -44,23 +44,72 @@ took 6 numbers) and passed on the new one. The fork test's body, run 3,600 times
 passed every time; the same body run in three tests at once, before the fix, failed in two of the three within 31
 seconds.
 
-## Two windows of the readers, not seen
+## The two windows of the readers
 
-The test reads the script's files while the review round, a start of another line, may still be starting. Reading the
-starts has two windows the fix does not close:
+The test reads the script's files while a start of another line, the review round, may still be writing them: the loop
+starts it when the build ends, beside the fork the test then asks for. Reading the starts had two windows the change
+above does not close:
 
 1. `starts()` counts numbers while `n.args` exists, one after another. A start that has taken a number below the
-   fork's and not yet written its `n.args` makes the count stop before the fork, and `starts_with("--fork")` then
-   finds no fork (the test panics with "one fork ran").
+   fork's and not yet written its `n.args` makes the count stop before the fork ("one fork ran").
 2. `Given::of` reads `n.env` with `expect`. A start that has written `n.args` and not yet created `n.env` makes it
-   panic.
+   panic ("the environment is kept").
 
-Neither was seen in 3,600 runs after the fix (six tests of 600 rounds at once), so neither is fixed: a defect not seen
-is not fixed. If a later failure of this test or of another that reads the starts says "one fork ran", or "the
-environment is kept", it is one of these. To confirm, run the test body in a loop on CI as the 3,600 runs were, and on
-failure print `starts()`, and for each number which of `n.start`, `n.args`, `n.env` and `n.stdin` exist; a number with
-`n.start` and no `n.args` is the first window, one with `n.args` and no `n.env` the second. The fix then is to make
-a start's files appear whole before any reader counts it, or to read only the starts that have ended.
+Neither was seen in the 3,600 runs above, so neither was changed then. The second was seen on 2026-12-23: the fork test
+failed with "the environment is kept: NotFound" in `all-rust-tests` (run 51343591137) and passed on a rerun of the same
+commit (run 51344959545).
+
+## Seen again with a pause in the review's start (2026-12-23, fast workflow, the fork test alone)
+
+A pause in every start does not show either window: two commits with a 3 s pause in every start, one after the number
+is taken (863ba53a001a, runs 51349325307 and 51349331448) and one between `n.args` and `n.env` (4e6f17e9066c, runs
+51349336147 and 51349342018), passed all four runs, because the fork is held back as long as the review is. The pause
+has to fall on the review's start alone: here, on a start whose arguments name none of `--fork`, `--resume` and
+`--refuse-tools` (the plan's and the review's; the test waits for the plan's).
+
+| probe | pause | result |
+|---|---|---|
+| 49137ca60d03 | 3 s between `n.args` and `n.env` | failed: "the environment is kept: NotFound", at start 4, not the fork's (run 51350110238) |
+| 3b074fe5df41 | 3 s between the number and `n.args`, the fork taking its number 1 s late | failed: "one fork ran" (run 51350617046) |
+| c112b7da3258 | both, with the change below | passed (run 51350621818) |
+| 2fcdc5a55a16 | none, with the change below | the ten tests of `real::program` that run the script passed (run 51350626801) |
+| 2a8a551d6829, the pre-change script | 3 s between `n.args` and `n.env`, on the review's start | failed: "the environment is kept: NotFound" (run 51352195974) |
+| 6579bce565a9, the pre-change script | fork 1 s late, and 3 s between the number and `n.args`, on the review's start | failed: "one fork ran" (run 51353160835) |
+| c3688807bdd7, the change | both pauses | passed (run 51352191161) |
+
+The probes of the last three rows are commits of this work that are on no branch. The run numbers of the first two rows
+were recorded by the probe's author; both are in the fast workflow's records, and their results were not read again.
+
+## The change
+
+The script makes `n.whole` last, after it has read the start's standard input, so a start is whole once that file is
+there. The readers count only the starts that have `n.whole`, in the order of their numbers. A start that has taken its
+number and not yet made the file is passed over, and the readers do not wait for it. A reader that fails names the
+starts that have a number and no `n.whole`. What the test asks about (the plan's, the build's, the fork's and the
+ping's starts) has ended or printed its return by then, so the fork test does not wait for the review.
+
+The exact checks of the fork test (exactly one fork, exactly one ping, exactly one build, none refused) count only the
+starts that are whole. A start still in flight at the read is not counted by them. The refused-fork checks rest on the
+engine's refusal, which returns before any program starts (`ForkFailed::before_start`, crates/carry/src/agents.rs). Should
+a refused fork's program start anyway, a start still in flight at the read is counted by the later exactly-one-fork
+check once its record is whole. Only a start whose standard input stays open is missed by all checks, because its record
+is then never whole: `push()` in crates/carry/src/process.rs closes the pipe unless it is kept open, and the script
+reads its input to the end before it writes `n.whole`.
+
+The test `a_start_still_being_written_is_not_counted_and_hides_none_after_it` holds a start's standard input open, so
+its record is not whole, and runs a second start to its end. With the counting of the arguments files it fails: the
+first start is counted, `[1, 2]` against `[2]` (run 51352185705). With the change it passes, in 0.018 s and 0.027 s
+(run 51352202499).
+
+The change passed the fork test with both pauses (run 51352191161), and the fast workflow's checks on the change without
+pauses: the new test and the fork test, lint, rust-workspace-lint and all-rust-tests (run 51352202499).
+
+The messages of two other failures of this test (runs 51278647236 and 51327800965) were not read: the records keep the
+runs, not their messages. Observation 1717 records another failure, in a group run (run 46569711727), where the fork it
+found had the review's standard input.
+
+The rate of the failure after the change was not measured. At one in 150 to 300 runs, a loop would need about a
+thousand runs of the test body; the change is judged by the two pauses above.
 
 ## Not tried
 
