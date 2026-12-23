@@ -2798,6 +2798,8 @@ mod tests {
                 ("MAX_STRUCTURED_OUTPUT_RETRIES", "3"),
                 ("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1"),
                 ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1"),
+                ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1"),
+                ("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1"),
                 ("CLAUDE_CONFIG_DIR", "/data/profile"),
                 ("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat01-secret"),
             ]
@@ -2888,6 +2890,8 @@ mod tests {
                 "MAX_STRUCTURED_OUTPUT_RETRIES",
                 "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
                 "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
+                "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK",
+                "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK",
                 "RUSTUP_AUTO_INSTALL",
                 "CLAUDE_CONFIG_DIR",
                 "CLAUDE_CODE_OAUTH_TOKEN",
