@@ -1142,7 +1142,9 @@ fn words(what: &FaultKind, field: &str) -> String {
             format!("{block} gives words for the owner's page to show of a run's write of it, but no cell writes it")
         }
         F::NotQuestions { block } => {
-            format!("{block} is given as its open and newly answered questions, but is no cell's questions")
+            format!(
+                "{block} is given in a kind for a cell's questions (open_and_answered or open_and_newly_answered), but is no cell's questions"
+            )
         }
         F::CannotBeAskedIn { cell } => format!(
             "the engine cannot ask in {cell}: it must be an agent's cell, on a line that may change the work, that takes its line's owner messages"

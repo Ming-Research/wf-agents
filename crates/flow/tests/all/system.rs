@@ -687,7 +687,8 @@ fn a_tools_place_is_filled_from_its_own_file() {
     );
 }
 
-// Every agent's cell is given every cell's questions first, each in full, and is run by data of its own
+// Every agent's cell is given every cell's questions first, each question as it stands and each answer given, not every
+// version (item #1833: a new session was sent each replaced question and file difference), and is run by data of its own
 // alone (design document `data-and-context`, 33, 35, 45): of the messages of the item's conversation, only those to its
 // own line. The project's guide is in the system prompt, not among them.
 #[test]
@@ -701,7 +702,7 @@ fn every_agent_gets_the_questions_but_only_its_own_lines_messages() {
         assert!(!alike.is_empty(), "{id}");
         for given in alike {
             let block = given.block.as_str();
-            assert_eq!(given.kind, flow::InputKind::All, "{id}: {block}");
+            assert_eq!(given.kind, flow::InputKind::OpenAndAnswered, "{id}: {block}");
             assert!(block.ends_with("_questions"), "{id}: {block}");
         }
         for given in cell.given.iter().filter(|g| g.block.as_str().ends_with("_messages")) {

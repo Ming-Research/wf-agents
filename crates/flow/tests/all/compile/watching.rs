@@ -1181,4 +1181,16 @@ fn what_every_agent_cell_reads_takes_the_latest_entries_and_the_open_questions_o
         refused("\"open_and_newly_answered\""),
         [at(FLOW_FILE, "every_agent.kinds.request", request)]
     );
+    // The open and answered questions are taken and refused as the open and newly answered ones are.
+    let fits = every("\"{each}_questions\" = \"open_and_answered\"\nrequest = \"latest\"\n");
+    let taken = given(cell(&compiled_all(&fits), "plan"));
+    let answered = ("answer_questions".to_string(), InputKind::OpenAndAnswered);
+    assert!(taken.contains(&answered), "{taken:?}");
+    let request = NotQuestions {
+        block: "request".to_string(),
+    };
+    assert_eq!(
+        refused("\"open_and_answered\""),
+        [at(FLOW_FILE, "every_agent.kinds.request", request)]
+    );
 }

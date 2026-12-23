@@ -21,6 +21,11 @@ fn kinds() -> flow::Compiled {
 
 /// The small flow of these tests, `look` given the notes in this kind, as its file writes it.
 fn kinds_with(look_notes: &str) -> flow::Compiled {
+    kinds_of("open_and_newly_answered", look_notes)
+}
+
+/// The small flow of these tests, `talk` given its questions and `look` the notes in these kinds.
+fn kinds_of(talk_questions: &str, look_notes: &str) -> flow::Compiled {
     let flow = "name = \"kinds\"\norder = [\"talk\", \"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\nleaves = 1000\n";
     let mut files = test_support::texts(&[
         ("lines/one.toml", ""),
@@ -39,10 +44,12 @@ fn kinds_with(look_notes: &str) -> flow::Compiled {
     let cell = |title: &str, line: &str, rest: &str| {
         format!("title = \"{title}\"\nkind = \"agent\"\nline = \"{line}\"\ntask = \"{title}.\"\n{rest}")
     };
-    let talk = "watches = [\"request\", \"talk_questions\", \"one_owner_messages\"]\n\
-                outputs = [\"work\", \"talk_questions\"]\n\n\
-                [kinds]\nrequest = \"latest\"\ntalk_questions = \"open_and_newly_answered\"\n\
-                one_owner_messages = { new_entries = 3 }\n";
+    let talk = format!(
+        "watches = [\"request\", \"talk_questions\", \"one_owner_messages\"]\n\
+         outputs = [\"work\", \"talk_questions\"]\n\n\
+         [kinds]\nrequest = \"latest\"\ntalk_questions = \"{talk_questions}\"\n\
+         one_owner_messages = {{ new_entries = 3 }}\n"
+    );
     let look = format!(
         "watches = [\"work\"]\nreads = [\"notes\"]\noutputs = []\n\n\
          [kinds]\nwork = \"latest\"\nnotes = {look_notes}\n"
@@ -50,7 +57,7 @@ fn kinds_with(look_notes: &str) -> flow::Compiled {
     let source = flow::Source {
         flow: flow.to_string(),
         cells: [
-            ("talk".to_string(), cell("Talk", "one", talk)),
+            ("talk".to_string(), cell("Talk", "one", &talk)),
             ("look".to_string(), cell("Look", "two", &look)),
         ]
         .into(),
@@ -280,5 +287,188 @@ fn open_and_newly_answered_does_not_give_a_question_answered_before_the_cell_las
         !entered.text.contains("Which tone does the greeting take?"),
         "{}",
         entered.text
+    );
+}
+
+/// The round of `talk` is carried out, asking `talk`'s questions while the engine asks these, and handing in the work
+/// anew; then `look`, run by the work, is carried out.
+fn asks_beside(sim: &mut Sim, questions: Vec<Question>, engine: Vec<Question>, work: &str) {
+    let round = round_of(sim, "talk");
+    let entered = sim.enter(&round, sim.begins(&round));
+    sim.tries(&round, 1, entered.fills);
+    let came = Came {
+        writes: vec![Handed {
+            block: "work".into(),
+            content: work.to_string(),
+            matters: true,
+            value: None,
+        }],
+        said: Box::new(Said {
+            questions,
+            ..Said::default()
+        }),
+        engine,
+        ..Came::default()
+    };
+    sim.returns(&round, came, 0);
+    next(sim, "look", &[]);
+}
+
+/// A work of the small flow whose `talk` is given its questions as those open and answered, asked for the first time.
+fn answering() -> Sim {
+    let mut sim = work_on(kinds_of("open_and_answered", "{ latest_entries = 3 }"));
+    sim.writes("request", "Greet the user.");
+    sim
+}
+
+/// What the engine asks of a change of a file, its difference in a fence as the engine writes it.
+fn of_a_file(why: &str) -> Question {
+    question("files", &format!("`ci.yml`: {why}\n\n```diff\n+added-line\n```"))
+}
+
+/// What `talk`'s round, due now, is sent in a session that holds nothing.
+fn anew(sim: &Sim) -> String {
+    let round = round_of(sim, "talk");
+    sim.enter(&round, true).text
+}
+
+/// Reference: item #1833. A new session is given each question as it stands and each answer given, and of an answered
+/// question of the engine's no file difference.
+#[test]
+fn open_and_answered_leaves_out_replaced_questions_and_the_differences_of_answered_ones() {
+    let mut sim = answering();
+    let tone = question("tone", "Which tone does the greeting take?");
+    asks_beside(&mut sim, vec![tone], vec![of_a_file("needed.")], "Hello.");
+    // The engine's question is the first version, the agent's the second.
+    answers(&mut sim, "files", 1);
+    asks(
+        &mut sim,
+        vec![question("tone", "Which tone does the reply take?")],
+        "Hi.",
+    );
+    answers(&mut sim, "tone", 4);
+    let text = anew(&sim);
+    assert!(!text.contains("Which tone does the greeting take?"), "{text}");
+    assert!(text.contains("Which tone does the reply take?"), "{text}");
+    assert!(text.contains("`ci.yml`: needed."), "{text}");
+    assert!(!text.contains("added-line"), "{text}");
+    assert!(text.contains("(diff left out)"), "{text}");
+    assert!(
+        text.contains("bytes of `talk_questions`, version 1, are left out above."),
+        "{text}"
+    );
+    // The tool `version` still gives the version whole.
+    let first = sim.versions("talk_questions")[0];
+    let block = decide::BlockId::from("talk_questions");
+    let whole = context::given_version(&sim.flow, &sim.words, &sim.work, &block, first).expect("the version is given");
+    assert!(whole.contains("added-line"), "{whole}");
+}
+
+#[test]
+fn open_and_answered_gives_every_answered_version_and_an_answered_one_asked_anew() {
+    let mut sim = answering();
+    asks(
+        &mut sim,
+        vec![question("tone", "Which tone does the greeting take?")],
+        "Hello.",
+    );
+    answers(&mut sim, "tone", 1);
+    asks(
+        &mut sim,
+        vec![question("name", "Which name does the greeting use?")],
+        "Hi.",
+    );
+    answers(&mut sim, "name", 3);
+    // `talk` has worked from the first answer, and asks its question anew.
+    asks(
+        &mut sim,
+        vec![question("tone", "Which tone does the reply take?")],
+        "Hey.",
+    );
+    sim.take(Event::Answer {
+        question: "name".to_string(),
+        version: 3,
+        option: 1,
+        why: None,
+    });
+    let versions = sim.versions("talk_questions");
+    let round = round_of(&sim, "talk");
+    let entered = sim.enter(&round, true);
+    // The answer to `name` given first is replaced by the one after it; every other version is given.
+    let expected: Vec<Seq> = [0, 1, 2, 4, 5].iter().map(|&i| versions[i]).collect();
+    assert_eq!(filled(&entered, "talk_questions"), expected, "{}", entered.text);
+}
+
+#[test]
+fn open_and_answered_gives_of_a_withdrawn_question_only_its_withdrawal() {
+    let mut sim = answering();
+    asks(
+        &mut sim,
+        vec![question("tone", "Which tone does the greeting take?")],
+        "Hello.",
+    );
+    sim.writes("request", "Greet the user again.");
+    let withdrawn = Question::Withdrawn {
+        name: "tone".to_string(),
+        why: "The tone is settled.".to_string(),
+    };
+    asks(&mut sim, vec![withdrawn], "Hi.");
+    sim.writes("request", "Greet the user once more.");
+    let text = anew(&sim);
+    assert!(!text.contains("Which tone does the greeting take?"), "{text}");
+    assert!(text.contains("The tone is settled."), "{text}");
+}
+
+#[test]
+fn open_and_answered_leaves_unanswered_and_an_agents_own_differences() {
+    let mut sim = answering();
+    let own = question("own", "Which of these?\n\n```diff\n+agent-line\n```");
+    asks_beside(&mut sim, vec![own], vec![of_a_file("needed.")], "Hello.");
+    answers(&mut sim, "own", 2);
+    let text = anew(&sim);
+    assert!(text.contains("added-line") && text.contains("agent-line"), "{text}");
+    assert!(!text.contains("(diff left out)"), "{text}");
+}
+
+#[test]
+fn open_and_answered_sends_a_session_nothing_it_holds() {
+    let mut sim = answering();
+    asks(
+        &mut sim,
+        vec![question("tone", "Which tone does the greeting take?")],
+        "Hello.",
+    );
+    answers(&mut sim, "tone", 1);
+    // This round is sent `tone` and its answer, and asks `name`.
+    asks(
+        &mut sim,
+        vec![question("name", "Which name does the greeting use?")],
+        "Hi.",
+    );
+    answers(&mut sim, "name", 3);
+    let versions = sim.versions("talk_questions");
+    let round = round_of(&sim, "talk");
+    let entered = sim.enter(&round, sim.begins(&round));
+    let given = filled(&entered, "talk_questions");
+    assert!(given.contains(&versions[3]), "{}", entered.text);
+    assert!(
+        !given.contains(&versions[0]) && !given.contains(&versions[1]),
+        "{}",
+        entered.text
+    );
+}
+
+#[test]
+fn open_and_answered_says_the_stored_size_of_a_version_both_shortened_and_cut() {
+    let mut sim = answering();
+    let long = "a line of the reason\n".repeat(4000);
+    asks_beside(&mut sim, Vec::new(), vec![of_a_file(&long)], "Hello.");
+    answers(&mut sim, "files", 1);
+    let first = sim.versions("talk_questions")[0];
+    let stored = sim.content("talk_questions", first).trim_end_matches('\n').len();
+    let text = anew(&sim);
+    assert!(
+        text.contains(&format!("of the {stored} bytes of `talk_questions`, version 1,")),
+        "{text}"
     );
 }

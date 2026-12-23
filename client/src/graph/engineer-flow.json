@@ -4048,27 +4048,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -4146,22 +4146,22 @@
         "given": [
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -4231,7 +4231,7 @@
           },
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "watches"
           },
           {
@@ -4397,27 +4397,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -4539,17 +4539,17 @@
         "given": [
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -4609,12 +4609,12 @@
           },
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "watches"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "watches"
           },
           {
@@ -4774,27 +4774,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -4916,27 +4916,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -5075,27 +5075,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -5223,22 +5223,22 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -5293,7 +5293,7 @@
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "watches"
           },
           {
@@ -5442,17 +5442,17 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -5507,12 +5507,12 @@
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "watches"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "watches"
           },
           {
@@ -5668,22 +5668,22 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -5783,7 +5783,7 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "watches"
           },
           {
@@ -6111,27 +6111,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -6318,27 +6318,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -6575,27 +6575,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -6770,27 +6770,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -6969,27 +6969,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -7056,27 +7056,27 @@
         "given": [
           {
             "block": "r1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "d1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "q2_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
             "block": "i1_questions",
-            "kind": "all",
+            "kind": "openAndAnswered",
             "list": "every_agent"
           },
           {
@@ -7720,7 +7720,7 @@
     ],
     "everyAgent": {
       "kinds": {
-        "{each}_questions": "all"
+        "{each}_questions": "openAndAnswered"
       },
       "reads": [
         {

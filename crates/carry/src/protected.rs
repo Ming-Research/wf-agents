@@ -765,6 +765,48 @@ pub(crate) mod tests {
         Ok(looked.asks)
     }
 
+    /// Item #1833: an answered question the engine wrote in the words of `asks.toml` is given without any file's
+    /// difference, each file's path and reason kept, though a difference holds fences of its own.
+    #[tokio::test]
+    async fn an_answered_question_of_two_files_is_given_without_either_difference() {
+        let (repo, place) = started().await;
+        commits(
+            &place.dir,
+            "AGENTS.md",
+            "first-added-line\n```\nfenced-added-line\n```\n",
+        );
+        commits(&place.dir, "flow/cell.toml", "second-added-line\n");
+        let question = looked(&repo, &place, &Work::default()).await.unwrap().expect("it asks");
+        let Question::Asked { ask, .. } = &question else {
+            panic!("it asks: {question:?}");
+        };
+        let ask = ask.clone();
+        let work = asked_with(question, Some(1));
+        let entry = work.records.latest_asked(&words().name).expect("asked").at;
+        let (shorter, added) =
+            context::shortened(&work.records, Seq(entry.0 + 1), None, &ask, "(left out)").expect("it is shortened");
+        for kept in [
+            "`AGENTS.md`",
+            "`flow/cell.toml`",
+            "The guide must say it.",
+            "The flow needs the cell.",
+        ] {
+            assert!(shorter.contains(kept), "{kept}: {shorter}");
+        }
+        for gone in [
+            "first-added-line",
+            "fenced-added-line",
+            "second-added-line",
+            "diff --git",
+        ] {
+            assert!(!shorter.contains(gone), "{gone}: {shorter}");
+        }
+        assert_eq!(added.len(), 2, "{shorter}");
+        for (from, to) in added {
+            assert_eq!(&shorter[from..to], "(left out)", "{shorter}");
+        }
+    }
+
     /// A work whose one run's round ended with the engine asking the question, kept as the loop keeps it, answered
     /// with this option where one is given.
     pub(crate) fn asked_with(question: Question, answer: Option<u64>) -> Work {

@@ -160,7 +160,7 @@ new session lacks it.
 
 ## The kinds of what a cell is given
 
-17. Each datum a cell watches or reads is given in one of six kinds, which says what the context must hold of it when
+17. Each datum a cell watches or reads is given in one of seven kinds, which says what the context must hold of it when
     the cell runs.
 
     - **The latest.** Only the latest version.
@@ -184,10 +184,14 @@ new session lacks it.
     - **The open and newly answered questions.** Of a cell's questions, the latest version of each question that
       stands with no answer, and of each answered since the version the cell last worked from, its latest version and
       the answer. A question answered before that version, and one withdrawn, are not given.
+    - **The open and answered questions.** Of a cell's questions, the latest version of each question, and each version
+      of it that was answered with the last answer to it. A version asked anew or withdrawn over before it was answered
+      is not given. An answered question the engine asked is given with a short line in place of each file difference;
+      the tool `version` gives it whole.
 
-    The last four are filled alike: each version the kind gives that the session lacks, whole. The compiler refuses
-    the latest entries and the new entries of a datum that is no record of entries, and the open and newly answered
-    questions of a datum that is no cell's questions. It refuses the new entries of a datum the cell does not watch,
+    The last five are filled alike: each version the kind gives that the session lacks, whole. The compiler refuses
+    the latest entries and the new entries of a datum that is no record of entries, and either kind of questions
+    of a datum that is no cell's questions. It refuses the new entries of a datum the cell does not watch,
     writes, or that reaches a round under way (`interrupts`): a datum only read is given from the latest at each run,
     a cell's own entries move the version it last worked from past the one its run was told of, and a version put into
     a round under way is told past those given, each skipping entries never given.
@@ -360,8 +364,8 @@ new session lacks it.
     sends back a withdrawal of a question that does not stand or that the owner has already answered.
 
 33. Every agent's cell reads every cell's questions, so that what was asked and how it was answered is known to all:
-    all of them, or, in the architect's flow, whose work never ends, those that stand and those answered since the cell
-    last ran (45). Whether a question stands with no answer to it as last asked is worked out by the engine from all of
+    each question as it stands and each answer given (17), or, in the architect's flow, whose work never ends, those
+    that stand and those answered since the cell last ran (45). Whether a question stands with no answer to it as last asked is worked out by the engine from all of
     them, as `asked`. A cell that is not to run while one stands has that as its precondition, and watches `asked` so
     that an answer runs it again, as the check before the merge does. The architect's remark on a question is no
     version of any datum and runs no cell: the owner reads it with the question, and the architect reads it with the

@@ -27,7 +27,7 @@ earlier_ids = []
 reads = ["{each}_questions"]
 
 [every_agent.kinds]
-"{each}_questions" = "all"
+"{each}_questions" = "open_and_answered"
 
 # Chosen, not measured. `calls` stands only where too few rows of a cell's runs asking for calls and dealing with
 # nothing, with no request new to their row among them, are history to draw a line from: the line of those rows, of the

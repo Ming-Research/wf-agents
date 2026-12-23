@@ -877,6 +877,7 @@ fn kinds_json(kinds: &BTreeMap<String, String>) -> Value {
         "latest" => "latest",
         "last_and_latest" => "lastAndLatest",
         "all" => "all",
+        "open_and_answered" => "openAndAnswered",
         other => panic!("no kind {other}"),
     };
     Value::Object(

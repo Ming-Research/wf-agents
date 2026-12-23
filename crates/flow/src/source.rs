@@ -858,6 +858,10 @@ pub enum InputKind {
     /// Of a cell's questions, each question that stands with no answer, and each answered since the version the cell
     /// last worked from: its latest version and the answer. A question answered before that version is not given again.
     OpenAndNewlyAnswered,
+    /// Of a cell's questions, each question as it stands and each answer given: its latest version, and each version of
+    /// it that was answered with the last answer to it, a question the engine asked given without its file differences
+    /// once answered. A version replaced or withdrawn before it was answered is not given.
+    OpenAndAnswered,
 }
 
 impl<'de> Deserialize<'de> for InputKind {
@@ -885,6 +889,7 @@ impl<'de> Deserialize<'de> for InputKind {
                     "last_and_latest" => Ok(InputKind::LastAndLatest),
                     "all" => Ok(InputKind::All),
                     "open_and_newly_answered" => Ok(InputKind::OpenAndNewlyAnswered),
+                    "open_and_answered" => Ok(InputKind::OpenAndAnswered),
                     _ => Err(E::invalid_value(serde::de::Unexpected::Str(name), &self)),
                 }
             }
@@ -915,11 +920,12 @@ impl InputKind {
             InputKind::LatestEntries(_) => "latest_entries",
             InputKind::NewEntries(_) => "new_entries",
             InputKind::OpenAndNewlyAnswered => "open_and_newly_answered",
+            InputKind::OpenAndAnswered => "open_and_answered",
         }
     }
 
     /// Whether a datum given in this kind is given as some of its versions, each whole, one after another: every one,
-    /// the latest entries, the new entries or the open and newly answered questions; and not as its latest, or what
+    /// the latest entries, the new entries, or the questions open and answered or newly answered; and not as its latest, or what
     /// changed in it.
     pub fn one_by_one(self) -> bool {
         match self {
@@ -927,7 +933,8 @@ impl InputKind {
             InputKind::All
             | InputKind::LatestEntries(_)
             | InputKind::NewEntries(_)
-            | InputKind::OpenAndNewlyAnswered => true,
+            | InputKind::OpenAndNewlyAnswered
+            | InputKind::OpenAndAnswered => true,
         }
     }
 

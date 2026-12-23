@@ -797,8 +797,9 @@ pub enum FaultKind {
     /// The block's file gives words for a section of the item's card (`[page]`: `version` or `earlier`), and no section
     /// of the card draws it: the page would show them nowhere.
     PageWordsUnshown { block: String },
-    /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
-    /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
+    /// A cell, or every agent cell, is given the block as its open questions and those answered
+    /// (`open_and_answered`), or answered since it last worked from them (`open_and_newly_answered`), and the block is
+    /// no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
     /// The flow names this cell for the engine to ask in, and it cannot change the work as the answer asks, being of an
     /// engine or of a line that only reads, or writes no questions of its own to ask in, or cannot be spoken to, watching
@@ -3134,7 +3135,7 @@ impl<'a> Definition<'a> {
     }
 
     /// The fault of giving the block in this kind, where the kind does not fit it: the latest entries or the new
-    /// entries of a block that is no record of entries, and the open and newly answered questions of a block that is no
+    /// entries of a block that is no record of entries, and either kind of questions of a block that is no
     /// cell's questions. None where the kind fits it, as every other kind fits every block.
     fn unfit(&self, block: &str, kind: InputKind) -> Option<FaultKind> {
         let declared = self.flow.blocks.get(block);
@@ -3143,7 +3144,9 @@ impl<'a> Definition<'a> {
         let block = block.to_string();
         match kind {
             InputKind::LatestEntries(_) | InputKind::NewEntries(_) if !record => Some(FaultKind::NotARecord { block }),
-            InputKind::OpenAndNewlyAnswered if outside != Some(ANSWER) => Some(FaultKind::NotQuestions { block }),
+            InputKind::OpenAndNewlyAnswered | InputKind::OpenAndAnswered if outside != Some(ANSWER) => {
+                Some(FaultKind::NotQuestions { block })
+            }
             _ => None,
         }
     }

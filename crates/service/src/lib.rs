@@ -5859,7 +5859,10 @@ fn prepare_resend(
             Ok(then) => then,
             Err(fault) => return unread_flow(fault),
         };
-        if !words.given_as_kept(declared, then.as_deref(), &version) {
+        // Whether a message now leaves part of the version out, as an answered question of the engine's.
+        let place = decide::Seq(version.place);
+        let shortened = context::shortened(&kept.work.records, place, None, &version.content, "").is_some();
+        if !words.given_as_kept(declared, then.as_deref(), &version, shortened) {
             return unsent(
                 "A message does not give the block as it is kept.",
                 ResendProblem::NotAsKept {
@@ -7101,6 +7104,45 @@ mod tests {
         let file = dir.path().join("store.db");
         let refused = resent_on(Some(&file), 2, |_| {}, None, (2, 1), 1).err();
         assert_eq!(refused, Some(ForkPreparation::Resend(ResendProblem::FlowUnread)));
+    }
+
+    // A message leaves the file difference out of an answered question of the engine's, so no version of one is sent
+    // whole in its place (item #1833); unanswered, the same version is. Fails where a resend would send the difference
+    // that the round was not given.
+    #[test]
+    fn a_resend_of_an_answered_question_without_its_difference_is_refused() {
+        let why = |problem| Some(ForkPreparation::Resend(problem));
+        let engine_asked = |answered: bool| {
+            move |stored: &mut Stored| {
+                let records = &mut stored.work.records;
+                records.push_questions(decide::Questioned {
+                    name: "files".to_string(),
+                    cell: "plan".into(),
+                    run: RunId(1),
+                    engine: true,
+                    waits: false,
+                    withdrawn: false,
+                    at: Seq(29),
+                });
+                if answered {
+                    records.push_answers(decide::Answered {
+                        question: "files".to_string(),
+                        version: Seq(29),
+                        option: 1,
+                        why: None,
+                        at: Seq(37),
+                    });
+                }
+                (stored.work.contents).insert(("plan_agent".into(), Seq(30)), "Asked.\n```diff\n+a\n```".into());
+            }
+        };
+        assert_eq!(resent(engine_asked(false), None, (2, 1), 1).err(), None);
+        assert_eq!(
+            resent(engine_asked(true), None, (2, 1), 1).err(),
+            why(ResendProblem::NotAsKept {
+                block: "plan_agent".to_string()
+            })
+        );
     }
 
     // What cannot be sent is refused before any program starts, saying which. Fails where a fork is prepared for the

@@ -450,7 +450,7 @@ describe('the flowchart of the engineer flow', () => {
       'testing all watches',
       'check latest watches',
       'mergeable_found latest watches',
-      'i1_questions all watches',
+      'i1_questions openAndAnswered watches',
       'engineer_owner_messages {"newEntries":3} watches',
       'engineer_agent_messages {"newEntries":3} watches',
     ]);

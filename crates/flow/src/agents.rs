@@ -4143,6 +4143,10 @@ pub struct Given {
     pub latest_entries: GivenKind,
     pub new_entries: GivenKind,
     pub open_and_newly_answered: GivenKind,
+    pub open_and_answered: GivenKind,
+    /// What stands in place of a file difference of an answered question of the engine's, given as
+    /// `open_and_answered`: the line after the version's fence says how much was left out.
+    pub diff_left_out: String,
 }
 
 /// How the entries a block names are given: each file's entries under `file`, `{path}` the file's path, and an entry

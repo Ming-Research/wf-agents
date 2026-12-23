@@ -7958,7 +7958,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 content,
                 ..Default::default()
             };
-            words.given_as_kept(declared, None, &version)
+            words.given_as_kept(declared, None, &version, false)
         };
         // Whether a block is a choice is as the round's version declares it, and else as the flow does now.
         let choice = flow.blocks.get(&BlockId::from("work_result"));
@@ -7972,10 +7972,12 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             content: "123456".to_string(),
             ..Default::default()
         };
-        assert!(!words.given_as_kept(None, Some("given_bytes = 5\n"), &bounded));
-        assert!(words.given_as_kept(None, Some("given_bytes = 6\n"), &bounded));
+        assert!(!words.given_as_kept(None, Some("given_bytes = 5\n"), &bounded, false));
+        assert!(words.given_as_kept(None, Some("given_bytes = 6\n"), &bounded, false));
+        // A version a message leaves part of out is not given as kept, whatever its block says.
+        assert!(!words.given_as_kept(None, Some("given_bytes = 6\n"), &bounded, true));
         // A block that nothing declares may be given in any form.
-        assert!(!words.given_as_kept(None, None, &context::message::Version::default()));
+        assert!(!words.given_as_kept(None, None, &context::message::Version::default(), false));
         for block in ["tree_entries", "check", "tree", "head"] {
             assert!(!as_kept(block, "x".to_string()), "{block}");
         }

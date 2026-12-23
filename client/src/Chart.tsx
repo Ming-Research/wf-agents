@@ -86,12 +86,13 @@ function keyOf(chosen: NonNullable<Chosen>): string | null {
 
 /// What a kind of what a cell is given is drawn with inside the ring of `reads`: the latest version, the last and the
 /// latest, every version, the latest so many entries by their count, the entries new to the cell by their count after
-/// a plus, the open and newly answered questions.
+/// a plus, the open and newly answered questions, the open and answered ones.
 const KIND_SIGNS: Record<Exclude<InputKind, object>, string> = {
   latest: '1',
   lastAndLatest: '2',
   all: '+',
   openAndNewlyAnswered: '?',
+  openAndAnswered: '✓',
 };
 
 /// The sign of a kind inside the ring of `reads`.

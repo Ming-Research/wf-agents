@@ -427,6 +427,7 @@ async fn each_agent_cell_of_the_repository_s_flow_is_sent_what_its_file_and_the_
                 InputKind::LatestEntries(count) => format!("latest_entries = {count}"),
                 InputKind::NewEntries(count) => format!("new_entries = {count}"),
                 InputKind::OpenAndNewlyAnswered => "open_and_newly_answered".to_string(),
+                InputKind::OpenAndAnswered => "open_and_answered".to_string(),
             };
             assert_eq!(part["kind"], json!(kind), "{id}: {block}");
             assert!(!text_of(part).is_empty(), "{id}: {block} is sent no words");

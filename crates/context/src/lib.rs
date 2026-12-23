@@ -33,8 +33,8 @@ pub mod witness;
 
 pub use manager::{
     Added, Author, Carried, Changes, Entered, For, GivenResult, Needs, author, author_from, enter, given_result_calls,
-    given_results, given_version, latest_named_items, named_item_entries, named_items, needs, situation_of, version_of,
-    with_items, written_by,
+    given_results, given_version, latest_named_items, named_item_entries, named_items, needs, shortened, situation_of,
+    version_of, with_items, written_by,
 };
 pub use message::{Defined, Form, Main, Sent, Situation, Stands, Values, defined, message};
 pub use text::Piece;

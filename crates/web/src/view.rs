@@ -574,6 +574,7 @@ pub enum InputKind {
     LatestEntries(u32),
     NewEntries(u32),
     OpenAndNewlyAnswered,
+    OpenAndAnswered,
 }
 
 impl InputKind {
@@ -585,6 +586,7 @@ impl InputKind {
             flow::InputKind::LatestEntries(count) => InputKind::LatestEntries(count.get()),
             flow::InputKind::NewEntries(count) => InputKind::NewEntries(count.get()),
             flow::InputKind::OpenAndNewlyAnswered => InputKind::OpenAndNewlyAnswered,
+            flow::InputKind::OpenAndAnswered => InputKind::OpenAndAnswered,
         }
     }
 }
@@ -823,7 +825,7 @@ pub enum What {
     PageWordsUnshown {
         block: String,
     },
-    /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
+    /// A cell is given a block in a kind for a cell's questions, and the block is no cell's questions.
     NotQuestions {
         block: String,
     },

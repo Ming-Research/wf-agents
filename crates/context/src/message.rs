@@ -1410,6 +1410,7 @@ impl Build<'_> {
             InputKind::LatestEntries(_) => &given.latest_entries,
             InputKind::NewEntries(_) => &given.new_entries,
             InputKind::OpenAndNewlyAnswered => &given.open_and_newly_answered,
+            InputKind::OpenAndAnswered => &given.open_and_answered,
         }
     }
 

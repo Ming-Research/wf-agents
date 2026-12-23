@@ -106,8 +106,16 @@ impl Words {
     /// (the message's bound, or the block's own `given_bytes` where less). `today` is the
     /// block as the work's flow declares it now, and `then` the file that declared it in the round's version, where
     /// that version has one by its name: either saying so is enough, and with neither nothing says how it is given.
-    pub fn given_as_kept(&self, today: Option<&flow::Block>, then: Option<&str>, version: &Version) -> bool {
-        if today.is_none() && then.is_none() {
+    /// Nor does it where `shortened` says a message leaves part of this version out
+    /// ([`crate::manager::shortened`]), as of an answered question of the engine's without its file differences.
+    pub fn given_as_kept(
+        &self,
+        today: Option<&flow::Block>,
+        then: Option<&str>,
+        version: &Version,
+        shortened: bool,
+    ) -> bool {
+        if shortened || (today.is_none() && then.is_none()) {
             return false;
         }
         let formed_today = today.is_some_and(|block| {

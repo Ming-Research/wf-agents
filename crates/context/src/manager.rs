@@ -231,19 +231,27 @@ fn entered(
             continue;
         };
         let version = |v: &VersionView| -> Result<Version, String> {
+            let given_content = given_as(work, carried, block, v.at)?;
+            // An answered question of the engine's is given without its file differences.
+            let without = match given.kind {
+                InputKind::OpenAndAnswered => {
+                    shortened(records, v.at, Some(began), &given_content, &words.given.diff_left_out)
+                }
+                _ => None,
+            };
+            let (content, standing) = match without {
+                Some((content, added)) => {
+                    let stored = given_content.trim_end_matches('\n').len();
+                    (content, Standing::Shortened { stored, added })
+                }
+                None => (given_content.into_owned(), standing(work, carried, block, v.at)?),
+            };
             Ok(Version {
                 number: number_of(block, v.at)?,
                 place: v.at.0,
                 value: v.value.clone(),
-                content: shown(
-                    flow,
-                    work,
-                    block,
-                    v.at,
-                    &given_as(work, carried, block, v.at)?,
-                    Some(started.at),
-                )?,
-                standing: standing(work, carried, block, v.at)?,
+                content: shown(flow, work, block, v.at, &content, Some(started.at))?,
+                standing,
                 by: by(flow, work, block, v),
                 replied: replied(flow, work, block, v.at),
             })
@@ -822,7 +830,8 @@ pub fn with_items(work: &Work, given_as: &mut Changes, items: &BTreeMap<(BlockId
 /// `latest_entries`, the latest so many, or every one where there are fewer; of `new_entries`, those later than the
 /// version the cell last worked from up to the one its run was told of, `told`, which the walk started the run from as
 /// the last of the earliest so many new ones ([`decide::Cell::told_at_most`]), none where it was told of none; of
-/// `open_and_newly_answered`, those [`open_and_newly_answered`] gives. None of a kind that gives the latest or what
+/// `open_and_newly_answered`, those [`open_and_newly_answered`] gives; of `open_and_answered`, those
+/// [`decide::questions::open_and_answered`] names. None of a kind that gives the latest or what
 /// changed in it.
 fn picks<'v>(
     records: &Records,
@@ -841,7 +850,60 @@ fn picks<'v>(
         }
         InputKind::NewEntries(_) => Some(all.iter().filter(|v| Some(v.at) > last && Some(v.at) <= told).collect()),
         InputKind::OpenAndNewlyAnswered => Some(open_and_newly_answered(records, all, last, began)),
+        InputKind::OpenAndAnswered => {
+            // The version of the datum an entry of the records wrote is the one at the place right after it.
+            let entries = decide::questions::open_and_answered(records, began);
+            let of_entry = |v: &&VersionView| v.at.0.checked_sub(1).is_some_and(|at| entries.contains(&Seq(at)));
+            Some(all.iter().filter(of_entry).collect())
+        }
     }
+}
+
+/// The content of a version of a cell's questions without its file differences, and where in it the words `left_out`
+/// stand for each, as the byte they begin at and the byte they end before: of a version the engine asked and that was
+/// answered before the place `before`, or by now where none is given. A file difference is each block from a line that
+/// opens a `diff` fence to the next line that closes one, as the engine writes it (`[protected] file` of
+/// `agents/asks.toml`); no line of a difference closes it, each beginning with its mark. None of any other version, or
+/// of one that holds no such block.
+pub fn shortened(
+    records: &Records,
+    at: Seq,
+    before: Option<Seq>,
+    content: &str,
+    left_out: &str,
+) -> Option<(String, Vec<(usize, usize)>)> {
+    // The version of a question is written at the place right after its entry.
+    let entry = Seq(at.0.checked_sub(1)?);
+    if !decide::questions::engine_asked_and_answered(records, entry, before) {
+        return None;
+    }
+    let mut out = String::with_capacity(content.len());
+    let mut added = Vec::new();
+    let mut rest = content;
+    while let Some(open) = line_of(rest, "```diff") {
+        let body = &rest[open + "```diff".len()..];
+        let Some(close) = line_of(body, "```") else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        added.push((out.len(), out.len() + left_out.len()));
+        out.push_str(left_out);
+        rest = &body[close + "```".len()..];
+    }
+    out.push_str(rest);
+    (!added.is_empty()).then_some((out, added))
+}
+
+/// Where the first line of `text` that is exactly `line` begins.
+fn line_of(text: &str, line: &str) -> Option<usize> {
+    let mut at = 0;
+    for each in text.split_inclusive('\n') {
+        if each.trim_end_matches('\n') == line {
+            return Some(at);
+        }
+        at += each.len();
+    }
+    None
 }
 
 /// Of a cell's questions, the versions given as `open_and_newly_answered`, in order: of each question that stands with
@@ -993,7 +1055,7 @@ fn seen_at(flow: &Compiled, records: &Records, cell: &CellSpec, over: &[(BlockId
 }
 
 /// The place from which an entry of the round reads the versions of a datum the cell is given, by the kind it is given
-/// in: every version of `all`; of `open_and_newly_answered`, those from the earliest version a question open or newly
+/// in: every version of `all` and of `open_and_answered`; of `open_and_newly_answered`, those from the earliest version a question open or newly
 /// answered was written in; of `latest_entries`, the latest so many and every one since the version the cell last
 /// worked from; of `new_entries`, those since the version the cell last worked from, or every one where it worked from
 /// none; of the others, those since the version the cell last worked from, or the latest where it worked from none.
@@ -1009,7 +1071,7 @@ fn from_of(
     let block = &given.block;
     let last = last_worked_from(flow, records, cell, block, runs_on, began);
     match given.kind {
-        InputKind::All => None,
+        InputKind::All | InputKind::OpenAndAnswered => None,
         InputKind::OpenAndNewlyAnswered => {
             // The versions the questions open then, or answered since the version the cell last worked from, were
             // written in, each at the place after its entry, read from the earliest of them, or from the version the

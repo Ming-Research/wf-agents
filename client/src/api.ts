@@ -115,7 +115,8 @@ export type InputKind =
   | 'all'
   | { latestEntries: number }
   | { newEntries: number }
-  | 'openAndNewlyAnswered';
+  | 'openAndNewlyAnswered'
+  | 'openAndAnswered';
 
 /// One key of a cell's `when` or `requires`: a block or a datum with the value it must have (`deep_needed = "yes"`),
 /// or a named test that holds (`test = "settled"`).
@@ -319,7 +320,7 @@ export type What =
   | { kind: 'pageWordsPlace'; block: string; place: string }
   /// A block's file gives words for a section of the item's card, and no section of the card draws it.
   | { kind: 'pageWordsUnshown'; block: string }
-  /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
+  /// A cell is given a block in a kind for a cell's questions, and the block is no cell's questions.
   | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.
   | { kind: 'cannotBeAskedIn'; cell: string }

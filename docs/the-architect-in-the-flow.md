@@ -626,7 +626,7 @@ is given are in the data's table above; the page's are in part 2.
   before the place, as the engine reads a whole work):
   - what the context manager reads as a round is entered: of each block the round's cell is given, the versions the kind
     it is given in may give (`decide::versions_from`): those since the version the cell last worked from, the latest so
-    many of `latest_entries`, every version of `all`, and of `open_and_newly_answered` those from the earliest version a
+    many of `latest_entries`, every version of `all` and of `open_and_answered`, and of `open_and_newly_answered` those from the earliest version a
     question open, or answered since the version the cell last worked from, was written in, the questions open read
     through the kept index and those answered since from the answers since
     (`decide::questions::open_or_answered_since`); of a block it writes and is not given, the latest, or the version its

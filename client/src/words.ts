@@ -232,7 +232,7 @@ export function faultWords(fault: Fault): string {
     case 'writtenByNoCell':
       return `${w.block} gives words for the owner's page to show of a run's write of it, but no cell writes it.`;
     case 'notQuestions':
-      return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
+      return `${w.block} is given in a kind for a cell's questions (open_and_answered or open_and_newly_answered), but is no cell's questions.`;
     case 'cannotBeAskedIn':
       return `The engine cannot ask in ${w.cell}: it must be an agent's cell, on a line that may change the work, that takes its line's owner messages.`;
     case 'cannotAskHowToSplit':

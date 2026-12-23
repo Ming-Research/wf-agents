@@ -33,7 +33,7 @@ earlier_ids = [{ ids = { M2 = "M3" } }, { ids = { M1 = "M3", M2 = "M4", M3 = "M5
 reads = ["{each}_questions"]
 
 [every_agent.kinds]
-"{each}_questions" = "all"
+"{each}_questions" = "open_and_answered"
 
 # The blocks of the plan and of the change, each watched or read as one: a new version of any of them is new to a cell
 # that watches the group, and its round deals with the group by its name (design document `data-and-context`, 12).

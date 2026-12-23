@@ -232,6 +232,40 @@ pub fn open_or_answered_since(records: &Records, before: Seq, since: Option<Seq>
     standing
 }
 
+/// The places of the entries a cell given its questions as those open and answered is given (`open_and_answered`), as
+/// the records stood before the place `before`, in order: of each question, its latest version, and each version of it
+/// that was answered, with the last answer to it. A version asked anew or withdrawn over before it was answered is in
+/// none of them. Every entry of the questions is read, as the kind gives every answer of the work.
+pub fn open_and_answered(records: &Records, before: Seq) -> BTreeSet<Seq> {
+    crate::index::count_entries((records.questions.len() + records.answers.len()) as u64);
+    let mut given = BTreeSet::new();
+    for entries in entries_of(records, Some(before)).into_values() {
+        given.insert(records.questions.at(entries.latest).at);
+        // The last answer to each version, by the version's place.
+        let mut last: BTreeMap<Seq, Seq> = BTreeMap::new();
+        for &i in entries.answers.all().iter() {
+            let answer = records.answers.at(i);
+            let at = last.entry(answer.version).or_insert(answer.at);
+            *at = answer.at.max(*at);
+        }
+        given.extend(last.into_iter().flat_map(|(version, answer)| [version, answer]));
+    }
+    given
+}
+
+/// Whether the version of a question written by the entry at this place is one the engine asked that was answered
+/// before the place `before`, or by now where none is given.
+pub fn engine_asked_and_answered(records: &Records, at: Seq, before: Option<Seq>) -> bool {
+    let asked = records.questions.since(at, |q| q.at);
+    if !asked.iter().next().is_some_and(|q| q.at == at && q.engine) {
+        return false;
+    }
+    let answers = records.answers.since(at, |a| a.at);
+    answers
+        .iter()
+        .any(|a| a.version == at && before.is_none_or(|before| a.at < before))
+}
+
 /// How the run's cell stands to the question of this name, as the records stand, as a return of the run is checked
 /// ([`crate::run::Asked`]): whether it is the cell's own, which the cell's agent asked, whether it stands, and whether
 /// it stands unanswered; read through the index kept of the records. None where no question has the name, or the run
