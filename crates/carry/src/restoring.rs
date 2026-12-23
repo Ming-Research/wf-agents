@@ -1,7 +1,9 @@
 //! The carrier's side of taking back what a round of a line that changes only the project's tests changed outside them:
 //! the look for the files, the restore kept with the work before the branch is touched, the git steps
 //! ([`crate::restore`]) and what came of it. A restore nothing came of is owed, and the carrier makes it before the next
-//! round or act of the work ([`Restoring::owed`]), so that the branch no program sees holds a refused change.
+//! round or act of the work ([`Restoring::owed`]), so that the branch no program sees holds a refused change. Where no
+//! one content was known for a file, the files are looked for again each time, so that a restore that could not be made
+//! is made or ended once the look can say more.
 
 use decide::RunId;
 use flow::agents::PausedWords;
@@ -137,18 +139,30 @@ impl Restoring<'_> {
         // kept anew under no longer holds the round's version of it.
         let owing = judged.contains(&Judged::Owed);
         let wanted = if owing { Judged::Owed } else { Judged::Made };
-        let left: Vec<&RestoreFile> = (owed.files.iter())
+        let mut left: Vec<RestoreFile> = (owed.files.iter())
             .zip(&judged)
             .filter(|(_, judged)| **judged == wanted)
-            .map(|(file, _)| file)
+            .map(|(file, _)| file.clone())
             .collect();
         if left.is_empty() {
             return came(Outcome::Settled).await.map(|()| None);
         }
+        // Where no one content was known for a file, the files are looked for again, each with what clears it now. Of
+        // those the round's are the ones the head still holds as the commit of the round's version does: what differs
+        // from it a person changed since, and that is left.
+        if left.iter().any(|file| file.from.is_none())
+            && let Some(agents) = &owed.agents
+        {
+            let again = self.again(owed.began.as_deref(), agents).await;
+            left = again.map_err(|why| unmade(&left, why))?;
+            if left.is_empty() {
+                return came(Outcome::Nothing).await.map(|()| None);
+            }
+        }
         if !owing {
             // Nothing is left to put back. The restore keeps the commit that holds the round's version of the files, and
             // names the ones no person changed.
-            let files: Vec<RestoreFile> = left.into_iter().cloned().collect();
+            let files = left;
             if files != owed.files {
                 let (began, agents) = (owed.began.clone(), owed.agents.clone());
                 if !self.teller.restore_kept(run, round, began, agents, files.clone()).await {
@@ -164,11 +178,10 @@ impl Restoring<'_> {
         let named: Vec<_> = (left.iter())
             .map(|file| (file.path.clone(), file.from.clone()))
             .collect();
-        let still: Vec<RestoreFile> = left.into_iter().cloned().collect();
-        let agents = self.keep(&named).await.map_err(|why| unmade(&still, why))?;
-        let files = self.files(&agents, named).await.map_err(|why| unmade(&still, why))?;
-        // An edit committed since, a restore kept before its commit could be made, or fewer files than were kept: the
-        // restore is kept anew.
+        let agents = self.keep(&named).await.map_err(|why| unmade(&left, why))?;
+        let files = self.files(&agents, named).await.map_err(|why| unmade(&left, why))?;
+        // An edit committed since, a restore kept before its commit could be made, a content found since, or other files
+        // than were kept: the restore is kept anew.
         let rekeep = files != owed.files || owed.agents.is_none();
         // The commit the records name for the files from here: the one kept, or the one kept anew.
         let named_as = match &owed.agents {
@@ -198,6 +211,18 @@ impl Restoring<'_> {
         git::configuration(self.project, self.place).await?;
         let now = head::now(self.place, self.main).await?;
         tests_only::outside(self.project, self.place, self.main, began, now.as_deref(), self.tests).await
+    }
+
+    /// The files the look names now that the head holds as `agents`, the commit of the round's version of them, does.
+    async fn again(&self, began: Option<&str>, agents: &str) -> Result<Vec<RestoreFile>, String> {
+        let found = self.look(began).await?;
+        let named = found.into_iter().map(|file| (file.path, file.from)).collect();
+        let files = self.files(agents, named).await?;
+        let judged = restore::judged(self.place, &files).await?;
+        Ok((files.into_iter().zip(judged))
+            .filter(|(_, judged)| *judged == Judged::Owed)
+            .map(|(file, _)| file)
+            .collect())
     }
 
     async fn take_back(
@@ -474,5 +499,41 @@ mod tests {
             "a person's\n"
         );
         assert!(!place.dir.join("src/b.rs").exists());
+    }
+
+    // A restore kept with no content known for its files is looked for again as the work is let on: a file the round
+    // changed is put back to the content known now, one a person changed since is left, and where the round is found to
+    // have changed nothing the restore ends so. Fails where such a restore stays owed for ever.
+    #[tokio::test]
+    async fn a_file_kept_with_no_known_content_is_looked_for_again() {
+        let (repo, place, mut work) = kept().await;
+        let mut restore = work.restores.iter().next().expect("one is kept").clone();
+        restore.files[0].from = None;
+        // A file the round left as it was, taken for changed when the restore was kept.
+        let unchanged = RestoreFile {
+            path: "greeting.txt".to_string(),
+            from: None,
+            refused: restore::content(&place.dir, "HEAD", "greeting.txt").await.unwrap(),
+        };
+        assert!(unchanged.refused.is_some());
+        restore.files.push(unchanged.clone());
+        work.restores = vec![restore.clone()].into();
+        commit(&place.dir, "notes.md", "a person's\n");
+        assert_eq!(made(&repo, &place, &work).await, (Ok(()), vec![Outcome::Made]));
+        let kept = restore.began.clone().expect("a head");
+        assert_eq!(
+            run(&place.dir, &["diff", "--name-only", &kept, "HEAD"]),
+            "notes.md",
+            "the round's change alone is put back"
+        );
+        commit(&place.dir, "src/a.rs", "a person's\n");
+        let after = run(&place.dir, &["rev-parse", "HEAD"]);
+        restore.files.pop();
+        work.restores = vec![restore.clone()].into();
+        assert_eq!(made(&repo, &place, &work).await, (Ok(()), vec![Outcome::Settled]));
+        restore.files = vec![unchanged];
+        work.restores = vec![restore].into();
+        assert_eq!(made(&repo, &place, &work).await, (Ok(()), vec![Outcome::Nothing]));
+        assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), after);
     }
 }

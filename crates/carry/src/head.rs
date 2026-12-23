@@ -113,32 +113,55 @@ pub(crate) async fn brings_only_mains(dir: &Path, main: &str, commit: &str) -> R
 /// Whether the merge's tree is the tree git makes of a clean merge of these, its two parents, with the attributes of
 /// `on_main`, the parent on main.
 pub(crate) async fn clean(dir: &Path, merge: &str, first: &str, second: &str, on_main: &str) -> Result<bool, String> {
-    let Some(merged) = merged(dir, first, second, on_main).await? else {
+    let merged = merged(dir, first, second, on_main).await?;
+    if merged.conflicted.is_some() {
         return Ok(false);
-    };
+    }
     let tree = git::git(Git::Read, dir, &["rev-parse", "--verify", &format!("{merge}^{{tree}}")]).await?;
-    Ok(merged == tree)
+    Ok(merged.tree == tree)
 }
 
-/// The tree git makes of a clean merge of the two commits, with the attributes of `main`, the one of them on main, as
-/// the engine merges main in ([`git::attributes_of`]), written into the repository's objects; none where they
-/// conflict.
-async fn merged(dir: &Path, one: &str, other: &str, main: &str) -> Result<Option<String>, String> {
+/// What git makes of a merge of two commits.
+struct Merged {
+    /// The tree of the merge, written into the repository's objects. Of each path that did not conflict it holds what
+    /// the merge gives.
+    tree: String,
+    /// The paths in conflict; none where the merge is clean. Git may say that a merge conflicts and name no path.
+    conflicted: Option<Vec<String>>,
+}
+
+/// What git makes of a merge of the two commits, with the attributes of `main`, the one of them on main, as the engine
+/// merges main in ([`git::attributes_of`]).
+async fn merged(dir: &Path, one: &str, other: &str, main: &str) -> Result<Merged, String> {
     let attributes = git::attributes_of(main);
     let said = git::said(
         Git::Read,
         dir,
-        &[attributes.as_str(), "merge-tree", "--write-tree", one, other],
+        &[
+            attributes.as_str(),
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-z",
+            one,
+            other,
+        ],
     )
     .await?;
-    match said.code {
-        Some(0) => Ok(said.out.lines().next().map(str::to_string)),
-        Some(1) => Ok(None),
-        _ => Err(format!(
+    if !matches!(said.code, Some(0 | 1)) {
+        return Err(format!(
             "git {attributes} merge-tree --write-tree {one} {other} failed: {}",
             said.err
-        )),
+        ));
     }
+    // The tree, then each path in conflict.
+    let mut parts = said.out.split('\0').filter(|part| !part.is_empty()).map(str::to_string);
+    let tree = (parts.next()).ok_or_else(|| format!("git merge-tree said no tree for {one} and {other}"))?;
+    Ok(Merged {
+        tree,
+        conflicted: (said.code == Some(1)).then(|| parts.collect()),
+    })
 }
 
 /// The latest commit of main the commit holds; none where it shares no history with main.
@@ -166,6 +189,13 @@ pub(crate) enum Base {
     /// `was`, or the tree git makes of a clean merge of `was` with the later main `now` holds: the diff from it to
     /// `now` is what the work itself changed between the two, without main's code.
     Work(String),
+    /// `was` conflicts with the later main `now` holds: the diff from that `main` to `now` is the whole change against
+    /// main. Of each path not in `paths`, those in conflict, `tree` holds what the merge of the two gives.
+    Conflicted {
+        main: String,
+        tree: String,
+        paths: Vec<String>,
+    },
     /// The main `now` holds, where the two cannot be compared so: the diff from it to `now` is the whole change
     /// against main.
     Main(String),
@@ -175,7 +205,7 @@ impl Base {
     /// The commit or the tree the diff is taken from.
     pub(crate) fn taken_from(&self) -> &str {
         match self {
-            Base::Work(from) | Base::Main(from) => from,
+            Base::Work(from) | Base::Main(from) | Base::Conflicted { main: from, .. } => from,
         }
     }
 }
@@ -190,7 +220,7 @@ pub(crate) async fn base(dir: &Path, main: &str, was: &str, now: &str) -> Result
 /// taken from, `held` being the main `now` holds ([`held`]): where `was` held that main, `was`; where `now` holds a later
 /// main, the tree git makes of a clean merge of `was` with that main; and where the two cannot be compared so, as where
 /// `was` does not merge with that main without a conflict or `now` holds an older main than `was`, the main `now`
-/// holds.
+/// holds. A conflict is said with what the merge gives of the other paths.
 pub(crate) async fn base_from(dir: &Path, main: &str, was: &str, held: &str) -> Result<Base, String> {
     let held_before = held_main(dir, main, was).await?;
     if held_before.as_deref() == Some(held) {
@@ -200,10 +230,18 @@ pub(crate) async fn base_from(dir: &Path, main: &str, was: &str, held: &str) -> 
         Some(before) => under(dir, before, held).await?,
         None => false,
     };
-    if later && let Some(tree) = merged(dir, was, held, held).await? {
-        return Ok(Base::Work(tree));
+    if !later {
+        return Ok(Base::Main(held.to_string()));
     }
-    Ok(Base::Main(held.to_string()))
+    let merged = merged(dir, was, held, held).await?;
+    Ok(match merged.conflicted {
+        None => Base::Work(merged.tree),
+        Some(paths) => Base::Conflicted {
+            main: held.to_string(),
+            tree: merged.tree,
+            paths,
+        },
+    })
 }
 
 /// The command that shows what the work itself changed from its head `was` to its head `now`, without main's code: the
