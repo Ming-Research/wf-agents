@@ -144,9 +144,9 @@ impl Merge {
         let mut tests: BTreeMap<NamedTest, u64> = BTreeMap::new();
         let mut machines: BTreeMap<NamedTest, MachineName> = BTreeMap::new();
         for reading in runs {
-            // A job or a test the run gave no time for is no time.
+            // A job or a test the run gave no time for is no time, and the time of a cut-off job is no length of it.
             for job in &reading.jobs {
-                if let Some(millis) = job.millis {
+                if let Some(millis) = job.millis.filter(|_| !job.cut_off) {
                     jobs.insert(job_name(&reading.workflow, &job.name), millis);
                 }
             }
@@ -1645,8 +1645,27 @@ mod tests {
             "ci.yml",
             &[("both", 10, Some("m1")), ("one", 5, Some("m1")), ("none", 7, None)],
         );
-        let second = run("other.yml", &[("both", 30, Some("m2")), ("none", 3, Some("m2"))]);
+        let mut second = run("other.yml", &[("both", 30, Some("m2")), ("none", 3, Some("m2"))]);
+        let job = |name: &str, cut_off: bool| Job {
+            name: name.to_string(),
+            millis: Some(1_000),
+            queued_millis: None,
+            passed: (!cut_off).then_some(true),
+            named_check: false,
+            machine: None,
+            runner: None,
+            created_at: None,
+            failed_step: None,
+            cut_off,
+            stopped_step: None,
+        };
+        second.jobs = vec![job("done", false), job("cut", true)];
         let check = Merge::of_runs(WorkNumber(1), None, [&first, &second].into_iter());
+        assert_eq!(
+            check.jobs.keys().collect::<Vec<_>>(),
+            [&job_name("other.yml", "done")],
+            "the time of a cut-off job is no length of it"
+        );
         let key = |name: &str| NamedTest::of("unit", name);
         assert_eq!(check.tests[&key("both")], 30, "the slowest run of a test");
         assert_eq!(check.machines[&key("both")].name(), "m2", "the machine of that run");
@@ -1941,6 +1960,8 @@ mod tests {
                     runner: None,
                     created_at: None,
                     failed_step: None,
+                    cut_off: false,
+                    stopped_step: None,
                 }],
                 tests: (tests.iter())
                     .map(|(n, m)| Test {
@@ -1992,6 +2013,8 @@ mod tests {
                         runner: None,
                         created_at: None,
                         failed_step: None,
+                        cut_off: false,
+                        stopped_step: None,
                     })
                     .collect(),
                 tests: (tests.iter())

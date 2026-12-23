@@ -177,7 +177,7 @@ fn a_jobs_wall_time_is_read_from_its_two_stamps_when_it_ran_to_a_conclusion() {
 fn how_long_a_job_waited_for_a_runner_is_read_from_its_stamps_for_a_job_a_runner_took() {
     let queued = |status: &str, conclusion: Option<&str>, created: Value, started: Value| {
         job(&json!({
-            "id": 2, "name": "test", "status": status, "conclusion": conclusion,
+            "id": 2, "name": "test", "status": status, "conclusion": conclusion, "runner_name": "nuc-2",
             "created_at": created, "started_at": started, "completed_at": "2026-11-14T10:10:00Z",
         }))
         .map(|j| j.queued)
@@ -382,6 +382,37 @@ fn a_neutral_job_is_timed_and_one_that_ended_without_judging_the_code_is_not() {
         assert!(matches!(outcome, Outcome::Broken(_)), "{conclusion}");
         assert_eq!(took, None, "{conclusion}");
     }
+}
+
+// A job GitHub cancelled at its time limit, as it gave one: the records keep how long its runner held it, that it was cut
+// off and the step it stopped in. One no runner took keeps neither time nor wait, and a skipped job is not kept. Fails
+// where a job that ended without judging the code is dropped, or its time is taken for the time a test or a check took.
+#[test]
+fn a_cancelled_job_a_runner_took_is_kept_with_its_time_and_step_and_a_skipped_one_is_not() {
+    let read = |conclusion: &str, runner: Value| {
+        let job = job(&json!({
+            "id": 2, "name": "oldest-git", "status": "completed", "conclusion": conclusion,
+            "runner_name": runner,
+            "created_at": "2026-12-23T13:57:08Z", "started_at": "2026-12-23T13:57:15Z",
+            "completed_at": "2026-12-23T14:12:32Z",
+            "steps": [
+                {"name": "Set up job", "status": "completed", "conclusion": "success", "number": 1},
+                {"name": "Run ./.github/actions/oldest-git", "status": "completed", "conclusion": "cancelled", "number": 5},
+            ],
+        }))
+        .expect("a job");
+        super::super::fast::jobs_read(&[job], "", &[])
+    };
+    let kept = read("cancelled", json!("GitHub Actions 1000243079"));
+    let [job] = kept.as_slice() else { panic!("{kept:?}") };
+    assert_eq!((job.millis, job.passed, job.cut_off), (Some(917_000), None, true));
+    assert_eq!(job.stopped_step.as_deref(), Some("Run ./.github/actions/oldest-git"));
+    assert_eq!(job.queued_millis, Some(7_000));
+    let kept = read("cancelled", json!(null));
+    let [job] = kept.as_slice() else { panic!("{kept:?}") };
+    assert_eq!((job.millis, job.queued_millis, job.cut_off), (None, None, true));
+    assert_eq!(job.stopped_step, None, "no runner was in a step");
+    assert_eq!(read("skipped", json!(null)), []);
 }
 
 #[test]
@@ -1480,6 +1511,7 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         failed_step: None,
         unsettled: None,
         steps: Vec::new(),
+        cut_after: None,
     };
     assert_eq!(
         listed,
@@ -1965,6 +1997,7 @@ async fn a_machine_report_in_another_artifact_cannot_name_a_jobs_timed_steps() {
             failed_step: None,
             unsettled: None,
             steps: Vec::new(),
+            cut_after: None,
         })
         .collect::<Vec<_>>();
     let reasons = super::super::fast::assign_step_machines(&mut read.artifacts, &jobs, "github");

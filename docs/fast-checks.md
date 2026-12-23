@@ -548,7 +548,9 @@ values of 19 separate hours):
   another to end is created then, so it adds only its own run. The one limit: where a job waits for another job that had
   waited for a runner, and a job it does not wait for overlaps the waiting job's run, whether that run is placed with
   the wait or without it, the run time can be more or less than it would be without that wait. The current fast workflow
-  has no such job: none of its jobs waits for another (`.github/workflows/fast.yml` has no `needs`). When a request's
+  has no such job: none of its jobs waits for another (`.github/workflows/fast.yml` has no `needs`). A request with a job
+  cut off before it judged the code, as one GitHub cancels at its time limit, has no known run time: it is left out of
+  every history of run times and past no line, while the seconds its jobs held a runner still count. When a request's
   reading arrives, it is judged against the run times of the project's earlier requests, and the project's fast job
   seconds of the hour it is in, on the machine, against the same hour's seconds of the earlier hours. Either past its
   line adds one observation of the machine, of the kind `requests`, and `wait` lists it; the engine adds no second for

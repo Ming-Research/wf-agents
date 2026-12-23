@@ -477,6 +477,14 @@ away. Where it stops with the engine unable to tell what it did, the request's a
 worktree, what it left (the reservation `index.lock` of the worktree's index among it) and what to look at, and the
 requests for the lock files after it are refused with the same words until the reservation is removed.
 
+The check before a merge gives the runs it asks the fast workflow for no time budget (`ci.fast.budget_input`), so that
+a test the workflow refuses to an agent for its time can run there. A test a fast workflow will not run it writes in its
+results as skipped, with why, and never as a failure, which would say the code was judged; the reason is said to the one
+who asked. A project whose `budget_input` is empty gives no run a budget. A failed test the fast workflow then skips is
+judged on main's head: by its own result there where the records hold one, and otherwise by running there the full
+workflows that reported it. The work is held where it fails on main's head and fails where it passes there; where that
+run does not judge it, the work fails without saying that main passes it. Whether it was flaky is not judged.
+
 A project may let several works be checked and merged together, as a lot (`lot_most` of `[pull_request]`, 1 where left
 out): the works that have waited longest for the project's turn, in that order, each told the list. Each work's commit
 is made on the commit of the work before it, the first on main, and the full workflows run on the last commit alone,

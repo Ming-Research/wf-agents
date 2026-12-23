@@ -484,6 +484,8 @@ fn every_list() -> Work {
                 runner: Some("r1".to_string()),
                 created_at: Some(1_800_000_000_000),
                 failed_step: None,
+                cut_off: false,
+                stopped_step: None,
             }],
             tests: vec![work::timed::Test {
                 test: work::timed::NamedTest::of("store", "parts"),

@@ -276,7 +276,7 @@ async fn a_failed_workspace_check_needs_a_result_of_its_own() {
 // on main as well, with what each run found.
 #[tokio::test]
 async fn a_test_that_fails_again_and_on_mains_head_holds_the_commit() {
-    let hub = Hub::new();
+    let hub = Hub::new().with(super::fast::takes_budget_and_work);
     let (head, main) = hub.red_by_b().await;
     hub.fast_on(&head, false, Outcome::Passed);
     hub.fast_on(&main, false, Outcome::Passed);
@@ -301,6 +301,215 @@ async fn a_test_that_fails_again_and_on_mains_head_holds_the_commit() {
         .map(|(_, c, t, k)| (c, t, k))
         .collect();
     assert_eq!(on_main, [main_run], "main's head is run with the test alone");
+    super::fast::assert_no_budget(&hub);
+}
+
+/// A commit whose full workflows fail `tools::tests::b`, which the run again skips, and main's head, where the full
+/// workflow gives these results of its job.
+async fn skipped_on_the_commit(main_full: &str) -> (Hub, String, String) {
+    let hub = Hub::new();
+    let (head, main) = hub.red_by_b().await;
+    let skipped = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><skipped message="not here"/></testcase></testsuite></testsuites>"#;
+    let jobs = vec![passed("lint"), passed("test")];
+    let artifact = |xml: &str| vec![("test.xml".to_string(), xml.as_bytes().to_vec())];
+    hub.github().of_workflow(
+        "fast.yml",
+        &head,
+        jobs.clone(),
+        Some(("test-results", artifact(skipped))),
+    );
+    hub.github()
+        .of_workflow("ci.yml", &main, jobs, Some(("test-results", artifact(main_full))));
+    (hub, head, main)
+}
+
+/// The workflow and the tests of each run asked for on main's head.
+fn on_head(hub: &Hub, main: &str) -> Vec<(String, String)> {
+    (runs(hub).into_iter())
+        .filter(|(_, commit, ..)| commit == main)
+        .map(|(workflow, _, tests, _)| (workflow, tests))
+        .collect()
+}
+
+/// What the records say of main's head: whether `tools::tests::b` passed there, and whether the full workflow did.
+fn main_head_known(main: &str, test: Option<bool>, workflow: Option<bool>) -> Vec<Known> {
+    vec![Known {
+        head: main.to_string(),
+        tests: (test.into_iter())
+            .map(|passed| ("tools::tests::b".to_string(), passed))
+            .collect(),
+        workflows: (workflow.into_iter())
+            .map(|passed| ("ci.yml".to_string(), passed))
+            .collect(),
+        ..Known::default()
+    }]
+}
+
+// The run again skipped the failed test and no record holds its result on main's head: the full workflow that reported
+// it is run there, though the records say that workflow passed there, and it fails there too, so the commit is held. The
+// fast workflow is not run on main, which would skip it. Under a second, a repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_skipped_test_that_the_full_workflow_fails_on_mains_head_holds_the_commit() {
+    let failing = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><failure message="broken"/></testcase></testsuite></testsuites>"#;
+    let (hub, head, main) = skipped_on_the_commit(failing).await;
+    let verdict = hub
+        .verdict_knowing(&head, main_head_known(&main, None, Some(true)))
+        .await;
+    assert_eq!(verdict.failed, None, "{verdict:?}");
+    assert!(verdict.held.expect("held").contains("not here"));
+    assert_eq!(on_head(&hub, &main), [("ci.yml".to_string(), String::new())]);
+}
+
+// The full workflow on main's head passes the skipped test: the commit fails, as not failed on main. A later round with
+// the record of that pass runs nothing on main. Under a second, a repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_skipped_test_that_passes_on_mains_head_fails_the_commit() {
+    let passing = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"/></testsuite></testsuites>"#;
+    let (hub, head, main) = skipped_on_the_commit(passing).await;
+    let verdict = hub.verdict_of(&head, hub.round()).await.expect("judged");
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.expect("failed");
+    assert!(failed.contains("not on the head of main"), "{failed}");
+    assert!(
+        failed.contains("not judged whether flaky: `tools::tests::b`"),
+        "{failed}"
+    );
+    assert_eq!(on_head(&hub, &main).len(), 1);
+}
+
+// The records of main's head hold the test's own result, as a full run there leaves it: it answers, and nothing runs on
+// main. Under a second, a repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_skipped_test_whose_result_on_mains_head_is_kept_runs_nothing_there() {
+    let (hub, head, main) = skipped_on_the_commit("<testsuites/>").await;
+    let verdict = hub
+        .verdict_knowing(&head, main_head_known(&main, Some(false), None))
+        .await;
+    assert!(verdict.held.is_some() && verdict.failed.is_none(), "{verdict:?}");
+    assert_eq!(on_head(&hub, &main), []);
+}
+
+/// The commit whose skipped test the full run on main's head, giving these results, does not judge: it fails, and main
+/// is not said to pass the test.
+async fn not_judged_on_mains_head(main_full: &str) {
+    let (hub, head, main) = skipped_on_the_commit(main_full).await;
+    for _ in 0..2 {
+        let verdict = hub.verdict_of(&head, hub.round()).await.expect("judged");
+        assert_eq!(verdict.held, None, "{verdict:?}");
+        let failed = verdict.failed.expect("failed");
+        assert!(!failed.contains("not on the head of main"), "{failed}");
+    }
+    assert_eq!(on_head(&hub, &main).len(), 2, "nothing was kept of main");
+}
+
+// The full run on main's head did not build a unit that may hold the test. Under a second, a repository on disk and
+// GitHub in memory.
+#[tokio::test]
+async fn a_skipped_test_in_a_unit_the_full_run_on_main_did_not_build_is_not_said_to_pass_there() {
+    let unbuilt = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a"/></testsuite>
+<testsuite name="db::rounds"><error message="build failed"/></testsuite></testsuites>"#;
+    not_judged_on_mains_head(unbuilt).await;
+}
+
+// Two full workflows fail one test each, and the run again on the commit skips the test of `ci.yml` and fails that of
+// `proof.yml`. Main's head is judged for the second by the fast workflow and for the skipped one by `ci.yml` alone, which
+// reported it: the second passes there, so the commit fails by it, and the first fails there and is said so. Fails where
+// every full workflow is run on main, or where either test is judged by the other's run. Under a second, a repository on
+// disk and GitHub in memory.
+#[tokio::test]
+async fn a_skipped_test_is_run_on_main_by_the_full_workflow_that_reported_it_beside_one_run_by_name() {
+    let hub = Hub::new().with(|config| {
+        if let Some(ci) = config.ci.as_mut() {
+            ci.full.workflows.push("proof.yml".to_string());
+        }
+    });
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    let run = |workflow: &str, commit: &str, cases: &str| {
+        let xml = format!(r#"<testsuites><testsuite name="carry">{cases}</testsuite></testsuites>"#);
+        let jobs = match cases.contains("<failure") {
+            true => vec![passed("lint"), check("test", red())],
+            false => vec![passed("lint"), passed("test")],
+        };
+        let files = vec![("test.xml".to_string(), xml.into_bytes())];
+        hub.github()
+            .of_workflow(workflow, commit, jobs, Some(("test-results", files)));
+    };
+    let failed_b = r#"<testcase name="tools::tests::b"><failure message="broken"/></testcase>"#;
+    let failed_c = r#"<testcase name="tools::tests::c"><failure message="broken"/></testcase>"#;
+    let skipped_b = r#"<testcase name="tools::tests::b"><skipped message="not here"/></testcase>"#;
+    run("ci.yml", &head, failed_b);
+    run("proof.yml", &head, failed_c);
+    run("fast.yml", &head, &format!("{skipped_b}{failed_c}"));
+    run("fast.yml", &main, r#"<testcase name="tools::tests::c"/>"#);
+    run("ci.yml", &main, failed_b);
+    let verdict = hub.verdict_of(&head, hub.round()).await.expect("judged");
+    let failed = verdict.failed.expect("failed");
+    for part in [
+        "but not on the head of main: `tools::tests::c`.".to_string(),
+        format!("also failed on the head of main, {main}: `tools::tests::b`."),
+    ] {
+        assert!(failed.contains(&part), "{part}\n\n{failed}");
+    }
+    let on_main = [("fast.yml", "tools::tests::c\n"), ("ci.yml", "")];
+    let on_main: Vec<_> = (on_main.iter())
+        .map(|(workflow, tests)| (workflow.to_string(), tests.to_string()))
+        .collect();
+    assert_eq!(on_head(&hub, &main), on_main);
+}
+
+// The full run on main's head has no test of the name: it may not have been selected there. Under a second, a
+// repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_skipped_test_the_full_run_on_main_has_no_result_of_is_not_said_to_pass_there() {
+    let without = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a"/></testsuite></testsuites>"#;
+    not_judged_on_mains_head(without).await;
+}
+
+// The full run on main's head skips the test too. Under a second, a repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_skipped_test_the_full_run_on_main_skips_is_not_said_to_pass_there() {
+    let skipped = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><skipped/></testcase></testsuite></testsuites>"#;
+    not_judged_on_mains_head(skipped).await;
+}
+
+/// The verdicts of two rounds of the check on a commit whose failed test fails again there and gives these results on
+/// main's head: each fails the commit without saying main passes the test, and each runs main, nothing being kept of it.
+async fn two_rounds_where_mains_head_did_not_judge(results: &str) {
+    let hub = Hub::new();
+    let (head, main) = hub.red_by_b().await;
+    hub.fast_on(&head, false, Outcome::Passed);
+    let xml = vec![("test.xml".to_string(), results.as_bytes().to_vec())];
+    let jobs = vec![passed("lint"), passed("test")];
+    hub.github()
+        .of_workflow("fast.yml", &main, jobs, Some(("test-results", xml)));
+    for _ in 0..2 {
+        let verdict = hub.verdict_of(&head, hub.round()).await.expect("judged");
+        assert_eq!(verdict.held, None);
+        let failed = verdict.failed.expect("failed");
+        assert!(!failed.contains("not on the head of main"), "{failed}");
+    }
+    let on_main = (runs(&hub).into_iter())
+        .filter(|(_, commit, ..)| *commit == main)
+        .count();
+    assert_eq!(on_main, 2, "nothing was kept of main");
+}
+
+// Main's head skipped the test: that says nothing of whether main fails it. Under a second, a repository on disk and
+// GitHub in memory.
+#[tokio::test]
+async fn a_test_mains_head_skipped_is_neither_said_nor_kept_as_passing_there() {
+    let skipped = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><skipped message="not here"/></testcase></testsuite></testsuites>"#;
+    two_rounds_where_mains_head_did_not_judge(skipped).await;
+}
+
+// Main's head did not build a unit that may hold the test: that says nothing of whether main fails it. Under a second, a
+// repository on disk and GitHub in memory.
+#[tokio::test]
+async fn a_test_in_a_unit_mains_head_did_not_build_is_neither_said_nor_kept_as_passing_there() {
+    let unbuilt = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a"/></testsuite>
+<testsuite name="db::rounds"><error message="build failed"/></testsuite></testsuites>"#;
+    two_rounds_where_mains_head_did_not_judge(unbuilt).await;
 }
 
 // The run of the tests on main's head is read as a reading under the head the host gives, whole, in a round of the check

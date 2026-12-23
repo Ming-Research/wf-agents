@@ -1723,8 +1723,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
         db,
         query!(
             part,
-            "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at, failed_step \
-             FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
+            "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at, failed_step, \
+             cut_off, stopped_step FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
             End::at("timed"),
         ),
         &values,
@@ -1741,6 +1741,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
                     runner: row.get(7)?,
                     created_at: row.get(8)?,
                     failed_step: row.get(9)?,
+                    cut_off: row.get(10)?,
+                    stopped_step: row.get(11)?,
                 },
             ))
         },
@@ -3081,7 +3083,8 @@ pub(crate) fn save(
             execute(
                 db,
                 "INSERT INTO timed_jobs (work, at, name, millis, queued_millis, passed, named_check, machine, runner, \
-                 created_at, failed_step) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 created_at, failed_step, cut_off, stopped_step) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     w,
                     t.at.0,
@@ -3093,7 +3096,9 @@ pub(crate) fn save(
                     job.machine,
                     job.runner,
                     job.created_at,
-                    job.failed_step
+                    job.failed_step,
+                    job.cut_off,
+                    job.stopped_step
                 ],
             )?;
         }

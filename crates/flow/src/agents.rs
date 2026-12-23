@@ -977,8 +977,11 @@ pub struct ObservedWords {
     /// load, `{loaded}` the tokens it held once its load ended, `{limit}` the line's limit in tokens and `{system}` the
     /// bytes of the system prompt it began with.
     pub looped_text: String,
-    /// What `{loaded}` or `{system}` says where it is not known.
-    pub looped_unknown: String,
+    /// What a number says where it is not known: `{loaded}` or `{system}` of a session that goes round, and the median
+    /// run time of an hour of fast requests none of which has a run time.
+    // A flow kept before the word had this name gives it under the old one.
+    #[serde(alias = "looped_unknown")]
+    pub unknown_number: String,
     /// What it says where it listed them and could not read every list: `{busy}` of the `{online}` online ones of those
     /// read were busy, `{ago}` before, each at least that many, and `{why}` the lists not read as `load_layer_repository`
     /// and `load_layer_organisation` say them.
@@ -1016,6 +1019,11 @@ pub struct ObservedWords {
     pub requests_kind_both: String,
     /// Where neither was: `{requests}` and `{median}`.
     pub requests_kind_neither: String,
+    /// Where the number was not past its line and the median run time is not judged, for no request of the hour has a
+    /// run time or the earlier hours are too few: `{requests}` and `{median}`. Empty in a flow kept before this
+    /// sentence.
+    #[serde(default)]
+    pub requests_kind_unjudged: String,
     /// What opens the list of the tests the requests asked for.
     pub requests_names_title: String,
     /// One test asked for: `{name}`, `{requests}` how many requests asked for it, `{works}` their works, `{with}` the
@@ -4474,6 +4482,9 @@ pub struct Check {
     pub again_not_run: String,
     pub again_on_commit: String,
     pub again_on_main: String,
+    /// The failed tests the run on the commit skipped, `{tests}` as in `on_main_too`: whether they are flaky is not
+    /// judged. None in a flow kept from before it, which says nothing of it.
+    pub skipped_not_judged: Option<String>,
     pub flaky: String,
     /// A check that failed and then passed on the commit, in place of `flaky`: `{check}` its name, `{commit}`, `{failed}`
     /// and `{again}` as in `flaky`.

@@ -1232,9 +1232,20 @@ fn job(job: &Value) -> Option<Check> {
     let outcome = outcome(job);
     // Only a job that ran to a conclusion has a time to give; one cancelled or not complete did not finish.
     let took = took(job, &outcome);
+    // A runner that took a job names it; GitHub gives null before one has, and a name of nothing is none.
+    let runner = job["runner_name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
+    let cut_after = match outcome {
+        Outcome::Broken(_) if runner.is_some() => ran_for(job),
+        _ => None,
+    };
     // A job that a runner took has waited from when GitHub created it to when it started; one that did not run, or has
     // not been taken, has not.
     let queued = match outcome {
+        // A job cut off before a runner took it waited for none, so it says nothing of how long one is waited for.
+        Outcome::Broken(_) if runner.is_none() => None,
         Outcome::Passed | Outcome::Failed(_) | Outcome::Pending | Outcome::Broken(_) | Outcome::Unknown(_) => {
             job["created_at"]
                 .as_str()
@@ -1249,15 +1260,12 @@ fn job(job: &Value) -> Option<Check> {
         outcome,
         url: job["html_url"].as_str().map(str::to_string),
         took,
+        cut_after,
         queued,
         labels: (job["labels"].as_array().into_iter().flatten())
             .filter_map(|label| label.as_str().map(str::to_string))
             .collect(),
-        // A runner that took a job names it; GitHub gives null before one has, and a name of nothing is none.
-        runner: job["runner_name"]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .map(str::to_string),
+        runner,
         created: job["created_at"].as_str().and_then(millis),
         failed_step: (job["steps"].as_array().into_iter().flatten())
             .find(|step| step["conclusion"].as_str() == Some("failure"))
@@ -1294,12 +1302,14 @@ fn outcome(entry: &Value) -> Outcome {
 /// ran to a conclusion of passed or failed, and none where GitHub gives no usable start or end.
 fn took(entry: &Value, outcome: &Outcome) -> Option<u64> {
     match outcome {
-        Outcome::Passed | Outcome::Failed(_) => entry["started_at"]
-            .as_str()
-            .zip(entry["completed_at"].as_str())
-            .and_then(|(from, to)| seconds_between(from, to)),
+        Outcome::Passed | Outcome::Failed(_) => ran_for(entry),
         _ => None,
     }
+}
+
+/// The whole seconds from the start of a job or a step to its end, where GitHub gives both.
+fn ran_for(entry: &Value) -> Option<u64> {
+    (entry["started_at"].as_str().zip(entry["completed_at"].as_str())).and_then(|(from, to)| seconds_between(from, to))
 }
 
 /// The steps of a job as GitHub's REST API lists them, in the order it lists them, those with a name.

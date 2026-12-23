@@ -308,6 +308,26 @@ async fn the_tests_named_run_by_the_fast_workflow_and_each_is_said_with_its_resu
     assert_eq!(hub.opened(), 0, "no pull request is opened for a run");
 }
 
+// A named test the fast workflow would not run is written as skipped with why, which is what says so: it is shown
+// with the test. Milliseconds, a repository on disk and GitHub in memory; no other test holds a skip's words to
+// what a call is told.
+#[tokio::test]
+async fn a_named_test_skipped_with_a_message_is_said_with_it() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let xml = r#"<testsuites><testsuite name="carry">
+  <testcase name="tools::tests::a"><skipped message="not run: the fast check runs no whole walk"/></testcase>
+</testsuite></testsuites>"#;
+    let results = vec![("test.xml".to_string(), xml.as_bytes().to_vec())];
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", results)));
+    let said = (hub.named_check(&named(&["tools::tests::a"], &[])).await)
+        .unwrap()
+        .expect("nothing stopped it");
+    assert!(said.contains("tools::tests::a: skipped"), "{said}");
+    assert!(said.contains("not run: the fast check runs no whole walk"), "{said}");
+}
+
 // A test that failed and is red on the head of main as the engine knows it is said so beneath its own lines, with main's
 // name and the head it failed on; one that failed and is not red there, and one that passed, are not. The one test of
 // what a result says of main, and of which tests it says it for. Milliseconds alone, a repository on disk and GitHub in
@@ -3355,10 +3375,25 @@ async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
 }
 
 /// The tests' project's fast workflow as one that takes the budget and the work's number.
-fn takes_budget_and_work(config: &mut Config) {
+pub(super) fn takes_budget_and_work(config: &mut Config) {
     let fast = &mut config.ci.as_mut().expect("a declaration").fast;
     fast.budget_input = "budget_seconds".to_string();
     fast.work_input = "work".to_string();
+}
+
+/// No run the fast workflow was asked for was given a time budget.
+pub(super) fn assert_no_budget(hub: &Hub) {
+    let asked = hub.dispatched();
+    let fast: Vec<_> = (asked.iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, inputs, .. } if workflow == "fast.yml" => Some(inputs),
+            _ => None,
+        })
+        .collect();
+    assert!(!fast.is_empty(), "{asked:?}");
+    for inputs in fast {
+        assert!(inputs.iter().all(|(name, _)| name != "budget_seconds"), "{inputs:?}");
+    }
 }
 
 /// A stop through which what the host says reaches the loop for this call, knowing these medians of the project's

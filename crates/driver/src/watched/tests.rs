@@ -974,6 +974,8 @@ fn red_by_a_workflow(found_in: Option<u64>) -> (tempfile::TempDir, Driver) {
         runner: None,
         created_at: None,
         failed_step: None,
+        cut_off: false,
+        stopped_step: None,
     }];
     for (at, reading) in [checked(asking, true, &commit), on_main].into_iter().enumerate() {
         let at = Seq(2 + at as u64);

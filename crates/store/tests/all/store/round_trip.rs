@@ -1257,6 +1257,8 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         runner: None,
         created_at: None,
         failed_step: None,
+        cut_off: false,
+        stopped_step: None,
     };
     let test = |name: &str, passed, millis| work::timed::Test {
         test: work::timed::NamedTest::of("carry", name),
@@ -1292,6 +1294,11 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
                 ..job("test", Some(9_000), Some(true), false)
             },
             job("cancelled", Some(2_000), None, false),
+            work::timed::Job {
+                cut_off: true,
+                stopped_step: Some("Run the tests".to_string()),
+                ..job("cut off", Some(917_000), None, false)
+            },
         ],
         tests: vec![
             test("tools::tests::a", false, None),
@@ -1335,11 +1342,17 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         jobs,
         [
             ("cancelled", Some(2_000), None, false),
+            ("cut off", Some(917_000), None, false),
             ("lint", None, Some(false), true),
             ("test", Some(9_000), Some(true), false),
         ],
         "each job as it came to be, by name"
     );
+    let cut: Vec<(&str, &str)> = (kept.jobs.iter())
+        .filter(|j| j.cut_off)
+        .filter_map(|j| Some((j.name.as_str(), j.stopped_step.as_deref()?)))
+        .collect();
+    assert_eq!(cut, [("cut off", "Run the tests")]);
     let ran: Vec<_> = (kept.jobs.iter())
         .map(|j| (j.name.as_str(), j.machine.as_deref(), j.runner.as_deref(), j.created_at))
         .collect();
@@ -1347,6 +1360,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         ran,
         [
             ("cancelled", None, None, None),
+            ("cut off", None, None, None),
             ("lint", Some("14900k"), Some("runner-3"), Some(1_700_000_000_000)),
             ("test", Some("github"), None, Some(1_700_000_001_000)),
         ],

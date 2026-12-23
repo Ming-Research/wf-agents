@@ -133,6 +133,8 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
         runner: None,
         created_at: None,
         failed_step: None,
+        cut_off: false,
+        stopped_step: None,
     };
     assert_eq!(
         timed(&mut said),

@@ -82,6 +82,8 @@ fn ci_run(source: work::Source, commit: &str, millis: u64, red: bool) -> engine:
         runner: None,
         created_at: None,
         failed_step: None,
+        cut_off: false,
+        stopped_step: None,
     };
     engine::Event::Timed {
         reading: work::timed::Reading {

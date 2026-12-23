@@ -88,7 +88,9 @@ When GitHub cannot establish whether an old measurement can still run on an engi
 - rejected: an agent proposed an operation on the system page to check one machine after the fault was handled; the architect rejected it for the owner, because a restart already gives a way to check it again.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Failed tests, named checks and slow new tests rerun, then run on main (a first check marked recurring: main only), as does a workflow twice red by nothing of its own; red on main holds, else fails.
+Failed tests, checks, slow new tests rerun, then run on main (recurring first checks, twice-unexplained workflows: main only; a skipped test: main's full workflows); red on main holds, else fails.
+- rejected: an agent proposed requiring every project's fast workflow to run each test the check names without a budget; the architect rejected it for the owner, because a project may keep long tests out of its fast check, and writing one as skipped is a compliant answer.
+- rejected: an agent proposed also running the full workflow on the checked commit again to tell whether a skipped test's failure is flaky; the architect rejected it for the owner, because most real failures would wait for two more full runs to spare a rare flaky one.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.
 - replaced: A full workflow red again with no failed test to explain it failing the commit at once was on main; the owner changed it, because while main broke a workflow, each lot's first work would be sent back with a red it had not made.
 - rejected: an agent proposed running such a workflow on main only where the search found the lot's first commit red; the owner rejected it, because main's red would hold the lot only after about log2 of its size wasted steps, and the rule would sit in the search apart from the tests'.
@@ -228,7 +230,8 @@ The engine keeps each merge request before it pushes, a lot's push waiting for a
 - rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.
 
 ### decision a-fast-request-run-time-is-its-jobs-time-from-creation
-A fast request's run time is how long its jobs ran, each counted from its creation, so a wait for a runner is not in it; the time is recounted from the records each time it is read.
+A fast request's run time is its jobs' running time, each counted from its creation, so no runner wait is in it, recounted at each read; with a job cut off it is not known.
+- rejected: an agent proposed counting a cut-off job's time into the run time; the architect rejected it for the owner, because a time cut short stands for no whole check and would mislead later judgments of slowness.
 - replaced: The span from the first job's start to the last job's end was on main; the architect changed it for the owner, because an observation of a fast request counted a runner wait as run time: two jobs that ran 203 s were read as 549 s (data: `crates/driver/tests/all/driver/requests.rs`).
 - rejected: an agent proposed the span less every job's wait; the architect rejected it for the owner, because a job that runs while another waits loses its own run: a 500 s job beside a 400 s wait gives 100 s.
 - rejected: an agent proposed counting each job from when its runner was got; the architect rejected it for the owner, because six 60 s jobs created together on two runners then take 180 s, though each ran 60 s.

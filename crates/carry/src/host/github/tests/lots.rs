@@ -746,6 +746,38 @@ async fn what_the_search_cannot_judge_the_whole_check_judges() {
     the_whole_check_judges_a_step_whose_run_gave(skipped).await;
 }
 
+// The second of two works breaks a test that the fast workflow will not run, and writes as skipped with why: the second
+// is sent back with what the full workflows found, the first is not blamed, and no run of the search was given a budget.
+// Under a second, a repository on disk and GitHub in memory; no other test holds a lot's blame where the fast workflow
+// refuses the test.
+#[tokio::test]
+async fn a_lot_blames_the_work_that_breaks_a_test_the_fast_workflow_will_not_run() {
+    let hub = Hub::new().with(super::fast::takes_budget_and_work);
+    let first = hub.committed().await;
+    let commits = [first, commit(&hub.place().dir, "two.txt", "Two.\n")];
+    let jobs = || vec![passed("lint"), passed("test")];
+    let refused = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><skipped message="not run: a whole walk"/></testcase></testsuite></testsuites>"#;
+    let refused = vec![("test.xml".to_string(), refused.as_bytes().to_vec())];
+    (hub.github()).of_workflow("ci.yml", &commits[0], jobs(), Some(("test-results", b_passed())));
+    let red_by_b = vec![passed("lint"), check("test", red())];
+    (hub.github()).of_workflow("ci.yml", &commits[1], red_by_b, Some(("test-results", fast::junit())));
+    for commit in &commits {
+        (hub.github()).of_workflow("fast.yml", commit, jobs(), Some(("test-results", refused.clone())));
+    }
+    let main = hub.main_on_github();
+    (hub.github()).of_workflow("ci.yml", &main, jobs(), Some(("test-results", b_passed())));
+    (hub.github()).of_workflow("fast.yml", &main, jobs(), Some(("test-results", b_passed())));
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    let (at, red) = judged.red.clone().expect("a commit of the lot fails");
+    assert_eq!(at, 1, "{red:?}");
+    let failed = red.failed.expect("the second fails");
+    assert!(
+        failed.starts_with(&format!("The full workflows ran on the commit {}", commits[1])),
+        "{failed}"
+    );
+    super::fast::assert_no_budget(&hub);
+}
+
 // Where the search's run on a step's commit did not build a unit that may hold `tools::tests::b`, the step cannot tell
 // whether the commit has the test, and the whole check judges that commit. Fails where a test that may be in a unit not
 // built is taken for one the commit does not have.

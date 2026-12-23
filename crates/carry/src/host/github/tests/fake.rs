@@ -1778,6 +1778,7 @@ impl Api for Fake {
                             failed_step: None,
                             unsettled: None,
                             steps: Vec::new(),
+                            cut_after: None,
                         }]
                     }
                 },

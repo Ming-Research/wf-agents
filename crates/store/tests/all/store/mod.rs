@@ -670,6 +670,8 @@ fn history(d: &mut Driver) {
                 runner: None,
                 created_at: None,
                 failed_step: None,
+                cut_off: false,
+                stopped_step: None,
             },
             work::timed::Job {
                 name: "lint".to_string(),
@@ -681,6 +683,8 @@ fn history(d: &mut Driver) {
                 runner: None,
                 created_at: None,
                 failed_step: None,
+                cut_off: false,
+                stopped_step: None,
             },
         ],
         tests: vec![
@@ -715,6 +719,8 @@ fn history(d: &mut Driver) {
             runner: None,
             created_at: None,
             failed_step: None,
+            cut_off: false,
+            stopped_step: None,
         }],
         tests: Vec::new(),
         ..reading.clone()

@@ -31,10 +31,12 @@ no_full = "Nothing was run: the project declares no workflows, so the check befo
 # branch's name, `{head}` its head; `{test}` a test, `{commit}` the commit checked, `{failed}` the links of the full
 # workflows' runs, `{again}` the link of the run again on the commit; `{tests}` tests, each as `test_named` says it,
 # joined by `tests_between`. A test that failed and then passed is said as `flaky` among the check's notes, and kept
-# as an observation in the same words.
+# as an observation in the same words. A failed test the run again skipped is run on the head of {main} by the full
+# workflows, never again on the commit, so `skipped_not_judged` says so beside the run, of `{tests}`.
 again_not_run = "What failed was not run again: {why}"
 again_on_commit = "The fast workflow ran again on the commit:\n\n{run}"
 again_on_main = "What failed was run on the head of {main}, {head}:\n\n{run}"
+skipped_not_judged = "Skipped when run again, so not judged whether flaky: {tests}."
 flaky = "The test `{test}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 flaky_check = "The check `{check}` failed on the full workflows of the commit {commit} ({failed}) and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 # Where a job of a full workflow did not pass with no failed test of its own to explain it, the check runs that workflow

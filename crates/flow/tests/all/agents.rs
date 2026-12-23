@@ -2877,3 +2877,20 @@ metrics = { rps = "requests/s" }
         "{refused}"
     );
 }
+
+// A flow version keeps its words as they were: one kept before the word for an unknown number had this name gives it as
+// `looped_unknown`, and has no sentence for a median that is not judged. Fails where such a flow no longer reads.
+#[test]
+fn the_observed_words_of_a_flow_kept_from_before_are_still_read() {
+    let mut observed = raw("waits.toml")
+        .get("observed")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .expect("the words of observations");
+    let unknown = observed.remove("unknown_number").expect("the word");
+    observed.insert("looped_unknown".to_string(), unknown.clone());
+    observed.remove("requests_kind_unjudged").expect("the sentence");
+    let words: agents::ObservedWords = toml::Value::Table(observed).try_into().expect("the words read");
+    assert_eq!(Some(words.unknown_number.as_str()), unknown.as_str());
+    assert_eq!(words.requests_kind_unjudged, "");
+}

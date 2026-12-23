@@ -616,6 +616,8 @@ mod tests {
             runner: None,
             created_at: created,
             failed_step: None,
+            cut_off: false,
+            stopped_step: None,
         }
     }
 

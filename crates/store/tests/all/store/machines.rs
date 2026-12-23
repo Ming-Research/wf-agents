@@ -431,6 +431,8 @@ fn a_file_before_the_failed_step_of_a_job_was_kept_is_migrated_and_then_keeps_a_
         runner: Some("nuc-2".to_string()),
         created_at: Some(1_700_000_000_000),
         failed_step: failed_step.map(str::to_string),
+        cut_off: false,
+        stopped_step: None,
     };
     let measured = |asking: &str, jobs: Vec<Job>| Reading {
         asking: asking.to_string(),

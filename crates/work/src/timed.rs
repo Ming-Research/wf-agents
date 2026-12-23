@@ -120,6 +120,14 @@ pub struct Job {
     /// fail, where the host named no step that failed, and for a job read before this was kept.
     #[serde(default)]
     pub failed_step: Option<String>,
+    /// Whether the job ended without judging the code, as one cancelled. Its time, where it has one, is how long it held
+    /// its runner, and no length of a finished job. False for a job read before this was kept.
+    #[serde(default)]
+    pub cut_off: bool,
+    /// The name of the first step a cut-off job ended in without a verdict; none for a job that was not cut off, where
+    /// the host named no such step, and for a job read before this was kept.
+    #[serde(default)]
+    pub stopped_step: Option<String>,
 }
 
 /// What a test is called: the unit it is in (a test binary, a test file) and its name.
@@ -731,6 +739,8 @@ mod tests {
                     runner: None,
                     created_at: None,
                     failed_step: None,
+                    cut_off: false,
+                    stopped_step: None,
                 },
                 Job {
                     name: "a".to_string(),
@@ -742,6 +752,8 @@ mod tests {
                     runner: None,
                     created_at: None,
                     failed_step: None,
+                    cut_off: false,
+                    stopped_step: None,
                 },
             ],
             tests: vec![

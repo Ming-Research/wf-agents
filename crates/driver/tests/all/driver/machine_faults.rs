@@ -43,6 +43,8 @@ fn slice(measure: &str, commit: &str, run: u64, created: u64, came: Result<(), O
             runner: Some("nuc-2".to_string()),
             created_at: Some(created),
             failed_step: came.err().flatten().map(str::to_string),
+            cut_off: false,
+            stopped_step: None,
         }],
         ..reading(&format!("call/{run}/{measure}"))
     }

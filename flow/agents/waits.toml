@@ -192,7 +192,9 @@ no_halt = "the work has no halt {halt}"
 # session before it reached the line's limit, reached the limit too after at most one turn of work after its load,
 # `{work}` the work, `{line}` the line, `{session}` the looped session's number, `{turns}` its turns of work after its
 # load, `{loaded}` the tokens it held once its load ended, `{limit}` the line's limit in tokens and `{system}` the bytes
-# of the system prompt it began with, each of the last two said by `looped_unknown` where it is not known.
+# of the system prompt it began with, each of the last two said by `unknown_number` where it is not known, as is the
+# median of an hour of fast requests none of which has a run time (`{median}` and `{median_state}` of `queue_cause_fast`,
+# `{median}` of `requests_kind_unjudged`).
 # `queue_text` also has `{cause}`, what the machine held in its latest hour, said by `queue_cause`
 # (`{figures}`, each said by `queue_cause_fast` for the fast jobs of a project, with `{project}`, `{took}`,
 # `{requests}`, `{median}` and the three states `{took_state}`, `{requests_state}` and `{median_state}`, or by
@@ -203,8 +205,9 @@ no_halt = "the work has no halt {halt}"
 # fast jobs took of a machine in an hour more than the line of its own earlier hours: `requests_request` (`{asking}`,
 # `{work}`, `{ran}`, `{queued}`, `{line}`, `{median}`, and `{jobs}` each as `requests_job` says it, `{name}` and
 # `{took}`), `requests_hour` (`{ago}`, `{took}`, `{line}`, and `{kind}`, as `requests_kind_more`,
-# `requests_kind_heavier`, `requests_kind_both` or `requests_kind_neither` say it with `{requests}`,
-# `{requests_line}`, `{median}` and `{median_line}`), `requests_names_title` and one `requests_name` for each test
+# `requests_kind_heavier`, `requests_kind_both`, `requests_kind_neither` or `requests_kind_unjudged` (the median
+# run not judged) say it with `{requests}`, `{requests_line}`, `{median}` and `{median_line}`),
+# `requests_names_title` and one `requests_name` for each test
 # asked for (`{name}`, `{requests}`, `{works}`, `{with}`, and `{versus}` as `requests_versus` (`{without}`) or
 # `requests_alone` says it; `requests_works_more` with `{shown}` and `{left}` where the works are many),
 # `requests_more` (`{left}`) where tests are left out, and `requests_untimed` where no test has a time.
@@ -239,7 +242,7 @@ load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the 
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
 looped_title = "The line {line} goes round: each new session reaches its limit at once"
 looped_text = "The session {session} of the line {line} of the work {work} began anew because the session before it reached the line's limit of {limit} tokens, and reached that limit too with {turns} turn(s) of work done after its load, so that the line begins session after session and does at most one turn of work in each. The session held {loaded} tokens once its load ended. A session's first call holds the system prompt (here {system} bytes: the project's guide and constitution, the rules the line is given and, for a line that takes them, entries of the design tree), the definitions of the tools and of the form of return, and the first message; the load's reading comes on top of it."
-looped_unknown = "a number not known"
+unknown_number = "a number not known"
 load_runners_unread = "Its runners, as the engine listed them {ago} ago, though not every list could be read: at least {busy} of at least {online} online ones were busy. Not read: {why}."
 load_runners_uncounted = "The engine tried to list its runners {ago} ago and could count none of them, so it cannot say how many are busy. Not read: {why}."
 load_layer_repository = "the runners of the repository {name}, which GitHub's table of permissions says an App lists with the repository permission Administration (read) (GitHub said: {why})"
@@ -254,6 +257,7 @@ requests_kind_more = "there were more requests, {requests}, past the line of {re
 requests_kind_heavier = "the requests ran longer, a median run of {median}, past the line of {median_line} that the median runs of its earlier hours draw."
 requests_kind_both = "there were more requests, {requests}, past the line of {requests_line}, and they ran longer, a median run of {median}, past the line of {median_line}."
 requests_kind_neither = "neither the number of requests, {requests}, nor their median run, {median}, is past the line of its own earlier hours, so many requests of the usual weight add up."
+requests_kind_unjudged = "the number of requests, {requests}, is not past the line of its own earlier hours, and their median run, {median}, is not judged."
 requests_names_title = "The tests asked for in these requests, those that lengthen a request most first, each with the median run time of the requests that asked for it against the others:"
 requests_name = "- `{name}`: {requests} request(s) of the works {works}; they ran a median of {with}, {versus}"
 requests_versus = "against {without} for the others."

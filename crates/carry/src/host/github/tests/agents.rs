@@ -195,6 +195,8 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
                 runner: None,
                 created_at: None,
                 failed_step: None,
+                cut_off: false,
+                stopped_step: None,
             }],
             tests: vec![
                 test("tools::tests::a", true, Some(120)),

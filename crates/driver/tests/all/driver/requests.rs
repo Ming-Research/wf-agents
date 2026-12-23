@@ -11,7 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use driver::requests::{
-    AskedFor, Request, State, by_name, hours, judge_arrival, judge_request, requests_of, states, usual, usual_by_checks,
+    AskedFor, Request, Slow, State, by_name, cause, hours, judge_arrival, judge_request, requests_of, say, states,
+    usual, usual_by_checks,
 };
 use store::{ObservationChange, Observations, Storage};
 use work::Ask;
@@ -40,6 +41,8 @@ fn job(name: &str, created: u64, queued: u64, millis: u64) -> Job {
         runner: None,
         created_at: Some(created),
         failed_step: None,
+        cut_off: false,
+        stopped_step: None,
     }
 }
 
@@ -116,7 +119,7 @@ fn a_request_runs_as_long_as_its_jobs_run_each_from_when_it_was_created() {
     assert_eq!(request.asking, "call/1");
     assert_eq!(request.created, 1_000);
     assert_eq!(request.queued, 4_000);
-    assert_eq!(request.ran, 20_500);
+    assert_eq!(request.ran, Some(20_500));
     assert_eq!(request.took, 23_000);
     assert_eq!(
         request.jobs,
@@ -154,7 +157,7 @@ fn a_job_that_waited_for_a_runner_after_another_ended_adds_only_its_own_run() {
     let mut run = fast(1, 0, 0, &[]);
     run.jobs = vec![job("tests", 0, 2_000, 197_000), job("results", 199_000, 346_000, 6_000)];
     let request = Request::of(WorkNumber(1), &run, None).expect("a request");
-    assert_eq!(request.ran, 203_000);
+    assert_eq!(request.ran, Some(203_000));
     assert_eq!(request.queued, 346_000);
     assert_eq!(request.took, 203_000);
 }
@@ -167,7 +170,7 @@ fn jobs_that_ran_at_once_are_counted_once() {
     let mut run = fast(1, 0, 0, &[]);
     run.jobs = vec![job("lint", 0, 0, 100_000), job("tests", 0, 0, 100_000)];
     let request = Request::of(WorkNumber(1), &run, None).expect("a request");
-    assert_eq!(request.ran, 100_000);
+    assert_eq!(request.ran, Some(100_000));
     assert_eq!(request.took, 200_000);
 }
 
@@ -180,7 +183,7 @@ fn a_wait_for_a_runner_does_not_shorten_a_longer_job_that_ran_beside_it() {
     let mut run = fast(1, 0, 0, &[]);
     run.jobs = vec![job("tests", 0, 0, 500_000), job("lint", 0, 400_000, 10_000)];
     let request = Request::of(WorkNumber(1), &run, None).expect("a request");
-    assert_eq!(request.ran, 500_000);
+    assert_eq!(request.ran, Some(500_000));
     assert_eq!(request.queued, 400_000);
 }
 
@@ -194,9 +197,81 @@ fn six_jobs_created_at_once_run_as_long_as_one_of_them() {
         .map(|n| job(&format!("job{n}"), 0, (n / 2) * 60_000, 60_000))
         .collect();
     let request = Request::of(WorkNumber(1), &run, None).expect("a request");
-    assert_eq!(request.ran, 60_000);
+    assert_eq!(request.ran, Some(60_000));
     assert_eq!(request.queued, 120_000);
     assert_eq!(request.took, 360_000);
+}
+
+// A run with a job cut off before it judged the code: how long it ran is not known, so it gives the history of run
+// times nothing and is past no line, while every second its jobs ran still counts in the hour's seconds, also where it
+// is the hour's only request, whose median run is then not known. Fails where the cut-off run's time is taken for a
+// request's, or its seconds are left out.
+#[test]
+fn a_run_with_a_job_cut_off_has_no_run_time_and_its_seconds_count() {
+    let mut cut = fast(20, 20 * HOUR + 1_000, 900_000, &["heavy"]);
+    cut.jobs[0].cut_off = true;
+    cut.jobs[0].passed = None;
+    let request = Request::of(WorkNumber(21), &cut, None).expect("a request");
+    assert_eq!((request.ran, request.took), (None, 900_000));
+    let mut readings = twenty_hours();
+    readings.push(cut);
+    let all = requests(&readings);
+    let by_hour = hours(&refs(&all));
+    let said = states(&by_hour, 20).expect("the hour has a request");
+    assert_eq!(
+        (said.hour.took, said.hour.requests, said.hour.median),
+        (900_000, 1, None)
+    );
+    assert_eq!(said.took, State::Past(10_000.0));
+    assert_eq!(said.median, State::Young);
+    let history = refs(&all);
+    assert_eq!(usual(history.iter().copied()).median, Some(10_000.0));
+    assert_eq!(judge_request(history[20], &history[..20]), None);
+}
+
+// An hour whose only request was cut off took 900 s of the machine, past the line of 10 s, with 1 request, not past the
+// line of 1, and no median run: what is said of it says the median is not judged, and in the words of a flow kept before
+// that sentence says only that a number is not known. Fails where the hour is said by the sentence of an hour whose
+// number and median are both within their lines.
+#[test]
+fn an_hour_with_no_known_run_time_is_not_said_to_be_within_the_line_of_its_median() {
+    let mut cut = fast(20, 20 * HOUR + 1_000, 900_000, &["heavy"]);
+    cut.jobs[0].cut_off = true;
+    cut.jobs[0].passed = None;
+    let mut readings = twenty_hours();
+    readings.push(cut);
+    let all = requests(&readings);
+    let states = states(&hours(&refs(&all)), 20).expect("the hour has a request");
+    let mut words = flow::agents::ObservedWords {
+        requests_hour: "{kind}".to_string(),
+        requests_kind_neither: "both within".to_string(),
+        requests_kind_unjudged: "{requests} within, {median} not judged".to_string(),
+        unknown_number: "not known".to_string(),
+        ..Default::default()
+    };
+    let said = |words: &flow::agents::ObservedWords| {
+        let slow = Slow {
+            project: "p",
+            machine: MACHINE,
+            now: Time(20 * HOUR + 30 * MINUTE),
+            request: None,
+            hour: Some(&states),
+            names: &[],
+            untimed: false,
+        };
+        say(words, &slow).1
+    };
+    assert_eq!(said(&words), "1 within, not known not judged");
+    words.requests_kind_unjudged = String::new();
+    assert_eq!(said(&words), "not known");
+    // What a queue's observation says of the same hour.
+    words.queue_cause = "{figures}".to_string();
+    words.queue_cause_fast = "{median}, {median_state}".to_string();
+    words.queue_state_young = "history too short".to_string();
+    let fast = [("p".to_string(), refs(&all))];
+    let now = Time(20 * HOUR + 30 * MINUTE);
+    let cause = cause(&words, now, &fast, &BTreeMap::new(), &BTreeMap::new());
+    assert_eq!(cause, "not known, not known");
 }
 
 // The tests a call asked for are the strings of the `tests` of its request, each as it is run, trimmed and no blank one;
@@ -231,7 +306,7 @@ fn an_hour_is_judged_by_the_seconds_the_number_and_the_median_run_of_the_earlier
     let said = states(&by_hour, 20).expect("the hour has requests");
     assert_eq!(said.hour.requests, 5);
     assert_eq!(said.hour.took, 80_000);
-    assert_eq!(said.hour.median, 20_000.0);
+    assert_eq!(said.hour.median, Some(20_000.0));
     assert_eq!(said.took, State::Past(10_000.0));
     assert_eq!(said.requests, State::Past(1.0));
     assert_eq!(said.median, State::Past(10_000.0));
@@ -661,7 +736,7 @@ fn recorded() -> Vec<Request> {
                 machine: Some(cells[4]).filter(|machine| !machine.is_empty()).map(str::to_string),
                 created: seconds(0),
                 queued: seconds(3),
-                ran: seconds(1),
+                ran: Some(seconds(1)),
                 took: seconds(2),
                 jobs: Vec::new(),
                 names: Vec::new(),
@@ -675,7 +750,7 @@ fn recorded() -> Vec<Request> {
 /// The requests that had come when this one's run ended: the engine reads a request when its run ends, so what it
 /// judged then is what these give, the oldest first.
 fn come_by(all: &[Request], request: &Request) -> Vec<Request> {
-    let ended = |other: &Request| (other.created + other.queued + other.ran, other.work);
+    let ended = |other: &Request| (other.created + other.queued + other.ran.expect("recorded"), other.work);
     let mut come: Vec<Request> = all
         .iter()
         .filter(|other| ended(other) <= ended(request))
@@ -731,14 +806,18 @@ fn the_recorded_requests_of_a_busy_project_say_the_evening_before_and_one_hour_t
     assert_eq!(all.len(), 1224);
     let mut past = Vec::new();
     let mut heavy = 0;
-    for request in all.iter().filter(|request| request.ran >= 300_000) {
+    for request in all.iter().filter(|request| request.ran >= Some(300_000)) {
         let Some(machine) = request.machine.as_deref() else {
             continue;
         };
         heavy += 1;
         let come = come_by(&all, request);
         if let Some(line) = judge_arrival(&come, request, machine).line {
-            past.push((request.created / 1_000, request.ran / 1_000, line as u64));
+            past.push((
+                request.created / 1_000,
+                request.ran.expect("recorded") / 1_000,
+                line as u64,
+            ));
         }
     }
     assert_eq!(heavy, 87);
@@ -750,7 +829,7 @@ fn the_recorded_requests_of_a_busy_project_say_the_evening_before_and_one_hour_t
     // The hours: the last request to come of each hour, judged with the requests that had come.
     let mut last: BTreeMap<u64, &Request> = BTreeMap::new();
     for request in all.iter().filter(|request| request.machine.is_some()) {
-        let ends = |other: &Request| (other.created + other.queued + other.ran, other.work);
+        let ends = |other: &Request| (other.created + other.queued + other.ran.expect("recorded"), other.work);
         let hour = request.created / HOUR;
         if last.get(&hour).is_none_or(|kept| ends(kept) < ends(request)) {
             last.insert(hour, request);

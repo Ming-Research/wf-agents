@@ -1397,7 +1397,11 @@ CREATE TABLE timed (
 -- created the job, in milliseconds since 1970, so that the job held its runner from `created_at + queued_millis` for
 -- `millis`. `machine` is no row of `machines`, which names the machine a test's results say it ran on. `failed_step` is
 -- the name of the first step of the job that failed it, as the host gives the steps, NULL for a job that did not fail,
--- one the host named no failed step of, and a job kept before it was kept.
+-- one the host named no failed step of, and a job kept before it was kept. A job that ended without judging the code,
+-- as one cancelled, is kept too, with `cut_off` 1 (0 for every other job and for a job kept before it was): its
+-- `millis` is how long it held its runner, NULL with `queued_millis` where no runner took it (not known), and no length
+-- of a finished job; `stopped_step` is the first step it ended in without a verdict, NULL for a job not cut off and
+-- where the host names none (not known).
 CREATE TABLE timed_jobs (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -1410,6 +1414,8 @@ CREATE TABLE timed_jobs (
     runner TEXT,
     created_at INTEGER,
     failed_step TEXT,
+    cut_off INTEGER NOT NULL DEFAULT 0,
+    stopped_step TEXT,
     PRIMARY KEY (work, at, name),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );

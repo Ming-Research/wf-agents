@@ -566,6 +566,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         failed_step: None,
         unsettled: None,
         steps: Vec::new(),
+        cut_after: None,
     }
 }
 

@@ -394,6 +394,8 @@ impl Request {
                     self.run = r.run
                 }
             }
+            // A cut-off job's time is no length of a finished one, so the run has no length.
+            self.incomplete |= job.cut_off;
             if let (Some(start), Some(queue), Some(elapsed)) = (job.created_at, job.queued_millis, job.millis) {
                 // default: the first timed job sets the start of the run.
                 self.first = Some(self.first.map_or(start, |t| t.min(start)));
@@ -596,6 +598,8 @@ mod tests {
             runner: None,
             created_at: Some(created),
             failed_step: None,
+            cut_off: false,
+            stopped_step: None,
         }
     }
 
@@ -647,6 +651,25 @@ mod tests {
         let times = checks(&readings, u64::MAX, 0, &mut out);
         assert_eq!(times.fast, vec![203_000]);
         assert_eq!(times.full, Some((0, Some(551_000))));
+    }
+
+    // The same two jobs with one cut off before it judged the code: neither a fast request's run time nor a full check's
+    // time is known. Fails where the time the cut-off job was held is read as how long the run took.
+    #[test]
+    fn a_run_with_a_job_cut_off_has_no_run_time() {
+        let mut reading = two_jobs();
+        reading.jobs[1].cut_off = true;
+        reading.jobs[1].passed = None;
+        let readings = [false, true].map(|full| Reading {
+            full,
+            request: usize::from(full),
+            run: None,
+            says: Request::of(0, &reading),
+        });
+        let mut out = Vec::new();
+        let times = checks(&readings, u64::MAX, 0, &mut out);
+        assert_eq!(times.fast, Vec::<u64>::new());
+        assert_eq!(times.full, Some((0, None)));
     }
 
     // Two jobs created together that run 100,000 ms each count that time once. The second waited 50,000 ms for a runner,

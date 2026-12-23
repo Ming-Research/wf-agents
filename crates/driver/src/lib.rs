@@ -571,7 +571,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
         ("observed.looped_title", &waits.observed.looped_title),
         ("observed.looped_text", &waits.observed.looped_text),
-        ("observed.looped_unknown", &waits.observed.looped_unknown),
+        ("observed.unknown_number", &waits.observed.unknown_number),
         ("observed.load_runners_unread", &waits.observed.load_runners_unreadable),
         (
             "observed.load_runners_uncounted",
@@ -592,6 +592,10 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.requests_kind_heavier", &waits.observed.requests_kind_heavier),
         ("observed.requests_kind_both", &waits.observed.requests_kind_both),
         ("observed.requests_kind_neither", &waits.observed.requests_kind_neither),
+        (
+            "observed.requests_kind_unjudged",
+            &waits.observed.requests_kind_unjudged,
+        ),
         ("observed.requests_names_title", &waits.observed.requests_names_title),
         ("observed.requests_name", &waits.observed.requests_name),
         ("observed.requests_versus", &waits.observed.requests_versus),
@@ -7166,7 +7170,7 @@ impl Driver {
         };
         let words = &held.flow.waits.observed;
         // default: a number not known is said not to be known, in the words for it.
-        let known = |n: Option<u64>| n.map_or_else(|| words.looped_unknown.clone(), |n| n.to_string());
+        let known = |n: Option<u64>| n.map_or_else(|| words.unknown_number.clone(), |n| n.to_string());
         let (work_said, session, turns, loaded, limit, system) = (
             work.to_string(),
             looped.session.to_string(),

@@ -11,7 +11,8 @@
 //! round of the check (`run/...`), its source is the fast workflow or a full workflow on main, and its commit is not one
 //! the full workflows or the checks run first of the same asking ran on. A call of `run_tests` (`call/...`), the check's
 //! own runs on the commit checked, and the runs of a step of a lot's search ([`Source::Search`]), on a commit of the
-//! lot, are not. A full workflow's run says whether the workflow passed, by its jobs: it failed where one of them failed.
+//! lot, are not. A full workflow's run says whether the workflow passed, by its jobs: it failed where one of them failed; and, of the
+//! tests its results name, which passed and which failed.
 //!
 //! A merge is a reading of the head it lands as well, of what the work's full workflows and checks run first found of the
 //! commit that was checked ([`work::Merged`]): the merge landed a commit of the same tree, and a merge is made only of a
@@ -329,12 +330,14 @@ fn runs_on_main(work: &Work) -> Vec<Said> {
                 }
                 Source::MainFull => {
                     if let Some(passed) = workflow_passed(reading) {
+                        // The tests it ran there are readings of main's head as well: the fast workflow may skip them.
+                        let (tests, _) = says_of(reading);
                         found.push(Said {
                             time,
                             place: timed.at,
                             commit: reading.commit.as_str().into(),
                             run: reading.run,
-                            tests: Vec::new(),
+                            tests,
                             checks: Vec::new(),
                             workflows: vec![(reading.workflow.as_str().into(), passed)],
                         });
@@ -1230,6 +1233,8 @@ mod tests {
             runner: None,
             created_at: None,
             failed_step: None,
+            cut_off: false,
+            stopped_step: None,
         }
     }
 
@@ -1644,7 +1649,7 @@ mod tests {
 
     // The runs of a step of a lot's search are on commits of the lot, and are no reading of main's head even on a commit
     // that is one: a search's fast run that passed `t` and failed `u` there changes nothing. A full workflow's run on
-    // main's head under the same round says only whether that workflow passed: its tests are no reading of them, and its
+    // main's head under the same round says whether that workflow passed and whether `v`, which it ran, did, and its
     // commit is no commit the round checked, so the round's fast run on that head still reads `t` red. Fails where a
     // search's reading is taken for main's, or where the run on main's head makes the head one the round checked.
     #[test]
@@ -1662,7 +1667,7 @@ mod tests {
         };
         push(&mut with, 10, search(&[("t", true)]));
         push(&mut with, 11, search(&[("u", false)]));
-        let mut on_main = reading("run/1/round/1", Source::MainFull, "A", &[("t", true)]);
+        let mut on_main = reading("run/1/round/1", Source::MainFull, "A", &[("v", true)]);
         on_main.workflow = "gate.yml".to_string();
         on_main.jobs = vec![job("build", true, false)];
         push(&mut with, 12, on_main);
@@ -1677,9 +1682,30 @@ mod tests {
         );
         let known = known_of_project(&with, Some(LIMIT));
         assert_eq!(known.len(), 1, "{known:?}");
-        assert_eq!(known[0].tests, BTreeMap::from([("t".to_string(), false)]));
+        let tests = BTreeMap::from([("t".to_string(), false), ("v".to_string(), true)]);
+        assert_eq!(known[0].tests, tests);
         assert!(known[0].checks.is_empty(), "{known:?}");
         assert_eq!(known[0].workflows, BTreeMap::from([("gate.yml".to_string(), true)]));
+    }
+
+    // A test that failed in a full workflow's run on main's head is known to fail there and makes main red, so that a
+    // test the fast workflow always skips can be red. Fails where the tests of such a run are dropped.
+    #[test]
+    fn a_test_that_failed_in_a_full_run_on_mains_head_is_known_there_and_red() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(40);
+        says(&mut work, 1, "main at A");
+        check(&mut work, 5, "1", "C", "A", &[], &[]);
+        let mut on_main = reading("run/1/round/1", Source::MainFull, "A", &[("t", false)]);
+        on_main.workflow = "gate.yml".to_string();
+        on_main.jobs = vec![job("build", false, false)];
+        push(&mut work, 8, on_main);
+        let members = [member(1, &work, &block, false)];
+        let known = known_of_project(&members, Some(LIMIT));
+        assert_eq!(known.len(), 1, "{known:?}");
+        assert_eq!(known[0].tests, BTreeMap::from([("t".to_string(), false)]));
+        let red = red_of(&members).expect("`t` failed on main's head A");
+        assert_eq!(red.tests.len(), 1, "{red:?}");
     }
 
     // A full workflow the check ran on main's head is known there by its latest run on the head main has, and one that

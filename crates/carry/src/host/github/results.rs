@@ -9,6 +9,10 @@
 //!   run; any other passed. Its `time` is in seconds. What a test that failed said is the text of its failure element
 //!   (or its message) and, after it, its `system-err`; the element's `type` is the kind of its failure. A testcase in a
 //!   testsuite inside another is of the innermost one.
+//! - A test a fast workflow will not run is written as skipped, the reason as the `skipped` element's message, which is
+//!   said to the one who asked; never as a failure, which says the code was judged.
+//!   The check before a merge gives its fast runs no budget, so that a workflow can run for it what it refuses an agent
+//!   for its time; one that skips it there as well is answered too: see `GitHub::again`.
 //! - A unit that was not built, so that none of its tests could run, is a `testsuite` with no `testcase` and an
 //!   `error` element, whose text (or, when it has none, its `message`) says why.
 //! - Where the same commit fails such a unit again however often it runs, as where the compiler or a proof refuses the
@@ -142,7 +146,7 @@ pub struct Case {
     pub kind: Option<String>,
     /// What a test that failed said: the text of that element, or else its message, and after it what the test wrote on
     /// its standard error unless the text holds that whole; where it has neither, what the test wrote on its standard
-    /// error or output.
+    /// error or output. Of a skipped test, why its element says it did not run (its message, or else its text).
     pub said: Option<String>,
     /// How long it took, in seconds, as the results give it.
     pub time: Option<String>,
@@ -321,6 +325,14 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                     (None, err) => err.or_else(|| written("system-out")),
                 }
             });
+            // Why a skipped test did not run, where its element says: its message, or else its text.
+            let why_skipped = (child("skipped").filter(|_| outcome == Outcome::Skipped))
+                .and_then(|skipped| {
+                    let message = skipped.attribute("message").map(str::to_string);
+                    message.or_else(|| Some(text(skipped)))
+                })
+                .filter(|why| !why.trim().is_empty());
+            let said = said.or(why_skipped);
             let kind = failed
                 .and_then(|f| f.attribute("type"))
                 .map(str::trim)

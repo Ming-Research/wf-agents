@@ -92,7 +92,9 @@ runs:
       shell: bash
       run: |
         archive="$RUNNER_TEMP/nextest.tar.gz"
-        curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+        # A download that stalls ends this try at its limit, and the log says so.
+        curl --fail --no-progress-meter --show-error --location \
+          --connect-timeout 10 --max-time 60 --retry 3 -o "$archive" \
           https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.146/cargo-nextest-0.9.146-x86_64-unknown-linux-gnu.tar.gz
         echo "682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428  $archive" | sha256sum --check
         tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest

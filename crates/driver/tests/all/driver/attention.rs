@@ -1330,6 +1330,8 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
             runner: None,
             created_at: None,
             failed_step: None,
+            cut_off: false,
+            stopped_step: None,
         }],
         tests: Vec::new(),
         measured_slice: None,
