@@ -121,8 +121,11 @@ fn a_push_written_any_way_is_refused_in_the_environment_a_round_is_given() {
     let flows = beside().refused.environment;
     assert_eq!(
         flows,
-        BTreeMap::from([("GIT_ALLOW_PROTOCOL".to_string(), "none".to_string())]),
-        "the flows give the agents' program the variable that stops git's transports"
+        BTreeMap::from([
+            ("GIT_ALLOW_PROTOCOL".to_string(), "none".to_string()),
+            ("WF_AGENTS_AGENT".to_string(), "1".to_string()),
+        ]),
+        "the flows give the agents' program the variable that stops git's transports, and the one that marks an agent"
     );
     let (stopped, free) = (environment(&home, &flows), environment(&home, &BTreeMap::new()));
     let spellings = spellings();

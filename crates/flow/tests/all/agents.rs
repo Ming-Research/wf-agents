@@ -813,13 +813,13 @@ fn what_agents_may_do_and_are_refused_is_read_from_words_and_one_slot_and_nothin
         ),
         (
             "refused.toml",
-            "\"none\" }",
-            "\"a\\u0000b\" }",
+            "\"none\"",
+            "\"a\\u0000b\"",
             "GIT_ALLOW_PROTOCOL holds a NUL in its value",
         ),
         (
             "refused.toml",
-            "\nenvironment = { GIT_ALLOW_PROTOCOL = \"none\" }",
+            "\nenvironment = { GIT_ALLOW_PROTOCOL = \"none\", WF_AGENTS_AGENT = \"1\" }",
             "",
             "missing field `environment`",
         ),

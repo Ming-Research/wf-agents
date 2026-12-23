@@ -72,6 +72,7 @@ fn name(purpose: Purpose<'_>) -> &'static str {
         Purpose::Keychain(_) => "keychain",
         Purpose::ZoneOffset => "zone offset",
         Purpose::Unpack => "unpack",
+        Purpose::Signing(_) => "signing",
         Purpose::Installed(_) => "installed",
     }
 }

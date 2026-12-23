@@ -39,6 +39,9 @@ struct Inner {
     public: bool,
     uploads: Vec<String>,
     private_calls: usize,
+    /// How many times the works' branches were put there, and whether it fails.
+    keeps: usize,
+    fail_keeps: bool,
 }
 
 impl Fake {
@@ -85,6 +88,16 @@ impl Offsite for Fake {
     async fn list(&self) -> Result<Vec<String>, String> {
         self.call()?;
         Ok(self.inner().assets.keys().cloned().collect())
+    }
+
+    async fn keep_works(&self) -> Result<(), String> {
+        self.call()?;
+        let mut inner = self.inner();
+        inner.keeps += 1;
+        if inner.fail_keeps {
+            return Err("the works of the project a: refused".to_string());
+        }
+        Ok(())
     }
 
     async fn remove(&self, name: &str) -> Result<(), String> {
@@ -475,7 +488,8 @@ async fn a_place_that_is_not_private_is_refused_before_every_upload() {
     assert!(e.fake.inner().uploads.is_empty());
     assert_eq!(e.rows().failures.len(), 1);
     assert_eq!(e.rows().failures[0].step, "private");
-    // Made private, two copies waiting are uploaded, and it was asked before each.
+    assert_eq!(e.fake.inner().keeps, 0, "no branch goes to a place that is not private");
+    // Made private, two copies waiting are uploaded, and it was asked before each, and before the works' branches.
     e.fake.inner().public = false;
     e.fake.inner().fail_uploads = true;
     e.step(T0 + DAY + 1).await;
@@ -483,7 +497,7 @@ async fn a_place_that_is_not_private_is_refused_before_every_upload() {
     let before = e.fake.inner().private_calls;
     let out = e.step(T0 + DAY + 2).await;
     assert_eq!(out.uploaded.len(), 2);
-    assert_eq!(e.fake.inner().private_calls - before, 2);
+    assert_eq!(e.fake.inner().private_calls - before, 3);
 }
 
 #[tokio::test]
@@ -590,6 +604,32 @@ async fn keep_lowered_over_a_copy_not_uploaded_leaves_it_alone() {
     assert_eq!(e.files().len(), 1);
     assert_eq!(e.rows().failures.len(), failures);
     assert_eq!(e.report(at).state, State::Ok);
+}
+
+// Each step puts the works' branches there, after the copies; where that fails, the copy is uploaded all the same, and
+// the failure is shown until a step in which it succeeds. Fails where a project that cannot be pushed keeps the database
+// from being kept, or a failure of the push is mended by a step that did not push.
+#[tokio::test]
+async fn a_works_branches_that_cannot_be_put_there_keep_no_copy_from_being_uploaded_and_are_shown_until_they_are() {
+    let e = env(7, true);
+    e.fake.inner().fail_keeps = true;
+    let out = e.step(T0).await;
+    assert_eq!(out.uploaded.len(), 1, "the copy is off the machine");
+    assert_eq!(out.failed.as_ref().map(|f| f.0.as_str()), Some("works"));
+    let again = e.step(T0 + HOUR).await;
+    assert_eq!(
+        again.failed.as_ref().map(|f| f.0.as_str()),
+        Some("works"),
+        "tried again"
+    );
+    assert!(matches!(
+        e.report(T0 + HOUR).state,
+        State::Failed { ref step, ref why, .. } if step == "works" && why.contains("project a")
+    ));
+    e.fake.inner().fail_keeps = false;
+    assert_eq!(e.step(T0 + 2 * HOUR).await.failed, None);
+    assert_eq!(e.report(T0 + 2 * HOUR).state, State::Ok);
+    assert_eq!(e.fake.inner().keeps, 3);
 }
 
 // A failure to prune in the step that also took and uploaded a copy is shown, and a step that ends clean mends it.
@@ -746,6 +786,10 @@ impl Offsite for Slow {
 
     async fn list(&self) -> Result<Vec<String>, String> {
         self.inner.list().await
+    }
+
+    async fn keep_works(&self) -> Result<(), String> {
+        self.inner.keep_works().await
     }
 
     async fn remove(&self, name: &str) -> Result<(), String> {

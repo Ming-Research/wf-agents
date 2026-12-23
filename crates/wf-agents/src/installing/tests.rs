@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use super::outside::{check_with, unpack, version_of};
+use super::outside::{check_with, sign, unpack, version_of};
 use super::*;
 
 /// What a test's fake outside does, and records what it was asked.
@@ -22,6 +22,9 @@ struct Fake {
     stop_refusals: AtomicUsize,
     /// Whether putting the program in place fails.
     put_fails: bool,
+    /// Whether staging the program fails, as a signature that cannot be made does, and the identity it is signed with.
+    stage_fails: bool,
+    signed: Option<String>,
     /// What each look at the rounds gives, in turn; the last is given again.
     rounds: Mutex<Vec<Vec<String>>>,
     /// What each look at the engine gives, in turn; the last is given again.
@@ -63,6 +66,8 @@ fn fake(data: &Path) -> Fake {
         stop: Ok("The engine is stopping.".to_string()),
         stop_refusals: AtomicUsize::new(0),
         put_fails: false,
+        stage_fails: false,
+        signed: Some("the identity".to_string()),
         rounds: Mutex::new(vec![Vec::new()]),
         started: Mutex::new(vec![Ok(started("bbbbbbbbbbbb", false))]),
         calls: Mutex::new(Vec::new()),
@@ -87,6 +92,11 @@ impl Fake {
     fn note(&self, call: impl Into<String>) {
         self.calls.lock().unwrap().push(call.into());
     }
+}
+
+/// Stages the program `new` beside `program` and puts it in place.
+fn replace(program: &Path, new: &Path, own: &str) -> Result<PathBuf, String> {
+    swap(program, &stage(program, new)?, own)
 }
 
 /// The next of a list of answers, the last given again.
@@ -143,6 +153,17 @@ impl Outside for Fake {
         self.note("rounds");
         self.looked.fetch_add(1, Ordering::SeqCst);
         Ok(next(&self.rounds))
+    }
+
+    fn stage(&self, program: &Path) -> Result<Staged, String> {
+        self.note("stage");
+        if self.stage_fails {
+            return Err("the new program cannot be signed as the identity: no such identity".to_string());
+        }
+        Ok(Staged {
+            program: program.to_path_buf(),
+            signed: self.signed.clone(),
+        })
     }
 
     fn put(&self, _: &Path) -> Result<PathBuf, String> {
@@ -472,7 +493,7 @@ fn the_new_program_is_a_new_file_and_the_old_one_is_kept_beside_it() {
     let before = std::fs::metadata(&program).unwrap().ino();
     std::fs::write(dir.path().join("wf-agents.before-older"), "older").unwrap();
     std::fs::write(dir.path().join("wf-agents-notes"), "mine").unwrap();
-    let kept = swap(&program, &new_program(dir.path()), "aaaa").unwrap();
+    let kept = replace(&program, &new_program(dir.path()), "aaaa").unwrap();
     assert_eq!(kept, dir.path().join("wf-agents.before-aaaa"));
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), "old");
     assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
@@ -498,13 +519,118 @@ fn the_new_program_is_a_new_file_and_the_old_one_is_kept_beside_it() {
     );
 }
 
+// A signature is made with the identity and the program's identifier and then checked, by `codesign`, here a script that
+// keeps what it is asked; where either fails, why is said. Fails where a build is put in place unsigned or unchecked.
+#[test]
+fn a_program_is_signed_with_the_identity_and_the_identifier_and_the_signature_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = dir.path().join("asked");
+    let codesign = dir.path().join("codesign");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{0}'\nif [ -e '{1}' ]; then echo 'no identity found' >&2; exit 1; fi\n",
+        asked.display(),
+        dir.path().join("refuse").display()
+    );
+    std::fs::write(&codesign, script).unwrap();
+    std::fs::set_permissions(&codesign, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = dir.path().join("wf-agents.new");
+    std::fs::write(&program, "new").unwrap();
+    sign(&codesign, "My identity", &program).expect("signed");
+    let program_said = program.display();
+    assert_eq!(
+        std::fs::read_to_string(&asked).unwrap(),
+        format!(
+            "--force --sign My identity --identifier org.ming-research.wf-agents {program_said}\n\
+             --verify --strict {program_said}\n"
+        )
+    );
+    std::fs::write(dir.path().join("refuse"), "").unwrap();
+    let why = sign(&codesign, "My identity", &program).expect_err("no identity");
+    assert!(
+        why.contains("My identity") && why.contains("no identity found"),
+        "{why}"
+    );
+}
+
+// The identity the settings name signs the very copy that is then put in place, and a copy that cannot be signed is
+// removed with the program as it was. `codesign` is a script that keeps what it is asked. Fails where a build is put in
+// place unsigned while the settings name an identity, or a copy is left beside the program.
+#[test]
+fn the_identity_of_the_settings_signs_the_copy_that_is_put_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("app.pem");
+    std::fs::write(&key, "a key").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let settings = dir.path().join("install.toml");
+    let text = format!(
+        "[engine]\nproject = \"a\"\n[projects.a]\nmain = \"main\"\n[projects.a.github]\nrepository = \"o/a\"\n\
+         [github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"{}\"\n\
+         [install]\nsigning_identity = \"wf-agents signing\"\n",
+        key.display()
+    );
+    std::fs::write(&settings, text).unwrap();
+    let (asked, refuse) = (dir.path().join("asked"), dir.path().join("refuse"));
+    let codesign = dir.path().join("codesign");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nif [ -e '{}' ]; then exit 1; fi\n",
+        asked.display(),
+        refuse.display()
+    );
+    std::fs::write(&codesign, script).unwrap();
+    std::fs::set_permissions(&codesign, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = installed_program(dir.path(), "old");
+    let outside = super::outside::Real::new(&dir.path().join("data"), &settings, &program, 1)
+        .unwrap_or_else(|why| panic!("{why}"))
+        .signing_with(&codesign);
+    let new = new_program(dir.path());
+
+    std::fs::write(&refuse, "").unwrap();
+    outside.stage(&new).expect_err("it cannot be signed");
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
+    assert!(!dir.path().join("wf-agents.new").exists());
+
+    std::fs::remove_file(&refuse).unwrap();
+    std::fs::remove_file(&asked).unwrap();
+    let staged = outside.stage(&new).expect("signed");
+    assert_eq!(staged.signed.as_deref(), Some("wf-agents signing"));
+    let said = std::fs::read_to_string(&asked).unwrap();
+    let signed = format!(
+        "--force --sign wf-agents signing --identifier org.ming-research.wf-agents {}",
+        staged.program.display()
+    );
+    assert_eq!(said.lines().next(), Some(signed.as_str()), "{said}");
+    outside.put(&staged.program).expect("put in place");
+    assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+}
+
+// A build that cannot be signed stops the install before the engine is asked to stop, and the program is not replaced;
+// one installed unsigned is said to be. Fails where the engine is stopped for a build that cannot be installed.
+#[test]
+fn a_build_that_cannot_be_signed_stops_nothing_and_an_unsigned_one_is_said_to_be() {
+    let mut outside = fake(Path::new("unused"));
+    outside.stage_fails = true;
+    let (done, _, outside) = run_with(outside, |data, released| Some(engine_holding(data, ms(1), released)));
+    let why = done.expect_err("it cannot be signed");
+    assert!(
+        why.contains("cannot be signed") && why.contains("nothing was stopped or changed"),
+        "{why}"
+    );
+    assert!(!outside.did("stop") && !outside.did("put"), "{:?}", outside.called());
+
+    let mut outside = fake(Path::new("unused"));
+    outside.signed = None;
+    let (done, said, _) = run_with(outside, none);
+    done.expect("installed");
+    assert!(said.iter().any(|line| line.contains("not signed")), "{said:?}");
+}
+
 // A swap that fails before the rename leaves the old program whole on its path and no copy beside; a copy left by an
 // earlier failure and a program already kept for the commit are replaced.
 #[test]
 fn a_swap_that_fails_leaves_the_old_program_whole() {
     let dir = tempfile::tempdir().unwrap();
     let program = installed_program(dir.path(), "old");
-    let why = swap(&program, &dir.path().join("missing"), "aaaa").expect_err("there is no new program");
+    let why = replace(&program, &dir.path().join("missing"), "aaaa").expect_err("there is no new program");
     assert!(why.contains("cannot be copied"), "{why}");
     assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
     assert!(!dir.path().join("wf-agents.new").exists());
@@ -514,7 +640,7 @@ fn a_swap_that_fails_leaves_the_old_program_whole() {
     let stuck = dir.path().join("wf-agents.before-stuck");
     std::fs::create_dir(&stuck).unwrap();
     std::fs::write(stuck.join("inside"), "a directory is no program").unwrap();
-    let why = swap(&program, &new_program(dir.path()), "aaaa").expect_err("a kept program is stuck");
+    let why = replace(&program, &new_program(dir.path()), "aaaa").expect_err("a kept program is stuck");
     assert!(why.contains("an older kept program cannot be removed"), "{why}");
     assert_eq!(std::fs::read_to_string(&program).unwrap(), "old");
     assert!(!dir.path().join("wf-agents.new").exists());
@@ -523,7 +649,7 @@ fn a_swap_that_fails_leaves_the_old_program_whole() {
 
     std::fs::write(dir.path().join("wf-agents.new"), "half a program").unwrap();
     std::fs::write(dir.path().join("wf-agents.before-aaaa"), "kept before").unwrap();
-    swap(&program, &new_program(dir.path()), "aaaa").unwrap();
+    replace(&program, &new_program(dir.path()), "aaaa").unwrap();
     assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
     assert_eq!(
         std::fs::read_to_string(dir.path().join("wf-agents.before-aaaa")).unwrap(),
@@ -729,7 +855,7 @@ fn a_program_that_is_running_is_replaced_and_goes_on_running() {
         .read_line(&mut said)
         .expect("what the program says is read");
     assert_eq!(said, "running\n", "the program did not say it had started");
-    let done = swap(&program, &new_program(dir.path()), "aaaa");
+    let done = replace(&program, &new_program(dir.path()), "aaaa");
     drop(running.stdin.take());
     let status = running.wait().expect("the program is waited for");
     done.expect("a running program is replaced");
@@ -747,9 +873,9 @@ fn two_installs_in_a_row_keep_only_the_program_the_second_replaced() {
     let dir = tempfile::tempdir().unwrap();
     let program = installed_program(dir.path(), "first");
     let new = new_program(dir.path());
-    swap(&program, &new, "first-commit").unwrap();
+    replace(&program, &new, "first-commit").unwrap();
     std::fs::write(&new, "third").unwrap();
-    swap(&program, &new, "second-commit").unwrap();
+    replace(&program, &new, "second-commit").unwrap();
     let mut names: Vec<String> = std::fs::read_dir(dir.path())
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

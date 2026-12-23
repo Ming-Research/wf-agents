@@ -303,6 +303,17 @@ const TOKEN: &str = "WF_AGENTS_GITHUB_TOKEN";
 /// The only host the credential helper gives the token for.
 const GITHUB: &str = "github.com";
 
+/// What git is given to push to and fetch from GitHub, once the local repository's configuration, with what it
+/// includes, is found to send nothing elsewhere: a key of its own that rewrites an address (`url.*`), sets how HTTP
+/// goes (`http.*`: a proxy, the checking of certificates), or is set for an address itself (`remote.<address>.*`:
+/// another address, a program to run for the transfer) could send the token to another server or run a program with it,
+/// and is refused. The token is the one the credential gives now; where it gives none, git is not run, and why is said.
+/// The configuration is read at each use of the token, and not taken from an act's own read of it: this is the check
+/// nearest to the token.
+pub(crate) async fn network_with(repo: &Path, credential: Option<&Credential>) -> Result<With, Failed> {
+    GitHub::<Gh>::network_of(repo, credential).await
+}
+
 impl GitHub<Gh> {
     /// GitHub as the installation's settings and the project's declaration say (its workflows `ci` and how its pull
     /// requests are merged, `merging`), for the installation of this id, reached with `gh` and git as the engine's
@@ -454,20 +465,15 @@ impl<A: Api> GitHub<A> {
         with
     }
 
-    /// What git is given to push to and fetch from GitHub, once the local repository's configuration, with what it
-    /// includes, is found to send nothing elsewhere: a key of its own that rewrites an address (`url.*`), sets how
-    /// HTTP goes (`http.*`: a proxy, the checking of certificates), or is set for an address itself (`remote.<address>.*`:
-    /// another address, a program to run for the transfer) could send the token to another server or run a program
-    /// with it, and is refused. The token is the one the credential gives now; where it gives none, git is not run,
-    /// and why is said. The configuration is read here at each use of the token, and not taken from the act's own
-    /// read of it: this is the check nearest to the token.
+    /// What git is given to push to and fetch from GitHub with the token the credential gives now ([`network_with`]).
     async fn network(&self) -> Result<With, Failed> {
-        let listed = git::git(
-            Git::Read,
-            &self.project.repo,
-            &["config", "--list", "--show-scope", "--includes"],
-        )
-        .await?;
+        let credential = self.tuned().credential.clone();
+        network_with(&self.project.repo, credential.as_ref()).await
+    }
+
+    /// The same, of this clone and this credential.
+    async fn network_of(repo: &Path, credential: Option<&Credential>) -> Result<With, Failed> {
+        let listed = git::git(Git::Read, repo, &["config", "--list", "--show-scope", "--includes"]).await?;
         let found: Vec<String> = (listed.lines())
             .filter_map(|line| line.split_once('\t'))
             .filter(|(scope, _)| *scope == "local" || *scope == "worktree")
@@ -484,12 +490,11 @@ impl<A: Api> GitHub<A> {
             return Err(Failed::from(format!(
                 "the configuration of {} says where git's connections to GitHub go, which could send the engine's \
                  token elsewhere: {}. Take each out",
-                self.project.repo.display(),
+                repo.display(),
                 found.join(", ")
             )));
         }
-        let credential = self.tuned().credential.clone();
-        let token = match &credential {
+        let token = match credential {
             Some(credential) => Some(credential.token().await?),
             None => None,
         };

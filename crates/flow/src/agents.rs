@@ -1905,6 +1905,29 @@ pub struct Refused {
     /// name, for what a command's spelling cannot refuse: they are the engine's own and no declaration or setting may
     /// name one.
     pub environment: BTreeMap<String, String>,
+    /// What the hook before a command says as it refuses one.
+    pub hook: HookWords,
+}
+
+/// What the hook before an agent's use of a tool says as it refuses it: the sentence, and each reason it names.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct HookWords {
+    /// `{command}` is what is refused and `{why}` its reason.
+    pub refused: String,
+    /// Said where the hook could not judge the command, which then does not run.
+    pub unchecked: String,
+    /// Why an entry of this file with no program's slot is refused.
+    pub push: String,
+    /// Why the agents' programs are refused.
+    pub program: String,
+    /// Why a project's heavy command is refused.
+    pub heavy: String,
+    /// Why a command that changes the repository is refused to a line that only reads.
+    pub changes: String,
+    /// Why `git branch` and `git tag` are, which list as well as change.
+    pub refs: String,
+    /// Why a tool that edits files is refused to a line that only reads.
+    pub edits: String,
 }
 
 /// [`ALLOWED_FILE`]: what every agent may do, whatever its project, in words that name no program, tool or path; the

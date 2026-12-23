@@ -25,3 +25,7 @@ Every start of the agents' program has HOME set to an empty home of the engine's
 - replaced: Giving the agents' program the owner's own HOME was on main; the owner changed it, because his login of `gh` lay under it and agents used it to start workflows and spend the 5,000 calls an hour the engine and the assistant share.
 - rejected: an agent proposed setting only GH_CONFIG_DIR to an empty directory of the engine's, with HOME as it was; the owner rejected it, because `env -u GH_CONFIG_DIR gh` goes round it in one line and the ssh keys stay under the home.
 - rejected: an agent proposed the program's own sandbox, with no network to GitHub and no read of the owner's directories; the owner rejected it, because it rests on one program's feature, its documentation says it may break the TLS of a Go program such as `gh`, and it was not tried.
+
+### decision an-agents-program-runs-no-command-that-reaches-the-engine
+Every agents' program is given WF_AGENTS_AGENT by refused.toml, and `wf-agents` with it set refuses every command but `help`, `flow` and `hook`; it stops misuse, not an agent that clears it.
+- rejected: an agent proposed refusing only the commands that change something; the architect rejected it for the owner, because an agent would still read every project's content beyond what its flow gives it, and each new command would have to be told apart as looking or changing.

@@ -188,6 +188,8 @@ pub fn keys() -> Vec<Key> {
         required("backup.repository", Name),
         at_least(by_default("backup.keep", Count, json!(backup_keep())), 1),
         by_default("backup.gh", Name, json!(gh())),
+        // The file's alone: it names a certificate of this machine's keychain that the owner made by hand.
+        file_only(key("install.signing_identity", Name, Default::Unset)),
     ];
     keys.extend([
         listed(required("agents.programs._.prices._.input", Price), PROGRAM_MODEL),

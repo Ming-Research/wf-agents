@@ -149,6 +149,11 @@ pub enum Purpose<'a> {
     /// new program's own code knows its version and how it reads the settings and the flows, so only a run of it can
     /// say them; twice for each install.
     Installed(&'a Path),
+    /// `codesign`, `/usr/bin/codesign` but in tests: the signature, with the identity the settings name, of the build an
+    /// install downloaded, and the check of that signature, before it is put in place, so that macOS keeps the
+    /// permissions it gave the program from one build to the next. Only `codesign` signs with an identity of the
+    /// keychain; twice for each install that names one.
+    Signing(&'a Path),
 }
 
 /// Why the engine starts git. Every reason has the same ground: the repository is in git's own format, which the
@@ -280,7 +285,7 @@ impl<'a> Purpose<'a> {
             | Purpose::WorkingDirectory(name) => Program::Named(name),
             Purpose::AppSigning => Program::Named("openssl"),
             Purpose::Declared | Purpose::GroupStopper => Program::Named("sh"),
-            Purpose::Keychain(at) | Purpose::Installed(at) => Program::At(at),
+            Purpose::Keychain(at) | Purpose::Installed(at) | Purpose::Signing(at) => Program::At(at),
             Purpose::ZoneOffset => Program::Named("date"),
             Purpose::Unpack => Program::Named("tar"),
         }

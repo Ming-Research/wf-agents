@@ -19,8 +19,14 @@ describe('the words of the copies of the database', () => {
   });
 
   const warned: [string, ShownState, 'warn' | 'failed', string][] = [
-    ['kept on this machine only', { kind: 'localOnly' }, 'warn', 'stay on this machine, on the disk they guard against losing'],
+    ['kept on this machine only', { kind: 'localOnly' }, 'warn', 'so do the commits of works not merged yet'],
     ['not yet kept off the machine', { kind: 'pending', n: 2 }, 'warn', '2 copies of the database not yet kept off this machine'],
+    [
+      'kept while the branches of works are not pushed',
+      { kind: 'failed', at: fixtureCopies().now - HOUR, step: 'works', why: 'the works of the project a: refused' },
+      'failed',
+      'The branches of works could not be pushed to the backup repository: the works of the project a: refused',
+    ],
     ['too old', { kind: 'stale', since: fixtureCopies().now - 30 * HOUR }, 'warn', 'was taken 1d 6h ago'],
     ['none taken', { kind: 'stale', since: null }, 'warn', 'No copy of the database has been taken'],
     ['dated in the future', { kind: 'clock' }, 'warn', "the engine's clock is wrong"],

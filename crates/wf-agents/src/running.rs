@@ -274,7 +274,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new(), Vec::new()),
                 Read::Settings(settings, beside, _) => {
                     let judged = settings_file.map(|file| (file, flows.clone(), (*beside).clone()));
-                    match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
+                    let works = kept_works(&settings.projects);
+                    match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref(), works) {
                         Ok(keeping) => copies = Some(keeping),
                         Err(why) => {
                             engine_log::say!("{why}");
@@ -864,12 +865,22 @@ pub(crate) enum Keeping {
     Off(backup::Plan<carry::GhOffsite>, backup::Disk),
 }
 
+/// The projects whose works' branches are kept off the machine: each on GitHub, by name, with its clone. A project on
+/// no host but the machine is kept from being sent anywhere.
+pub(crate) fn kept_works(projects: &BTreeMap<String, carry::settings::Project>) -> Vec<(String, PathBuf)> {
+    (projects.iter())
+        .filter(|(_, project)| project.github.is_some())
+        .map(|(name, project)| (name.clone(), project.repo.clone()))
+        .collect()
+}
+
 /// What keeps the copies, the place off the machine reached as the engine's GitHub App the settings name (`app`), with
-/// its own directory for `gh`'s configuration, apart from the host's.
+/// its own directory for `gh`'s configuration, apart from the host's, and keeping these works' branches ([`kept_works`]).
 pub(crate) fn keeping(
     data: &Path,
     settings: Option<&carry::settings::Backup>,
     app: Option<&carry::settings::GitHubApp>,
+    works: Vec<(String, PathBuf)>,
 ) -> Result<Keeping, String> {
     let (store, dir) = (data.join(store::FILE), data.join(COPIES));
     let ground = backup::Disk::open(&store, &dir)?;
@@ -891,7 +902,7 @@ pub(crate) fn keeping(
     })?;
     let config = data.join("gh-backup");
     std::fs::create_dir_all(&config).map_err(|e| format!("{}: {e}", config.display()))?;
-    let offsite = carry::GhOffsite::new(b, app, &config, Arc::new(SystemClock))?;
+    let offsite = carry::GhOffsite::new(b, app, works, &config, Arc::new(SystemClock))?;
     let plan = backup::Plan {
         store,
         dir,
@@ -946,8 +957,13 @@ fn said(out: &backup::Outcome) {
     for name in &out.uploaded {
         engine_log::say!("Kept the copy {name} off this machine");
     }
-    if let Some((step, why)) = &out.failed {
-        engine_log::say!("Keeping the database's copies failed at {step}: {why}");
+    match &out.failed {
+        // The copies of the database were kept all the same.
+        Some((step, why)) if step == "works" => {
+            engine_log::say!("The branches of works could not be pushed to the backup repository: {why}");
+        }
+        Some((step, why)) => engine_log::say!("Keeping the database's copies failed at {step}: {why}"),
+        None => {}
     }
 }
 
@@ -1981,6 +1997,20 @@ mod tests {
         settings.projects.insert(name.to_string(), project);
     }
 
+    // Only the works of a project on GitHub are kept off the machine: one on no host but the machine is sent nowhere.
+    // Fails where the branches of a local project are pushed to the backup repository. Milliseconds.
+    #[test]
+    fn only_the_works_of_a_project_on_github_are_kept_off_the_machine() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let mut settings = settings(dir.path());
+        with_project(&mut settings, dir.path(), "hosted", None, true);
+        with_project(&mut settings, dir.path(), "local", None, false);
+        assert_eq!(
+            super::kept_works(&settings.projects),
+            [("hosted".to_string(), dir.path().join("hosted"))]
+        );
+    }
+
     /// The sample's settings as a file in `dir`, its project on a repository of its own whose main holds the declaration,
     /// with a second project, `lacking`, on one that holds none, with `edit` applied to the text: the engine's data
     /// directory is `dir/data`. Gives the path of the file and of the data directory.
@@ -2918,7 +2948,7 @@ mod tests {
         }
         let (shown, standing) = applying::Cells::of(&settings, settings.levels().expect("the levels")).expect("shown");
         let copies = Swap::new(
-            keeping(&data, None, None)
+            keeping(&data, None, None, Vec::new())
                 .expect("the copies are kept on the machine")
                 .about(),
         );

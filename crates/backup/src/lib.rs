@@ -7,6 +7,8 @@
 //! keeping. Each part can be done again, so a step that is stopped at any point is finished by the next one, with no
 //! copy taken twice and none left out. [`keep`] runs a step each hour; [`report`] says how the copies stand, from the
 //! records alone.
+//! Where a place off the machine is given, each step also puts the works' branches there ([`Offsite::keep_works`]), the
+//! rest of what only this machine holds.
 //!
 //! - `snapshot`: one copy, made whole in a file that is not yet the copy.
 //! - `ground`: the records and the files a step stands on, the real one and the seam a test stops a step at.
@@ -200,14 +202,7 @@ async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &
             .iter()
             .filter(|k| !seen.uploads.contains_key(&k.name))
         {
-            match offsite.private().await {
-                Ok(true) => {}
-                Ok(false) => {
-                    let why = "the repository the copies go to is not private".to_string();
-                    return Err(refused(&copy.name, "private", why));
-                }
-                Err(why) => return Err(refused(&copy.name, "private", why)),
-            }
+            private(offsite, &copy.name).await?;
             // An asset of its name there already is the leaving of a stop between the upload and its record.
             let there = match offsite.list().await {
                 Ok(listed) => listed.contains(&copy.name),
@@ -221,6 +216,11 @@ async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &
         }
     }
     prune(ground, plan, &seen, out).await?;
+    // The works' branches last, so that a project that cannot be pushed keeps no copy of the database from being kept.
+    if let Some(offsite) = &plan.offsite {
+        private(offsite, "-").await?;
+        offsite.keep_works().await.map_err(|why| refused("-", "works", why))?;
+    }
     // A step that ends with nothing failing mends the failures before it; it is recorded only when there is one.
     // What is before it is told by the order of recording, not by time, which a clock that jumped makes wrong.
     let to_mend = seen
@@ -232,6 +232,18 @@ async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &
         ground.ended(now, seq).map_err(unrecorded)?;
     }
     Ok(())
+}
+
+/// Ends the step, about this copy, where the place off the machine is not private or cannot say.
+async fn private<O: Offsite>(offsite: &O, name: &str) -> Result<(), EndedEarly> {
+    match offsite.private().await {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            let why = "the repository the copies go to is not private".to_string();
+            Err(refused(name, "private", why))
+        }
+        Err(why) => Err(refused(name, "private", why)),
+    }
 }
 
 /// Records a copy whole under its name that the records do not hold, when it is later than the newest the records

@@ -149,6 +149,7 @@ use crate::{
     account, acts, branch, expected, failure, follows, git, head, kept, protected, restoring, returns, session, system,
     tests_only, tools,
 };
+use program::refuse::Guard;
 use program::{Begin, NoReturnKind, Program, Registry, RoundStart};
 use service::Swap;
 
@@ -191,6 +192,8 @@ struct Inner {
     /// The temporary directory the agents' program is let read, which holds the whole of each cut result a round is
     /// given ([`tools::files_dir`]): the machine's, or a test's own.
     temp: PathBuf,
+    /// The engine's own program, which the hook before a use of a tool runs; an install puts the next one in its place.
+    executable: String,
     /// Each project's, by its name, for the rounds of the works of its items: a project added while the engine runs is
     /// put in, one taken away is taken out ([`Agents::put_in_force`]).
     projects: Arc<Swap<crate::projects::Table<Of>>>,
@@ -605,6 +608,11 @@ impl Agents {
                 installation,
                 engine: crate::programs::engine().to_vec(),
                 temp: std::env::temp_dir(),
+                executable: (std::env::current_exe())
+                    .map(|path| path.to_string_lossy().into_owned())
+                    // default: where the system cannot say the engine's program, the hook's command fails and denies,
+                    // saying it could not check the command, so that nothing runs unchecked.
+                    .unwrap_or_default(),
                 // default: the program's words are taken from any project that is carried, and where none is carried no
                 // round runs, so the empty words are never used.
                 program: program.unwrap_or_default(),
@@ -1024,6 +1032,17 @@ impl Inner {
         Permissions::of(cell.reads_only, &of.beside.allowed.may, worktree, &self.temp, &refused)
     }
 
+    /// What the hook before a use of a tool refuses a round of a line of the project, and says.
+    fn guard(&self, of: &Of, reads_only: bool) -> Guard {
+        permissions::guard(
+            &of.beside,
+            &of.declared().declaration,
+            &self.commands(),
+            reads_only,
+            &self.executable,
+        )
+    }
+
     /// Whether the line of the cell, in the work, for the item, would begin a new session of it with another system
     /// prompt or form of return now than its session of this number began with, or with one that cannot be made
     /// ([`system::changed`]). No where the round would fail before either is made, saying why: where the item has no
@@ -1423,6 +1442,7 @@ impl Inner {
                         system: &system,
                         form: &form,
                         permissions: &permissions,
+                        guard: &self.guard(of, round.cell.reads_only),
                         hooks: &cli::hooks(&compacted, &words, &calls, &reminder),
                         dir: &own_files(&base, &n.to_string()),
                         compact_at: self.compact_at(using.program.as_ref(), anew_at_limit, &on.level)?,
@@ -2421,6 +2441,7 @@ impl Inner {
             system,
             form,
             permissions,
+            guard,
             ..
         } = made;
         // The program its session's last call ran with, which the account it is handed out under was added for.
@@ -2447,6 +2468,7 @@ impl Inner {
             system: &system,
             form: &form,
             permissions: &permissions,
+            guard: &guard,
             hooks: &cli::hooks(&compacted, &words, &calls_at, ""),
             dir: &own_files(&base, "ping"),
             compact_at: self
@@ -2574,6 +2596,7 @@ struct SessionLine {
     system: String,
     form: String,
     permissions: Permissions,
+    guard: Guard,
 }
 
 /// What a fork found it needs, before it reads a credential or writes anything ([`Inner::ready`]).
@@ -2700,6 +2723,7 @@ impl Inner {
             system: began(system::Begun::System)?,
             form: began(system::Begun::Form)?,
             permissions: Permissions::of(reads_only, &of.beside.allowed.may, &worktree, &self.temp, &refused),
+            guard: self.guard(of, reads_only),
         })
     }
 
@@ -3312,6 +3336,7 @@ impl Inner {
             system: &made.system,
             form: &made.form,
             permissions: &made.permissions,
+            guard: &made.guard,
             hooks: &cli::hooks(&compacted, &words, &calls_at, ""),
             dir: &at("files"),
             compact_at: using.program.deferred_compaction(),
@@ -5340,7 +5365,7 @@ mod tests {
                     "{id}"
                 );
                 assert_eq!(
-                    codex::start::refusing_command(&rules).contains("git commit"),
+                    codex::start::refusing_command(&rules, &agents.inner.guard(&of, read)).contains("git commit"),
                     read,
                     "{id}"
                 );

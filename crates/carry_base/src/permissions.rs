@@ -20,8 +20,12 @@
 //! or a script are not matched by it; what stops them is the variable the same file gives every start of the agents'
 //! program, which has git refuse every transport (`start::environment`, decision
 //! agents-cannot-push-however-it-is-written).
+//! The hook before a use of a tool says which command is refused and why ([`program::refuse`]), from the words of the
+//! same file.
 
 use flow::agents::{Agents, Declaration, PROGRAM_SLOT, Protected, YourLine, fill};
+use program::GIT_CHANGES;
+use program::refuse::{Guard, Kind, Rules};
 
 /// The commands a round of the project whose declaration this is is refused, each a command with the start of its
 /// arguments: what every agent is refused whatever its project, an entry that holds the slot that stands for the
@@ -37,6 +41,47 @@ pub fn refused_commands(beside: &Agents, declaration: &Declaration, programs: &[
         })
         .chain(declaration.heavy.commands.iter().cloned())
         .collect()
+}
+
+/// What the hook before a use of a tool refuses a round of the project, and says: the commands of
+/// [`refused_commands`], and, of a line that only reads, those that change the repository, each with why it is refused.
+/// The hook runs `engine`, the engine's own program.
+pub fn guard(beside: &Agents, declaration: &Declaration, programs: &[String], reads_only: bool, engine: &str) -> Guard {
+    let words = &beside.refused.hook;
+    let (of_programs, listed): (Vec<&String>, Vec<&String>) =
+        (beside.refused.commands.iter()).partition(|command| command.contains(PROGRAM_SLOT));
+    let of_programs = (of_programs.iter())
+        .flat_map(|command| programs.iter().map(|program| command.replace(PROGRAM_SLOT, program)))
+        .collect();
+    let mut commands = vec![
+        kind(&words.push, listed.into_iter().cloned().collect()),
+        kind(&words.program, of_programs),
+        kind(&words.heavy, declaration.heavy.commands.clone()),
+    ];
+    if reads_only {
+        let (refs, changes): (Vec<&str>, Vec<&str>) =
+            (GIT_CHANGES.iter()).partition(|change| ["branch", "tag"].contains(*change));
+        let git = |changes: Vec<&str>| changes.iter().map(|change| format!("git {change}")).collect();
+        commands.push(kind(&words.changes, git(changes)));
+        commands.push(kind(&words.refs, git(refs)));
+    }
+    Guard {
+        program: engine.to_string(),
+        rules: Rules {
+            said: words.refused.clone(),
+            commands,
+            tools: Kind::default(),
+        },
+        edits: words.edits.clone(),
+        unchecked: words.unchecked.clone(),
+    }
+}
+
+fn kind(why: &str, refused: Vec<String>) -> Kind {
+    Kind {
+        why: why.to_string(),
+        refused,
+    }
 }
 
 /// What is wrong with what every agent is refused whatever its project, said with where it is written: an entry that

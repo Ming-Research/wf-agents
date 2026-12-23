@@ -302,3 +302,42 @@ fn what_is_refused_is_held_to_the_shape_of_a_command() {
         ["flow/agents/refused.toml: each entry names a command"]
     );
 }
+
+// What a round of this repository's project is refused is what the files that ship say: pushing, the heavy commands of
+// `wf-agents.toml` and the agents' programs, each with its reason, to a line that writes and to one that only reads, and
+// to the latter the git commands that change the repository besides. Fails where what a round is given leaves one out,
+// which in a round of `codex` nothing else refuses. Reference: `agents/refused.toml` and the declaration. Milliseconds.
+#[test]
+fn a_rounds_hook_refuses_what_the_files_that_ship_say_each_with_its_reason() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wf-agents.toml"))
+        .expect("the declaration is read");
+    let declaration = Declaration::read(&text, flow::agents::DECLARATION, &beside()).expect("it reads");
+    assert!(!declaration.heavy.commands.is_empty());
+    let programs = ["claude".to_string(), "codex".to_string()];
+    for reads_only in [false, true] {
+        let guard = guard(&beside(), &declaration, &programs, reads_only, "/engine");
+        let rules = guard.rules(&[]);
+        let why = |line: &str| {
+            let input = serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": line } });
+            program::refuse::judge(&rules, &input)
+        };
+        let refused = |line: String, reason: &str| {
+            let said = why(&line).unwrap_or_else(|| panic!("{line:?} is let be"));
+            assert!(said.contains(reason), "{line:?}: {said}");
+        };
+        refused("git push origin x".to_string(), "only the engine pushes");
+        for command in &declaration.heavy.commands {
+            refused(format!("{command} x"), "it is heavy work for the host");
+        }
+        for command in &programs {
+            refused(format!("{command} -p x"), "no agent starts an agents' program");
+        }
+        if reads_only {
+            refused("git commit -m x".to_string(), "this line only reads the repository");
+            refused("git branch x".to_string(), "git for-each-ref");
+        } else {
+            assert_eq!(why("git commit -m x"), None);
+            assert_eq!(why("git branch x"), None);
+        }
+    }
+}

@@ -8,12 +8,14 @@
 //!    commit.
 //! 3. That program checks the installation's settings, the flows it carries, the works of the store and the
 //!    declarations, as the engine reads them as it starts; the old engine runs on meanwhile.
+//!    The new program is then copied beside this one and, where the settings name a signing identity, signed with it: a
+//!    build that cannot be signed stops the install before the engine is asked to stop.
 //! 4. Where an engine runs on the data directory, it is asked to stop, after the current rounds and queued merges
 //!    finish. The command then waits for the lock the engine holds on the data directory, which is let go when its
 //!    process has ended, however that came. It holds the lock from then until the new program is in place, so that an
 //!    engine the system's restart starts at once is refused as one already running, and tries again.
-//! 5. The new program is copied beside this one, this one is linked as `<program>.before-<its commit>`, and the copy is
-//!    renamed over the program: at every moment the program's path holds a whole program.
+//! 5. This program is linked as `<program>.before-<its commit>`, and the copy is renamed over the program: at every
+//!    moment the program's path holds a whole program.
 //! 6. The lock is let go, the system's restart starts the engine on the new program, and the command waits for the
 //!    engine to answer and say it is built from the commit installed.
 //!
@@ -55,8 +57,13 @@ pub(crate) trait Outside {
     /// The rounds the engine has under way, each in a line that names it.
     fn rounds(&self) -> Result<Vec<String>, String>;
 
-    /// Puts this program in the place of the one that runs the command, and says where the one it replaced is kept.
-    fn put(&self, program: &Path) -> Result<PathBuf, String>;
+    /// Copies this program beside the one that runs the command, to be put in its place, and signs the copy where the
+    /// settings name an identity.
+    fn stage(&self, program: &Path) -> Result<Staged, String>;
+
+    /// Puts the staged program in the place of the one that runs the command, and says where the one it replaced is
+    /// kept.
+    fn put(&self, staged: &Path) -> Result<PathBuf, String>;
 
     /// What the engine that answers says of itself.
     fn started(&self) -> Result<Started, String>;
@@ -68,6 +75,14 @@ pub(crate) struct Fetched {
     pub(crate) program: PathBuf,
     /// How big the artifact was, in bytes.
     pub(crate) bytes: u64,
+}
+
+/// The copy of a new program beside the one that runs the command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Staged {
+    pub(crate) program: PathBuf,
+    /// The identity it is signed with; none where the settings name none.
+    pub(crate) signed: Option<String>,
 }
 
 /// What an engine says of itself as it answers.
@@ -207,8 +222,21 @@ pub(crate) fn install(outside: &dyn Outside, plan: &Plan, say: &mut dyn FnMut(St
         ));
     }
     say("the new program finds nothing wrong with the installation".to_string());
-    let (held, stopped) = hold_the_data_directory(outside, plan, say)?;
-    let kept = outside.put(&fetched.program).map_err(|why| {
+    let staged = outside
+        .stage(&fetched.program)
+        .map_err(|why| format!("{why}: nothing was stopped or changed"))?;
+    say(match &staged.signed {
+        Some(identity) => format!("the new program is signed as {identity}"),
+        None => "the new program is not signed, as the settings name no [install] signing_identity: macOS asks again \
+                 for the permissions it gave the program (docs/installing.md)"
+            .to_string(),
+    });
+    let (held, stopped) = hold_the_data_directory(outside, plan, say).inspect_err(|_| {
+        // default: a copy left beside the program is removed by the next install; why the engine was not stopped is
+        // what is said.
+        let _ = fs::remove_file(&staged.program);
+    })?;
+    let kept = outside.put(&staged.program).map_err(|why| {
         if stopped {
             format!(
                 "{why}: the program is not replaced, and the engine was stopped; the system's restart starts it again \
@@ -367,49 +395,66 @@ fn wait_for_the_engine(
     }
 }
 
-/// Puts the program `new` in the place of `program`, keeping `program` beside it as `<program>.before-<own>`, and says
-/// where it is kept. The new program is copied to a file beside `program` and renamed over it, so that the path holds a
-/// whole program at every moment, and holds a new file, never the old file overwritten, which macOS kills the program
-/// of at its start. Any other kept program of the same name is removed before the rename, so that no step that can fail
-/// comes after the program is replaced.
-pub(crate) fn swap(program: &Path, new: &Path, own: &str) -> Result<PathBuf, String> {
+/// The directory and the name of the program's file.
+fn placed(program: &Path) -> Result<(&Path, &str), String> {
     let parent = (program.parent()).ok_or_else(|| format!("{}: the program has no directory", program.display()))?;
     let name = (program.file_name().and_then(|name| name.to_str()))
         .ok_or_else(|| format!("{}: the program has no name", program.display()))?;
-    let (next, kept) = (
-        parent.join(format!("{name}.new")),
-        parent.join(format!("{name}.before-{own}")),
-    );
-    let said = |what: &str, path: &Path, e: std::io::Error| format!("{}: {what}: {e}", path.display());
-    remove_if_there(&next).map_err(|e| said("a leftover cannot be removed", &next, e))?;
-    fs::copy(new, &next).map_err(|e| said("the new program cannot be copied there", &next, e))?;
+    Ok((parent, name))
+}
+
+fn failed(what: &str, path: &Path, e: std::io::Error) -> String {
+    format!("{}: {what}: {e}", path.display())
+}
+
+/// Copies the program `new` to a file beside `program`, made executable, and gives the copy's path.
+pub(crate) fn stage(program: &Path, new: &Path) -> Result<PathBuf, String> {
+    let (parent, name) = placed(program)?;
+    let next = parent.join(format!("{name}.new"));
+    remove_if_there(&next).map_err(|e| failed("a leftover cannot be removed", &next, e))?;
+    fs::copy(new, &next).map_err(|e| failed("the new program cannot be copied there", &next, e))?;
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o755))
+        .inspect_err(|_| {
+            // default: the leftover is only a file beside the program, removed by the next install.
+            let _ = fs::remove_file(&next);
+        })
+        .map_err(|e| failed("the new program cannot be made executable", &next, e))?;
+    Ok(next)
+}
+
+/// Puts the staged program `next` ([`stage`]) in the place of `program`, keeping `program` beside it as
+/// `<program>.before-<own>`, and says where it is kept. The staged file is renamed over `program`, so that the path holds
+/// a whole program at every moment, and holds a new file, never the old file overwritten, which macOS kills the program
+/// of at its start. Any other kept program of the same name is removed before the rename, so that no step that can fail
+/// comes after the program is replaced.
+pub(crate) fn swap(program: &Path, next: &Path, own: &str) -> Result<PathBuf, String> {
+    let (parent, name) = placed(program)?;
+    let kept = parent.join(format!("{name}.before-{own}"));
     let prefix = format!("{name}.before-");
     let put = (|| -> Result<(), String> {
-        fs::set_permissions(&next, fs::Permissions::from_mode(0o755))
-            .map_err(|e| said("the new program cannot be made executable", &next, e))?;
-        remove_if_there(&kept).map_err(|e| said("a program kept for this commit cannot be removed", &kept, e))?;
-        fs::hard_link(program, &kept).map_err(|e| said("the program cannot be kept", &kept, e))?;
+        remove_if_there(&kept).map_err(|e| failed("a program kept for this commit cannot be removed", &kept, e))?;
+        fs::hard_link(program, &kept).map_err(|e| failed("the program cannot be kept", &kept, e))?;
         // The programs kept before are removed now, with this one kept and the old program still in place, so that
         // every step that can fail comes before the program is replaced, and the rename is the last.
-        let entries = fs::read_dir(parent).map_err(|e| said("the directory cannot be read", parent, e))?;
+        let entries = fs::read_dir(parent).map_err(|e| failed("the directory cannot be read", parent, e))?;
         for entry in entries {
             let path = entry
-                .map_err(|e| said("the directory cannot be read", parent, e))?
+                .map_err(|e| failed("the directory cannot be read", parent, e))?
                 .path();
             let older = path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.starts_with(&prefix));
             if older && path != kept {
-                remove_if_there(&path).map_err(|e| said("an older kept program cannot be removed", &path, e))?;
+                remove_if_there(&path).map_err(|e| failed("an older kept program cannot be removed", &path, e))?;
             }
         }
-        fs::rename(&next, program).map_err(|e| said("the new program cannot be put in place", program, e))
+        fs::rename(next, program).map_err(|e| failed("the new program cannot be put in place", program, e))
     })();
     if let Err(why) = put {
         // default: the leftover is only a file beside the program; the failure to put the program in place is what is
         // said, and the next install removes the leftover first.
-        let _ = fs::remove_file(&next);
+        let _ = fs::remove_file(next);
         return Err(why);
     }
     Ok(kept)

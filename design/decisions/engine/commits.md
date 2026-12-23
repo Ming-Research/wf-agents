@@ -7,7 +7,7 @@ Every commit of a work, and the one that merges it into main, ends with `Item: <
 - rejected: an agent proposed writing the item's number with a # (`Item: #<n>`), following principle numbers-say-what-they-number to the letter; the owner rejected it, because GitHub links a # in a commit message to an unrelated pull request.
 
 ### decision every-commit-is-by-the-installations-identity
-Every commit of the works is by the installation's `[commits]`, given to every round's git and the engine's own; a round whose branch holds another's commit not on main is sent back, and none leaves.
+Every commit of the works is by the installation's `[commits]`, given to each git of a round or the engine; a branch with another's commit not on main is sent back, and none reaches a project.
 - replaced: The engine committing as `wf-agents <wf-agents@localhost>`, named in the flow's files, was on main; the owner changed it, because who a commit is by is the owner's on each machine, and that address put another name in every project's history.
 - replaced: Taking the agents' identity from the git configuration of their home, or from GIT_AUTHOR_* and GIT_COMMITTER_* kept in `agents.env`, was on main; the owner changed it, because the engine's own git read neither, and neither reached the merge commits GitHub made on main.
 

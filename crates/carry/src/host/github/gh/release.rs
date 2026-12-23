@@ -3,7 +3,7 @@
 //! directory of its own, a call that does not end stopped and killed, and nothing secret in a failure's words. The token
 //! is the engine's GitHub App's, as the host's is, got by an App of the copies' own.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +11,9 @@ use backup::{Offsite, RELEASE};
 use service::Clock;
 
 use super::Gh;
-use crate::host::github::{App, Credential};
+use crate::git;
+use crate::host::github::{App, Credential, network_with};
+use crate::programs::Git;
 use crate::settings;
 
 /// The lowest rate, in bytes a second, that an upload of a copy is expected to go at. The limit of an upload is the
@@ -24,9 +26,49 @@ use crate::settings;
 /// under an hour. It is no setting: there is no value the owner needs to tune under so loose a bound.
 pub const UPLOAD_RATE: u64 = 64 * 1024;
 
-/// A release of a private repository on GitHub, reached with `gh` and the token it is given.
+/// A release of a private repository on GitHub, reached with `gh` and the token it is given, and that repository's
+/// refs under `refs/kept/`, where the works' branches of the projects are kept.
 pub struct GhOffsite {
     gh: Gh,
+    /// Each project on GitHub, by the name the installation gives it, with its clone, whose works' branches are kept.
+    works: Vec<(String, PathBuf)>,
+    /// The address git pushes the branches to.
+    url: String,
+}
+
+/// A project's name as a part of a ref's name: every character that is not a letter, a digit, `-` or `_` as `=` and
+/// its bytes in hexadecimal, so that any name is one and no two are the same.
+fn in_ref(project: &str) -> String {
+    project
+        .chars()
+        .map(|c| match c {
+            c if c.is_alphanumeric() || c == '-' || c == '_' => c.to_string(),
+            c => (c.to_string().bytes()).map(|b| format!("={b:02X}")).collect(),
+        })
+        .collect()
+}
+
+/// The most lines of one kind that why a push failed says: a push names every work's branch of a project, and why is
+/// kept, logged and shown to the owner.
+const MOST_LINES: usize = 10;
+
+/// Why a push failed: the lines of the references refused and of what git said of it, the first of each and how many
+/// more there were. The lines of the other references, which `--porcelain` lists too, those up to date among them, say
+/// nothing of the failure.
+fn why_not<'a>(refused: impl Iterator<Item = &'a str>, err: &'a str) -> String {
+    let mut why = Vec::new();
+    for lines in [refused.collect::<Vec<_>>(), err.lines().collect()] {
+        why.extend(lines.iter().take(MOST_LINES).map(|line| line.to_string()));
+        if lines.len() > MOST_LINES {
+            why.push(format!("({} more lines left out)", lines.len() - MOST_LINES));
+        }
+    }
+    why.join("\n")
+}
+
+/// The lines of what `--porcelain` says that are of references refused.
+fn refusals(said: &str) -> impl Iterator<Item = &str> {
+    said.lines().filter(|line| line.starts_with('!'))
 }
 
 impl GhOffsite {
@@ -36,12 +78,15 @@ impl GhOffsite {
     pub fn new(
         backup: &settings::Backup,
         app: &settings::GitHubApp,
+        works: Vec<(String, PathBuf)>,
         config_dir: &Path,
         clock: Arc<dyn Clock>,
     ) -> Result<GhOffsite, String> {
         let app = App::new(app, clock)?;
         let credential = Credential::App(Arc::new(app));
-        Ok(GhOffsite::with(&backup.gh, &backup.repository, credential, config_dir))
+        let mut place = GhOffsite::with(&backup.gh, &backup.repository, credential, config_dir);
+        place.works = works;
+        Ok(place)
     }
 
     /// The release of the repository `owner/name`, reached with this command line and the token this credential gives,
@@ -49,7 +94,17 @@ impl GhOffsite {
     pub(crate) fn with(command: &str, repository: &str, credential: Credential, config_dir: &Path) -> GhOffsite {
         GhOffsite {
             gh: Gh::new(command, repository, credential, config_dir),
+            works: Vec::new(),
+            url: format!("https://github.com/{repository}.git"),
         }
+    }
+
+    /// The same, keeping the branches of these projects at this address.
+    #[cfg(test)]
+    pub(crate) fn keeping(mut self, works: Vec<(String, PathBuf)>, url: &str) -> GhOffsite {
+        self.works = works;
+        self.url = url.to_string();
+        self
     }
 
     /// The same, giving any call up after this long, the floor of an upload's limit.
@@ -57,6 +112,7 @@ impl GhOffsite {
     pub(crate) fn within(self, limit: Duration) -> GhOffsite {
         GhOffsite {
             gh: self.gh.within(limit),
+            ..self
         }
     }
 
@@ -68,6 +124,68 @@ impl GhOffsite {
 
     fn repository(&self) -> &str {
         &self.gh.repository
+    }
+
+    /// Pushes the works' branches and kept heads of the project's clone under `refs/kept/<project>/`. Nothing kept is
+    /// lost there: a branch deleted here stays, and one that no longer holds what is kept of it, being made again under
+    /// its name or rewritten, is pushed beside it, under `aside/`, by its commit.
+    async fn keep_of(&self, project: &str, clone: &Path) -> Result<(), String> {
+        let with = network_with(clone, Some(&self.gh.credential))
+            .await
+            .map_err(|why| why.to_string())?;
+        let kept = format!("refs/kept/{}", in_ref(project));
+        let branches = format!("refs/heads/work-*:{kept}/heads/work-*");
+        let heads = format!("refs/wf-agents/*:{kept}/wf-agents/*");
+        let pushed = self.push(clone, &with, &[&branches, &heads]).await?;
+        if pushed.ok {
+            return Ok(());
+        }
+        // With `--porcelain`, git says on its output why it refused each reference.
+        // The references git itself did not push, as they do not hold what is kept of them, are pushed beside what is
+        // kept. Any other refusal, or a failure that names no reference, is the push's failure, said after that.
+        let refused: Vec<&str> = refusals(&pushed.out).collect();
+        let diverged: Vec<(&str, &str)> = (refused.iter())
+            .filter(|line| line.contains("\t[rejected]"))
+            .filter_map(|line| line.split('\t').nth(1)?.split_once(':'))
+            .collect();
+        let only_diverged = !refused.is_empty() && diverged.len() == refused.len();
+        let why = why_not(
+            (refused.iter().copied()).filter(|line| !line.contains("\t[rejected]")),
+            &pushed.err,
+        );
+        if diverged.is_empty() {
+            return Err(why);
+        }
+        let mut aside = Vec::new();
+        for (from, to) in diverged {
+            let read = git::said(Git::Read, clone, &["rev-parse", "--verify", from]).await?;
+            if !read.ok {
+                return Err(read.err);
+            }
+            // default: every reference refused was pushed under the kept ones, which its name begins with.
+            let name = to.strip_prefix(&kept).unwrap_or(to);
+            aside.push(format!("{commit}:{kept}/aside{name}/{commit}", commit = read.out));
+        }
+        let aside: Vec<&str> = aside.iter().map(String::as_str).collect();
+        let pushed = self.push(clone, &with, &aside).await?;
+        match (pushed.ok, only_diverged) {
+            (true, true) => Ok(()),
+            (true, false) => Err(why),
+            (false, _) => Err(why_not(refusals(&pushed.out), &pushed.err)),
+        }
+    }
+
+    /// Pushes these refspecs from the clone to the place the branches are kept, saying what came of each reference.
+    async fn push(&self, clone: &Path, with: &git::With, refspecs: &[&str]) -> Result<git::Said, String> {
+        let mut args = vec![
+            "push",
+            "--porcelain",
+            "--no-verify",
+            "--recurse-submodules=no",
+            &self.url,
+        ];
+        args.extend(refspecs);
+        git::said_with(Git::Remote, clone, with, &args).await
     }
 
     /// Makes the release where it is not there, which is not the latest and holds the copies as assets. Where it can be
@@ -160,6 +278,19 @@ impl Offsite for GhOffsite {
                 Ok(()) => Ok(Vec::new()),
                 Err(why) => Err(format!("{}; {why}", unlisted.why)),
             },
+        }
+    }
+
+    async fn keep_works(&self) -> Result<(), String> {
+        let mut failed = Vec::new();
+        for (project, clone) in &self.works {
+            if let Err(why) = self.keep_of(project, clone).await {
+                failed.push(format!("the works of the project {project}: {why}"));
+            }
+        }
+        match failed.is_empty() {
+            true => Ok(()),
+            false => Err(failed.join("; ")),
         }
     }
 

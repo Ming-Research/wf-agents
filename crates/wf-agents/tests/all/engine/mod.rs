@@ -406,6 +406,8 @@ impl Engine {
     pub fn command_in(&self, session: Option<&str>, args: &[&str]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
         command.args(args).args(["--port", &self.port.to_string()]);
+        // Tests run by an agent's program would otherwise hand on what refuses it these commands.
+        command.env_remove("WF_AGENTS_AGENT");
         match session {
             Some(name) => command.env("WF_AGENTS_SESSION", name),
             // The environment of the test may name a session of its own, which a command run with none must not have.

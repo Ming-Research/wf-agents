@@ -95,9 +95,11 @@ describe("the keys of the engine's table and the sections of the Settings view",
       'projects._.github.remote',
       'projects._.github.start_minutes',
       'projects._.github.gh',
+      'install.signing_identity',
     ]);
     const page = completePage();
-    const listed = page.projects.flatMap((p) => p.tables.flatMap((t) => t.keys.map((k) => `${t.name}.${k.key}`)));
+    const tables = [...page.tables, ...page.projects.flatMap((p) => p.tables)];
+    const listed = tables.flatMap((t) => t.keys.map((k) => `${t.name}.${k.key}`));
     const keys = changeables(page).map((c) => c.key);
     for (const alone of ALONE) {
       const at = listed.filter((k) => matches(alone, k));

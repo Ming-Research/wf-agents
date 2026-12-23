@@ -304,6 +304,12 @@ machine_minutes = 60
 # # some project's `github.runners` lists, and none is `github`.
 # engine_only = ["nuc"]
 
+# How `wf-agents install` puts a new build in place. With a code signing identity of this machine's keychain, each build
+# is signed with it before it replaces the installed one, so that macOS keeps the permissions it gave the program
+# (`docs/installing.md`). Left out, builds are installed unsigned. Add it only once the installed program reads it.
+# [install]
+# signing_identity = "wf-agents signing"
+
 # The copies of the engine's database. Every day while the engine runs, it copies the database whole into
 # `backups/` in the data directory and keeps the newest `keep` there. Without this table, that is all: the copies share
 # the disk they are kept against losing, so they do not guard against its loss, and the owner's page says so. With it,

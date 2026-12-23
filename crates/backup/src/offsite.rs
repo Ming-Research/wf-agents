@@ -21,6 +21,11 @@ pub trait Offsite: Send + Sync {
     /// and never an empty place.
     fn list(&self) -> impl Future<Output = Result<Vec<String>, String>> + Send;
 
+    /// Puts there the branches the works of the projects are on, so that what a work committed outlives the machine
+    /// before it is merged; a branch deleted on the machine stays there. Every project is tried, and why each failed is
+    /// said.
+    fn keep_works(&self) -> impl Future<Output = Result<(), String>> + Send;
+
     /// Takes the asset of this name away.
     fn remove(&self, name: &str) -> impl Future<Output = Result<(), String>> + Send;
 }
@@ -38,6 +43,10 @@ impl Offsite for Nowhere {
     }
 
     async fn list(&self) -> Result<Vec<String>, String> {
+        Err(NONE.to_string())
+    }
+
+    async fn keep_works(&self) -> Result<(), String> {
         Err(NONE.to_string())
     }
 

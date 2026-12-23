@@ -13,11 +13,19 @@ use tokio::runtime::Runtime;
 use web::build::Built;
 use web::works::Engine;
 
-use super::{Fetched, Outside, Started, bounded, swap};
+use super::{Fetched, Outside, Staged, Started, bounded, stage, swap};
 use crate::talk;
 
 /// What the build workflow's tar holds: the program.
 const PROGRAM: &str = "wf-agents";
+
+/// The system's program that signs, and the identifier every build is signed with, which macOS knows the program by.
+const CODESIGN: &str = "/usr/bin/codesign";
+const IDENTIFIER: &str = "org.ming-research.wf-agents";
+
+/// How long `codesign` is given to sign or to check a program of some tens of megabytes: it ends in seconds, and one
+/// that waits on the keychain's dialog is left for the owner to answer, which this is long enough for.
+const SIGN_WAIT: Duration = Duration::from_secs(300);
 
 /// How long `tar` is given to unpack the artifact, a program of some megabytes: it ends in a second or two, so one that
 /// has not ended in this long is hung and is stopped.
@@ -38,6 +46,10 @@ pub(super) struct Real {
     address: SocketAddr,
     runtime: Runtime,
     github: Github,
+    /// The identity the builds are signed with, as the settings name it.
+    identity: Option<String>,
+    /// The program that signs.
+    codesign: PathBuf,
 }
 
 impl Real {
@@ -58,7 +70,18 @@ impl Real {
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
             runtime,
             github,
+            identity: needs.install.signing_identity,
+            codesign: PathBuf::from(CODESIGN),
         })
+    }
+}
+
+#[cfg(test)]
+impl Real {
+    /// The same, signing with the program at this path.
+    pub(super) fn signing_with(mut self, codesign: &Path) -> Real {
+        self.codesign = codesign.to_path_buf();
+        self
     }
 }
 
@@ -92,8 +115,22 @@ impl Outside for Real {
         self.runtime.block_on(talk::rounds_under_way(self.address))
     }
 
-    fn put(&self, program: &Path) -> Result<PathBuf, String> {
-        swap(&self.program, program, crate::COMMIT)
+    fn stage(&self, program: &Path) -> Result<Staged, String> {
+        let staged = stage(&self.program, program)?;
+        if let Some(identity) = &self.identity {
+            sign(&self.codesign, identity, &staged).inspect_err(|_| {
+                // default: the leftover is only a file beside the program, removed by the next install.
+                let _ = std::fs::remove_file(&staged);
+            })?;
+        }
+        Ok(Staged {
+            program: staged,
+            signed: self.identity.clone(),
+        })
+    }
+
+    fn put(&self, staged: &Path) -> Result<PathBuf, String> {
+        swap(&self.program, staged, crate::COMMIT)
     }
 
     fn started(&self) -> Result<Started, String> {
@@ -131,6 +168,23 @@ pub(super) fn unpack(tar: &[u8], into: &Path) -> Result<PathBuf, String> {
     } else {
         Err(format!("the artifact's tar holds no file {PROGRAM}"))
     }
+}
+
+/// Signs the program with this identity of the keychain and the program's identifier, with `codesign` at this path, and
+/// checks the signature.
+pub(super) fn sign(codesign: &Path, identity: &str, program: &Path) -> Result<(), String> {
+    let run = |args: &[&str]| -> Result<(), String> {
+        let mut command = command_std(Purpose::Signing(codesign));
+        command.args(args).arg(program);
+        let why = |said: String| format!("the new program cannot be signed as {identity}: {said}");
+        let ran = carry::output_blocking(command, &[], SIGN_WAIT).map_err(|e| why(String::from(e)))?;
+        match ran.status.success() {
+            true => Ok(()),
+            false => Err(why(said_by(&ran.stderr))),
+        }
+    };
+    run(&["--force", "--sign", identity, "--identifier", IDENTIFIER])?;
+    run(&["--verify", "--strict"])
 }
 
 /// What the program says to `--version`.

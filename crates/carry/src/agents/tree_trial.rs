@@ -487,6 +487,7 @@ impl Inner {
             system: &made.system,
             form,
             permissions: &permissions,
+            guard: &made.guard,
             hooks: &hooks,
             dir,
             compact_at: using.program.deferred_compaction(),

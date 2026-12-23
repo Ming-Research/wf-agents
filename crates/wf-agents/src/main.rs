@@ -95,6 +95,47 @@ struct At {
 }
 
 #[derive(Subcommand)]
+enum HookCommand {
+    /// Judges a use of a tool that the agents' program tells of on the standard input, as JSON, and prints the denial
+    /// where it is refused. It reads nothing but that input and the rules given; it fails where either cannot be read.
+    Refuse {
+        /// What is refused and why, as JSON.
+        rules: String,
+    },
+}
+
+/// The variable the engine gives every agents' program it starts, as `agents/refused.toml` beside the flows says, which
+/// has this program refuse an agent what reaches the engine or its data.
+const AGENT: &str = "WF_AGENTS_AGENT";
+
+/// Whether an agent may run the command: one that reads and writes only what it is given. An agent's commands on the
+/// works go through its return, by the tools its flow gives it.
+fn for_agents(command: &Command) -> bool {
+    matches!(command, Command::Help { .. } | Command::Flow(_) | Command::Hook(_))
+}
+
+/// Prints the denial of the use of a tool the standard input tells of, where the rules refuse it.
+#[allow(clippy::print_stdout, clippy::print_stderr)] // the command line's own output, not the engine's log
+fn hook(rules: &str) -> ExitCode {
+    let read = serde_json::from_str::<program::refuse::Rules>(rules).and_then(|rules| {
+        let input: serde_json::Value = serde_json::from_reader(std::io::stdin().lock())?;
+        Ok(program::refuse::judge(&rules, &input))
+    });
+    match read {
+        Ok(why) => {
+            if let Some(why) = why {
+                println!("{}", program::refuse::denial(&why));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("the use of a tool cannot be judged: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[derive(Subcommand)]
 enum SettingsCommand {
     /// Checks, without starting the engine, what the engine would find wrong as it starts, and what it would read of
     /// the outside with this program: the settings file, the flows, each project's declaration (`wf-agents.toml` on its
@@ -183,7 +224,14 @@ enum FlowCommand {
 
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 fn main() -> ExitCode {
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    if std::env::var_os(AGENT).is_some() && !for_agents(&command) {
+        eprintln!(
+            "an agent may not run this command: it reaches the engine or its data, which an agent asks for in its return ({AGENT} is set)"
+        );
+        return ExitCode::FAILURE;
+    }
+    match command {
         Command::Help { command } => {
             let program = <Cli as clap::CommandFactory>::command();
             let said = if command.is_empty() {
@@ -202,6 +250,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::Hook(HookCommand::Refuse { rules }) => hook(&rules),
         Command::Flow(FlowCommand::Check { dir }) => check(&dir),
         Command::Flow(FlowCommand::Definition { dir, file }) => definition(&dir, &file),
         Command::Flow(FlowCommand::Page { dirs, port }) => page(dirs, port),

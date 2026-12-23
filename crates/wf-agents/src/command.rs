@@ -1,6 +1,6 @@
 //! The top-level commands and the parser Clap generates for them.
 
-use super::{At, FlowCommand, PORT, SettingsCommand, Why, talk};
+use super::{At, FlowCommand, HookCommand, PORT, SettingsCommand, Why, talk};
 use clap::Subcommand;
 use std::path::PathBuf;
 
@@ -16,6 +16,9 @@ pub(super) enum Command {
     /// A flow's definition: a directory holding `flow.toml` and one file for each cell.
     #[command(subcommand)]
     Flow(FlowCommand),
+    /// What the hooks of the agents' programs run, which the engine writes into each round.
+    #[command(subcommand)]
+    Hook(HookCommand),
     /// The installation's settings, which the engine reads as it starts.
     #[command(subcommand)]
     Settings(SettingsCommand),

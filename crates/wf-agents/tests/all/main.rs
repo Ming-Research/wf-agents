@@ -12,6 +12,7 @@ mod definition;
 mod deliver;
 mod engine;
 mod engineer;
+mod hook;
 mod installing;
 mod settings;
 mod settings_account;

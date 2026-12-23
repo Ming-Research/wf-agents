@@ -2,12 +2,25 @@
 # writes beyond its worktree and which only the engine does, after its checks; and the agents' own program, which
 # spends where the engine neither counts nor holds it (principle refuse-as-little-as-must-be).
 # A command is matched by how it starts, so pushing written another way (`git -C <path> push`, `env X=1 git push`, a
-# script) is not matched by it. `environment` is what stops it whatever the spelling: every start of the agents' program
-# has these variables, and `GIT_ALLOW_PROTOCOL=none` has git refuse every transport (ssh, https, file). Git has no
-# switch that refuses only pushing, so cloning, fetching and listing a remote are refused with it; the engine's own git
-# is not given the variable. A name written here is the engine's own: no declaration or setting may name it.
+# script) is not matched by it. `environment` reaches further: every start of the agents' program has these variables,
+# and `GIT_ALLOW_PROTOCOL=none` has git refuse every transport (ssh, https, file), though it stops neither `gh` nor
+# git-lfs, nor an agent that resets it. Git has no switch that refuses only pushing, so cloning, fetching and listing a
+# remote are refused with it; the engine's own git is not given the variable. `WF_AGENTS_AGENT` has the engine's own
+# command line refuse an agent every command that reaches the engine or its data. A name written here is the engine's
+# own: no declaration or setting may name it.
 # A project's heavy commands are its declaration's (`[heavy]` of `wf-agents.toml`). `{agents.commands}` stands for the
 # command of each agents' program the installation names (`agents.programs.<name>.command` of its settings), the entry
 # refused once for each, filled in as the engine starts, so that no program is written here.
 commands = ["git push", "{agents.commands}"]
-environment = { GIT_ALLOW_PROTOCOL = "none" }
+environment = { GIT_ALLOW_PROTOCOL = "none", WF_AGENTS_AGENT = "1" }
+
+# What the hook before a command says as it refuses one, which names the command and why.
+[hook]
+refused = "The engine refuses `{command}`: {why}."
+unchecked = "The engine could not check this command, so it did not run."
+push = "only the engine pushes"
+program = "no agent starts an agents' program"
+heavy = "it is heavy work for the host; run tests and checks with `run_tests`"
+changes = "this line only reads the repository"
+refs = "this line only reads the repository; list refs with `git for-each-ref`"
+edits = "this line only reads the repository"

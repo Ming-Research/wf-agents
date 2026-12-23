@@ -15,6 +15,10 @@ One command installs CI's macOS arm64 build: it reads only the settings it needs
 - rejected: an agent proposed a deployment in which CI builds a package after a merge and the engine restarts on the new package when no round is running; the owner rejected it, because changing the engine by hand is fine once the system improves itself and passes acceptance on the test system.
 - rejected: an agent proposed that the engine install itself and restart on each green commit of main, as wf-board's deploy agent did; the owner rejected it, because a restart holds every work until the owner looks, so a redeploy at each merge would stop the night's works.
 
+### decision an-installed-build-is-signed-with-the-settings-identity
+The install signs each new build with the identity the settings name, under a fixed identifier, before it replaces the old one; with none, the build stays unsigned and the install says so.
+- rejected: an agent proposed no certificate, the system starting a small launcher that is never replaced and starts the engine; the overseer rejected it for the owner, because it adds a resident process whose fault stops the engine, and that macOS would keep the answers by it was only inferred.
+
 ### decision a-worktrees-files-are-written-without-the-repository-lock
 A work's worktree is named holding the project's repository lock, and its files are written without it, the worktree locked as `initializing` until they are.
 - replaced: Writing the files holding the lock was on main; the architect changed it for the owner, because works that start together then wrote their worktrees one after another, and merges waited behind them (data: `research/worktree-checkouts-queue-behind-the-repository-lock.md`).

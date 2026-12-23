@@ -122,3 +122,35 @@ fn a_text_is_written_with_its_reason_and_changes_and_show_say_who_wrote_it_and_w
         "{history}"
     );
 }
+
+// A command line run with the variable the engine gives agents' programs refuses what reaches the engine, a command
+// that only looks as well as one that acts, and keeps what reads only its files; run without it, both are taken. Fails
+// where an agent can list or change the works by the command line.
+#[test]
+fn a_command_that_reaches_the_engine_is_refused_to_an_agents_program() {
+    let beside = include_str!("../../../../../flow/agents/refused.toml");
+    assert!(
+        beside.contains("WF_AGENTS_AGENT = \"1\""),
+        "the engine gives agents the marker"
+    );
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    let home = added(&engine);
+    let agent = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
+            .args(args)
+            .env("WF_AGENTS_AGENT", "1")
+            .env("WF_AGENTS_SESSION", "architect")
+            .output()
+            .expect("the command runs")
+    };
+    let port = engine.port.to_string();
+    for args in [&["list"][..], &["show", "3"], &["close", &home]] {
+        let out = agent(&[args, &["--port", &port]].concat());
+        assert!(!out.status.success(), "{args:?}");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("an agent may not run this command"), "{args:?}: {said}");
+    }
+    assert!(agent(&["help", "list"]).status.success());
+    assert!(engine.command(&["list"]).status.success());
+}

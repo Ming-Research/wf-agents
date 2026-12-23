@@ -17,6 +17,9 @@ The engine needs git 2.43 or newer on the machine it runs on: it reads what a fe
 than 2.41 each fetch from GitHub fails, saying that git 2.41 or newer is needed, and with 2.41 or 2.42 the look at a
 protected file whose change main has moved fails, saying git's words.
 
+The `PATH` the engine gives the agents' programs must give `python3` 3.11 or later, which scripts the agents run need;
+the one macOS keeps at `/usr/bin/python3` is older.
+
 The engine raises its own limit of open files to 10,240 as it starts, or as far as the system lets it, and says in its
 log where it cannot. macOS starts a login item with a limit of 256, which about forty agents' rounds that begin together
 go past. Nothing has to be set for it on the machine.
@@ -54,7 +57,9 @@ the one before it held; the first three change nothing:
    thirty seconds is no engine to wait for: the command says so and changes nothing; one that lets go of the directory
    meanwhile is an engine that has ended. A list of faults, or of lines a program said, is cut at twenty, with how many
    were left out.
-5. With the lock held, it copies the new program beside the installed one, links the installed one as
+   Before this step it copies the new program beside the installed one and signs it where the settings name an identity
+   ([signing](#signing-the-installed-program)).
+5. With the lock held, it links the installed one as
    `<program>.before-<its commit>`, and renames the copy over the installed one, so that the path holds a whole program at
    every moment, and holds a new file: copying over the old file makes macOS kill the program at its start (exit code
    137), because it keeps a record of the old file's signature. Of the programs kept this way only the latest stays.
@@ -94,8 +99,9 @@ committed state. An opening that refuses the store leaves no new files beside it
 The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the
 engine takes, each with the value written, the value the engine runs with where it differs, and, for a key the file
 leaves out, what the engine takes for it. Four keys of a project's tables (the configuration its agents may use, the
-git remote, how long to wait for GitHub to start a run, the gh program) are the file's alone: the listing gives them
-as written, and a change of one is refused, saying it is changed only in the file. A key is changed through it as the file is: its comments and layout kept,
+git remote, how long to wait for GitHub to start a run, the gh program) and the signing identity of an install
+(`install.signing_identity`) are the file's alone: the listing gives them as written, and a change of one is refused,
+saying it is changed only in the file. A key is changed through it as the file is: its comments and layout kept,
 written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
 committed there. A key can be left out of the file again; one
 the engine refuses the file without cannot. A project is added by writing its tables, its own and its GitHub table, in
@@ -183,6 +189,24 @@ wf-agents-macos-arm64-<commit> -D <the directory>`) and unpack it there (`tar -x
 data directory>` exits 0; have the engine stop (`wf-agents stop`) and wait until its process has
 ended, which `wf-agents stop` does not tell; remove the installed program and copy the new one in its place; start the
 engine. This section goes once the installed program has `install`.
+
+## Signing the installed program
+
+A build the workflow makes is signed only by its linker, with no identity of its own, so macOS takes every build for
+another program and asks again for the permissions it gave the one before, such as to read a protected folder. Signed
+with one identity of this machine and one identifier, every build is the same program to macOS.
+
+1. Make the identity once: in Keychain Access, Certificate Assistant, Create a Certificate, with the Identity Type
+   Self Signed Root and the Certificate Type Code Signing. `security find-identity -v -p codesigning` lists it.
+2. Let `codesign` use its private key without asking at each install: open the key in Keychain Access, Access Control,
+   and add `/usr/bin/codesign` (or answer Always Allow the first time it asks).
+3. Name it in the installation's settings, `[install] signing_identity`.
+
+`wf-agents install` then signs the new program with that identity and the identifier `org.ming-research.wf-agents`, and
+checks the signature, before the engine is asked to stop: where it cannot, it says why, and nothing is stopped or
+changed. Without the setting it installs the build unsigned and says so. The install runs as the installed program, which
+may be older than the setting and then ignores it, while an older engine refuses a key it does not know: add it after
+the build that reads it is installed, and the build after that is the first one signed.
 
 ## When a build is not there
 
@@ -306,6 +330,25 @@ A login account is run in the login directory of its own program, which is `logi
 that directory. A Codex login directory that holds a guide (`AGENTS.md`, `AGENTS.override.md`) or a file of hooks
 (`hooks.json`) is refused, as the program's own directory, `profile/`, is; Codex runs without the account's skills,
 plugins and connectors, its GitHub connector among them.
+
+## The works' branches kept off the machine
+
+Where the copies of the database are kept off the machine (`[backup]`), each hourly step also pushes to that private
+repository the work branches and the kept heads of every project on GitHub, from the project's clone, under
+`refs/kept/<project>/heads/work-*` and `refs/kept/<project>/wf-agents/*`, so that what a work committed outlives the
+machine before it is merged. A character of a project's name that is no letter, digit, `-` or `_` is written as `=` and
+its bytes in hexadecimal. Nothing is removed or overwritten there, so a branch deleted on the machine stays, and one
+made again under its name, or rewritten, is kept beside it, as `refs/kept/<project>/aside/heads/work-<n>-<name>/<commit>`. A project on no host but
+the machine is not pushed, and without `[backup]` the commits of works not merged yet are on this machine only.
+
+To put a branch back into a project's clone, fetch it from that repository and make a branch of it:
+
+```
+git -C <clone> fetch https://github.com/<owner>/<backup repository>.git refs/kept/<project>/heads/work-<n>-<name>
+git -C <clone> branch work-<n>-<name> FETCH_HEAD
+```
+
+`git ls-remote <that repository> 'refs/kept/*'` lists what is kept.
 
 ## The engine's GitHub App
 

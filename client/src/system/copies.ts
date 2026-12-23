@@ -35,7 +35,10 @@ export function copiesWords(copies: ShownCopies): string {
     case 'clock':
       return COPIES_WORDS.clock;
     case 'failed':
-      return COPIES_WORDS.failed(state.step, state.why);
+      // The copies of the database were kept all the same where only the push of the works' branches failed.
+      return state.step === 'works'
+        ? COPIES_WORDS.worksFailed(state.why)
+        : COPIES_WORDS.failed(state.step, state.why);
   }
 }
 

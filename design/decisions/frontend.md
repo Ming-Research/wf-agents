@@ -42,9 +42,9 @@ An item's hold is marked in an orange of its own, #d9480f in both themes, deeper
 - rejected: an agent proposed #e8590c for a hold's orange; the owner rejected it, because among the options shown the owner chose #d9480f.
 - rejected: an agent proposed #c2410c for a hold's orange; the owner rejected it, because among the options shown the owner chose #d9480f.
 
-### decision the-page-changes-every-key-but-four-of-a-projects
-The Settings view changes each key of the engine's table but a project's allowed_config, github.remote, github.start_minutes, github.gh and, where its table is missing, its slots: only the file does.
-- replaced: Changing those four keys on the page, each in a box, was on main; the owner changed it, because the Projects section is then exactly the approved sample and stays small, at the cost of editing the file for four settings rarely touched.
+### decision the-page-changes-every-key-but-those-left-to-the-file
+The Settings view changes every key of the engine's table but install.signing_identity, a project's allowed_config, github.remote, github.start_minutes, github.gh and, with no table of it, slots.
+- replaced: Changing those four keys of a project on the page, each in a box, was on main; the owner changed it, because the Projects section is then exactly the approved sample and stays small, at the cost of editing the file for four settings rarely touched.
 - rejected: an agent proposed keeping them in a row of boxes folded under each project in the Projects table; the owner rejected it, because the section would then have a fold for each project that the approved sample does not have.
 
 ### decision the-page-leaves-the-slots-of-a-project-with-no-table-to-the-file

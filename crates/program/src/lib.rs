@@ -13,6 +13,8 @@
 //! The programs an installation may run its agents with are those its binary registers ([`Registry`]); the
 //! installation's settings name the one in use.
 
+pub mod refuse;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -203,6 +205,8 @@ pub struct RoundStart<'a> {
     /// The form of return of the round's flow, as JSON schema: the same for every round of every cell of it.
     pub form: &'a str,
     pub permissions: &'a Permissions,
+    /// What the hook before a use of a tool refuses, and says.
+    pub guard: &'a refuse::Guard,
     pub hooks: &'a Hooks<'a>,
     /// A directory of this start's own, which no other start uses, for the files it names ([`Start::files`]): the
     /// carrier makes it as it writes them.

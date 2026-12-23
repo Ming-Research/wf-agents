@@ -612,11 +612,11 @@ fn the_bounds_the_table_gives_a_key_are_the_ones_the_reader_holds() {
     assert_eq!(least("projects._.slots"), None);
 }
 
-// The keys the table names as the file's alone are the four of a project's tables that the page has no box for, and the page
-// is handed every other key of the table. Fails where a key is marked the file's alone that the page changes, or where the
+// The keys the table names as the file's alone are those the page has no box for, four of a project's tables and the
+// identity an install signs with, and the page is handed every other key of the table. Fails where a key is marked the file's alone that the page changes, or where the
 // keys handed to the page and the keys left to the file are not the table's keys.
 #[test]
-fn the_page_is_handed_every_key_of_the_table_but_the_four_of_a_project_that_the_file_alone_changes() {
+fn the_page_is_handed_every_key_of_the_table_but_those_the_file_alone_changes() {
     let all = carry::settings::keys();
     let alone: Vec<&str> = all.iter().filter(|key| !key.page).map(|key| key.path).collect();
     assert_eq!(
@@ -626,6 +626,7 @@ fn the_page_is_handed_every_key_of_the_table_but_the_four_of_a_project_that_the_
             "projects._.github.remote",
             "projects._.github.start_minutes",
             "projects._.github.gh",
+            "install.signing_identity",
         ]
     );
     let handed = carry::settings::page_keys();

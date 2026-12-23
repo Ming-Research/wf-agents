@@ -1,4 +1,6 @@
 /target/
+# What running a script of the repository leaves beside it.
+__pycache__/
 # Backup copies, such as the one git mergetool keeps beside a merged file.
 *.orig
 # The overseer's rules as overseer/assemble.py puts them together, with the installation's settings.

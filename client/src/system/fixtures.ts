@@ -445,6 +445,7 @@ export function fixtureSettings(): SettingsPage {
           left('gh', '"gh"', name),
         ],
       },
+      { name: 'install', leftOut: true, keys: [{ key: 'signing_identity', written: null, running: null, change: null }] },
     ],
   };
 }

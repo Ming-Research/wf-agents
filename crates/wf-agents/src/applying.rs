@@ -219,11 +219,16 @@ impl Applying {
         let running = self.carrying.settings();
         // What keeps the copies is made before anything is put in force, so that a place the copies cannot go to is
         // found first; it is made again only where it changed.
-        let keeping = match new.backup != running.backup || new.github_app != running.github_app {
+        let works = crate::running::kept_works(&new.projects);
+        let keeping = match new.backup != running.backup
+            || new.github_app != running.github_app
+            || works != crate::running::kept_works(&running.projects)
+        {
             true => Some(crate::running::keeping(
                 &self.data,
                 new.backup.as_ref(),
                 new.github_app.as_ref(),
+                works,
             )?),
             false => None,
         };

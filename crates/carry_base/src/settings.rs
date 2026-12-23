@@ -58,6 +58,18 @@ pub struct Settings {
     /// that lists it.
     #[serde(default)]
     pub machines: Machines,
+    /// How `wf-agents install` puts a new build in place on this machine.
+    #[serde(default)]
+    pub install: Install,
+}
+
+/// `[install]` of the settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Install {
+    /// The code signing identity of the keychain that `codesign` signs each build with before it is put in place, so
+    /// that macOS keeps the permissions it gave the program (docs/installing.md). Left out, the build is installed
+    /// unsigned.
+    pub signing_identity: Option<String>,
 }
 
 /// What `wf-agents install` reads of the settings to find the build: where the engine's own project is on GitHub, and
@@ -74,6 +86,9 @@ pub struct InstallNeeds {
     pub projects: BTreeMap<String, InstallProject>,
     /// The GitHub App the engine reads GitHub as.
     pub github_app: Option<GitHubApp>,
+    /// How the program is put in place.
+    #[serde(default)]
+    pub install: Install,
 }
 
 /// A project as the install reads it: its main branch and where it is on GitHub.

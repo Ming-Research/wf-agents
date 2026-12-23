@@ -7,6 +7,7 @@
 
 use std::path::Path;
 
+use program::refuse::{self, Guard};
 use program::{Begin, CheckStart, Hooks, RoundStart, Start};
 use serde_json::{Value, json};
 
@@ -120,11 +121,13 @@ pub fn words_of(given: &str) -> Option<String> {
 /// a session holds what the engine gives it and what its agent reads, and the program's own memory, which its own
 /// system prompt would tell the agent to write, would hold what the engine never sees, against the rule the agents are
 /// given that they keep nothing there. And what every command of the program's is given ([`keeping`]).
-fn settings(hooks: &Hooks) -> String {
+fn settings(hooks: &Hooks, guard: &Guard) -> String {
     let hook = |command: String| json!([{ "type": "command", "command": command }]);
     let hooks = json!({
         "SessionStart": [{ "matcher": "compact", "hooks": hook(compacted_command(hooks)) }],
         "PostToolUse": [{ "matcher": "*", "hooks": hook(words_command(hooks)) }],
+        // Says which command is refused and why; the rules of `--disallowedTools` refuse it besides.
+        "PreToolUse": [{ "matcher": "Bash", "hooks": hook(refuse::command(guard, &guard.rules(&[]))) }],
     });
     let mut settings = keeping();
     settings["autoMemoryEnabled"] = json!(false);
@@ -158,7 +161,7 @@ pub fn arguments(round: &RoundStart) -> Vec<String> {
     }
     args.extend(["--append-system-prompt".to_string(), round.system.to_string()]);
     args.extend(["--json-schema".to_string(), round.form.to_string()]);
-    args.extend(["--settings".to_string(), settings(round.hooks)]);
+    args.extend(["--settings".to_string(), settings(round.hooks, round.guard)]);
     args.extend(fixed_arguments());
     args.extend(Permissions::from(round.permissions).arguments());
     if let Some(limit) = round.compact_at {
@@ -334,6 +337,23 @@ mod tests {
         }
     }
 
+    /// What the engine's hook is made of, short.
+    fn guard() -> Guard {
+        Guard {
+            program: "/engine/wf-agents".to_string(),
+            rules: program::refuse::Rules {
+                said: "refused `{command}`: {why}".to_string(),
+                commands: vec![program::refuse::Kind {
+                    why: "pushes".to_string(),
+                    refused: vec!["git push".to_string()],
+                }],
+                tools: Default::default(),
+            },
+            edits: "edits".to_string(),
+            unchecked: "not checked".to_string(),
+        }
+    }
+
     /// The arguments of a round on the model and at the effort given, with the system prompt `SYSTEM`, the form
     /// `SCHEMA` and the context at which the session is compacted 500,000 tokens.
     fn round(
@@ -350,6 +370,7 @@ mod tests {
             system: "SYSTEM",
             form: "SCHEMA",
             permissions,
+            guard: &guard(),
             hooks,
             dir: Path::new("rounds/1"),
             compact_at: Some(500_000),
@@ -404,7 +425,9 @@ mod tests {
         let permissions = program::Permissions::of(true, &[], Path::new("/x/W"), Path::new("/x/T"), &[]);
         let files = Files::of("rounds/1/2-3.compacted");
         let head = |begin| round("claude-haiku-5-5", None, &permissions, &files.hooks(), session, begin);
+        let before = refuse::command(&guard(), &guard().rules(&[]));
         let hooks = json!({ "autoMemoryEnabled": false, "cleanupPeriodDays": 365_000, "hooks": {
+            "PreToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": before }] }],
             "SessionStart": [{ "matcher": "compact", "hooks": [{ "type": "command",
                 "command": "printf x >> 'rounds/1/2-3.compacted'" }] }],
             "PostToolUse": [{ "matcher": "*", "hooks": [{ "type": "command",
@@ -535,6 +558,7 @@ mod tests {
                 system: "SYSTEM",
                 form: "SCHEMA",
                 permissions: &permissions,
+                guard: &guard(),
                 hooks: &files.hooks(),
                 dir,
                 compact_at: None,

@@ -1962,7 +1962,7 @@ const NEVER = 'never';
 /// The words of the copies of the database, and of the facts beside them.
 export const COPIES_WORDS = {
   localOnly:
-    'Copies of the database stay on this machine, on the disk they guard against losing: no place off it is set',
+    'Copies of the database stay on this machine, on the disk they guard against losing, and so do the commits of works not merged yet: no place off it is set',
   noneTaken: 'No copy of the database has been taken',
   clock: "A copy of the database is dated in the future: the engine's clock is wrong",
   ago: (time: number | null, now: number): string => (time === null ? NEVER : `${duration(now - time)} ago`),
@@ -1970,6 +1970,7 @@ export const COPIES_WORDS = {
   takenAndKept: (ago: string): string => `The newest copy of the database was taken ${ago}, and is kept off this machine`,
   pending: (n: number): string => `${n} ${n === 1 ? 'copy' : 'copies'} of the database not yet kept off this machine`,
   failed: (step: string, why: string): string => `Keeping the database's copies failed at ${step}: ${why}`,
+  worksFailed: (why: string): string => `The branches of works could not be pushed to the backup repository: ${why}`,
   at: (time: number | null): string => (time === null ? NEVER : clock(time)),
   factTaken: (time: number | null): string => ` · newest taken ${COPIES_WORDS.at(time)}`,
   factKept: (time: number | null): string => ` · newest kept off this machine ${COPIES_WORDS.at(time)}`,

@@ -834,6 +834,7 @@ dependencies = [
  "flow",
  "serde",
  "serde_json",
+ "test_support",
  "third-party",
 ]
 
