@@ -4753,3 +4753,41 @@ fn a_second_mark_made_before_the_question_holds_the_work_still_deals_with_its_wa
     }
     h.check();
 }
+
+// A question a cell asked and the owner answered, both written by the engine itself, is read from the store's view
+// `answered_questions` with what was asked and what was answered. Fails where the engine writes either text at another
+// place than the view reads it from.
+#[test]
+fn a_question_asked_and_answered_through_the_engine_is_read_as_answered() {
+    let mut h = harness(SLOTS);
+    let (top, ..) = architect(&mut h);
+    let (_, work) = h.add(under(top, "A decision for the owner", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true)];
+    h.returns(work, came);
+    let version = version_of(&h, work, "scope");
+    h.on(
+        work,
+        Event::Answer {
+            question: "scope".to_string(),
+            version,
+            option: 2,
+            why: None,
+        },
+    );
+    let db = rusqlite::Connection::open(&h.db.path).expect("the database opens");
+    let (question, asked, answered, again): (String, String, String, bool) = db
+        .query_row(
+            "SELECT question, asked, answered, asked_again FROM answered_questions",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("the one answered question");
+    assert_eq!((question.as_str(), again), ("scope", false));
+    assert!(asked.contains("Which way for scope?"), "{asked}");
+    assert!(
+        answered.contains("answered:") && answered.contains("the other way"),
+        "{answered}"
+    );
+}

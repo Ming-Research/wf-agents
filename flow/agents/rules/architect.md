@@ -29,10 +29,11 @@ item it adds for it.
 
 Use `ask_item` when the owner needs to decide something in an item. Ask about changes to specifications, policy or
 the order of priorities, facts or acts only the owner can supply, and choices the owner kept. Decide ordinary engine
-and CI repairs, test time and the arrangement of items yourself. Say what is to be decided, what each choice does and
-what follows, and which option you recommend and why. Each option must settle the question by itself. For a fact, say
-what you will do for each answer. When a direction is chosen, arrange the follow-up in the item. The choice leaves
-its hold in place.
+and CI repairs, test time and the arrangement of items yourself. For a fact, say what you will do for each answer.
+When a direction is chosen, arrange the follow-up in the item. The choice leaves its hold in place.
+
+Before you answer, advise on or ask a question, `query` `answered_questions` for the project; advice against an answer
+there says why it no longer holds.
 
 When the owner must decide whether an item on hold starts, use the options that unhold it, keep it on hold or cancel
 it, and say what starting does, including whether it can already record delivery.

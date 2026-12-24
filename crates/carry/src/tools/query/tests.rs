@@ -575,6 +575,78 @@ fn the_text_of_an_observation_a_run_kept_is_read_from_its_row_and_the_return_it_
     );
 }
 
+// A question another item settled is found by a word of it, with what was answered and who answered, though the work
+// also holds a question the engine asked whose text is over the bound on a value; an answered question asked anew and
+// still open is marked, and one whose later version was withdrawn is not. Fails where the real schema has no view of the
+// answered questions, gives a superseded answer, reads the engine's question and so fails the query, or marks wrongly.
+#[test]
+fn an_answered_question_is_found_by_a_word_of_it_beside_a_text_over_the_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(store::FILE);
+    let _store = store::Store::open(&file).unwrap();
+    let db = Connection::open(&file).unwrap();
+    // Only the rows the view reads are made, which the store's foreign keys would refuse.
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    db.execute_batch(
+        "INSERT INTO items (number, title, added, project) VALUES (1800, 'Delete what is redundant', 0, 'one');
+         INSERT INTO works (number, item, flow, added) VALUES (1800, 1800, 'engineer', 0);
+         INSERT INTO questions (work, at, name, cell, run, engine, waits, withdrawn) VALUES
+             (1800, 10, 'add_else', 'Q1', 1, 0, 0, 0), (1800, 20, 'protected_files', 'I1', 2, 1, 0, 0),
+             (1800, 60, 'reopened', 'Q1', 3, 0, 0, 0), (1800, 70, 'withdrawn_later', 'Q1', 3, 0, 0, 0);
+         INSERT INTO answers (work, at, question, version, option) VALUES
+             (1800, 30, 'add_else', 10, 2), (1800, 40, 'add_else', 10, 1), (1800, 50, 'protected_files', 20, 1),
+             (1800, 80, 'reopened', 60, 1), (1800, 90, 'withdrawn_later', 70, 1);
+         INSERT INTO questions (work, at, name, cell, run, engine, waits, withdrawn) VALUES
+             (1800, 100, 'reopened', 'Q1', 4, 0, 0, 0), (1800, 110, 'withdrawn_later', 'Q1', 4, 0, 0, 0),
+             (1800, 120, 'withdrawn_later', 'Q1', 5, 0, 0, 1);
+         INSERT INTO acted (work, place, by) VALUES (1800, 40, '{\"Session\":\"overseer\"}');
+         INSERT INTO contents (work, block, version, content) VALUES
+             (1800, 'q1_questions', 11, 'May the command add an else?'),
+             (1800, 'q1_questions', 31, 'Add it.'),
+             (1800, 'q1_questions', 41, 'Only delete.'),
+             (1800, 'i1_questions', 51, 'Let it merge.'),
+             (1800, 'q1_questions', 61, 'Another else, asked first?'),
+             (1800, 'q1_questions', 71, 'A third else?'),
+             (1800, 'q1_questions', 81, 'Yes.'),
+             (1800, 'q1_questions', 91, 'No.');",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO contents (work, block, version, content) VALUES (1800, 'i1_questions', 21, ?1)",
+        [format!("else {}", long_text())],
+    )
+    .unwrap();
+    let real = real_tool();
+    let querying = Querying::new(on(), Some(&real), dir.path(), store::SCHEMA);
+    let sql = "SELECT project, item, question, answered_by, asked, answered, asked_again FROM answered_questions \
+               WHERE asked LIKE '%else%' ORDER BY question";
+    let row = |question: &str, by: Value, asked: &str, answered: &str, asked_again: u8| {
+        json!({
+            "project": "one",
+            "item": 1800,
+            "question": question,
+            "answered_by": by,
+            "asked": asked,
+            "answered": answered,
+            "asked_again": asked_again,
+        })
+    };
+    assert_eq!(
+        rows(&ask(&querying, sql)),
+        [
+            row(
+                "add_else",
+                json!("{\"Session\":\"overseer\"}"),
+                "May the command add an else?",
+                "Only delete.",
+                0
+            ),
+            row("reopened", Value::Null, "Another else, asked first?", "Yes.", 1),
+            row("withdrawn_later", Value::Null, "A third else?", "No.", 0),
+        ]
+    );
+}
+
 #[test]
 fn a_query_that_runs_too_long_is_stopped() {
     let kept = kept(
