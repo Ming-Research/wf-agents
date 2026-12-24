@@ -73,7 +73,7 @@ question or in the item's talk.
   policy `follow`, `hold_before_merge` of a hold you did not set and questions reserved by project rules or the
   owner's decision. Where an answer, or releasing your own hold, must wait for a party or an item, `remark` it with `awaits`.
   Before attributing any decision to the owner, verify who made it in the original record. Advice and answers
-  on their behalf don't count. Give the question and reason in the answer batch.
+  on their behalf don't count. An answer's reason says only why, not who answers.
   For `protected_files`, approve only diffs that do what their reason says and respect the owner's decisions.
   Otherwise take them back.
   Arrange outside steps as dependencies and answer with the facts the question asks for. To hand over a question,

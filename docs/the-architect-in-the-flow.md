@@ -391,7 +391,8 @@ read a named address with `query` or git; a reference leads to its target and a 
 
 `flow/agents/how_you_work_here.md`, which every agent is given, now tells only what an agent needs to read what it is
 given (on this branch), and nothing of the flow around it (principle an-agent-knows-only-its-task): what a block is,
-that each message gives a task and is answered by one return, what a message holds, and to work from what is new. Its
+that each message gives a task or points to an earlier one, what a message holds, that what asks for the owner is put as
+a question which whoever answers it decides for the owner, and to work from what is new. Its
 last line says what the current directory is, by the line (`flow/agents/your_line.toml`): the worktree of the work's
 own branch, or, for the architect, whose line says `follows_main`, the head of main as the engine knew it when it sent
 the message that began what the agent is working on, on no branch, since the engine moves the directory to main's head
