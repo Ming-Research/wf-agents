@@ -663,9 +663,13 @@ export const LOT_WORDS = {
         return `${works}: passed`;
       case 'held':
         return `${works}: waits for main`;
-      case 'failed':
+      case 'failed': {
         // default: the engine gives the steps of every verdict; made-up data that gives none judged none before the last.
-        return `${works}: ${workName(result.red)} red, sent back, the others checked again; found in ${lot.steps ?? 0} steps`;
+        const judged = lot.steps ?? 0;
+        // `steps` counts commits judged, not rounds of the search: a host may judge them all at the same time.
+        const found = `found by judging ${judged} earlier commit${judged === 1 ? '' : 's'}`;
+        return `${works}: ${workName(result.red)} red, sent back, the others checked again; ${found}`;
+      }
     }
   },
 } as const;

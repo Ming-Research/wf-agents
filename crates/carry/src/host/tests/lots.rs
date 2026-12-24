@@ -3,32 +3,49 @@
 
 use std::sync::Arc;
 
+use tokio::sync::Notify;
+
 use super::fake::{Asked, Fake};
 use super::*;
 use crate::git::Place;
 
-// For every lot of up to eight commits and every place of the first that fails, the halving finds that place, judging
-// no commit twice and never the last, in no more steps than the number of commits halves to one, rounded up. Fails where
-// the search misses the first that fails, judges a commit again, or takes a step more than the bound.
+// The search finds the first commit that fails in every lot of up to eight: one at a time, in as many judgments as the
+// number of commits halves to one, rounded up, and together, in one round that judges every commit before the last.
+// Fails where the search stops elsewhere, judges a commit twice or the last, or takes more judgments or rounds.
 #[test]
-fn the_halving_finds_the_first_commit_that_fails_within_the_bound_for_every_lot_of_up_to_eight() {
-    for n in 1..=8usize {
-        let bound = n.next_power_of_two().trailing_zeros();
-        for first in 0..n {
-            let mut halving = Halving::of(n);
-            let mut judged = Vec::new();
-            while let Some(at) = halving.next() {
-                assert!(
-                    at < n - 1 && !judged.contains(&at),
-                    "{n}, {first}: {at} after {judged:?}"
-                );
-                judged.push(at);
-                halving.judged(at, at >= first);
+fn the_search_finds_the_first_commit_that_fails_within_the_bound_for_every_lot_of_up_to_eight() {
+    for together in [false, true] {
+        for n in 1..=8usize {
+            let bound = n.next_power_of_two().trailing_zeros() as usize;
+            for first in 0..n {
+                let said = format!("a lot of {n} whose first failing commit is {first}, {together}");
+                let mut search = Search::of(n);
+                let mut judged = Vec::new();
+                let mut rounds = 0;
+                loop {
+                    let places = search.next(together);
+                    if places.is_empty() {
+                        break;
+                    }
+                    rounds += 1;
+                    let came: Vec<_> = (places.iter())
+                        .map(|&at| {
+                            assert!(at < n - 1 && !judged.contains(&at), "{said}: {at}");
+                            judged.push(at);
+                            let came = if at >= first { Came::Failed } else { Came::Passed };
+                            (at, came)
+                        })
+                        .collect();
+                    assert_eq!(search.judged(&came), None, "{said}");
+                }
+                assert_eq!(search.found(), first, "{said}");
+                assert_eq!(search.steps() as usize, judged.len(), "{said}");
+                if together {
+                    assert_eq!((rounds, judged.len()), (usize::from(n > 1), n - 1), "{said}");
+                } else {
+                    assert!(judged.len() <= bound, "{said}: {judged:?}, over {bound}");
+                }
             }
-            let (found, steps) = halving.found();
-            assert_eq!(found, first, "a lot of {n} whose first failing commit is {first}");
-            assert_eq!(steps as usize, judged.len());
-            assert!(steps <= bound, "a lot of {n}: {steps} steps, over {bound}");
         }
     }
 }
@@ -232,4 +249,216 @@ async fn a_shared_host_is_asked_for_the_verdict_by_the_whole_check_through_its_o
     .expect("not stopped");
     assert_eq!(host.whole_verdicts(), 1);
     assert_eq!(judged(&host), ["c4"]);
+}
+
+/// The verdict on the lot of four on this host, asked for as the last work's round does; fails the test where it does not
+/// come within five seconds, as where the host waits for judgments that are never asked for.
+async fn found_on(host: &Fake) -> Result<Option<LotVerdict>, Failed> {
+    let entries = entries();
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let repository = Mutex::new(());
+    let branch = last(&place);
+    let mut stop = Stop::never();
+    let asking = (Asking::Round(RunId(9), 1), &repository);
+    let found = lot_verdict(host, &branch, &entries, "m", asking, &mut stop);
+    tokio::time::timeout(std::time::Duration::from_secs(5), found)
+        .await
+        .expect("the search ends")
+}
+
+fn held() -> Verdict {
+    Verdict {
+        held: Some("fails on main too".to_string()),
+        ..Verdict::default()
+    }
+}
+
+fn passing() -> Verdict {
+    Verdict::default()
+}
+
+/// A host that judges together, giving the lot's last commit a failure and the three before it these.
+fn judging(before: [Verdict; 3]) -> Fake {
+    let host = Fake::new("m")
+        .together()
+        .judges_commit("c4", Ok(Some(failing("the last fails"))));
+    (before.into_iter().enumerate()).fold(host, |host, (at, verdict)| {
+        host.judges_commit(&format!("c{}", at + 1), Ok(Some(verdict)))
+    })
+}
+
+// On a host that judges together, the three commits before a failing last are all asked for before the verdict on any of
+// them is in, each with the works through it, and the first that fails is named. Fails where the search waits for one
+// judgment before it asks for the next.
+#[tokio::test]
+async fn a_host_that_judges_together_is_asked_for_every_earlier_commit_at_once() {
+    let host = judging([passing(), failing("the second fails"), failing("the third fails")]).meeting("c4", 3);
+    let found = found_on(&host).await.expect("judged").expect("not stopped");
+    assert_eq!(judged(&host), ["c4", "c1", "c2", "c3"]);
+    let entries = entries();
+    let through = |n: usize| ("m".to_string(), entries[..n].to_vec());
+    assert_eq!(host.manifests()[1..], [through(1), through(2), through(3)]);
+    assert_eq!(found.red, Some((1, failing("the second fails"))));
+    assert_eq!(found.steps, 3);
+}
+
+// Where results contradict one another, a commit that passes clears those before it: the work sent back is that of the
+// first commit failing after the last that passes, or the last where none does; halving, which judges c2 first, sends
+// back the same work where c2 passes. Fails where a failure below a pass is blamed.
+#[tokio::test]
+async fn a_commit_that_passes_clears_the_failures_before_it() {
+    let red = || failing("fails");
+    for (before, sent_back) in [
+        ([red(), passing(), red()], 2),
+        ([red(), passing(), passing()], 3),
+        ([passing(), red(), passing()], 3),
+        ([red(), red(), passing()], 3),
+        ([red(), red(), red()], 0),
+        ([passing(), passing(), passing()], 3),
+    ] {
+        let said = format!("{before:?}");
+        let found = found_on(&judging(before)).await.expect("judged").expect("not stopped");
+        assert_eq!(found.red.map(|(at, _)| at), Some(sent_back), "{said}");
+    }
+    for (before, sent_back) in [([red(), passing(), red()], 2), ([red(), passing(), passing()], 3)] {
+        let said = format!("one at a time, {before:?}");
+        let mut host = judging(before);
+        host.together = false;
+        let found = found_on(&host).await.expect("judged").expect("not stopped");
+        assert_eq!(found.red.map(|(at, _)| at), Some(sent_back), "{said}");
+    }
+}
+
+// A commit held after the last that passes and before the first that fails after it holds the lot; one held below a pass
+// or above that failure does not. Fails where the lot is held by a verdict the search has no need of, or sends a work
+// back though the commit that would tell is held.
+#[tokio::test]
+async fn only_a_held_commit_between_the_passes_and_the_first_failure_holds_the_lot() {
+    let red = || failing("fails");
+    let found = found_on(&judging([passing(), held(), red()]))
+        .await
+        .expect("judged")
+        .expect("not stopped");
+    assert_eq!((found.last, found.red), (held(), None));
+    for (before, sent_back) in [([held(), passing(), red()], 2), ([red(), held(), red()], 0)] {
+        let said = format!("{before:?}");
+        let found = found_on(&judging(before)).await.expect("judged").expect("not stopped");
+        assert_eq!(found.red.map(|(at, _)| at), Some(sent_back), "{said}");
+    }
+}
+
+// A failure of the host on one commit's judgment fails the round only once the other judgments have ended. Fails where
+// the round ends while judgments are still asked for, which would leave their runs unread.
+#[tokio::test]
+async fn a_host_failure_waits_for_the_other_judgments_to_end() {
+    let until = Arc::new(Notify::new());
+    let host = judging([passing(), passing(), passing()])
+        .judges_commit("c1", Err("GitHub did not answer".into()))
+        .holding_of(&["c2", "c3"], until.clone());
+    let found = found_on(&host);
+    tokio::pin!(found);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(20), &mut found)
+            .await
+            .is_err(),
+        "the round ended with judgments under way"
+    );
+    until.notify_waiters();
+    let failed = found.await.expect_err("the round fails");
+    assert_eq!(failed.why, "GitHub did not answer");
+}
+
+/// What a commit comes to in the tables below: passes, fails or held.
+const KINDS: [char; 3] = ['p', 'f', 'h'];
+
+/// The rule a lot judged together follows, worked out from the commits' results alone: the first to fail after the last
+/// earlier commit that passes is sent back, the last where none before it does, unless a commit held lies between the
+/// two, which holds the lot. `before` is what each commit before the last came to.
+fn ruled(before: &[char]) -> Option<usize> {
+    let from = before.iter().rposition(|&came| came == 'p').map_or(0, |at| at + 1);
+    for (at, &came) in before.iter().enumerate().skip(from) {
+        match came {
+            'f' => return Some(at),
+            'h' => return None,
+            _ => {}
+        }
+    }
+    Some(before.len())
+}
+
+/// The search as it was before commits could be judged together, halving one at a time: the commits it asked for, in
+/// order, and the place of the one it sent back, none where one it asked for was held.
+fn halved(before: &[char]) -> (Vec<usize>, Option<usize>) {
+    let (mut from, mut to, mut asked) = (0, before.len(), Vec::new());
+    while from < to {
+        let at = from + (to - from) / 2;
+        asked.push(at);
+        match before[at] {
+            'h' => return (asked, None),
+            'f' => to = at,
+            _ => from = at + 1,
+        }
+    }
+    (asked, Some(to))
+}
+
+// Every mix of passing, failing and held commits before a failing last, for lots of up to six, and of passing and failing
+// ones for lots of seven and eight, so that the test stays short. Judged together, every
+// earlier commit is asked for and the work sent back, or the hold, is what the rule gives from all the results
+// (`ruled`); judged one at a time, the commits asked for, their order and the outcome are those of the halving the
+// search did before (`halved`). Fails where a mix is read otherwise, or a host judging one at a time is asked anew.
+#[tokio::test]
+async fn every_mix_of_verdicts_is_read_by_the_rule_together_and_as_halving_did_one_at_a_time() {
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let repository = Mutex::new(());
+    let branch = last(&place);
+    for n in 1..=8u32 {
+        let kinds = if n <= 6 { KINDS.len() } else { 2 };
+        let entries: Vec<_> = (1..=u64::from(n))
+            .map(|work| LotEntry {
+                work,
+                item: work,
+                head: format!("h{work}"),
+                commit: format!("c{work}"),
+            })
+            .collect();
+        let last_commit = format!("c{n}");
+        for mix in 0..kinds.pow(n - 1) {
+            let before: Vec<char> = (0..n - 1).map(|at| KINDS[mix / kinds.pow(at) % kinds]).collect();
+            for together in [false, true] {
+                let mut host = Fake::new("m").judges_commit(&last_commit, Ok(Some(failing("the last fails"))));
+                for (at, came) in before.iter().enumerate() {
+                    let verdict = match came {
+                        'p' => passing(),
+                        'f' => failing("fails"),
+                        _ => held(),
+                    };
+                    host = host.judges_commit(&format!("c{}", at + 1), Ok(Some(verdict)));
+                }
+                host.together = together;
+                let mut stop = Stop::never();
+                let asking = (Asking::Round(RunId(9), 1), &repository);
+                let found = lot_verdict(&host, &branch, &entries, "m", asking, &mut stop)
+                    .await
+                    .expect("judged")
+                    .expect("not stopped");
+                let (asked, sent_back) = match together {
+                    true => ((0..before.len()).collect(), ruled(&before)),
+                    false => halved(&before),
+                };
+                let said = format!("{before:?}, together: {together}");
+                let asked: Vec<_> = (asked.iter()).map(|at| format!("c{}", at + 1)).collect();
+                assert_eq!(judged(&host)[1..], asked, "{said}");
+                assert_eq!(found.steps as usize, asked.len(), "{said}");
+                assert_eq!(found.red.map(|(at, _)| at), sent_back, "{said}");
+                assert_eq!(found.last.held.is_some(), sent_back.is_none(), "{said}");
+            }
+        }
+    }
 }

@@ -74,6 +74,8 @@ turn most of the time, and runs the simulation again with the q and r it measure
   `search` since #907 and are not counted, as the simulation with `--step-seconds` counts none.
 - **Share of red lots**: the share of lots of more than one whose verdict is `failed` (Q4) is more than 1.25 times
   1 − (1 − q)^n, n the mean size of those lots.
-- **Steps a search**: the mean `steps` of the failed lots (Q4) is above ceil(log2 n) for the largest n declared.
+- **Steps a search**: the mean `steps` of the failed lots (Q4), the commits judged, is above ceil(log2 n) for the
+  largest n declared where the host halves, or above n − 1 on GitHub, which judges every commit before the last at once
+  (#1983), in the time of one judgment.
 - **Reds only together**: of the works a lot sent back (outcome `failed`, the red work), more than a third pass their
   next check unchanged, alone or in a lot without the works before them: the estimate takes a work's red as its own.

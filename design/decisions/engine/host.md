@@ -48,8 +48,12 @@ A look between the check and the merge sends the work back where main's head is 
 - replaced: The merge refusing such a commit and trying again after a wait, the check running again only once main moved, was on main; the owner changed it, because with main unmoved the work held the project's turn through merges that could not land, and the others waited.
 
 ### decision the-check-pushes-the-commit-it-judges-to-a-branch-of-its-own
-On GitHub the check pushes each commit it judges, forced, to a branch only the engine writes, `wf-check/<the branch>/run/<run>`, a lot's last work's, and deletes it once it has a verdict.
+On GitHub the check pushes each commit it judges, forced, to an engine-only branch, `wf-check/<branch>/run/<run>` of the lot's last work (a search step adds `-<place>`), deleted once it has a verdict.
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
+
+### decision a-lots-search-judges-every-earlier-commit-at-once
+On GitHub a red lot's commits before the last are all judged at once on what failed, a local host halving; the work sent back is the first judged failing after the last judged passing.
+- replaced: Judging one commit at a time by halving was on main; the architect changed it for the owner, because each step held the project's turn while no other lot could be checked (data: `research/lot-search-at-once.md`).
 
 ### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit
 Where a project declares it, a passing lot's last commit gets a check run of the engine's App, made before the check's branch is deleted, naming each full workflow's run and attempt it was judged by.

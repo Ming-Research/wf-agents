@@ -826,7 +826,12 @@ impl<A: Api> GitHub<A> {
             .and_then(|ci| ci.lot_input.as_deref())
             .map(|name| lot::LotInput::new(name, manifest))
             .transpose()?;
-        let checking = check_branch(branch, asking);
+        let mut checking = check_branch(branch, asking);
+        if !tail {
+            // The steps of a search go on together, each with a commit of its own: a branch for each, by its place in
+            // the lot, beside the run's, as git keeps no branch under another.
+            checking = format!("{checking}-{}", manifest.works.len().saturating_sub(1));
+        }
         self.push_to(commit, &format!("refs/heads/{checking}"), Push::Replace)
             .await?;
         let request = fast::Request {
@@ -865,6 +870,11 @@ impl<A: Api> Host for GitHub<A> {
 
     fn check_settings(&self) -> Self::CheckSettings {
         self.given()
+    }
+
+    /// Each step of a search waits on runs GitHub carries out, which go on at the same time.
+    fn judges_together(&self) -> bool {
+        true
     }
 
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {
@@ -963,8 +973,8 @@ impl<A: Api> Host for GitHub<A> {
     /// round of the same run may make another commit, main having moved meanwhile. The branch is deleted once a verdict
     /// is read; where none is, as for a round stopped or failed, the runs it asked for may still check the commit out,
     /// and the branch is left to the next round, or to the end of the work ([`Host::end`]). A step of the search of a
-    /// lot judges its commit on that branch as well, the part of the check named alone ([`GitHub::judge_part`]), and
-    /// records nothing ([`GitHub::judged`]).
+    /// lot judges its commit on a branch of its own beside that one (`.../run/<run>-<its place in the lot>`), the part of
+    /// the check named alone ([`GitHub::judge_part`]), and records nothing ([`GitHub::judged`]).
     async fn judge(
         &self,
         branch: &Branch<'_>,
@@ -1218,7 +1228,8 @@ fn check_pattern(branch: &Branch<'_>) -> String {
 }
 
 /// The branch on GitHub that the commit a run of the check judges is pushed to, which its workflows check out: one for
-/// each run of the check, which every round of the run pushes to, `wf-check/<the work's branch>/run/<run>`.
+/// each run of the check, which every round of the run pushes to, `wf-check/<the work's branch>/run/<run>`; the steps of
+/// a search of a lot push beside it ([`GitHub::judged`]).
 fn check_branch(branch: &Branch<'_>, asking: Asking) -> String {
     format!("wf-check/{}/{}", branch.place.branch, asking.call_name())
 }

@@ -498,11 +498,15 @@ is made on the commit of the work before it, the first on main, and the full wor
 under the last work. Green, every work passes, and one push lands them all: main to the last commit and, for a squash,
 each pull request's branch to its own commit. Red on main too, every work waits for main: the tests and checks that
 failed are run on main's head, and so is a full workflow that failed twice on the last commit with no failed test of
-its own to explain it. Otherwise the commits before the last are judged one at a time, halving, until the first that
-fails is found, each running what failed on the last commit: the tests and checks the fast workflow runs by name (with
-the guards of defaults it runs beside a test it names), or the full workflows that failed, and the whole check only
-where that cannot tell, as for a test skipped there. Only the work of the first commit that fails is sent back, and the
-others are checked again in a new list. A work whose branch merges into main but not onto the works before it leaves the
+its own to explain it. Otherwise the commits before the last are judged until the first that fails is found, each
+running what failed on the last commit: the tests and checks the fast workflow runs by name (with the guards of defaults
+it runs beside a test it names), or the full workflows that failed, and the whole check only where that cannot tell, as
+for a test skipped there. On GitHub all of them are judged at the same time, so that the search takes as long as one of
+them; a local repository judges one at a time, halving. Where the answers contradict one another, as a flaky test's may,
+a commit that passes clears those before it: of the commits judged, the work sent back is that of the first that fails
+after the last that passes, the last commit where none does. Halving judges only some of the commits, so a local
+repository may then send back an earlier work than GitHub would. Only that work is sent back, and the others are checked
+again in a new list. A work whose branch merges into main but not onto the works before it leaves the
 lot and waits for a list of its own. The works of a lot are checked together: where one work's check is to run again
 while another work of the lot is past its own, the engine writes the same list into each work again, which checks every
 work of the lot again.
@@ -520,8 +524,9 @@ hold or left outside the running scope releases its place once its current round
 proceed without it. If the group changes, the engine checks the new list before merging.
 
 On GitHub the check pushes each commit it judges to a branch of
-the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, or what a step of the search
-runs, and deletes the branch once it has the verdict; a workflow of the project that runs on every push runs on that
+the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, and deletes the branch once it
+has the verdict; each step of a search pushes its commit to a branch beside it, `…/run/<run>-<its place in the list>`,
+and runs there what failed; a workflow of the project that runs on every push runs on that
 branch too, as on the `wf-try/…` branches of `run_tests`. The merge pushes that very commit
 to main, never forced, only while main's head is still its parent, and, for a squash, to the pull request's branch in
 the same push, so that GitHub shows the pull request merged. A pull request still open once the merge landed is

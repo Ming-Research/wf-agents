@@ -128,7 +128,10 @@ describe("the lots on a work's time track", () => {
       'In the lot W5, W6, W7: waits for main',
     );
     expect(LOT_WORDS.onBar({ works: [5, 6, 7], result: { kind: 'failed', red: 6 }, steps: 2 })).toBe(
-      'In the lot W5, W6, W7: W6 red, sent back, the others checked again; found in 2 steps',
+      'In the lot W5, W6, W7: W6 red, sent back, the others checked again; found by judging 2 earlier commits',
+    );
+    expect(LOT_WORDS.onBar({ works: [5, 6], result: { kind: 'failed', red: 5 }, steps: 1 })).toBe(
+      'In the lot W5, W6: W5 red, sent back, the others checked again; found by judging 1 earlier commit',
     );
   });
 });

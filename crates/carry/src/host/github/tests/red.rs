@@ -797,8 +797,11 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
         &second,
         vec![(vec![passed("lint")], None), (vec![check(workspace, red())], None)],
     );
-    hub.github()
-        .of_workflow("fast.yml", &first, vec![passed(workspace)], None);
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &first,
+        vec![(vec![passed("lint")], None), (vec![passed(workspace)], None)],
+    );
     for (round, tail) in [(1, old_tail), (2, new_tail.clone()), (3, new_tail)] {
         let lot = [first.clone(), second.clone(), tail];
         let judged = super::lots::lot_judged(&hub, &lot, Asking::Round(RunId(1), round)).await;
@@ -822,7 +825,7 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
         );
         assert_eq!(
             selected(&first),
-            &expected[1..count],
+            expected[..count],
             "first work, round {round}: {judged:?}"
         );
         assert_eq!(judged.red.map(|(at, _)| at), Some(if round == 1 { 2 } else { 1 }));

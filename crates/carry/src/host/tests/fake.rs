@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use driver::red_main::{Known, RedCheck, RedTest};
 use service::OpenPull;
 use store::Continues;
-use tokio::sync::Notify;
+use tokio::sync::{Barrier, Notify};
 
 use super::{
     Asking, Branch, Ended, Failed, Host, Landing, LotEntry, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready,
@@ -27,6 +27,15 @@ type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 pub(crate) struct Fake {
     main: Mutex<String>,
     verdicts: Mutex<VecDeque<Result<Option<Verdict>, Failed>>>,
+    /// The verdicts it gives each of these commits, whenever asked, before those it gives in order.
+    of_commit: Mutex<BTreeMap<String, Result<Option<Verdict>, Failed>>>,
+    /// Whether it judges the commits of a lot's search at the same time.
+    pub(crate) together: bool,
+    /// What each verdict on a commit before a lot's last waits at, until as many are asked as it holds: the commit of
+    /// the lot's last, which does not wait, beside it.
+    meeting: Option<(String, Arc<Barrier>)>,
+    /// The commits whose verdicts wait until they are let go.
+    held_of: Option<(Vec<String>, Arc<Notify>)>,
     manifests: Mutex<Vec<(String, Vec<LotEntry>)>>,
     squashes: bool,
     /// What lets each verdict go, where it is held until then.
@@ -147,6 +156,10 @@ impl Fake {
             main: Mutex::new(main.to_string()),
             verdicts: Mutex::new(VecDeque::new()),
             manifests: Mutex::new(Vec::new()),
+            of_commit: Mutex::new(BTreeMap::new()),
+            together: false,
+            meeting: None,
+            held_of: None,
             squashes: false,
             holding: None,
             stuck: false,
@@ -255,6 +268,30 @@ impl Fake {
         self
     }
 
+    /// Gives this verdict whenever it is asked for one on this commit.
+    pub(crate) fn judges_commit(self, commit: &str, verdict: Result<Option<Verdict>, Failed>) -> Fake {
+        lock(&self.of_commit).insert(commit.to_string(), verdict);
+        self
+    }
+
+    /// Judges the commits of a lot's search at the same time.
+    pub(crate) fn together(mut self) -> Fake {
+        self.together = true;
+        self
+    }
+
+    /// Answers no verdict on a commit other than `tail` until `steps` of them have been asked for.
+    pub(crate) fn meeting(mut self, tail: &str, steps: usize) -> Fake {
+        self.meeting = Some((tail.to_string(), Arc::new(Barrier::new(steps))));
+        self
+    }
+
+    /// Holds each verdict on one of these commits until `until` lets it go.
+    pub(crate) fn holding_of(mut self, commits: &[&str], until: Arc<Notify>) -> Fake {
+        self.held_of = Some((commits.iter().map(|c| c.to_string()).collect(), until));
+        self
+    }
+
     /// Holds each verdict it is asked for until `until` lets it go, as a host whose checks run long.
     pub(crate) fn holding(mut self, until: Arc<Notify>) -> Fake {
         self.holding = Some(until);
@@ -359,8 +396,23 @@ impl Host for Fake {
         if let Some(until) = &self.holding {
             until.notified().await;
         }
-        let next = lock(&self.verdicts).pop_front();
+        if let Some((tail, met)) = &self.meeting
+            && tail != commit
+        {
+            met.wait().await;
+        }
+        if let Some((commits, until)) = &self.held_of
+            && commits.iter().any(|held| held == commit)
+        {
+            until.notified().await;
+        }
+        let given = lock(&self.of_commit).get(commit).cloned();
+        let next = given.or_else(|| lock(&self.verdicts).pop_front());
         next.unwrap_or_else(|| Err("the fake host has no verdict to give".into()))
+    }
+
+    fn judges_together(&self) -> bool {
+        self.together
     }
 
     async fn verdict(

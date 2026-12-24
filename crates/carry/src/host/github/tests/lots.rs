@@ -1,5 +1,5 @@
-//! A lot on the GitHub host: the verdict on its commits halves to the first that fails, each step running, as the lot's
-//! last work asks and on the commit that work's check branch holds, only what failed the last commit by its own change,
+//! A lot on the GitHub host: the verdict on its commits searches those before the last for the first that fails, all at
+//! once, each step running, as the lot's last work asks and on the commit a check branch of its own holds, only what failed the last commit by its own change,
 //! and the whole check where that cannot be judged on the step's commit; and the lot lands by one atomic push of main and
 //! each pull request's branch, which moves nothing where main moved. Each test here runs in well under a second alone, a
 //! repository on disk and GitHub in memory, and is the only one that holds the runs of a step of the search.
@@ -344,12 +344,13 @@ fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str, 
 }
 
 // A lot of four whose last commit fails only by the lint, a check the fast workflow runs by name, which fails again there
-// and passes on main's head: the full workflows run on the fourth commit alone, and each commit the search judges, the
-// second and then the third, runs only the lint by the fast workflow, under a call of the search's own, with the commit
-// on the last work's check branch as its run is asked for. The third is found in two steps and said as that run found
-// it. Fails where a step runs the full workflows or anything but the lint, or runs under another work, round or call.
+// and passes on main's head: the full workflows run on the fourth commit alone, and each of the three commits before it
+// runs only the lint by the fast workflow, under a call of the search's own, with the commit on a check branch of its own
+// beside the run's as its run is asked for, and no branch left once it has its verdict. The third is found and said as
+// that run found it. Fails where a step runs the full workflows or anything but the lint, runs under another work, round
+// or call, shares a branch, or leaves one.
 #[tokio::test]
-async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check_alone() {
+async fn a_red_lot_whose_named_check_failed_is_searched_by_fast_runs_of_that_check_alone() {
     let hub = Hub::new();
     let commits = four(&hub).await;
     hub.green(&commits[0]);
@@ -369,7 +370,11 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
     };
     assert_eq!(judged.last.part.as_ref(), Some(&lint), "{judged:?}");
     let (at, red) = judged.red.clone().expect("a commit of the lot fails");
-    assert_eq!((at, judged.steps), (2, 2), "the third, in two steps");
+    assert_eq!(
+        (at, judged.steps),
+        (2, 3),
+        "the third, the three before the last judged"
+    );
     let failed = red.failed.expect("the third fails");
     let opening = format!(
         "On {} the check ran only what failed on the lot's last commit:\n\nThe fast workflow ran on the commit {}",
@@ -388,14 +393,21 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
             lint_alone.as_str(),
         ),
         ("fast.yml", main.as_str(), "", lint_alone.as_str()),
+        ("fast.yml", commits[0].as_str(), "", lint_alone.as_str()),
         ("fast.yml", commits[1].as_str(), "", lint_alone.as_str()),
         ("fast.yml", commits[2].as_str(), "", lint_alone.as_str()),
     ];
     let expected: Vec<_> = (expected.iter())
         .map(|(w, c, t, k)| (w.to_string(), c.to_string(), t.to_string(), k.to_string()))
         .collect();
+    // The steps go on together, so the order their runs are asked for in is not told.
+    let sorted = |mut runs: Vec<(String, String, String, String)>| {
+        runs[3..].sort_by_key(|(_, commit, ..)| commits.iter().position(|c| c == commit));
+        runs
+    };
     assert_eq!(
-        ran, expected,
+        sorted(ran),
+        expected,
         "the full workflows on the fourth alone, then the lint alone"
     );
     let checking = check_branch(&branch(&hub.place()), asking);
@@ -413,11 +425,15 @@ async fn a_red_lot_whose_named_check_failed_is_halved_by_fast_runs_of_that_check
             ),
             "{commit}"
         );
+        let place = commits.iter().position(|known| *known == commit).unwrap();
+        let own = format!("{checking}-{place} {commit}");
         assert!(
-            heads.lines().any(|line| line == format!("{checking} {commit}")),
-            "{commit} is on {checking} as its run is asked for: {heads}"
+            heads.lines().any(|line| line == own),
+            "{own} as its run is asked for: {heads}"
         );
     }
+    let left = run(&hub.github().bare, &["for-each-ref", "refs/heads/wf-check"]);
+    assert_eq!(left, "", "no check branch is left");
 }
 
 // A change lint pass leaves the lot's search step unjudged when it needs the workspace lint result.
@@ -501,12 +517,12 @@ async fn a_search_step_whose_runner_the_installation_lacks_is_judged_by_the_full
 }
 
 // A lot of four whose last commit fails by the full workflow `slow.yml` alone, a job of it red with nothing of its own
-// to explain it, red again when run again, and green on main's head: each commit the search judges runs `slow.yml`
+// to explain it, red again when run again, and green on main's head: each commit before the last runs `slow.yml`
 // alone, run again where it is red again, and never `ci.yml`, which passed. Fails where a step runs a workflow that did
 // not fail the last commit, or where the step that passed has the runs it was judged by recorded on its commit, as the
 // lot's last would, the project asking for it (`publish_runs`).
 #[tokio::test]
-async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_alone() {
+async fn a_red_lot_whose_workflow_failed_unexplained_is_searched_by_that_workflow_alone() {
     let hub = Hub::new().with(super::again::two_full).with(super::record::publishing);
     let commits = four(&hub).await;
     let green = || Some(("test-results", fast::junit_green()));
@@ -514,8 +530,10 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_
         hub.github()
             .of_workflow("ci.yml", commit, vec![passed("lint"), passed("test")], green());
     }
-    hub.github()
-        .of_workflow("slow.yml", &commits[1], vec![passed("proof")], green());
+    for commit in &commits[..2] {
+        hub.github()
+            .of_workflow("slow.yml", commit, vec![passed("proof")], green());
+    }
     for commit in &commits[2..] {
         hub.github()
             .of_workflow("slow.yml", commit, vec![check("proof", red())], green());
@@ -527,7 +545,11 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_
     let slow = Part::Workflows(vec!["slow.yml".to_string()]);
     assert_eq!(judged.last.part.as_ref(), Some(&slow), "{judged:?}");
     let (at, red) = judged.red.clone().expect("a commit of the lot fails");
-    assert_eq!((at, judged.steps), (2, 2), "the third, in two steps");
+    assert_eq!(
+        (at, judged.steps),
+        (2, 3),
+        "the third, the three before the last judged"
+    );
     assert_eq!(red.part, Some(slow));
     let failed = red.failed.expect("the third fails");
     assert!(
@@ -546,6 +568,7 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_
         (key("ci.yml", &commits[3]), 1),
         (key("slow.yml", &commits[3]), 2),
         (key("slow.yml", &main), 1),
+        (key("slow.yml", &commits[0]), 1),
         (key("slow.yml", &commits[1]), 1),
         (key("slow.yml", &commits[2]), 2),
     ]);
@@ -572,8 +595,8 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_halved_by_that_workflow_
 }
 
 // A lot of four whose last commit fails `tools::tests::b` again, which passes on main's head: the second commit has no
-// test of that name, the run of the search building every unit, so it does not fail there and the search goes on to the
-// third, which fails it. Fails where a test a commit does not have counts against it.
+// test of that name, the run of the search building every unit, so it does not fail there, nor on the first, and the
+// third, which fails it, is the one sent back. Fails where a test a commit does not have counts against it.
 #[tokio::test]
 async fn a_failing_test_a_commit_does_not_have_does_not_fail_it() {
     let hub = Hub::new();
@@ -585,12 +608,14 @@ async fn a_failing_test_a_commit_does_not_have_does_not_fail_it() {
         hub.github()
             .of_workflow("fast.yml", commit, red_by_b(), Some(("test-results", fast::junit())));
     }
-    hub.github().of_workflow(
-        "fast.yml",
-        &commits[1],
-        vec![passed("lint"), passed("test")],
-        Some(("test-results", fast::junit_green())),
-    );
+    for commit in &commits[..2] {
+        hub.github().of_workflow(
+            "fast.yml",
+            commit,
+            vec![passed("lint"), passed("test")],
+            Some(("test-results", fast::junit_green())),
+        );
+    }
     let main = hub.main_on_github();
     hub.github().of_workflow(
         "fast.yml",
@@ -606,7 +631,7 @@ async fn a_failing_test_a_commit_does_not_have_does_not_fail_it() {
     };
     assert_eq!(judged.last.part, Some(b), "{judged:?}");
     assert_eq!(judged.red.as_ref().map(|(at, _)| *at), Some(2), "{judged:?}");
-    assert_eq!(judged.steps, 2);
+    assert_eq!(judged.steps, 3);
 }
 
 // A lot of two whose last commit fails `tools::tests::b` again and whose first passes it while a test the fast workflow
@@ -803,6 +828,7 @@ async fn a_too_slow_new_test_is_found_at_the_first_commit_it_runs_on() {
     fast_in_turn(&hub, &commits[3], &[&[slow], &[slow]]);
     let main = hub.main_on_github();
     fast_in_turn(&hub, &main, &[&[a]]);
+    fast_in_turn(&hub, &commits[0], &[&[a]]);
     fast_in_turn(&hub, &commits[1], &[&[a]]);
     fast_in_turn(&hub, &commits[2], &[&[("carry", SLOW, true, 50)]]);
     let judged = lot_judged(&hub, &commits, hub.round()).await;
@@ -819,7 +845,11 @@ async fn a_too_slow_new_test_is_found_at_the_first_commit_it_runs_on() {
     };
     assert_eq!(judged.last.part, Some(expected.clone()), "{judged:?}");
     let (at, red) = judged.red.clone().expect("a commit of the lot fails");
-    assert_eq!((at, judged.steps), (2, 2), "the third, in two steps");
+    assert_eq!(
+        (at, judged.steps),
+        (2, 3),
+        "the third, the three before the last judged"
+    );
     assert_eq!(red.part, Some(expected));
     let failed = red.failed.expect("the third fails");
     let said = format!(
@@ -843,6 +873,7 @@ async fn found_where_the_second_commit_ran(results: &str) -> (Hub, [String; 4], 
     fast_in_turn(&hub, &commits[3], &[&[slow], &[slow]]);
     let main = hub.main_on_github();
     fast_in_turn(&hub, &main, &[&[a]]);
+    fast_in_turn(&hub, &commits[0], &[&[a]]);
     let given = vec![("test.xml".to_string(), results.as_bytes().to_vec())];
     hub.github().of_workflow_in_turn(
         "fast.yml",
@@ -897,6 +928,8 @@ async fn a_search_tried_again_dispatches_nothing_new() {
         commit(&place.dir, "three.txt", "Three.\n"),
     ];
     fails(&hub, &commits[2]);
+    let passes = vec![passed("lint"), passed("test")];
+    (hub.github()).of_workflow("fast.yml", &commits[0], passes, Some(("test-results", b_passed())));
     // The second commit's run of the search has no job of the lint, so the full workflows judge it, and pass it.
     hub.github()
         .of_workflow_in_turn("fast.yml", &commits[1], vec![(vec![passed("test")], None)]);
@@ -911,7 +944,7 @@ async fn a_search_tried_again_dispatches_nothing_new() {
     let asked = hub.dispatched().len();
     assert_eq!(
         (first.red.as_ref().map(|(at, _)| *at), first.steps),
-        (Some(2), 1),
+        (Some(2), 2),
         "{first:?}"
     );
     let on_second: Vec<String> = (calls(&hub).into_iter())
@@ -951,7 +984,7 @@ async fn a_search_of_the_same_prefix_uses_the_tests_that_failed_the_new_tail() {
     fast_in_turn(&hub, &old_tail, &[&[red_a]]);
     fast_in_turn(&hub, &new_tail, &[&[red_b]]);
     fast_in_turn(&hub, &second, &[&[a], &[red_b]]);
-    fast_in_turn(&hub, &first, &[&[b]]);
+    fast_in_turn(&hub, &first, &[&[a], &[b]]);
     fast_in_turn(&hub, &main, &[&[a], &[b]]);
 
     let run = RunId(1);
@@ -1001,6 +1034,8 @@ async fn a_lot_uses_one_declaration_even_when_a_search_falls_back_to_the_whole_c
     });
     let [first, second, tail, next] = four(&hub).await;
     fails(&hub, &tail);
+    let passes = vec![passed("lint"), passed("test")];
+    (hub.github()).of_workflow("fast.yml", &first, passes, Some(("test-results", b_passed())));
     hub.github()
         .of_workflow_in_turn("fast.yml", &second, vec![(vec![passed("test")], None)]);
     let green = [("carry", "tools::tests::a", true, 10)];
@@ -1179,4 +1214,137 @@ async fn where_main_moved_the_lots_push_moves_nothing_and_each_merge_fails_as_mo
     for merged in settled {
         assert!(matches!(merged, Err(NotMerged::Moved { .. })), "{merged:?}");
     }
+}
+
+/// The work's three commits, each made on the one before it on the work's branch, the last failing by its lint
+/// ([`fails`]), which passes on main's head with `tools::tests::b`.
+async fn three_failing(hub: &Hub) -> [String; 3] {
+    let first = hub.committed().await;
+    let place = hub.place();
+    let commits = [
+        first,
+        commit(&place.dir, "two.txt", "Two.\n"),
+        commit(&place.dir, "three.txt", "Three.\n"),
+    ];
+    fails(hub, &commits[2]);
+    let passes = vec![passed("lint"), passed("test")];
+    let main = hub.main_on_github();
+    (hub.github()).of_workflow("fast.yml", &main, passes, Some(("test-results", b_passed())));
+    commits
+}
+
+// A round told to stop while both steps of the search are under way gives no verdict and leaves each step's branch,
+// which the work's end finds with its other check branches; the round given again waits for the runs asked for, asks for
+// none, and leaves no branch. Fails where the steps do not go on together, a stopped step is read as a verdict, the
+// branches left are not found, or a run is asked for twice.
+#[tokio::test]
+async fn a_search_stopped_with_its_steps_under_way_asks_for_nothing_again_when_tried_again() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    let passes = vec![passed("lint"), passed("test")];
+    (hub.github()).of_workflow("fast.yml", &commits[0], passes, Some(("test-results", b_passed())));
+    (hub.github()).of_workflow("fast.yml", &commits[1], vec![check("lint", red())], None);
+    // The last commit's two runs and main's end as they are asked for; the steps' go on.
+    hub.github().runs_go_on_after(3);
+    let run = RunId(1);
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let entries = entries_for(&commits);
+    let branch = branch(&place);
+    let repository = Mutex::new(());
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(told);
+    let asking = (Asking::Round(run, 1), &repository);
+    let search = crate::host::lot_verdict(&*hub.host, &branch, &entries, &main, asking, &mut stop);
+    let stop_both = async {
+        while hub.dispatched().len() < 5 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        tell.send(true).expect("the search listens");
+    };
+    let both = async { tokio::join!(search, stop_both) };
+    let (found, ()) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("both steps are asked for, and the stop ends the round");
+    assert!(matches!(found, Ok(None)), "{found:?}");
+    let checking = check_branch(&branch, Asking::Round(run, 1));
+    let left = [format!("{checking}-0"), format!("{checking}-1")];
+    assert_eq!(hub.checks(), left);
+    assert_eq!(hub.host.trials(&branch).await.expect("listed"), left);
+
+    hub.github().finish_runs();
+    let again = lot_judged(&hub, &commits, Asking::Round(run, 2)).await;
+    assert_eq!(again.red.map(|(at, _)| at), Some(1));
+    assert_eq!(hub.dispatched().len(), 5, "nothing is asked for twice");
+    assert_eq!(hub.checks(), Vec::<String>::new());
+}
+
+// One step's run is refused while the other step ends: the round fails with that refusal, and the round given again
+// reads the ended step's run and the last commit's, and asks only for what the refused step still lacks. Fails where the
+// ended step is asked for again, or the refused one is taken as judged.
+#[tokio::test]
+async fn a_search_with_one_step_refused_asks_only_for_that_step_when_tried_again() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    let passes = vec![passed("lint"), passed("test")];
+    (hub.github()).of_workflow("fast.yml", &commits[0], passes, Some(("test-results", b_passed())));
+    // The second commit's first run has no job of the lint, so the full workflows judge it.
+    let lint_red = vec![check("lint", red())];
+    (hub.github()).of_workflow_in_turn(
+        "fast.yml",
+        &commits[1],
+        vec![(vec![passed("test")], None), (lint_red, None)],
+    );
+    let full = vec![check("lint", red()), passed("test")];
+    (hub.github()).of_workflow("ci.yml", &commits[1], full, Some(("test-results", fast::junit_green())));
+    // The last commit's run of the full workflows is asked for first, and every later one is refused.
+    let host = hub.host.clone();
+    (hub.github()).on_dispatch(move || host.api.refuse_dispatch_of("ci.yml", "HTTP 500: no"));
+    let run = RunId(1);
+    let failed = judge_entries(&hub, &entries_for(&commits), Asking::Round(run, 1)).await;
+    assert!(failed.is_err(), "{failed:?}");
+    let asked = runs(&hub).len();
+    let of_first = runs(&hub).iter().filter(|asked| asked.1 == commits[0]).count();
+    assert_eq!(of_first, 1, "the first commit's step ended beside the refused one");
+
+    hub.github().on_dispatch(|| {});
+    hub.github().allow_dispatch_of("ci.yml");
+    let again = lot_judged(&hub, &commits, Asking::Round(run, 2)).await;
+    assert_eq!(again.red.map(|(at, _)| at), Some(1));
+    let new: Vec<_> = (runs(&hub).split_off(asked).into_iter())
+        .map(|(workflow, commit, ..)| (workflow, commit))
+        .collect();
+    let second = |workflow: &str| (workflow.to_string(), commits[1].clone());
+    assert_eq!(new, [second("ci.yml"), second("fast.yml")]);
+}
+
+// Each earlier commit's step falls back to the full workflows and fails `tools::tests::b`, which the last commit did not:
+// whether it is main's is read on main's head once for them all, though they go on together. Fails where each step asks
+// for its own run on main's head, or a step's red is not the change's.
+#[tokio::test]
+async fn steps_that_need_the_same_reading_of_main_ask_for_it_once() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    for commit in &commits[..2] {
+        (hub.github()).of_workflow_in_turn(
+            "fast.yml",
+            commit,
+            vec![
+                (vec![passed("test")], None),
+                (vec![check("test", red())], Some(("test-results", fast::junit()))),
+            ],
+        );
+        let full = vec![passed("lint"), check("test", red())];
+        (hub.github()).of_workflow("ci.yml", commit, full, Some(("test-results", fast::junit())));
+    }
+    let judged = lot_judged(&hub, &commits, hub.round()).await;
+    assert_eq!(judged.red.map(|(at, _)| at), Some(0));
+    let main = hub.main_on_github();
+    let on_main: Vec<_> = (runs(&hub).into_iter())
+        .filter(|(_, commit, ..)| *commit == main)
+        .map(|(_, _, tests, checks)| (tests, checks))
+        .collect();
+    let lint = (String::new(), r#"["lint"]"#.to_string());
+    let b = ("tools::tests::b\n".to_string(), String::new());
+    assert_eq!(on_main, [lint, b]);
 }

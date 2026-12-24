@@ -34,6 +34,7 @@ use std::sync::Arc;
 
 use decide::run::Failure;
 use decide::{HaltId, Hindrance, Obstacle, Retry, RunId};
+use futures_util::future::join_all;
 use service::{OpenPull, PullMerged};
 use store::{Continues, ItemNumber, WorkNumber};
 use tokio::sync::Mutex;
@@ -406,12 +407,13 @@ pub struct LotVerdict {
     pub steps: u32,
 }
 
-/// The search for the first of a lot's commits that fails, knowing that the last fails, by halving the commits it may
-/// be among: each commit judged is one of them, and the commits after the first that fails all fail, as each holds the
-/// change of the one before it. No commit is judged twice, and the last never, so that the first is found in as many
-/// steps as the number of commits halves to one, rounded up.
+/// The search for the first of a lot's commits that fails, knowing that the last fails, among the commits before the
+/// last: each round of it judges one of those it may still be among, or all of them ([`Search::next`]). As each commit
+/// holds the change of the one before it, the commits after the first that fails all fail; where the judgments say
+/// otherwise, as one a flaky test fails or one whose fault a later commit mends, a commit that passes clears those before
+/// it. No commit is judged twice, and the last never.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Halving {
+pub(crate) struct Search {
     /// The first place the first commit that fails may be at.
     from: usize,
     /// The last place it may be at, a commit known to fail.
@@ -419,45 +421,79 @@ pub(crate) struct Halving {
     steps: u32,
 }
 
-impl Halving {
+/// What a commit of a lot before its last came to when it was judged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Came {
+    Passed,
+    Failed,
+    Held,
+}
+
+impl Search {
     /// The search over a lot of `n` commits, the last of which fails.
-    pub(crate) fn of(n: usize) -> Halving {
-        Halving {
+    pub(crate) fn of(n: usize) -> Search {
+        Search {
             from: 0,
             to: n.saturating_sub(1),
             steps: 0,
         }
     }
 
-    /// The place of the next commit to judge; none once the first that fails is found.
-    pub(crate) fn next(&self) -> Option<usize> {
-        (self.from < self.to).then(|| self.from + (self.to - self.from) / 2)
-    }
-
-    /// The commit at this place was judged, failing or not.
-    pub(crate) fn judged(&mut self, at: usize, fails: bool) {
-        self.steps += 1;
-        if fails {
-            self.to = at;
+    /// The places of the commits to judge next: every one the first that fails may be at where they are judged
+    /// `together`, so that one round finds it, and else the one in their middle, so that it is found in as many rounds as
+    /// the number of commits halves to one, rounded up. None once it is found.
+    pub(crate) fn next(&self, together: bool) -> Vec<usize> {
+        if self.from >= self.to {
+            Vec::new()
+        } else if together {
+            (self.from..self.to).collect()
         } else {
-            self.from = at + 1;
+            vec![self.from + (self.to - self.from) / 2]
         }
     }
 
-    /// The place of the first commit that fails, as the search stands, with how many commits it judged.
-    pub(crate) fn found(&self) -> (usize, u32) {
-        (self.to, self.steps)
+    /// The commits [`Search::next`] gave were judged, each given with its place, in order. The place of the held commit
+    /// that holds the lot, if one does: the first held after the last commit that passes and before the first that fails
+    /// after that.
+    pub(crate) fn judged(&mut self, came: &[(usize, Came)]) -> Option<usize> {
+        // default: no more commits are judged than a lot holds, far fewer than 32 bits count.
+        self.steps = (self.steps).saturating_add(u32::try_from(came.len()).unwrap_or(u32::MAX));
+        for &(at, came) in came {
+            if came == Came::Passed {
+                self.from = self.from.max(at + 1);
+            }
+        }
+        let first = |wanted| {
+            (came.iter())
+                .find(|(at, came)| *at >= self.from && *came == wanted)
+                .map(|(at, _)| *at)
+        };
+        if let Some(failed) = first(Came::Failed) {
+            self.to = failed;
+        }
+        first(Came::Held).filter(|held| *held < self.to)
+    }
+
+    /// The place of the first commit that fails, as the search stands.
+    pub(crate) fn found(&self) -> usize {
+        self.to
+    }
+
+    /// How many commits were judged.
+    pub(crate) fn steps(&self) -> u32 {
+        self.steps
     }
 }
 
 /// The verdict on the commits of a lot, in its order, each made on the one before it, the first on the head of main
 /// `main`: the host's verdict on the last, the one a merge of the lot lands, judged whole; and, where it fails by the
-/// lot's own change, the host's verdict on the commits before it, one at a time, by halving ([`Halving`]), until the
-/// first that fails is found. Each commit before the last is judged on the part of the check that failed the last
-/// ([`Verdict::part`]): only what failed there is run again, the host judging the whole check where that part cannot be
-/// judged on the commit. Each is judged as the work whose branch is `branch` asks, the lot's last, by the same `asking`,
-/// so that every run a search asks for is that work's and is found again by a round tried again; a commit judged held
-/// holds the lot. None where the host was told to stop.
+/// lot's own change, the host's verdict on the commits before it until the first that fails is found ([`Search`]): all of
+/// them at the same time where the host judges so ([`Host::judges_together`]), and else one at a time, by halving. Each
+/// commit before the last is judged on the part of the check that failed the last ([`Verdict::part`]): only what failed
+/// there is run again, the host judging the whole check where that part cannot be judged on the commit. Each is judged as
+/// the work whose branch is `branch` asks, the lot's last, by the same `asking`, so that every run a search asks for is
+/// that work's and is found again by a round tried again; a commit judged held can hold the lot. None where the host was
+/// told to stop.
 pub(crate) async fn lot_verdict(
     host: &impl Host,
     branch: &Branch<'_>,
@@ -484,37 +520,68 @@ pub(crate) async fn lot_verdict(
     // default: a host that names no part of what failed is judged whole on the commits before, which runs everything that
     // could have failed.
     let part = last.part.clone().unwrap_or(Part::Whole);
-    let mut halving = Halving::of(works.len());
+    let mut search = Search::of(works.len());
     let mut failing = std::collections::BTreeMap::from([(works.len() - 1, last.clone())]);
-    while let Some(at) = halving.next() {
-        let prefix = Manifest::new(main, &works[..=at])?;
-        let Some(judged) = host
-            .judge(branch, prefix, &settings, &part, asking, repository, stop)
-            .await?
-        else {
-            return Ok(None);
+    loop {
+        let places = search.next(host.judges_together());
+        if places.is_empty() {
+            break;
+        }
+        let prefixes = (places.iter())
+            .map(|&at| Ok((at, Manifest::new(main, &works[..=at])?)))
+            .collect::<Result<Vec<_>, Failed>>()?;
+        // Judgments that go on together each have a stop of their own ([`Stop::probe`]); one alone is judged by this one.
+        let mut probes: Vec<Stop> = if places.len() > 1 {
+            places.iter().map(|&at| stop.probe(at)).collect()
+        } else {
+            Vec::new()
         };
-        if judged.failed.is_none() && judged.held.is_some() {
-            let (_, steps) = halving.found();
+        let stops: Vec<&mut Stop> = if probes.is_empty() {
+            vec![&mut *stop]
+        } else {
+            probes.iter_mut().collect()
+        };
+        let (part, settings) = (&part, &settings);
+        let judgments = prefixes.into_iter().zip(stops).map(|((at, prefix), stop)| {
+            let judged = host.judge(branch, prefix, settings, part, asking, repository, stop);
+            async move { (at, judged.await) }
+        });
+        // Every judgment is waited for, a failed one of the host's too, so that none is left with its runs unread.
+        let mut verdicts = Vec::new();
+        for (at, judged) in join_all(judgments).await {
+            verdicts.push((at, judged?));
+        }
+        let mut came = Vec::new();
+        let mut held = std::collections::BTreeMap::new();
+        for (at, judged) in verdicts {
+            let Some(judged) = judged else {
+                return Ok(None);
+            };
+            if judged.failed.is_some() {
+                came.push((at, Came::Failed));
+                failing.insert(at, judged);
+            } else if judged.held.is_some() {
+                came.push((at, Came::Held));
+                held.insert(at, judged);
+            } else {
+                came.push((at, Came::Passed));
+            }
+        }
+        if let Some(judged) = search.judged(&came).and_then(|at| held.remove(&at)) {
             return Ok(Some(LotVerdict {
                 last: judged,
                 red: None,
-                steps: steps + 1,
+                steps: search.steps(),
             }));
         }
-        let fails = judged.failed.is_some();
-        halving.judged(at, fails);
-        if fails {
-            failing.insert(at, judged);
-        }
     }
-    let (at, steps) = halving.found();
+    let at = search.found();
     // default: the place found is the last, or one judged failing, each of which `failing` holds.
     let red = failing.remove(&at).unwrap_or_default();
     Ok(Some(LotVerdict {
         last,
         red: Some((at, red)),
-        steps,
+        steps: search.steps(),
     }))
 }
 
@@ -565,6 +632,12 @@ pub trait Host: Send + Sync + 'static {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send;
+
+    /// Whether the host judges the commits of a lot's search at the same time ([`lot_verdict`]): where it does not, it
+    /// is asked for one at a time.
+    fn judges_together(&self) -> bool {
+        false
+    }
 
     /// The verdict on the commit by the whole check ([`Host::judge`]).
     fn verdict(
@@ -934,6 +1007,10 @@ impl<H: Host> Host for Arc<H> {
         (**self)
             .judge(branch, manifest, settings, part, asking, repository, stop)
             .await
+    }
+
+    fn judges_together(&self) -> bool {
+        (**self).judges_together()
     }
 
     async fn verdict(

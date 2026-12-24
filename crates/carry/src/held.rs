@@ -61,7 +61,9 @@ pub(crate) struct Stop {
     /// The way to say where it stands; none where nobody listens.
     saying: Option<Saying>,
     /// What each part of what is carried out says it stands at, and what was said last.
-    says: Mutex<Says>,
+    says: Arc<Mutex<Says>>,
+    /// Which of those that say where what is carried out stands this stop is ([`Says::speakers`]).
+    speaker: usize,
     /// The way to say what the host found of the work; none where nobody listens.
     hosting: Option<Hosting>,
     workflow_call: Option<(HaltId, Arc<work::Work>)>,
@@ -165,17 +167,25 @@ impl Clock {
 /// Where what is carried out stands, as it says it, and what was said last of it.
 #[derive(Default)]
 struct Says {
-    /// Where the main part stands, with the pause number of its measurement wait where it has one.
-    main: Option<(Along, Option<u64>)>,
-    /// Where each part of what is carried out stands, by its place among the parts, where it says.
-    parts: Vec<Option<Along>>,
+    /// Where each that speaks of it stands: first the stop of what is carried out, then that of each judgment going on
+    /// beside the others, by the place of its commit ([`Stop::probe`]).
+    speakers: Vec<Speaker>,
     /// What was said last; none where nothing was said yet, or it was said not to stand anywhere.
     said: Option<Along>,
     /// The pause number of the reported measurement wait, where there is one.
     measurement_pause: Option<u64>,
 }
 
-impl Says {
+/// Where one that speaks of what is carried out stands.
+#[derive(Default)]
+struct Speaker {
+    /// Where its main part stands, with the pause number of its measurement wait where it has one.
+    main: Option<(Along, Option<u64>)>,
+    /// Where each of its parts stands, by its place among them, where it says.
+    parts: Vec<Option<Along>>,
+}
+
+impl Speaker {
     /// Show the main part first, except when it is paused while another part still runs.
     fn current(&self) -> Option<(&Along, Option<u64>)> {
         let main = self.main.as_ref().map(|(along, pause)| (along, *pause));
@@ -185,6 +195,20 @@ impl Says {
             }
             _ => main,
         }
+    }
+}
+
+impl Says {
+    fn speaker(&mut self, speaker: usize) -> &mut Speaker {
+        if self.speakers.len() <= speaker {
+            self.speakers.resize_with(speaker + 1, Speaker::default);
+        }
+        &mut self.speakers[speaker]
+    }
+
+    /// The place of the first speaker that stands anywhere.
+    fn current(&self) -> Option<(&Along, Option<u64>)> {
+        self.speakers.iter().find_map(Speaker::current)
     }
 }
 
@@ -205,7 +229,8 @@ impl Stop {
             dropping: Arc::default(),
             measuring: Mutex::default(),
             saying: None,
-            says: Mutex::new(Says::default()),
+            says: Arc::default(),
+            speaker: 0,
             workflow_call: None,
             hosting: None,
             test_time: None,
@@ -224,6 +249,39 @@ impl Stop {
             ended_turns: Vec::new(),
             measurement: None,
             clock: Clock::new(),
+            read_notes: Mutex::default(),
+        }
+    }
+
+    /// The stop of one of several judgments of a lot's search that go on together, the one for the commit at `place`:
+    /// told as this one is, and saying to the same listeners, with where it stands and the notes of what it read its
+    /// own, so that one that ends leaves the others' places said and no verdict takes another's notes.
+    pub(crate) fn probe(&self, place: usize) -> Stop {
+        Stop {
+            told: self.told.clone(),
+            dropping: self.dropping.clone(),
+            measuring: Mutex::default(),
+            saying: self.saying.clone(),
+            says: self.says.clone(),
+            speaker: place + 1,
+            hosting: self.hosting.clone(),
+            workflow_call: self.workflow_call.clone(),
+            test_time: self.test_time,
+            suites: self.suites.clone(),
+            fast_medians: self.fast_medians.clone(),
+            fast_usual: self.fast_usual.clone(),
+            queue_lines: self.queue_lines.clone(),
+            known_tests: self.known_tests.clone(),
+            red_on_main: self.red_on_main.clone(),
+            red_checks_on_main: self.red_checks_on_main.clone(),
+            known_on_main: self.known_on_main.clone(),
+            began: self.began,
+            built_on: self.built_on.clone(),
+            machine_faults: self.machine_faults.clone(),
+            turns_without_end: self.turns_without_end.clone(),
+            ended_turns: self.ended_turns.clone(),
+            measurement: self.measurement.clone(),
+            clock: self.clock.clone(),
             read_notes: Mutex::default(),
         }
     }
@@ -700,7 +758,7 @@ impl Stop {
 
     fn say_main(&self, main: Option<(Along, Option<u64>)>) {
         let mut says = self.says();
-        says.main = main;
+        says.speaker(self.speaker).main = main;
         self.say_current(&mut says);
     }
 
@@ -708,10 +766,11 @@ impl Stop {
     /// numbered part with a place is shown, until it ends ([`Stop::part_ended`]).
     pub(crate) fn say_part(&self, part: usize, along: Along) {
         let mut says = self.says();
-        if says.parts.len() <= part {
-            says.parts.resize(part + 1, None);
+        let parts = &mut says.speaker(self.speaker).parts;
+        if parts.len() <= part {
+            parts.resize(part + 1, None);
         }
-        says.parts[part] = Some(along);
+        parts[part] = Some(along);
         self.say_current(&mut says);
     }
 
@@ -719,13 +778,14 @@ impl Stop {
     /// Otherwise keep the last place on display until the call or round gives another or ends.
     pub(crate) fn part_ended(&self, part: Option<usize>) {
         let mut says = self.says();
+        let speaker = says.speaker(self.speaker);
         match part {
             Some(part) => {
-                if let Some(slot) = says.parts.get_mut(part) {
+                if let Some(slot) = speaker.parts.get_mut(part) {
                     *slot = None;
                 }
             }
-            None => says.main = None,
+            None => speaker.main = None,
         }
         if says.current().is_some() {
             self.say_current(&mut says);
@@ -1110,6 +1170,39 @@ mod tests {
             })
             .collect();
         assert_eq!(places, [Some(at(3)), Some(at(1)), Some(at(3))]);
+    }
+
+    // Two searches by name, which each say as the main part, and one by full workflows, which says numbered parts, go on
+    // together: the place said is that of the first of them that stands anywhere, and one that ends leaves the others'.
+    // Fails where the judgments share their places, so that one overwrites another or the end of one clears them all.
+    #[test]
+    fn judgments_that_go_on_together_each_keep_their_own_place() {
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::CallReply::new(store::WorkNumber(1), decide::HaltId(2), to);
+        let stop = Stop::never().saying(reply.saying());
+        let at = |run: u64| Along::Runs {
+            at: format!("https://github.example/actions/runs/{run}"),
+            queued_for: None,
+        };
+        let mut places = || -> Vec<_> {
+            std::iter::from_fn(|| came.try_recv().ok())
+                .filter_map(|msg| match msg {
+                    service::Message::Along { along, .. } => Some(along),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (first, second, third) = (stop.probe(0), stop.probe(1), stop.probe(2));
+        first.say(Some(at(1)));
+        second.say(Some(at(2)));
+        third.say_part(0, at(3));
+        assert_eq!(places(), [Some(at(1))], "all under way");
+        first.part_ended(None);
+        assert_eq!(places(), [Some(at(2))], "the first ended");
+        second.part_ended(None);
+        assert_eq!(places(), [Some(at(3))], "the second ended");
+        third.part_ended(Some(0));
+        assert_eq!(places(), [], "the last place stays");
     }
 
     #[test]

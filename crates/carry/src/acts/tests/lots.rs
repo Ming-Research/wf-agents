@@ -1140,6 +1140,18 @@ async fn the_host_of_a_round_is_asked_for_the_verdict_by_the_whole_check_through
     assert!(said.try_recv().is_ok(), "the round was told the host answered");
 }
 
+// The host as the act of a round reaches it, and a host shared, judge together where the host behind them does. Fails
+// where a wrapper does not forward it, so that GitHub's host is asked for one commit of a search at a time.
+#[tokio::test]
+async fn the_host_of_a_round_judges_together_where_its_host_does() {
+    let (to, _said) = tokio::sync::mpsc::unbounded_channel();
+    let teller = service::RoundReply::new(WorkNumber(1), RunId(1), to).teller();
+    let fake = Arc::new(Fake::new("m").together());
+    assert!(fake.judges_together(), "shared");
+    assert!(Answering::new(fake, teller).judges_together(), "in a round");
+    assert!(!Fake::new("m").judges_together());
+}
+
 // The steps the full workflows ran over their budget are one observation, handed in by the lot's last work, whose run it
 // was, and it names the works of the lot, since the run was on the last commit and cannot say which of them made the
 // step slow; the work before it hands in none. Fails where the work before the last hands it in too, or where the lot's

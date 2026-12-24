@@ -77,6 +77,10 @@ impl<H: Host> Host for Answering<H> {
         verdict
     }
 
+    fn judges_together(&self) -> bool {
+        self.host.judges_together()
+    }
+
     async fn verdict(
         &self,
         branch: &Branch<'_>,
