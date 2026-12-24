@@ -1,0 +1,20 @@
+# What the engine's act `ahead` writes: `started` where it started the workflows the project declares to run ahead, which
+# the check reads back, so that `{works}`, `{base}` and `{runs}` are each held once; `partly` where a start among them
+# failed, around the `started` text, `{started}`; `failed` where it started none. No agent is sent any of it.
+#
+# Filled in a run: `{works}` the works of the lot the runs are of, each as `work` says it, `{work}` as W and the number and
+# `{head}` the head of its branch; `{base}` the tree the lot that has the turn would leave on main; `{runs}` each run as
+# `run` says it, `{workflow}` its file and `{call}` the value in its name; each list joined by `between`. `{why}` why none
+# was started: `not_merging` where a work, `{work}`, does not merge onto the works before it, `protected` where it changes
+# files the owner has not let merge, and what the host said of a request it refused or did not answer. A run named in
+# `partly` may be one whose start got no answer.
+started = "Started before their turn: {works}. On the tree {base}. Runs: {runs}"
+work = "{work} at {head}"
+run = "{workflow} as {call}"
+between = ", "
+partly = "{started}. Not every start succeeded: {why}"
+failed = "No check was run early for {works}: {why}"
+not_merging = "{work} does not merge onto the works before it."
+protected = "{work} changes protected files that the owner has not let merge."
+# The message of each commit the runs are of, which is on no branch and never merged: `{work}` the work's number.
+message = "Run of {work} before its turn; never merged"

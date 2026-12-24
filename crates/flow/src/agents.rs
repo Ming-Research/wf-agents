@@ -1564,6 +1564,14 @@ impl Declaration {
         (crate::strict::text::<Declaration>(text).value).map_or(1, |declaration| declaration.lot_most())
     }
 
+    /// Whether the text of a declaration the engine could use names workflows to run ahead ([`CiFull::ahead`]); not where
+    /// the text does not fit the shape, which no declaration the engine uses does.
+    pub fn runs_ahead(text: &str) -> bool {
+        // default: a text that does not fit is no declaration the engine goes on with, and nothing is run ahead.
+        let declaration = crate::strict::text::<Declaration>(text).value;
+        declaration.is_some_and(|declaration| declaration.ci.is_some_and(|ci| !ci.full.ahead.is_empty()))
+    }
+
     /// The longest one test may take before a merge that the text of a declaration the engine could use writes, in
     /// milliseconds ([`Ci::test_limit_millis`]); none where it writes none, or the text does not fit the shape, which no
     /// declaration the engine uses does.
@@ -1656,6 +1664,7 @@ impl Declaration {
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
             faults.extend(ci.full.first_checks_faults(&ci.fast));
+            faults.extend(ci.full.ahead_faults());
             faults.extend(ci.lot_input_faults());
             for (name, measurement) in &ci.measure {
                 faults.extend(measurement.faults(name));
@@ -2642,6 +2651,12 @@ pub struct CiFull {
     /// full runs. None, as where it is left out, runs the full workflows alone.
     #[serde(default)]
     pub first_checks: Vec<String>,
+    /// The full workflows, each one of `workflows`, that the engine starts for the lot after the one that has the turn,
+    /// before that lot's turn, on the commits it would be checked on, such as one whose saved build saves it most of its
+    /// time: the check takes no verdict from such a run, and waits for one of what it checks before it asks for its own.
+    /// None, as where it is left out, starts nothing early.
+    #[serde(default)]
+    pub ahead: Vec<String>,
     /// Whether, once a lot's last commit passes the check, the engine publishes on that commit the runs of the full
     /// workflows it was judged by (the app's check run of `docs/installing.md`); false, as where it is left out, none.
     /// It names the lot manifest those runs were given, so it needs `ci.lot_input`.
@@ -2659,6 +2674,20 @@ impl CiFull {
                 faults.push(format!("ci.full.first_checks: {name:?} is none of ci.fast.checks"));
             } else if self.first_checks[..n].contains(name) {
                 faults.push(format!("ci.full.first_checks: names {name} twice"));
+            }
+        }
+        faults
+    }
+
+    /// What is wrong with the workflows run ahead, each in words with its key: a name that is none of the full
+    /// workflows, and a name written twice.
+    fn ahead_faults(&self) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (n, name) in self.ahead.iter().enumerate() {
+            if !self.workflows.contains(name) {
+                faults.push(format!("ci.full.ahead: {name:?} is none of ci.full.workflows"));
+            } else if self.ahead[..n].contains(name) {
+                faults.push(format!("ci.full.ahead: names {name} twice"));
             }
         }
         faults
@@ -4360,6 +4389,8 @@ pub struct Acts {
     pub start: Start,
     pub check: Check,
     pub landable: Landable,
+    /// None in a flow kept from before it, which runs nothing ahead.
+    pub ahead: Option<Ahead>,
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
@@ -4376,6 +4407,20 @@ pub struct Start {
     pub text: String,
     /// What it writes where the work's item continues a branch or a pull request.
     pub continued: String,
+}
+
+/// `agents/acts/ahead.toml`: what the act `ahead` writes, as the file says of each.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Ahead {
+    pub started: String,
+    pub work: String,
+    pub run: String,
+    pub between: String,
+    pub partly: String,
+    pub failed: String,
+    pub not_merging: String,
+    pub protected: String,
+    pub message: String,
 }
 
 /// `agents/acts/landable.toml`.
@@ -4570,6 +4615,11 @@ pub struct Check {
     pub first_checks_flaky: String,
     pub first_checks_not_judged: String,
     pub first_checks_not_run: String,
+    /// A run started before the work's turn (`ahead` of `[ci.full]`) that could not be read, so that the check did not
+    /// wait for it: `{workflow}` the workflow, `{why}` why.
+    pub early_unread: String,
+    /// The same where GitHub listed no such run: `{why}` the time waited.
+    pub early_not_listed: String,
     /// A test new to the project that took longer than the limit the project declares for one test (`test_too_long` of
     /// `[ci]`) in the full workflows and in both runs again, which fails the commit: `{test}` its name, `{times}` what it
     /// took in the three runs, in seconds, joined by commas, and `{line}` the limit in seconds.
@@ -5373,10 +5423,16 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
     }
     let at = from.root.join(AGENTS_DIR).join(ACTS_DIR);
     let completion = at.join("complete_unchanged.toml");
+    let ahead = at.join("ahead.toml");
     Ok(Acts {
         start: from.file(&at.join("start.toml"), unknown)?,
         check: from.file(&at.join("check.toml"), unknown)?,
         landable: from.file(&at.join("landable.toml"), unknown)?,
+        ahead: from
+            .held
+            .contains_key(&from.held_name(&ahead)?)
+            .then(|| from.file(&ahead, unknown))
+            .transpose()?,
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,

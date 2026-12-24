@@ -5264,6 +5264,7 @@ mod tests {
                 "test_times",
                 "expected_files",
                 "protected_reasons",
+                "ahead",
                 "lot",
                 "merge_first",
                 "fork_runs",
@@ -5276,6 +5277,7 @@ mod tests {
                 "start",
                 "check",
                 "mergeable",
+                "ahead",
                 "landable",
                 "merge",
                 "deliver",
@@ -5788,7 +5790,7 @@ mod tests {
                 ..Default::default()
             },
         };
-        let check = decide::CellId::from("M3");
+        let check = decide::CellId::from("M4");
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading(), None);
         looking.read(&place).await.unwrap();
         assert!(
@@ -10163,6 +10165,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             kept: Arc::new(kept),
             lines: Default::default(),
             known_tests: Default::default(),
+            ahead: Default::default(),
             account: Some(service::Account {
                 addition: None,
                 name: "work".to_string(),

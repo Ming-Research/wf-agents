@@ -624,14 +624,14 @@ impl<H: Host> Inner<H> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::acts) mod tests {
     use super::*;
     use crate::git::tests::{Repo, TAG, commit, run};
     use crate::host::fake::{Asked, Fake};
     use decide::{Outsider, Written};
     use service::RoundReply;
 
-    fn engineer() -> Arc<Compiled> {
+    pub(in crate::acts) fn engineer() -> Arc<Compiled> {
         let source = flow::read(&super::super::flows().join("engineer")).unwrap();
         let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         Arc::new(
@@ -649,6 +649,7 @@ mod tests {
                         "fork_runs",
                         "handed_in",
                         "head",
+                        "ahead",
                         "lot",
                         "merge_first",
                         "main",
@@ -665,6 +666,7 @@ mod tests {
                         "check_completion",
                         "complete_unchanged",
                         "check",
+                        "ahead",
                         "landable",
                         "merge",
                     ]),
@@ -721,6 +723,7 @@ mod tests {
             ),
             lines: Default::default(),
             known_tests: Default::default(),
+            ahead: Default::default(),
             account: None,
             named_items: Default::default(),
         }

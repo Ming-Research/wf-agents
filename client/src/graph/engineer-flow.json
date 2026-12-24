@@ -42,18 +42,95 @@
         }
       },
       {
+        "default": null,
+        "name": "ahead",
+        "readBy": {
+          "cells": [
+            "M3"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "That the slowest checks of the works next in line are to be run before their turn, on top of the works checked now; empty where that no longer holds.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Checked now: "
+              },
+              {
+                "name": "works",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ". Run ahead: "
+              },
+              {
+                "name": "next",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "."
+              }
+            ]
+          ],
+          [
+            "between",
+            [
+              {
+                "piece": "text",
+                "text": ", "
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "ahead",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "ahead_run",
+        "readBy": {
+          "cells": [
+            "M4"
+          ],
+          "conditions": [],
+          "shown": true,
+          "tests": []
+        },
+        "values": null,
+        "what": "The workflows started before the works' turn, on what the lot checked now would leave on main, or why none was started.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "M3"
+          ],
+          "outside": null,
+          "people": false
+        }
+      },
+      {
         "default": "answered",
         "name": "asked",
         "readBy": {
           "cells": [
             "M1",
             "M2",
-            "M3"
+            "M4"
           ],
           "conditions": [
             "M1",
             "M2",
-            "M3"
+            "M4"
           ],
           "shown": true,
           "tests": []
@@ -188,7 +265,7 @@
           "cells": [
             "I3",
             "M1",
-            "M3"
+            "M4"
           ],
           "outside": null,
           "people": false
@@ -199,12 +276,12 @@
         "name": "checked",
         "readBy": {
           "cells": [
-            "M4",
-            "M5"
+            "M5",
+            "M6"
           ],
           "conditions": [
-            "M4",
-            "M5"
+            "M5",
+            "M6"
           ],
           "shown": true,
           "tests": []
@@ -217,7 +294,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M3"
+            "M4"
           ],
           "outside": null,
           "people": false
@@ -1077,7 +1154,7 @@
           "conditions": [
             "M1",
             "M2",
-            "M3"
+            "M4"
           ],
           "shown": true,
           "tests": [
@@ -1315,7 +1392,7 @@
         "readBy": {
           "cells": [
             "T2",
-            "M3"
+            "M4"
           ],
           "conditions": [],
           "shown": false,
@@ -1463,7 +1540,7 @@
             "T3",
             "M1",
             "M2",
-            "M3"
+            "M4"
           ],
           "conditions": [],
           "shown": false,
@@ -1762,7 +1839,7 @@
         "name": "lot",
         "readBy": {
           "cells": [
-            "M3"
+            "M4"
           ],
           "conditions": [],
           "shown": true,
@@ -1814,8 +1891,8 @@
             "I3",
             "M1",
             "M2",
-            "M3",
-            "M4"
+            "M4",
+            "M5"
           ],
           "conditions": [],
           "shown": false,
@@ -1950,7 +2027,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M5"
+            "M6"
           ],
           "outside": null,
           "people": false
@@ -1989,7 +2066,7 @@
         "name": "not_landed",
         "readBy": {
           "cells": [
-            "M3"
+            "M4"
           ],
           "conditions": [],
           "shown": false,
@@ -2000,7 +2077,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M4"
+            "M5"
           ],
           "outside": null,
           "people": false
@@ -2266,7 +2343,7 @@
         "readBy": {
           "cells": [
             "T1",
-            "M3"
+            "M4"
           ],
           "conditions": [],
           "shown": false,
@@ -3242,7 +3319,7 @@
           "conditions": [
             "M1",
             "M2",
-            "M3"
+            "M4"
           ],
           "shown": true,
           "tests": [
@@ -3366,7 +3443,7 @@
           "conditions": [
             "M1",
             "M2",
-            "M3"
+            "M4"
           ],
           "shown": true,
           "tests": [
@@ -3807,7 +3884,7 @@
             "T1",
             "T2",
             "T3",
-            "M5"
+            "M6"
           ],
           "conditions": [],
           "shown": false,
@@ -3969,7 +4046,7 @@
             "T3",
             "M1",
             "M2",
-            "M3"
+            "M4"
           ],
           "conditions": [
             "I3",
@@ -3977,7 +4054,8 @@
             "M2",
             "M3",
             "M4",
-            "M5"
+            "M5",
+            "M6"
           ],
           "shown": false,
           "tests": []
@@ -7487,9 +7565,50 @@
         ]
       },
       {
-        "act": "check",
+        "act": "ahead",
         "given": [],
         "id": "M3",
+        "kind": "engine",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": null,
+        "mustWrite": [],
+        "outputs": [
+          "ahead_run"
+        ],
+        "reads": [],
+        "requires": [],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": null,
+        "taskFile": null,
+        "title": "Run the next lot's slowest check early",
+        "tools": [],
+        "watches": [
+          {
+            "blocks": [
+              "ahead"
+            ],
+            "do": null,
+            "name": "ahead"
+          }
+        ],
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "merge"
+          }
+        ]
+      },
+      {
+        "act": "check",
+        "given": [],
+        "id": "M4",
         "kind": "engine",
         "limits": {
           "calls": 40,
@@ -7588,6 +7707,13 @@
           },
           {
             "blocks": [
+              "ahead_run"
+            ],
+            "do": null,
+            "name": "ahead_run"
+          },
+          {
+            "blocks": [
               "work_result"
             ],
             "do": null,
@@ -7619,7 +7745,7 @@
       {
         "act": "landable",
         "given": [],
-        "id": "M4",
+        "id": "M5",
         "kind": "engine",
         "limits": {
           "calls": 40,
@@ -7674,7 +7800,7 @@
         "act": "merge",
         "endsWork": true,
         "given": [],
-        "id": "M5",
+        "id": "M6",
         "kind": "engine",
         "limits": {
           "calls": 40,

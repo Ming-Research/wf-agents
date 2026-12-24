@@ -566,6 +566,24 @@ loads the workflow files from main at dispatch. Main comparisons, tool requests 
 Keep the complete [dispatch inputs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 within 25 keys and 65,535 characters in compact JSON.
 
+### Starting the next lot's slowest check early
+
+A project whose lots wait long for one workflow may name it in `ahead` of `[ci.full]`, a list of names each also in
+`ci.full.workflows`, such as `ahead = ["proof.yml"]`. As a lot is given the turn, the engine makes throw-away commits of
+the works checked now and then of those that would be checked next, and starts the named workflows on the last, never
+waiting for them. The check of the next lot waits for such a run, where it is of the same tree of main and the same works
+at the same heads, before it asks for its own run of that workflow; its other workflows start at once. The verdict comes
+from the check's own runs alone, so the early run is worth naming only for a workflow whose own run is much faster where
+an earlier run of the same tree left a build behind.
+
+The early run is cancelled where what is checked next is no longer what it was made of. One whose work was sent back,
+paused or cancelled may run to its end. Each workflow is started on its own, so one that fails stops no other. A start
+or a look that fails is said in the work's record and on its page, is not tried again and holds nothing: the check then
+runs as it would have without it. A start that got no answer may have been taken, so the check waits for it as for a
+run, at most the time a run takes to be listed. A work that comes to wait for the
+turn after a lot was given it is in no early run. The workflow receives the same inputs as a run of the check, and the
+commit is pushed to `wf-check/<branch>/ahead`.
+
 ### The runs a lot's check was judged by
 
 A project whose own check on main is to skip what the engine's check ran already can have the engine record, for each

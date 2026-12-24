@@ -140,6 +140,7 @@ fn round(item: Item) -> Round {
         kept: Arc::new(Work::default()),
         lines: Default::default(),
         known_tests: Default::default(),
+        ahead: Default::default(),
         account: None,
         named_items: Default::default(),
     }

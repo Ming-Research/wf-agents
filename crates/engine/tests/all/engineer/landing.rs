@@ -286,7 +286,7 @@ fn a_switch_to_merging_withdraws_an_unanswered_no_change_permission() {
     );
     assert!(w.work.records.unanswered().is_empty());
     w.reviews_pass();
-    assert_eq!(w.round().1, "M3");
+    assert_eq!(w.round().1, "M4");
 }
 
 #[test]
@@ -321,11 +321,11 @@ fn removing_the_completion_route_retires_its_unanswered_permission_on_restart() 
         let cell = source.cells.get_mut(judge).unwrap();
         *cell = cell.replace("completion_submission = \"latest\"\n", "");
     }
-    for cell in ["M3", "M4"] {
+    for cell in ["M4", "M5"] {
         let spec = source.cells.get_mut(cell).unwrap();
         *spec = spec.replace("when = { work_result = \"merge\" }\n", "");
     }
-    let merge = source.cells.get_mut("M5").unwrap();
+    let merge = source.cells.get_mut("M6").unwrap();
     *merge = merge.replace(", work_result = \"merge\"", "");
 
     w.flow = super::compiled(&source);
@@ -334,7 +334,7 @@ fn removing_the_completion_route_retires_its_unanswered_permission_on_restart() 
     let withdrawn = w.work.records.latest_asked(COMPLETION_PERMISSION).unwrap();
     let expected = &w.flow.completion_hold_question.as_ref().unwrap().withdrawn;
     assert!(matches!(w.work.question(withdrawn), Some(work::Question::Withdrawn { why, .. }) if why == expected));
-    assert_eq!(w.round().1, "M3");
+    assert_eq!(w.round().1, "M4");
 }
 
 #[test]
@@ -471,7 +471,7 @@ fn an_owner_ruling_after_resubmission_does_not_cover_evidence_the_judge_has_not_
 #[test]
 fn a_no_change_submission_cannot_enter_the_merge_cells_on_an_old_checked_verdict() {
     let mut w = checked();
-    for cell in ["M3", "M4", "M5"] {
+    for cell in ["M4", "M5", "M6"] {
         let at = w.flow.flow.place(&cell.into()).expect("the merge cell is installed");
         let cell = &w.flow.flow.cells()[at];
         let merge = decide::Condition::Is {
@@ -491,9 +491,9 @@ fn a_no_change_submission_cannot_enter_the_merge_cells_on_an_old_checked_verdict
         said_to: None,
         exchange: None,
     });
-    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[], Vec::new());
     assert!(
-        !w.work.records.started.iter().any(|run| run.cell.as_str() == "M5"),
+        !w.work.records.started.iter().any(|run| run.cell.as_str() == "M6"),
         "the merge cannot use an old verdict"
     );
     assert!(!decide::comes_to_turn(&w.flow.flow, &w.work.records));
@@ -549,9 +549,9 @@ fn holds_the_turn(w: &W) -> bool {
 /// The work from its start to a check that passed, the cell after it being the look.
 fn checked() -> W {
     let mut w = W::reviewed();
-    assert_eq!(w.round().1, "M3");
-    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
-    assert_eq!(w.round().1, "M4", "the look comes after the check");
+    assert_eq!(w.round().1, "M4");
+    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
+    assert_eq!(w.round().1, "M5", "the look comes after the check");
     w
 }
 
@@ -564,23 +564,23 @@ fn checked() -> W {
 #[test]
 fn a_commit_that_cannot_land_with_main_unmoved_sends_the_work_back_to_the_check_and_then_to_the_merge() {
     let mut w = checked();
-    w.hands_in("M4", &[("not_landed", None)], Vec::new());
+    w.hands_in("M5", &[("not_landed", None)], Vec::new());
     assert!(
         holds_the_turn(&w),
         "the work keeps the project's turn through the check"
     );
     assert_eq!(
         w.round().1,
-        "M3",
+        "M4",
         "the check runs again on main's head, and no merge is tried"
     );
-    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
     assert_eq!(
         w.round().1,
-        "M5",
+        "M6",
         "the check passed again with main unmoved: the merge follows, and waits for nothing"
     );
-    w.hands_in("M5", &[("merged", None)], Vec::new());
+    w.hands_in("M6", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -591,22 +591,22 @@ fn a_commit_that_cannot_land_with_main_unmoved_sends_the_work_back_to_the_check_
 fn main_moved_while_the_look_was_under_way_runs_the_check_again_before_the_merge() {
     let mut w = checked();
     w.on(wrote("main", Outsider::Outside, None));
-    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[], Vec::new());
     w.looks();
     assert_eq!(
         w.round().1,
-        "M3",
+        "M4",
         "the check runs again before the merge, and no merge is tried"
     );
-    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
     w.looks();
-    assert_eq!(w.round().1, "M4", "the look comes again, main being new to it");
-    w.hands_in("M4", &[], Vec::new());
+    assert_eq!(w.round().1, "M5", "the look comes again, main being new to it");
+    w.hands_in("M5", &[], Vec::new());
     assert_eq!(
         w.round().1,
-        "M5",
+        "M6",
         "a look that finds nothing hands in nothing and lets the merge follow"
     );
-    w.hands_in("M5", &[("merged", None)], Vec::new());
+    w.hands_in("M6", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }

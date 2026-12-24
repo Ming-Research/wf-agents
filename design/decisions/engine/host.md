@@ -60,12 +60,17 @@ Where a project declares it, a passing lot's last commit gets a check run of the
 - rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-Full workflows run together on a lot's last commit, rerun once for slow tests or a red job (never a workflow marked recurring), first checks beside; one red cancels them; search runs failures, guards.
+A lot's last commit runs full workflows together (one after its early run) and first checks; slow tests or a red job rerun once (no workflow marked recurring); red cancels; search: failures, guards.
 - replaced: Running the whole check on each commit a search judges was on main; the owner changed it, because a step of only what failed took 341 s and 29.8 job-minutes against 457 s and 78.9 whole at Whitefoot, 1.09 times the works an hour (data: `research/lot-search-steps-measured.md`).
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 - replaced: Running the full workflows alone was on main; the owner changed it, because 21 of Whitefoot's 242 merge checks were red in static or proof, which a run of those two finds in a median of 111 s against the full set's 448 s (data: `research/premerge-first-checks-measured.md`).
 - rejected: the owner proposed running the first checks before the full workflows, and these only once they pass; the owner rejected it, because each check that passes would wait about 111 s more, 448 s becoming about 559 s (data: `research/premerge-first-checks-measured.md`).
+
+### decision the-next-lots-slowest-checks-start-early
+As a lot takes the turn, the workflows a project names to run ahead start for the next lot on commits never merged; its check waits for such a run of what it checks, then judges by its own runs.
+- replaced: No check of a lot before its turn was on main; the architect changed it for the owner, because one early workflow adds one main job a lot, not what put running lots ahead past GitHub's limit, and saves an estimated 9% of check time (data: `research/early-next-lot.md`).
+- rejected: an agent proposed holding and retrying a failed early start or look, as other steps are; the architect rejected it for the owner, because the run only saves time, and waiting for it would delay the next lot's check by more than it saves.
 
 ### decision a-run-is-found-by-the-time-its-call-began
 The engine finds the run it dispatched among the latest runs of the workflow, else among those made since its call began, follows it by its number, and fails and says so where the list cannot show it.
@@ -78,7 +83,7 @@ A retry reads earlier runs by work, check run, workflow, commit, retry kind, sel
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round
-A fault of GitHub's on any look at a run ends that workflow's wait and so the round, which the engine tries again after a wait.
+A fault of GitHub's on any look at a run the check judges by ends that workflow's wait and so the round, which the engine tries again after a wait.
 - rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
 
 ### decision a-job-list-short-of-its-total-fails-in-passing

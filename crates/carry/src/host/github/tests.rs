@@ -45,6 +45,7 @@
 //! - `closing`: a pull request the architect of the project closes, with its reason said on it.
 
 mod again;
+mod ahead;
 mod budgets;
 mod building;
 mod closing;
@@ -218,6 +219,7 @@ fn ci() -> flow::agents::Ci {
             results: "test-results".to_string(),
             first_checks: Vec::new(),
             publish_runs: false,
+            ahead: Vec::new(),
         },
         measure: std::collections::BTreeMap::new(),
         lot_input: None,

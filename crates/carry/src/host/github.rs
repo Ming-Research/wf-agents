@@ -872,6 +872,43 @@ impl<A: Api> Host for GitHub<A> {
         self.given()
     }
 
+    fn merges_head(&self) -> Result<bool, Failed> {
+        Ok(match self.method()? {
+            merging::Method::Squash => false,
+            merging::Method::Merge => true,
+        })
+    }
+
+    /// The last commit is pushed, forced, to `wf-check/<the work's branch>/ahead`, which goes as the work's other
+    /// branches of its check do, and the workflows are asked for with the inputs of the check's full runs.
+    async fn run_ahead(
+        &self,
+        branch: &Branch<'_>,
+        manifest: super::Manifest<'_>,
+        given: &Self::CheckSettings,
+        stop: &Stop,
+    ) -> Result<super::EarlyStart, Failed> {
+        let lot_input = given
+            .ci
+            .as_ref()
+            .and_then(|ci| ci.lot_input.as_deref())
+            .map(|name| lot::LotInput::new(name, manifest))
+            .transpose()?;
+        let commit = manifest.tail();
+        self.push_to(
+            commit,
+            &format!("refs/heads/wf-check/{}/ahead", branch.place.branch),
+            Push::Replace,
+        )
+        .await?;
+        self.start_ahead(branch.work, commit, lot_input.as_ref(), given, stop)
+            .await
+    }
+
+    async fn cancel_ahead(&self, runs: &[super::EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {
+        self.cancel_early(runs, just_asked, stop).await
+    }
+
     /// Each step of a search waits on runs GitHub carries out, which go on at the same time.
     fn judges_together(&self) -> bool {
         true

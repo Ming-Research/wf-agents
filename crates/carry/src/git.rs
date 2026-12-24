@@ -1304,6 +1304,20 @@ pub(crate) async fn land(
     landing: &crate::host::Landing,
     at: work::Time,
 ) -> Result<String, String> {
+    let commit = commit_tree(project, (main, head, tree), landing, at).await?;
+    let reference = checked_reference(place);
+    git(Git::Change, &project.repo, &["update-ref", &reference, &commit]).await?;
+    Ok(commit)
+}
+
+/// Makes a commit of the tree as [`land`] does, kept under no reference: git keeps what nothing holds long enough
+/// for it to be pushed.
+pub(crate) async fn commit_tree(
+    project: &Project,
+    (main, head, tree): (&str, &str, &str),
+    landing: &crate::host::Landing,
+    at: work::Time,
+) -> Result<String, String> {
     let mut with = With::by(&project.identity.get());
     // Git reads `@<seconds> <zone>` as a time given in seconds since 1970.
     let date = format!("@{} +0000", at.0 / 1000);
@@ -1314,10 +1328,7 @@ pub(crate) async fn land(
         args.extend(["-p", head]);
     }
     args.extend(["-m", landing.message.as_str()]);
-    let commit = git_with(Git::Change, &project.repo, &with, &args).await?;
-    let reference = checked_reference(place);
-    git(Git::Change, &project.repo, &["update-ref", &reference, &commit]).await?;
-    Ok(commit)
+    git_with(Git::Change, &project.repo, &with, &args).await
 }
 
 /// The head of the branch checked out in the worktree and its first parent, where the head is the engine's merge of

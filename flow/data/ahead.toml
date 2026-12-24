@@ -1,0 +1,13 @@
+# The early run the engine asks of a work, where the project's declaration names workflows to run ahead: the driver writes
+# it into the first work of the lot that comes after the one given the turn, and an empty version where that run is no
+# longer of what is checked next. A new version stops the act that reads it. The engine reads the lists back from what it
+# wrote, so `text` holds `{works}` and `{next}` once each.
+what = "That the slowest checks of the works next in line are to be run before their turn, on top of the works checked now; empty where that no longer holds."
+from = "ahead"
+stops_acts = true
+
+# Filled in a run: `{works}` each work of the lot that has the turn, `{next}` each work of the lot after it, both as W and
+# the number, with `between` between two.
+[writes]
+text = "Checked now: {works}. Run ahead: {next}."
+between = ", "

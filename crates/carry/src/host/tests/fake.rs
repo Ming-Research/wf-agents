@@ -15,8 +15,8 @@ use store::Continues;
 use tokio::sync::{Barrier, Notify};
 
 use super::{
-    Asking, Branch, Ended, Failed, Host, Landing, LotEntry, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready,
-    Verdict,
+    Asking, Branch, EarlyRun, EarlyStart, Ended, Failed, Host, Landing, LotEntry, Manifest, Named, NotMerged, Part,
+    Pushed, Readied, Ready, Verdict,
 };
 use crate::held::Stop;
 
@@ -38,6 +38,16 @@ pub(crate) struct Fake {
     held_of: Option<(Vec<String>, Arc<Notify>)>,
     manifests: Mutex<Vec<(String, Vec<LotEntry>)>>,
     squashes: bool,
+    /// The base and works of each early run it was asked to start.
+    aheads: Mutex<Vec<(String, Vec<LotEntry>)>>,
+    /// The calls of the runs started early it was asked to cancel, one list for each request.
+    cancelled_ahead: Mutex<Vec<Vec<String>>>,
+    /// Why it refuses to start an early run, where it does.
+    refusing_ahead: Option<String>,
+    unstarted: Option<String>,
+    stopping_ahead: Option<tokio::sync::watch::Sender<bool>>,
+    /// The call of the early run of `proof.yml` each verdict was told to wait for, in order.
+    followed: Mutex<Vec<Option<String>>>,
     /// What lets each verdict go, where it is held until then.
     holding: Option<Arc<Notify>>,
     /// Whether a read of the head of main and a merge never end once asked for.
@@ -161,6 +171,12 @@ impl Fake {
             meeting: None,
             held_of: None,
             squashes: false,
+            aheads: Mutex::new(Vec::new()),
+            cancelled_ahead: Mutex::new(Vec::new()),
+            refusing_ahead: None,
+            unstarted: None,
+            stopping_ahead: None,
+            followed: Mutex::new(Vec::new()),
             holding: None,
             stuck: false,
             ending: Mutex::new(None),
@@ -192,6 +208,37 @@ impl Fake {
     pub(crate) fn squashing(mut self) -> Self {
         self.squashes = true;
         self
+    }
+
+    /// Refuses to start an early run, for this reason.
+    pub(crate) fn refusing_ahead(mut self, why: &str) -> Self {
+        self.refusing_ahead = Some(why.to_string());
+        self
+    }
+
+    /// Starts an early run of one workflow and says of another, `gate.yml`, that its start got no answer, for this
+    /// reason.
+    pub(crate) fn unanswered_ahead(mut self, why: &str) -> Self {
+        self.unstarted = Some(why.to_string());
+        self
+    }
+
+    /// Tells whoever listens on this to stop as an early run is started.
+    pub(crate) fn stopping_ahead(mut self, told: tokio::sync::watch::Sender<bool>) -> Self {
+        self.stopping_ahead = Some(told);
+        self
+    }
+
+    pub(crate) fn followed(&self) -> Vec<Option<String>> {
+        lock(&self.followed).clone()
+    }
+
+    pub(crate) fn aheads(&self) -> Vec<(String, Vec<LotEntry>)> {
+        lock(&self.aheads).clone()
+    }
+
+    pub(crate) fn cancelled_ahead(&self) -> Vec<Vec<String>> {
+        lock(&self.cancelled_ahead).clone()
     }
 
     pub(crate) fn manifests(&self) -> Vec<(String, Vec<LotEntry>)> {
@@ -352,6 +399,44 @@ impl Host for Fake {
 
     fn check_settings(&self) -> Self::CheckSettings {}
 
+    fn merges_head(&self) -> Result<bool, Failed> {
+        Ok(!self.squashes)
+    }
+
+    async fn run_ahead(
+        &self,
+        _branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        _settings: &(),
+        _stop: &Stop,
+    ) -> Result<EarlyStart, Failed> {
+        if let Some(why) = &self.refusing_ahead {
+            return Err(why.clone().into());
+        }
+        lock(&self.aheads).push((manifest.base.to_string(), manifest.works.to_vec()));
+        if let Some(told) = &self.stopping_ahead {
+            told.send_replace(true);
+        }
+        let run = |workflow: &str| EarlyRun {
+            workflow: workflow.to_string(),
+            call: format!("call-{}", manifest.tail()),
+        };
+        let mut started = EarlyStart {
+            runs: vec![run("proof.yml")],
+            failed: Vec::new(),
+        };
+        if let Some(why) = &self.unstarted {
+            started.runs.push(run("gate.yml"));
+            started.failed.push(format!("gate.yml: {why}"));
+        }
+        Ok(started)
+    }
+
+    async fn cancel_ahead(&self, runs: &[EarlyRun], _just_asked: bool, _stop: &Stop) -> Result<(), Failed> {
+        lock(&self.cancelled_ahead).push(runs.iter().map(|run| run.call.clone()).collect());
+        Ok(())
+    }
+
     async fn main(&self) -> Result<String, String> {
         lock(&self.asked).push(Asked::Main);
         if self.stuck {
@@ -387,6 +472,7 @@ impl Host for Fake {
         let commit = manifest.tail();
         lock(&self.manifests).push((manifest.base.to_string(), manifest.works.to_vec()));
         lock(&self.told).push(Told::of(stop, stop.known_on(manifest.base)));
+        lock(&self.followed).push(stop.follows("proof.yml").map(|run| run.call));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(match part {

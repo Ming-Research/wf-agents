@@ -1,12 +1,10 @@
-title = "Check before the merge"
+title = "Run the next lot's slowest check early"
 kind = "engine"
-act = "check"
+act = "ahead"
 when = { work_result = "merge" }
-requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
-# `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.
-watches = ["head", "main", "asked", "not_landed", "lot", "work_result", "expected_files", "protected_reasons"]
-outputs = ["checked", "check"]
-describes = ["code"]
-# The works of a project check and merge a lot at a time, the works `lot` lists: this cell and the merge take the
-# project's turn, and a new list begins this cell again.
-takes_turn = true
+# The driver writes `ahead` into the first work of the lot after the one that has the turn, and withdraws it where that
+# early run is no longer of what is checked next: the cell starts the runs, or cancels the ones it started.
+# No `requires`: the driver writes only into works that wait for the turn, and a cell that requires would be where every
+# work is said to wait for the check's preconditions, asked for an early run or not.
+watches = ["ahead"]
+outputs = ["ahead_run"]

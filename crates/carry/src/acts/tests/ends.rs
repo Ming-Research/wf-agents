@@ -533,6 +533,7 @@ fn starting(item: Item) -> Round {
     let flow = Arc::new(acts_flow());
     let start = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("start"));
     Round {
+        ahead: Default::default(),
         work: WORK,
         flow: flow.clone(),
         cell: start.expect("the flow has a start").clone(),
@@ -604,6 +605,7 @@ fn checking(item: Item, mut kept: Work) -> Round {
     let flow = Arc::new(acts_flow());
     let check = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
     Round {
+        ahead: Default::default(),
         work: WORK,
         flow: flow.clone(),
         cell: check.expect("the flow has a check").clone(),
@@ -1368,6 +1370,7 @@ fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
     });
     kept.contents.insert(("head".into(), at), head.to_string().into());
     Round {
+        ahead: Default::default(),
         work: WORK,
         flow: flow.clone(),
         cell: cell.expect("the flow has the cell of the act").clone(),
@@ -2121,6 +2124,7 @@ fn acts_flow_with_lists() -> Compiled {
             "main",
             "head",
             "running",
+            "ahead",
             "lot",
             "expected_files",
             "protected_reasons",
@@ -2185,6 +2189,7 @@ fn listed_round(act: &str, mut kept: Work, head: &str) -> Round {
     let flow = Arc::new(acts_flow_with_lists());
     let cell = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some(act));
     Round {
+        ahead: Default::default(),
         work: WORK,
         flow: flow.clone(),
         cell: cell.expect("the flow has the cell of the act").clone(),

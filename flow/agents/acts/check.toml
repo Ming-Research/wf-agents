@@ -96,6 +96,12 @@ first_checks_flaky = "The check `{check}` failed on the commit {commit} when the
 first_checks_not_judged = "The checks the project runs first, {checks}, came to no verdict on the commit {commit} ({url}), so the full workflows ran to their end and judged it alone."
 first_checks_not_run = "The checks the project runs first were not run beside the full workflows, which alone judged the commit: {why}"
 
+# A full workflow run started before the work's turn (`ahead` of `[ci.full]`) that the check stopped waiting for before
+# it ended, and asked for its own, said among the notes: `early_unread` where it could not be read, `{why}` why;
+# `early_not_listed` where GitHub did not list it, `{why}` the time waited. `{workflow}` the workflow.
+early_unread = "The run of `{workflow}` started before this check could not be read, so the check did not wait for it: {why}"
+early_not_listed = "The run of `{workflow}` started before this check was not listed in {why}, so the check did not wait for it."
+
 # A test new to the project (no merged check has it) that took longer than the limit the project declares for one test
 # (`test_too_long` of `[ci]`) in the full workflows, and whose latest reading on the head of main was not over it already,
 # is run again by the fast workflow on the commit, and once more where it took longer again. Where it took longer in all

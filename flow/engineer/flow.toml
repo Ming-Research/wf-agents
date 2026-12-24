@@ -1,12 +1,12 @@
 name = "engineer"
 
 # The order of the walk, from the first cell to the merge.
-order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "I3", "T1", "T2", "T3", "T4", "D3", "T5", "M1", "M2", "M3", "M4", "M5"]
+order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "I3", "T1", "T2", "T3", "T4", "D3", "T5", "M1", "M2", "M3", "M4", "M5", "M6"]
 
 # The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`,
 # its lines in `lines/`, its named tests in `tests/` and its cells in `cells/`, one file each.
-data = ["start", "background", "dependencies", "running", "asked", "tree", "head", "main", "lot", "test_times", "test_runs", "fork_runs", "expected_files", "protected_reasons", "completion_hold", "merge_first"]
+data = ["start", "background", "dependencies", "running", "asked", "tree", "head", "main", "lot", "ahead", "test_times", "test_runs", "fork_runs", "expected_files", "protected_reasons", "completion_hold", "merge_first"]
 
 # What the item's card shows the owner of the work, in this order: the page shows what this names, and names no datum
 # of its own.
@@ -26,7 +26,7 @@ tools = ["fork", "query", "run_tests", "version", "conversation", "item_text"]
 # among them, as `{ ids = { T2 = "T4" } }` or `{ ids = { T4 = "T3" }, taken_out = ["T3"] }`. What a work recorded on an
 # earlier version reads through the renumberings after that version's own, a datum made for a cell following its cell
 # (decision the-table-of-earlier-ids-is-a-list-of-renumberings). Only added to.
-earlier_ids = [{ ids = { M2 = "M3" } }, { ids = { M1 = "M3", M2 = "M4", M3 = "M5" } }]
+earlier_ids = [{ ids = { M2 = "M3" } }, { ids = { M1 = "M3", M2 = "M4", M3 = "M5" } }, { ids = { M3 = "M4", M4 = "M5", M5 = "M6" } }]
 
 # A return may name, in `waits_for_questions`, questions its cell waits for.
 named_waits = true

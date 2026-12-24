@@ -56,7 +56,7 @@ describe('the trunks of the arrows a write runs', () => {
       'Q1 acceptance > T4',
       'Q2 plan > I3; M1; M2',
       'Q2 acceptance > T4',
-      'I1 work_result > I3 +evidence; M1 +evidence; M2 +evidence; M3',
+      'I1 work_result > I3 +evidence; M1 +evidence; M2 +evidence; M4',
       'I1 change > T1 +review; T2 +test_review; T3 +design_review',
       'I1 testing > T4',
       'I3 change > T2; T3',
@@ -66,7 +66,7 @@ describe('the trunks of the arrows a write runs', () => {
       'T2 needs_testing > T4',
       'T3 design_ok > M1; M2',
       'T4 testing_ok > M1; M2',
-      'M3 checked > M5',
+      'M4 checked > M6',
     ]);
   });
 });

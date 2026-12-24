@@ -1610,6 +1610,33 @@ fn a_declaration_may_name_the_checks_run_first_among_the_fast_workflows_checks_o
     }
 }
 
+// A project may name full workflows that are run for the next lot before its turn: none where it says nothing, and a
+// name that is no full workflow, or one given twice, is refused with its key. Fails where such a declaration is read.
+#[test]
+fn a_declaration_may_name_full_workflows_run_ahead_once_each() {
+    let text = declaration_text();
+    let ci = |ahead: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\", \"proof.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{ahead}"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert!(
+        none.full.ahead.is_empty(),
+        "a declaration that names none runs none ahead"
+    );
+    assert!(!flow::agents::Declaration::runs_ahead(&ci("")));
+    assert!(flow::agents::Declaration::runs_ahead(&ci("ahead = [\"proof.yml\"]\n")));
+    let refused = declared(&ci("ahead = [\"lint.yml\", \"proof.yml\", \"proof.yml\"]\n")).unwrap_err();
+    for fault in [
+        "ci.full.ahead: \"lint.yml\" is none of ci.full.workflows",
+        "ci.full.ahead: names proof.yml twice",
+    ] {
+        assert!(refused.contains(fault), "{fault} is not in {refused}");
+    }
+}
+
 // A workflow names the machines it may run on in the order of preference, as a list; the engine picks one for each run, so
 // a measurement must give its workflow the machine picked by an input that holds `{runner}`. An empty list, an empty or a
 // repeated name, a measurement that gives no `{runner}`, and the key of the single machine of an earlier engine are

@@ -334,5 +334,29 @@ pub(crate) fn choose(works: &[Stands], most: usize, first: Option<WorkNumber>) -
     (!lot.is_empty()).then_some(lot)
 }
 
+/// The lot that would have the turn after `turn`, the lot that has it, of the works of its project that stand so: the
+/// lot [`choose`] makes of the other works, none of which holds the turn; none where no other wants it. A work that
+/// left a lot `turn` still names a work of is in no lot until that work has landed or left, as [`choose`] says. While a
+/// work merges first (`first`) that `turn` does not name, the next lot is that work alone.
+pub(crate) fn following(
+    works: &[Stands],
+    turn: &[WorkNumber],
+    most: usize,
+    first: Option<WorkNumber>,
+) -> Vec<WorkNumber> {
+    let waiting: Vec<Stands> = (works.iter())
+        .filter(|w| !turn.contains(&w.number) && !w.holds())
+        .filter(|w| {
+            !(w.anew
+                && w.list
+                    .as_ref()
+                    .is_some_and(|left| left.iter().any(|n| turn.contains(n))))
+        })
+        .cloned()
+        .collect();
+    // default: no work waits for the turn, so no lot follows.
+    choose(&waiting, most, first.filter(|first| !turn.contains(first))).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests;

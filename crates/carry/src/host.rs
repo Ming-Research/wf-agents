@@ -348,6 +348,30 @@ pub struct NewTest {
 /// The whole check, as [`Host::verdict`] asks for it.
 static WHOLE: Part = Part::Whole;
 
+/// A workflow's run started before the turn of the works it is of: the workflow's file and the value in the run's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EarlyRun {
+    pub(crate) workflow: String,
+    pub(crate) call: String,
+}
+
+/// What a host started of the workflows a project runs ahead: the runs it asked for, among them one whose request got
+/// no answer, which may be going on, and why each start that failed did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EarlyStart {
+    pub runs: Vec<EarlyRun>,
+    pub failed: Vec<String>,
+}
+
+/// The runs started early and what they are of: the tree the lot that had the turn would leave on main, and the works
+/// after it, each with the head its branch had, in the order their commits were made on that tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Early {
+    pub(crate) base: String,
+    pub(crate) works: Vec<(WorkNumber, String)>,
+    pub(crate) runs: Vec<EarlyRun>,
+}
+
 /// One work of a check, with the branch tip used to make its synthetic commit.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct LotEntry {
@@ -377,7 +401,7 @@ pub struct Manifest<'a> {
 }
 
 impl<'a> Manifest<'a> {
-    fn new(base: &'a str, works: &'a [LotEntry]) -> Result<Self, Failed> {
+    pub(crate) fn new(base: &'a str, works: &'a [LotEntry]) -> Result<Self, Failed> {
         let Some(last) = works.last() else {
             return Err(Failed::refused("a lot of no commit has nothing to judge"));
         };
@@ -510,6 +534,8 @@ pub(crate) async fn lot_verdict(
     else {
         return Ok(None);
     };
+    // What is judged after the lot's last commit, each step of the search, waits for no early run.
+    stop.set_follows(Vec::new());
     if last.failed.is_none() {
         return Ok(Some(LotVerdict {
             last,
@@ -632,6 +658,36 @@ pub trait Host: Send + Sync + 'static {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send;
+
+    /// Whether a commit a merge of a work lands has the work's head as a parent beside main's, as the project's merge
+    /// method says.
+    fn merges_head(&self) -> Result<bool, Failed> {
+        Ok(false)
+    }
+
+    /// Starts the workflows the project's declaration names to run ahead on the last of these commits of a lot that
+    /// has not the turn yet, each made on the one before it and the first on `base`, and gives the runs without waiting
+    /// for them: none where it declares none. A request given again finds the run it asked for. A workflow that fails to
+    /// start stops no other.
+    fn run_ahead(
+        &self,
+        _branch: &Branch<'_>,
+        _manifest: Manifest<'_>,
+        _settings: &Self::CheckSettings,
+        _stop: &Stop,
+    ) -> impl Future<Output = Result<EarlyStart, Failed>> + Send {
+        async { Ok(EarlyStart::default()) }
+    }
+
+    /// Cancels each of these runs that has not ended. Those `just_asked` for may not be listed yet, and are waited for.
+    fn cancel_ahead(
+        &self,
+        _runs: &[EarlyRun],
+        _just_asked: bool,
+        _stop: &Stop,
+    ) -> impl Future<Output = Result<(), Failed>> + Send {
+        async { Ok(()) }
+    }
 
     /// Whether the host judges the commits of a lot's search at the same time ([`lot_verdict`]): where it does not, it
     /// is asked for one at a time.
@@ -1007,6 +1063,24 @@ impl<H: Host> Host for Arc<H> {
         (**self)
             .judge(branch, manifest, settings, part, asking, repository, stop)
             .await
+    }
+
+    fn merges_head(&self) -> Result<bool, Failed> {
+        (**self).merges_head()
+    }
+
+    async fn run_ahead(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        stop: &Stop,
+    ) -> Result<EarlyStart, Failed> {
+        (**self).run_ahead(branch, manifest, settings, stop).await
+    }
+
+    async fn cancel_ahead(&self, runs: &[EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {
+        (**self).cancel_ahead(runs, just_asked, stop).await
     }
 
     fn judges_together(&self) -> bool {

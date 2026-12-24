@@ -9,7 +9,8 @@ use tokio::sync::Mutex;
 
 use crate::held::Stop;
 use crate::host::{
-    Asking, Branch, Ended, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict,
+    Asking, Branch, EarlyRun, EarlyStart, Ended, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed,
+    Readied, Ready, Verdict,
 };
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
@@ -75,6 +76,26 @@ impl<H: Host> Host for Answering<H> {
             .await;
         self.tell(matches!(verdict, Ok(Some(_))));
         verdict
+    }
+
+    fn merges_head(&self) -> Result<bool, Failed> {
+        self.host.merges_head()
+    }
+
+    async fn run_ahead(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        stop: &Stop,
+    ) -> Result<EarlyStart, Failed> {
+        let started = self.host.run_ahead(branch, manifest, settings, stop).await;
+        self.tell(matches!(&started, Ok(started) if !started.runs.is_empty()));
+        started
+    }
+
+    async fn cancel_ahead(&self, runs: &[EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {
+        self.host.cancel_ahead(runs, just_asked, stop).await
     }
 
     fn judges_together(&self) -> bool {

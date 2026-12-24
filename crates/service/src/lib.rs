@@ -3558,6 +3558,10 @@ impl Service {
             let spec = cell_spec(&flow, cell).ok_or_else(|| Missing::Cell(cell.clone()))?;
             let lines = self.driver.lines(work, spec);
             let known_tests = known_for(spec.kind, || self.driver.merged_tests(work));
+            let ahead = match spec.kind {
+                Kind::Engine => self.driver.ahead_works(work),
+                Kind::Agent => BTreeMap::new(),
+            };
             let round = Round {
                 work,
                 flow: flow.clone(),
@@ -3569,6 +3573,7 @@ impl Service {
                 kept: Arc::new(kept.work.clone()),
                 lines,
                 known_tests,
+                ahead,
                 account: self.account_of(kept.item),
                 named_items: BTreeMap::new(),
             };
@@ -8196,6 +8201,7 @@ mod tests {
             kept: Arc::new(kept),
             lines: Default::default(),
             known_tests: Default::default(),
+            ahead: Default::default(),
             account: None,
             named_items: BTreeMap::new(),
         };

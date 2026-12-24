@@ -75,7 +75,10 @@ use crate::dropping::Dropped;
 use crate::git;
 use crate::held::Stop;
 use crate::host::output;
-use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdict, test_names_on_one_line};
+use crate::host::{
+    Asking, Budgets, EarlyRun, EarlyStart, Failed, Failure, Measure, Named, NewTest, Part, Verdict,
+    test_names_on_one_line,
+};
 use crate::programs::Git;
 use decide::Obstacle;
 use service::{Along, Queued};
@@ -1796,6 +1799,13 @@ fn seconds_up(millis: f64) -> u64 {
     (millis / 1000.0).ceil() as u64
 }
 
+/// Whether a request that failed so may still have been taken: not where GitHub answered it with a refusal, its limit
+/// on requests among them; no answer and a fault of GitHub's own leave it open.
+fn may_have_been_taken(failed: &Failed) -> bool {
+    let limited = (failed.hindrance.as_ref()).is_some_and(|hindrance| hindrance.obstacle == Obstacle::Limit);
+    failed.kind != Some(Failure::Other) && !limited
+}
+
 /// What a request refused for its budget is told, in the words of the tool's file: each test named with why.
 fn refused_words(
     github: &flow::agents::GithubWords,
@@ -3313,6 +3323,7 @@ impl<A: Api> GitHub<A> {
             Some(settled) if settled.whole => return Ok(Some(Some(settled))),
             Some(Settled { first, summing, .. }) if first.cut != Cut::BesideFirst => (first, summing),
             _ => {
+                let earlier = self.after_early(&on, request, earlier, stop).await?;
                 let Some(first) = self.run_full(&on, request, earlier, None, stop).await? else {
                     return Ok(None);
                 };
@@ -3433,6 +3444,45 @@ impl<A: Api> GitHub<A> {
         })))
     }
 
+    /// Waits, before the check's own run of the workflow is asked for, for the run of it started early on what the
+    /// check judges ([`GitHub::follow_early`]); not where the check's run stands already, or a check the project runs
+    /// first fails beside the wait. Gives the runs of the check's own call as listed, for the wait that follows.
+    async fn after_early(
+        &self,
+        on: &Wait<'_>,
+        request: Request<'_>,
+        earlier: Option<Vec<Run>>,
+        stop: &Stop,
+    ) -> Result<Option<Vec<Run>>, Failed> {
+        let Some(early) = stop.follows(on.workflow) else {
+            return Ok(earlier);
+        };
+        let listed = match earlier {
+            Some(listed) => listed,
+            None => {
+                let call = self.call(request, on.workflow);
+                match self
+                    .runs_for(on.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
+                    .await?
+                {
+                    Some((listed, _, _)) => listed,
+                    None => return Ok(None),
+                }
+            }
+        };
+        if listed.iter().all(|run| run.cancelled()) {
+            let mut red = on.beside_first.cloned();
+            tokio::select! {
+                () = self.follow_early(&early, on.limit, on.part, stop) => stop.followed(on.workflow),
+                // The check may ask for the workflow anew, and waits for the early run then.
+                () = first_fails(red.as_mut()) => {}
+            }
+        } else {
+            stop.followed(on.workflow);
+        }
+        Ok(Some(listed))
+    }
+
     /// Asks GitHub to run a job of a run again in the run, unless the run shows a later attempt than the one the job was
     /// read in already that was not cancelled, and gives the attempt the run must show before it is taken as ended. A
     /// refusal is followed by a look at the run: GitHub may refuse a job of a run it took again already. None where it
@@ -3486,6 +3536,195 @@ impl<A: Api> GitHub<A> {
                         )
                     })),
                 }
+            }
+        }
+    }
+
+    /// Asks for a run of each workflow the project declares to run ahead on the commit, with the inputs the check's full
+    /// run of it would have, and waits for none. A workflow whose run by the same value stands already is not asked
+    /// for again. Each is started on its own: one that fails stops no other, and is said.
+    pub(super) async fn start_ahead(
+        &self,
+        work: WorkNumber,
+        commit: &str,
+        lot_input: Option<&LotInput<'_>>,
+        given: &Given,
+        stop: &Stop,
+    ) -> Result<EarlyStart, Failed> {
+        let full = match self.full_role(given.ci.as_ref())? {
+            Ok(full) => full,
+            Err(refused) => return Err(self.check_refused(refused, given)?),
+        };
+        let runs: Vec<EarlyRun> = (full.ahead.iter())
+            .map(|workflow| {
+                let name = format!("ahead/{workflow}/commit/{commit}");
+                EarlyRun {
+                    workflow: workflow.clone(),
+                    call: Uuid::new_v5(&self.config.installation, name.as_bytes())
+                        .simple()
+                        .to_string(),
+                }
+            })
+            .collect();
+        let calls: Vec<(&str, &str)> = (runs.iter())
+            .map(|run| (run.workflow.as_str(), run.call.as_str()))
+            .collect();
+        let Some(Pick { placed, .. }) = self.place_run(&full.runners, &calls, None, stop).await? else {
+            return Ok(EarlyStart::default());
+        };
+        let main = &self.project.main;
+        let said = self.run_words()?;
+        let mut started = EarlyStart::default();
+        for run in runs {
+            if stop.was_told() {
+                break;
+            }
+            let looked = self
+                .runs_for(&run.workflow, &run.call, Duration::ZERO, Seeking::Earlier, stop)
+                .await;
+            let listed = match looked {
+                Ok(Some((listed, _, _))) => listed,
+                Ok(None) => break,
+                Err(why) => {
+                    started.failed.push(format!("{}: {why}", run.workflow));
+                    continue;
+                }
+            };
+            if listed.iter().any(|listed| !listed.cancelled()) {
+                started.runs.push(run);
+                continue;
+            }
+            let mut inputs = vec![
+                (full.commit_input.clone(), commit.to_string()),
+                (full.call_input.clone(), run.call.clone()),
+                (full.runner_input.clone(), placed.machine().to_string()),
+            ];
+            inputs.extend(test_stop(&full.test_stop_input, stop));
+            if !full.work_input.is_empty() {
+                inputs.push((full.work_input.clone(), work.0.to_string()));
+            }
+            if let Some(lot) = lot_input
+                && let Err(why) = lot.add(&run.workflow, &mut inputs)
+            {
+                started.failed.push(why.why);
+                continue;
+            }
+            match self.api.dispatch(&run.workflow, main, &inputs).await {
+                Ok(()) => started.runs.push(run),
+                Err(failed) => {
+                    started.failed.push(fill(
+                        &said.dispatch_refused,
+                        &[
+                            ("workflow", run.workflow.as_str()),
+                            ("main", main),
+                            ("commit", commit),
+                            ("why", &failed.why),
+                        ],
+                    ));
+                    if may_have_been_taken(&failed) {
+                        started.runs.push(run);
+                    }
+                }
+            }
+        }
+        Ok(started)
+    }
+
+    /// Cancels each of these runs started early that the latest runs of its workflow show has not ended, each whatever
+    /// became of the others, and gives the first failure. A run just asked for may not be listed yet: it is looked for
+    /// until it is, for as long as a run takes to be.
+    pub(super) async fn cancel_early(&self, runs: &[EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {
+        let mut failed = None;
+        for run in runs {
+            if let Err(why) = self.cancel_one(run, just_asked, stop).await {
+                failed.get_or_insert(why);
+            }
+        }
+        match failed {
+            Some(failed) => Err(failed),
+            None => Ok(()),
+        }
+    }
+
+    async fn cancel_one(&self, run: &EarlyRun, just_asked: bool, stop: &Stop) -> Result<(), Failed> {
+        let began = tokio::time::Instant::now();
+        let mut within = Duration::ZERO;
+        let listed = loop {
+            let Some((listed, _, _)) = self
+                .runs_for(&run.workflow, &run.call, within, Seeking::Asked, stop)
+                .await?
+            else {
+                return Ok(());
+            };
+            // A cancelled run of the same call, asked for before, is not the one just asked for.
+            let shown = listed.iter().any(|listed| !listed.cancelled());
+            if shown || !just_asked || began.elapsed() >= self.tuned().start {
+                break listed;
+            }
+            tokio::time::sleep(self.config.fast_poll).await;
+            within = self.config.fast_poll;
+        };
+        for listed in listed.iter().filter(|listed| !listed.completed) {
+            self.api.cancel(listed.id).await?.require()?;
+        }
+        Ok(())
+    }
+
+    /// Notes, for the check to say beside its verdict, why it did not wait for a run started early to its end.
+    fn note_early(&self, said: fn(&flow::agents::Check) -> &String, early: &EarlyRun, why: &str, stop: &Stop) {
+        // default: a check with no words is refused before it judges ([`GitHub::judge_full`]), so none waits here.
+        if let Some(words) = self.config.check.as_ref() {
+            stop.note_read(fill(
+                said(words),
+                &[("workflow", early.workflow.as_str()), ("why", why)],
+            ));
+        }
+    }
+
+    /// Waits for a run started early to end, so that the check's own run of the workflow starts with what it kept:
+    /// until it has ended, it has taken as long as a run may, it is not listed in the time a run takes to be, or
+    /// GitHub cannot be read. What it came to is never read: the check's verdict is of its own run alone.
+    async fn follow_early(&self, early: &EarlyRun, limit: Duration, part: usize, stop: &Stop) {
+        let start = self.tuned().start;
+        let began = tokio::time::Instant::now();
+        let mut found: Option<u64> = None;
+        loop {
+            // default: until a run is found, it is sought by the call that asked for it
+            let seeking = found.map_or(Seeking::Asked, Seeking::Found);
+            let looked = self
+                .runs_for(&early.workflow, &early.call, self.config.fast_poll, seeking, stop)
+                .await;
+            let (runs, at) = match looked {
+                Ok(Some((runs, at, _))) => (runs, at),
+                Ok(None) => return,
+                // A look that fails ends the wait, said beside the verdict, and the check asks for its own run.
+                Err(why) => return self.note_early(|words| &words.early_unread, early, &why.to_string(), stop),
+            };
+            // A run cancelled before it was asked for again is listed by the same call: one not cancelled comes first.
+            match runs.iter().min_by_key(|run| (run.cancelled(), run.id)) {
+                Some(run) if run.completed => return,
+                Some(run) => {
+                    found = Some(run.id);
+                    stop.say_part(
+                        part,
+                        Along::Runs {
+                            at: run.url.clone(),
+                            queued_for: None,
+                        },
+                    );
+                }
+                None if began.elapsed() >= start => {
+                    let waited = format!("{} s", start.as_secs());
+                    return self.note_early(|words| &words.early_not_listed, early, &waited, stop);
+                }
+                None => {}
+            }
+            if began.elapsed() >= limit {
+                return;
+            }
+            tokio::select! {
+                () = tokio::time::sleep_until(at + self.config.fast_poll) => {}
+                () = stop.told() => return,
             }
         }
     }

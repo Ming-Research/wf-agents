@@ -110,6 +110,8 @@
 extern crate test_support;
 
 pub mod accounts;
+/// The early run asked of the works next in line.
+pub mod ahead;
 
 pub mod along;
 
@@ -324,7 +326,7 @@ const MERGE_FIRST_VALUES: [&str; 3] = [merge_first::OPEN, merge_first::TIMEOUT, 
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the words of [`DEPENDENCIES_WORDS`], the three values
 /// of [`RUNNING`], the `text` of [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the `text` and
-/// `between` of [`lot::LOT`], the `on` and `off` of [`ANSWERING`], the words of [`SESSION`], the two values and
+/// `between` of [`lot::LOT`] and of [`ahead::AHEAD`], the `on` and `off` of [`ANSWERING`], the words of [`SESSION`], the two values and
 /// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
 /// and of `fork`, and those of the datum of the changed files of the project's expected values; the `text` of an entry
 /// of the owner's words in the talks of a project's items and of what other projects' architects said
@@ -334,12 +336,13 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 20] = [
+    let sources: [(&str, Vec<String>); 21] = [
         (DEPENDENCIES, keys(&DEPENDENCIES_WORDS)),
         (RUNNING, keys(&[RUNNING_NOW, ON_HOLD, OUT])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
         (lot::LOT, keys(&[TEXT, BETWEEN])),
+        (ahead::AHEAD, keys(&[TEXT, BETWEEN])),
         (ANSWERING, keys(&ANSWERING_WORDS)),
         (entries::OWNER_WAITS, keys(&["entry"])),
         (SESSION, keys(&SESSION_WORDS)),
@@ -895,6 +898,9 @@ pub struct Driver {
     /// outside says, kept in memory: a driver opened on the store is told it again by the reading of each project's
     /// declaration the engine makes as it starts, and a lot that holds the turn stands meanwhile whatever its size.
     lot_most: BTreeMap<String, usize>,
+    /// The projects whose declaration last read usable names workflows to run ahead
+    /// ([`flow::agents::Declaration::runs_ahead`]). What the outside says, kept in memory as `lot_most` is.
+    runs_ahead: BTreeSet<String>,
     /// The longest one test of each project may take before a merge that its declaration last read usable writes, in
     /// milliseconds, by the project's name ([`flow::agents::Declaration::test_limit_millis_of`]): none where it writes
     /// none. What the outside says, kept in memory as `lot_most` is: a red of main that is only a test's time is said
@@ -1338,6 +1344,9 @@ struct Brief {
     lot: Option<Vec<WorkNumber>>,
     /// The place of the version of the lot's block that holds that list, set with it.
     lot_at: Option<Seq>,
+    /// What its latest version of the early run's block asks ([`ahead::asked`]). Worked out again each time the work
+    /// grows.
+    ahead: Option<ahead::Ahead>,
     /// Whether its check left the lot of that list and waits for a list of its own ([`decide::waits_anew`]). Worked out
     /// again each time the work grows.
     anew: bool,
@@ -1718,6 +1727,10 @@ pub enum Fault {
     NotLot { flow: String, block: BlockId },
     /// More than one block of the flow names [`lot::LOT`] as its source: the driver writes one.
     LotTwice { flow: String },
+    /// The block of the flow that names [`ahead::AHEAD`] as its source is not what the driver writes and reads back.
+    NotAhead { flow: String, block: BlockId },
+    /// More than one block of the flow names [`ahead::AHEAD`] as its source: the driver writes one.
+    AheadTwice { flow: String },
     /// A work of the store runs on a flow the driver was not given.
     NoSuchFlow { work: WorkNumber, flow: String },
     /// The account in use was added for an agents' program the engine cannot run, as the settings give it no table: no
@@ -1947,6 +1960,20 @@ impl Driver {
                     });
                 }
             }
+            let mut aheads = (flow.blocks.iter()).filter(|(_, b)| b.writers.outside.as_deref() == Some(ahead::AHEAD));
+            if let Some((block, declared)) = aheads.next() {
+                if aheads.next().is_some() {
+                    return Err(Fault::AheadTwice {
+                        flow: flow.name.clone(),
+                    });
+                }
+                if !ahead::readable(declared) {
+                    return Err(Fault::NotAhead {
+                        flow: flow.name.clone(),
+                        block: block.clone(),
+                    });
+                }
+            }
             let name = flow.name.clone();
             if given.insert(name.clone(), flow).is_some() {
                 return Err(Fault::FlowTwice(name));
@@ -2099,6 +2126,7 @@ impl Driver {
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
+            runs_ahead: BTreeSet::new(),
             test_limit: BTreeMap::new(),
             ticked: None,
             pinging: BTreeSet::new(),
@@ -6563,6 +6591,7 @@ impl Driver {
             || source == RUNNING
             || source == START
             || source == lot::LOT
+            || source == ahead::AHEAD
             || source == flow::MERGE_FIRST
             || source == SESSION
             || source == ANSWERING
@@ -7619,6 +7648,10 @@ impl Driver {
         // A reading that can be used says how many works the project's lot may hold.
         if let (None, Some(text)) = (&read.unusable, &read.text) {
             (self.lot_most).insert(read.project.clone(), flow::agents::Declaration::lot_most_of(text));
+            match flow::agents::Declaration::runs_ahead(text) {
+                true => self.runs_ahead.insert(read.project.clone()),
+                false => self.runs_ahead.remove(&read.project),
+            };
             (self.test_limit).insert(
                 read.project.clone(),
                 flow::agents::Declaration::test_limit_millis_of(text),
@@ -8586,6 +8619,97 @@ impl Driver {
         lot::choose(&works, most, self.first_of(project))
     }
 
+    /// The lot that would follow `turn`, the lot that has the turn of the project ([`lot::following`]).
+    fn lot_after(&self, project: Option<&str>, turn: &[WorkNumber]) -> Vec<WorkNumber> {
+        let most = project
+            .and_then(|project| self.lot_most.get(project))
+            .copied()
+            // default: as the lot that has the turn is chosen ([`Driver::lot_in`]).
+            .unwrap_or(1);
+        let works: Vec<lot::Stands> = (self.works.unsettled())
+            .filter(|held| held.item.project.as_deref() == project)
+            .map(|held| held.stands(held.work.merge_may_have_landed()))
+            .collect();
+        lot::following(&works, turn, most, self.first_of(project))
+    }
+
+    /// Asks the early run of the lot after `turn`, a lot just given the turn of a project whose declaration names
+    /// workflows to run ahead: written into the first work of that lot, where its check is still to run or no list was
+    /// ever written into it. A work that comes to want the turn afterwards asks nothing.
+    fn run_ahead(&mut self, now: Time, turn: &[WorkNumber]) -> Result<Vec<Todo>, Fault> {
+        let project = (turn.first()).and_then(|number| self.works.get(number)?.item.project.clone());
+        if self.stopping().is_some()
+            || !project
+                .as_ref()
+                .is_some_and(|project| self.runs_ahead.contains(project))
+        {
+            return Ok(Vec::new());
+        }
+        let next = self.lot_after(project.as_deref(), turn);
+        let Some((&first, held)) = (next.first()).and_then(|first| Some((first, self.works.get(first)?))) else {
+            return Ok(Vec::new());
+        };
+        let past = held
+            .checking
+            .is_some_and(|checking| !matches!(checking.check, lot::Check::ToRun { .. }));
+        let asked = ahead::Ahead {
+            turn: turn.to_vec(),
+            next,
+        };
+        match ahead::write(&held.flow, Some(&asked)) {
+            Some(event) if !past => self.step_listing(now, first, event, turn, true),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Withdraws each early run asked for that is no longer of what is checked next: it stays while the lot that has
+    /// the turn begins with the works it runs, or is still the one it was asked beside and every work it runs still
+    /// waits for the turn.
+    fn withdraw_ahead(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
+        let turns = self.turns();
+        let stale: Vec<(WorkNumber, Event)> = (self.works.unsettled())
+            .filter(|held| held.standing == Standing::Going)
+            .filter_map(|held| {
+                let asked = held.ahead.as_ref()?;
+                let turn = turns.get(&held.item.project);
+                let waits = |number: &WorkNumber| {
+                    (self.works.get(number)).is_some_and(|held| {
+                        held.standing == Standing::Going
+                            && matches!(held.turned.now(), Some(turn::Stood::Wants { passed_over: false, .. }))
+                    })
+                };
+                let kept = turn.is_some_and(|turn| {
+                    turn.starts_with(&asked.next) || (*turn == asked.turn && asked.next.iter().all(waits))
+                });
+                let event = ahead::write(&held.flow, None).filter(|_| !kept)?;
+                Some((held.head.number, event))
+            })
+            .collect();
+        let mut todos = Vec::new();
+        for (number, event) in stale {
+            let lot = (self.works.get(&number))
+                .and_then(|held| turns.get(&held.item.project).cloned())
+                // default: a project where no work holds or wants the turn has no lot that keeps any from it.
+                .unwrap_or_default();
+            todos.extend(self.step_listing(now, number, event, &lot, true)?);
+        }
+        Ok(todos)
+    }
+
+    /// The works the early run the work asks for names, its own among them, each with its item and its records as kept:
+    /// what the engine's act that starts the runs reads of them. None where it asks for none.
+    pub fn ahead_works(&self, work: WorkNumber) -> BTreeMap<WorkNumber, (ItemNumber, Arc<Work>)> {
+        let Some(asked) = self.works.get(&work).and_then(|held| held.ahead.as_ref()) else {
+            return BTreeMap::new();
+        };
+        (asked.turn.iter().chain(&asked.next))
+            .filter_map(|number| {
+                let held = self.works.whole(number)?;
+                Some((*number, (held.item.number, Arc::new(held.work.clone()))))
+            })
+            .collect()
+    }
+
     /// The work of the project that merges first, where one does; the earliest where the records of two say so.
     fn first_of(&self, project: Option<&str>) -> Option<WorkNumber> {
         (self.works.unsettled())
@@ -8839,6 +8963,8 @@ impl Driver {
         let mut todos = Vec::new();
         let mut looked = BTreeSet::new();
         let mut checked_again: BTreeSet<Vec<WorkNumber>> = BTreeSet::new();
+        // Before any list of a new lot is written, so that a work of it cancels its runs before its check begins.
+        todos.extend(self.withdraw_ahead(now)?);
         loop {
             let again = (self.turns().into_values()).find(|lot| !checked_again.contains(lot) && self.checks_again(lot));
             if let Some(lot) = again {
@@ -8871,7 +8997,13 @@ impl Driver {
                 break;
             };
             looked.insert(number);
+            // A lot no work of which holds its list yet is given the turn now.
+            let new = !matches!(event, Event::Look)
+                && (lot.iter()).all(|n| self.works.get(n).is_none_or(|held| held.lot.as_ref() != Some(&lot)));
             todos.extend(self.step_listing(now, number, event, &lot, true)?);
+            if new {
+                todos.extend(self.run_ahead(now, &lot)?);
+            }
         }
         Ok(todos)
     }
@@ -9302,6 +9434,7 @@ impl Held {
                 turned: Turned::default(),
                 lot: None,
                 lot_at: None,
+                ahead: None,
                 anew: false,
                 can_drain: false,
                 checking: None,
@@ -9578,6 +9711,7 @@ impl Held {
             Some((list, at)) => (Some(list), Some(at)),
             None => (None, None),
         };
+        self.ahead = ahead::asked(&self.flow, &self.work)?;
         self.checking = (decision.as_ref())
             .filter(|_| self.standing == Standing::Going && self.on.installed())
             .and_then(|decision| lot::checking(&self.flow, &self.work, decision));

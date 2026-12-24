@@ -27,7 +27,7 @@ While the agents' wait lasts, the engine checks the outside under the account wh
 - rejected: an agent proposed trying a service's error again after half a minute, then twice as long each time, pausing after two tries; the owner rejected it, because an overload should be tried again soon, then less and less often, never more than five minutes apart.
 
 ### decision a-failure-of-the-connection-is-told-by-its-shape-and-held
-The engine tells a connection failure by the shape of what git, gh and curl say where the host gave no answer, and holds the act, asking again after a wait, where it is reached; no pause counts it.
+The engine tells a connection failure by the shape of what git, gh and curl say with no answer from the host, and holds the act, save an early run's, asking again where reached; no pause counts it.
 - replaced: Telling a failure of the connection only by a list of its words was on main; the owner changed it, because four failures (too slow, a connection cut early, a handshake that timed out, a reset) paused works for the owner, and each new wording would pause one again.
 - replaced: A failure of the connection that no act told, counted as one in passing and pausing the work at the ninth in a row, was on main; the owner changed it, because the owner may be away, and the work should go on by itself once the network is back.
 

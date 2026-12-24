@@ -85,6 +85,11 @@ pub(crate) struct Stop {
     /// a merge that is not among them is new to the project, and is judged by the limit for one test unless it is
     /// already over it on the head of main ([`Stop::is_known`]). Empty where none was given.
     known_tests: Arc<BTreeSet<NamedTest>>,
+    /// What the work's latest early run is of, where it has one.
+    early: Option<Arc<crate::host::Early>>,
+    /// The runs started early that are of what this round's verdict judges, which the check waits for before it asks
+    /// for its own run of the same workflow.
+    follows: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
@@ -239,6 +244,8 @@ impl Stop {
             fast_usual: Arc::default(),
             queue_lines: Arc::default(),
             known_tests: Arc::default(),
+            early: None,
+            follows: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
@@ -272,6 +279,8 @@ impl Stop {
             fast_usual: self.fast_usual.clone(),
             queue_lines: self.queue_lines.clone(),
             known_tests: self.known_tests.clone(),
+            early: self.early.clone(),
+            follows: self.follows.clone(),
             red_on_main: self.red_on_main.clone(),
             red_checks_on_main: self.red_checks_on_main.clone(),
             known_on_main: self.known_on_main.clone(),
@@ -434,6 +443,34 @@ impl Stop {
     /// worst waits of earlier hours; none where the machine has none.
     pub(crate) fn queue_line(&self, machine: &str) -> Option<u64> {
         self.queue_lines.get(machine).copied()
+    }
+
+    /// The stop, which gives the host what the work's latest early run is of.
+    pub(crate) fn set_early(&mut self, early: Option<crate::host::Early>) {
+        self.early = early.map(Arc::new);
+    }
+
+    pub(crate) fn early(&self) -> Option<Arc<crate::host::Early>> {
+        self.early.clone()
+    }
+
+    pub(crate) fn set_follows(&mut self, runs: Vec<crate::host::EarlyRun>) {
+        self.follows = Arc::new(Mutex::new(runs));
+    }
+
+    /// The early run of the workflow that the check waits for, where there is one.
+    pub(crate) fn follows(&self, workflow: &str) -> Option<crate::host::EarlyRun> {
+        // default: a poisoned lock is taken as it is, since each change to the list is one assignment or `retain`.
+        let follows = self.follows.lock().unwrap_or_else(PoisonError::into_inner);
+        follows.iter().find(|run| run.workflow == workflow).cloned()
+    }
+
+    /// Ends the wait for the early run of the workflow, so that no later run of the workflow that the round asks for
+    /// waits for it again.
+    pub(crate) fn followed(&self, workflow: &str) {
+        // default: a poisoned lock is taken as it is, since each change to the list is one assignment or `retain`.
+        let mut follows = self.follows.lock().unwrap_or_else(PoisonError::into_inner);
+        follows.retain(|run| run.workflow != workflow);
     }
 
     /// The stop, which gives the host the tests the project's merged checks have.

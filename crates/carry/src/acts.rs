@@ -43,6 +43,10 @@ use tokio::sync::{Mutex, MutexGuard, Notify};
 use work::{Handed, Question, Said, Spent, Work};
 
 mod adopt;
+mod ahead;
+#[cfg(test)]
+#[path = "acts/tests/ahead.rs"]
+mod ahead_tests;
 mod answering;
 mod completion;
 #[cfg(test)]
@@ -748,6 +752,7 @@ impl<H: Host> Inner<H> {
                     }
                 }
             }
+            "ahead" => self.run_ahead(round, &host, &branch, &outputs, stop).await,
             "start" => {
                 let started = start(project, &host, &branch, &self.repository, stop).await?;
                 looking().tell(&started.place, teller, false).await?;
@@ -817,6 +822,7 @@ impl<H: Host> Inner<H> {
                     teller.outside_wrote_for_round(block, said);
                     new
                 };
+                stop.set_early(ahead::kept(round, words.ahead.as_ref())?);
                 // A work listed in a lot of more than one takes its step in it; one alone is checked by itself.
                 let listed = lot::list_of(&round.flow, &round.kept)?;
                 let list = listed.as_ref().map(|(_, list)| list.as_slice());
@@ -1667,9 +1673,17 @@ pub(crate) async fn check(
     };
     checked.made = true;
     let entry = LotEntry::new(branch, head, checked.commit.clone());
+    // Each work of a lot brings its own early run before its commit, so that the last reads all of them.
+    let early = stop.early().map(|early| (*early).clone());
+    if let (Some(lot), Some(early)) = (lot, &early) {
+        lot.gather.set(|shared| shared.early.insert(lot.at, early.clone()));
+    }
     // The verdict and the commit the host judged in full.
     let judged = match lot {
         None => {
+            let early: Vec<_> = early.into_iter().collect();
+            let commits = std::slice::from_ref(&entry);
+            ahead::follow(host, project, repository, (commits, &checked.main), &early, stop).await?;
             let judged = lot_verdict(
                 host,
                 branch,
@@ -1685,6 +1699,8 @@ pub(crate) async fn check(
             lot.gather.set(|shared| shared.entries.insert(lot.at, entry));
             if lot.last() {
                 let entries: Vec<_> = lot.gather.read(|shared| shared.entries.values().cloned().collect());
+                let early: Vec<_> = lot.gather.read(|shared| shared.early.values().cloned().collect());
+                ahead::follow(host, project, repository, (&entries, &checked.main), &early, stop).await?;
                 let judged = lot_verdict(host, branch, &entries, &checked.main, (asking, repository), stop).await?;
                 if let Some(judged) = &judged {
                     lot.gather.set(|shared| shared.judged = Some(judged.clone()));

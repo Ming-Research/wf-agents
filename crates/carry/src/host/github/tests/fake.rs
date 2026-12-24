@@ -44,6 +44,10 @@ struct Kept {
     refuses_reads: Option<String>,
     /// Why the list of every open pull request is refused, where it is.
     refuses_listing: Option<String>,
+    /// A workflow and why one read of its runs is refused, once the next run by hand has been asked for.
+    refuses_runs_next: Option<(String, String)>,
+    /// The workflow and why the next read of its runs is refused.
+    refuses_runs_once: Option<(String, String)>,
     /// Why the read of one pull request by its number is refused, where it is.
     refuses_pull: Option<String>,
     /// The attempt GitHub says a run by hand is, by its workflow and by how many runs of the same workflow on the same
@@ -103,6 +107,8 @@ struct Kept {
     refuses_log: Option<String>,
     /// Whether GitHub lists none of the runs by hand, though it took them.
     hides_runs: bool,
+    /// The number of the first run by hand GitHub does not list yet, where the latest are not listed.
+    unlisted_from: Option<usize>,
     /// Why listing the runs by hand of a workflow is refused, where it is.
     refuses_runs: Option<String>,
     held_run_list: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
@@ -676,6 +682,17 @@ impl Fake {
         self.kept().hides_runs = true;
     }
 
+    /// Lists none of the runs by hand asked for from now on, until [`Fake::lists_runs`]: GitHub lists a run moments
+    /// after it takes it.
+    pub(crate) fn hide_later_runs(&self) {
+        let mut kept = self.kept();
+        kept.unlisted_from = Some(kept.runs.len());
+    }
+
+    pub(crate) fn lists_runs(&self) {
+        self.kept().unlisted_from = None;
+    }
+
     /// Refuses to give the log of any job, with these words, until it is told otherwise.
     pub(crate) fn refuse_log(&self, why: Option<&str>) {
         self.kept().refuses_log = why.map(str::to_string);
@@ -861,6 +878,10 @@ impl Fake {
     }
 
     /// Refuses the list of every open pull request, with these words.
+    pub(crate) fn refuse_runs_after_dispatch(&self, workflow: &str, why: &str) {
+        self.kept().refuses_runs_next = Some((workflow.to_string(), why.to_string()));
+    }
+
     pub(crate) fn refuse_listing(&self, why: &str) {
         self.kept().refuses_listing = Some(why.to_string());
     }
@@ -1363,12 +1384,19 @@ impl Api for Fake {
             let _ = finish.await;
         }
         let mut kept = self.kept();
+        if (kept.refuses_runs_once.as_ref()).is_some_and(|(of, _)| of == workflow)
+            && let Some((_, why)) = kept.refuses_runs_once.take()
+        {
+            return Err(answered(&why));
+        }
         if let Some(why) = &kept.refuses_runs {
             return Err(answered(why));
         }
         kept.look_at_runs();
         let hidden = kept.hides_runs;
-        let listed: Vec<Run> = (kept.runs.iter().rev())
+        // default: every run is listed where none is hidden.
+        let shown = kept.unlisted_from.unwrap_or(kept.runs.len());
+        let listed: Vec<Run> = (kept.runs.iter().take(shown).rev())
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
             .map(|d| d.run.clone())
             .collect();
@@ -1576,6 +1604,9 @@ impl Api for Fake {
         self.kept().calls.push("dispatch");
         let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
         let mut kept = self.kept();
+        if let Some(next) = kept.refuses_runs_next.take() {
+            kept.refuses_runs_once = Some(next);
+        }
         kept.asked.push(Asked::Dispatch {
             workflow: workflow.to_string(),
             branch: branch.to_string(),
