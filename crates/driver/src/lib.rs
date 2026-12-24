@@ -899,6 +899,10 @@ pub struct Driver {
     /// outside says, kept in memory: a driver opened on the store is told it again by the reading of each project's
     /// declaration the engine makes as it starts, and a lot that holds the turn stands meanwhile whatever its size.
     lot_most: BTreeMap<String, usize>,
+    /// The lots, by their lists, that the driver found as it opened with a round of their check under way and a listed
+    /// work merged or merging: they are not listed anew while a work of them may still be merging, so that the merges
+    /// go on, and then are listed without the works that have merged ([`Driver::list_without_merged`]).
+    merging_apart: BTreeSet<Vec<WorkNumber>>,
     /// The projects whose declaration last read usable names workflows to run ahead
     /// ([`flow::agents::Declaration::runs_ahead`]). What the outside says, kept in memory as `lot_most` is.
     runs_ahead: BTreeSet<String>,
@@ -2127,6 +2131,7 @@ impl Driver {
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
+            merging_apart: BTreeSet::new(),
             runs_ahead: BTreeSet::new(),
             test_limit: BTreeMap::new(),
             ticked: None,
@@ -2317,13 +2322,21 @@ impl Driver {
             // A round of a lot's check given again while another work of the lot is past its check would wait for what
             // no round under way gives again: the list is written anew into each work of such a lot first, which stops
             // the lot's rounds under way instead of giving them again (decision a-lot-is-a-datum-the-engine-writes).
+            // The works before a failed lot's first failing one merge while the others are still in their check: such a
+            // lot is listed anew only once no merge of it is under way, as a lot of its own would be given the turn
+            // beside them, and a merge stopped part way may have landed.
+            driver.merging_apart = (driver.turns().into_values())
+                .filter(|lot| driver.merges_apart(lot))
+                .collect();
             let apart: Vec<Vec<WorkNumber>> = (driver.turns().into_values())
-                .filter(|lot| driver.checked_apart(lot))
+                .filter(|lot| !driver.merging_apart.contains(lot) && driver.checked_apart(lot))
                 .collect();
             let mut stopped = Vec::new();
             for lot in apart {
                 stopped.extend(driver.check_again(now, &lot, false)?);
             }
+            // Where its merges are over already, a lot that merges apart is listed at once, before its rounds are given.
+            stopped.extend(driver.list_without_merged(now)?);
             // What was to be done is worked out before the works are looked at: looking adds to it. The stops of the
             // lots checked again are among it.
             let mut todos = driver.pending();
@@ -8577,6 +8590,43 @@ impl Driver {
         stands(|check| check == lot::Check::UnderWay) && stands(|check| check == lot::Check::Past)
     }
 
+    /// Whether a work of this lot, holding its list, has a round of the lot's check under way while a work the list
+    /// names has merged or may be merging: as the driver opens, the round under way would wait for the entry of a work
+    /// whose round of the check is not given again.
+    fn merges_apart(&self, lot: &[WorkNumber]) -> bool {
+        let checking = (lot.iter()).filter_map(|number| self.works.get(number)).any(|held| {
+            held.standing == Standing::Going
+                && held.lot.as_deref() == Some(lot)
+                && (held.checking).is_some_and(|checking| checking.check == lot::Check::UnderWay)
+        });
+        checking
+            && (lot.iter())
+                .filter_map(|number| self.works.seen(number))
+                .any(|seen| seen.brief().standing == Standing::Ended(End::Merged) || seen.gone().merge_may_have_landed)
+    }
+
+    /// Writes into each work still going of a lot [`Driver::merges_apart`] found the list without the works that have
+    /// merged, once no work of it holds the turn with a merge request that may be on main, and gives what is to be done.
+    fn list_without_merged(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
+        let mut todos = Vec::new();
+        for lot in self.merging_apart.clone() {
+            let going =
+                |number: &WorkNumber| (self.works.going(number)).filter(|held| held.standing == Standing::Going);
+            let merging = (lot.iter()).filter_map(going).any(|held| {
+                matches!(held.turned.now(), Some(turn::Stood::Holds { .. })) && held.work.merge_may_have_landed()
+            });
+            if merging {
+                continue;
+            }
+            let left: Vec<WorkNumber> = (lot.iter())
+                .filter(|number| going(number).is_some_and(|held| !held.work.merge_may_have_landed()))
+                .copied()
+                .collect();
+            todos.extend(self.write_list_anew(now, &lot, &left, true)?);
+        }
+        Ok(todos)
+    }
+
     /// The lot that has the turn to check and merge in the project, in the order its commits are made ([`lot::choose`]),
     /// as the works of the project stand and as many as its declaration lets be in one lot: none where no work of it
     /// holds or wants the turn.
@@ -8966,6 +9016,7 @@ impl Driver {
         let mut checked_again: BTreeSet<Vec<WorkNumber>> = BTreeSet::new();
         // Before any list of a new lot is written, so that a work of it cancels its runs before its check begins.
         todos.extend(self.withdraw_ahead(now)?);
+        todos.extend(self.list_without_merged(now)?);
         loop {
             let again = (self.turns().into_values()).find(|lot| !checked_again.contains(lot) && self.checks_again(lot));
             if let Some(lot) = again {
@@ -9019,6 +9070,19 @@ impl Driver {
     /// written yet and past its check keeps its check from beginning too: the rounds begin as the works are looked at
     /// once all are written. Where `slot`, a slot may be given.
     fn check_again(&mut self, now: Time, lot: &[WorkNumber], slot: bool) -> Result<Vec<Todo>, Fault> {
+        self.write_list_anew(now, lot, lot, slot)
+    }
+
+    /// [`Driver::check_again`], writing `list` into each work of `lot` that has not ended and holds it.
+    fn write_list_anew(
+        &mut self,
+        now: Time,
+        lot: &[WorkNumber],
+        list: &[WorkNumber],
+        slot: bool,
+    ) -> Result<Vec<Todo>, Fault> {
+        // Listed anew for whatever reason, the lot no longer waits to be listed without its merged works.
+        self.merging_apart.remove(lot);
         let mut todos = Vec::new();
         let (first, rest): (Vec<WorkNumber>, Vec<WorkNumber>) = lot.iter().partition(|number| {
             (self.works.get(number).and_then(|held| held.checking))
@@ -9027,11 +9091,11 @@ impl Driver {
         for number in first.iter().chain(&rest) {
             let Some(event) = (self.works.get(number))
                 .filter(|held| held.standing == Standing::Going && held.lot.as_deref() == Some(lot))
-                .and_then(|held| lot::write(&held.flow, lot))
+                .and_then(|held| lot::write(&held.flow, list))
             else {
                 continue;
             };
-            todos.extend(self.step_listing(now, *number, event, lot, slot)?);
+            todos.extend(self.step_listing(now, *number, event, list, slot)?);
         }
         Ok(todos)
     }

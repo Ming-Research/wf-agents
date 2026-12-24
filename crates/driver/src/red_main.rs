@@ -1339,6 +1339,29 @@ mod tests {
         );
     }
 
+    // The work that completes the works before a failed lot's first failing one keeps a reading of each full workflow
+    // under its own asking, the one the search ran among them: its merge is one check of them all, and ends a red.
+    #[test]
+    fn workflows_read_apart_under_one_asking_on_the_checked_commit_are_one_merged_check() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut found = work_of(80);
+        says(&mut found, 1, "main at A");
+        check(&mut found, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
+        let mut fixer = merged_fix(&[("t", true)], vec![job("test", true, false)]);
+        let mut searched = with_jobs(
+            reading("run/2/round/1", Source::Full, "F", &[]),
+            vec![job("proof", true, false)],
+        );
+        searched.workflow = "slow.yml".to_string();
+        push(&mut fixer, 31, searched);
+        let check = crate::timed::Merge::of(WorkNumber(2), &fixer).expect("the merged work has a check");
+        let jobs: Vec<&str> = check.jobs.keys().map(String::as_str).collect();
+        assert_eq!(jobs, ["ci.yml:test", "slow.yml:proof"]);
+        says(&mut found, 45, "main at M");
+        let red = red_of(&[member(1, &found, &block, false), member(2, &fixer, &block, true)]);
+        assert_eq!(red, None);
+    }
+
     // A merge's pass is read where the test is red when the merge is made, or where the merge landed the head main has: a
     // pass of one made while the test is not red is no head it last passed on. Fails where the head of that merge is
     // given as the one the red came in after.

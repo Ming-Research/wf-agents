@@ -303,6 +303,41 @@ pub struct Verdict {
     /// The part of the check that failed the commit by its own change, which a search of a lot judges alone on the
     /// commits before it ([`lot_verdict`]); none where the commit passed or is held.
     pub part: Option<Part>,
+    /// How long each full workflow the verdict was judged by took, in milliseconds from its first job created to its
+    /// last job ended, by the workflow's file; none for a workflow no run of which says it.
+    pub took: std::collections::BTreeMap<String, u64>,
+}
+
+/// What the verdict on a lot whose last commit failed says to the judging of the works before the first that fails
+/// ([`Host::complete`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Found<'a> {
+    /// The verdict on the lot's last commit.
+    pub last: &'a Verdict,
+    /// The verdict of the search on the commit of the work before the first that fails, which passed.
+    pub before: &'a Verdict,
+    /// The work and the asking the search's runs were asked for by.
+    pub searched: (WorkNumber, Asking),
+}
+
+/// [`Host::complete`] of a host whose whole check is the check command, which each step of the search ran whole: the
+/// step's verdict is the one asked for.
+pub(crate) fn completed_by_the_step(found: Found<'_>) -> Completion {
+    match found.last.part {
+        None | Some(Part::Whole) => Completion::Judged(Box::new(found.before.clone())),
+        Some(_) => Completion::Unrun,
+    }
+}
+
+/// What came of judging the works before the first that fails ([`Host::complete`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Completion {
+    /// The whole check's verdict on their last commit.
+    Judged(Box<Verdict>),
+    /// Their last commit was not judged by the whole check, as where that would take as long as checking them again.
+    Unrun,
+    /// The host was told to stop.
+    Stopped,
 }
 
 /// What a host found of the budgets the project gives the steps its commands took, each as a line in the words of the
@@ -429,6 +464,9 @@ pub struct LotVerdict {
     pub red: Option<(usize, Verdict)>,
     /// How many commits before the last were judged to find the first that fails.
     pub steps: u32,
+    /// Where the first commit that fails is not the first of the lot: the search's verdict on the commit before it,
+    /// which passed.
+    pub before: Option<Verdict>,
 }
 
 /// The search for the first of a lot's commits that fails, knowing that the last fails, among the commits before the
@@ -541,6 +579,7 @@ pub(crate) async fn lot_verdict(
             last,
             red: None,
             steps: 0,
+            before: None,
         }));
     }
     // default: a host that names no part of what failed is judged whole on the commits before, which runs everything that
@@ -548,6 +587,7 @@ pub(crate) async fn lot_verdict(
     let part = last.part.clone().unwrap_or(Part::Whole);
     let mut search = Search::of(works.len());
     let mut failing = std::collections::BTreeMap::from([(works.len() - 1, last.clone())]);
+    let mut passing = std::collections::BTreeMap::new();
     loop {
         let places = search.next(host.judges_together());
         if places.is_empty() {
@@ -591,6 +631,7 @@ pub(crate) async fn lot_verdict(
                 held.insert(at, judged);
             } else {
                 came.push((at, Came::Passed));
+                passing.insert(at, judged);
             }
         }
         if let Some(judged) = search.judged(&came).and_then(|at| held.remove(&at)) {
@@ -598,6 +639,7 @@ pub(crate) async fn lot_verdict(
                 last: judged,
                 red: None,
                 steps: search.steps(),
+                before: None,
             }));
         }
     }
@@ -608,6 +650,7 @@ pub(crate) async fn lot_verdict(
         last,
         red: Some((at, red)),
         steps: search.steps(),
+        before: at.checked_sub(1).and_then(|before| passing.remove(&before)),
     }))
 }
 
@@ -658,6 +701,21 @@ pub trait Host: Send + Sync + 'static {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send;
+
+    /// The whole check's verdict on the last commit of `manifest`, the works of a failed lot before the first that
+    /// fails, which `branch`, the last of them, asks for by `asking`: where it passes, they land without being checked
+    /// again. A host that judged the whole check on each step of the search has that verdict already.
+    #[allow(clippy::too_many_arguments)]
+    fn complete(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        found: Found<'_>,
+        asking: Asking,
+        repository: &Mutex<()>,
+        stop: &mut Stop,
+    ) -> impl Future<Output = Result<Completion, Failed>> + Send;
 
     /// Whether a commit a merge of a work lands has the work's head as a parent beside main's, as the project's merge
     /// method says.
@@ -1085,6 +1143,21 @@ impl<H: Host> Host for Arc<H> {
 
     fn judges_together(&self) -> bool {
         (**self).judges_together()
+    }
+
+    async fn complete(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        found: Found<'_>,
+        asking: Asking,
+        repository: &Mutex<()>,
+        stop: &mut Stop,
+    ) -> Result<Completion, Failed> {
+        (**self)
+            .complete(branch, manifest, settings, found, asking, repository, stop)
+            .await
     }
 
     async fn verdict(

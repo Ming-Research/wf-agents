@@ -1766,9 +1766,9 @@ CREATE TABLE declaration_readings (
 );
 
 -- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit
--- the merge landed on main (`commit_id`), both whole. Of a work checked in a lot whose last work it was not, `checked`
--- is its own commit, which the host judged with the lot's last commit, made on it (`lot_checks`), and has no run of its
--- own. Kept only where the two have the same tree, so that what the check found of the first holds of the second; a
+-- the merge landed on main (`commit_id`), both whole. Of a work that lands with others of its lot and is not the last
+-- of them, `checked` is its own commit, which the host judged with that last one's commit, made on it (`lot_checks`),
+-- and has no run of its own. Kept only where the two have the same tree, so that what the check found of the first holds of the second; a
 -- merge whose trees differ, or cannot be read, has no row.
 CREATE TABLE merges (
     work INTEGER NOT NULL REFERENCES works (number),
@@ -1820,7 +1820,9 @@ CREATE TABLE slot_holds (
 -- commit (`commit_id`, whole), the lot's last commit, which the host judged in full (`judged`, whole), how it came out
 -- for the lot (`passed`; `held` where what failed fails on main as well; `failed` where a commit of the lot failed
 -- first), the work whose commit was the first that failed (`red`, only where it came out `failed`), and how many
--- commits before the last were judged to find it (`steps`). A work checked alone is a lot of one.
+-- commits before the last were judged to find it (`steps`). A work checked alone is a lot of one. Where the works
+-- before a lot's first failing one pass the whole check on the last of their commits, each of them keeps the row of that
+-- verdict alone: `works` are those works, `judged` that commit and `outcome` `passed`.
 CREATE TABLE lot_checks (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,

@@ -1118,3 +1118,43 @@ fn a_check_that_hands_in_where_main_moved_while_another_round_of_its_lot_is_unde
     assert_eq!(kept_from(&h, a), Some(b));
     assert_eq!(begun_sorted(&h.stops(b)), [(a, "check"), (b, "check")]);
 }
+
+// The engine stops and starts again while the works before a lot's first failing one have merged and that one's check is
+// under way, waiting to hand in: the round given again would wait for what the merged work's round came to, which is
+// not given again. Opened again, the driver writes into the works still going a list without the merged one, which
+// stops the round, and the check runs again on that list. Fails where the lot keeps its list, so that the round waits
+// for a work that has ended.
+#[test]
+fn a_driver_opened_again_after_the_works_before_the_failing_one_merged_lists_the_others_without_them() {
+    let (mut h, added, _) = due(2, 2);
+    let (a, b) = (added[0].1, added[1].1);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    h.returns(a, support::hands_in(&[("merged", None)]));
+    let todos = h.reopen();
+    assert_eq!(stopped(&todos), [b]);
+    assert_eq!(lists(&h, b), [listed(&[a, b]), listed(&[b])]);
+    declare(&mut h, 2);
+    assert_eq!(begun(&h.stops(b)), [(b, "check")]);
+}
+
+// The engine stops and starts again while the merge of the work before a lot's first failing one has sent its request
+// and that one's check is under way. Opened again, the driver keeps the lot's list while the merge may be on main: no
+// round is stopped, and the work waiting outside the lot is given no turn beside it. Once the merge has handed in, the
+// other work of the lot is listed alone and its check runs again. Fails where the restart writes the list anew, which
+// stops the merge part way, or lists the failing work apart while the merge goes on, so that two lots hold the turn.
+#[test]
+fn a_driver_opened_again_while_the_works_before_the_failing_one_merge_lets_them_merge_first() {
+    let (mut h, added, _) = due(3, 2);
+    let (a, b, c) = (added[0].1, added[1].1, added[2].1);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    h.on(a, sent());
+    let todos = h.reopen();
+    assert_eq!(stopped(&todos), Vec::<WorkNumber>::new());
+    assert_eq!(begun_sorted(&todos), [(a, "land"), (b, "check")]);
+    assert_eq!(lists(&h, b), [listed(&[a, b])]);
+    declare(&mut h, 2);
+    assert_eq!(kept_from(&h, c), Some(a));
+    let todos = h.returns(a, support::hands_in(&[("merged", None)]));
+    assert_eq!(stopped(&todos), [b]);
+    assert_eq!(lists(&h, b), [listed(&[a, b]), listed(&[b])]);
+}

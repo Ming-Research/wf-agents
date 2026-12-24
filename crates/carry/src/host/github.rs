@@ -93,8 +93,8 @@ pub use machines::Machines;
 pub use nightly::{Keeping, NIGHTLY_EVERY, Nightly, Starts};
 
 use super::{
-    Asking, Branch, Ended, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
-    commit_to_run, continuing,
+    Asking, Branch, Completion, Ended, Failed, Found, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready,
+    ToRun, Verdict, commit_to_run, continuing,
 };
 use crate::git::{self, With};
 use crate::held::Stop;
@@ -817,6 +817,7 @@ impl<A: Api> GitHub<A> {
         part: &Part,
         asking: Asking,
         tail: bool,
+        reads: Option<fast::SearchRuns<'_>>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
         let commit = manifest.tail();
@@ -842,6 +843,7 @@ impl<A: Api> GitHub<A> {
             runs: fast::Runs::Own,
             given,
             lot_input: lot_input.as_ref(),
+            reads,
         };
         let Some(fast::Judgment { mut verdict, runs }) = self.judge_part(request, manifest.base, part, stop).await?
         else {
@@ -863,6 +865,18 @@ impl<A: Api> GitHub<A> {
         let _ = self.api.delete(&checking).await;
         Ok(Some(verdict))
     }
+}
+
+/// Whether the search ran each full workflow that failed the last commit (`red`) on the step's commit, and each other
+/// declared one took less on the last commit than the longest of those took on the step.
+fn rest_is_shorter(declared: &[String], red: &[String], last: &Verdict, before: &Verdict) -> bool {
+    // What the step took and not what the last commit did, where a job that failed it may have been run again, so that
+    // its time runs from the first attempt's start to the last's end.
+    let longest = red.iter().filter_map(|workflow| before.took.get(workflow)).max();
+    red.iter().all(|workflow| before.took.contains_key(workflow))
+        && (declared.iter())
+            .filter(|workflow| !red.contains(workflow))
+            .all(|workflow| (last.took.get(workflow)).is_some_and(|took| Some(took) < longest))
 }
 
 impl<A: Api> Host for GitHub<A> {
@@ -1022,7 +1036,8 @@ impl<A: Api> Host for GitHub<A> {
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        self.judged(branch, manifest, given, part, asking, false, stop).await
+        self.judged(branch, manifest, given, part, asking, false, None, stop)
+            .await
     }
 
     /// The whole check on the last commit of a lot, which a merge of the lot lands ([`GitHub::judged`]), and where the
@@ -1036,8 +1051,47 @@ impl<A: Api> Host for GitHub<A> {
         _: &tokio::sync::Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        self.judged(branch, manifest, given, &Part::Whole, asking, true, stop)
+        self.judged(branch, manifest, given, &Part::Whole, asking, true, None, stop)
             .await
+    }
+
+    /// Where full workflows alone failed the lot's last commit, the search ran them whole on the commit before the first
+    /// failing one, so the whole check of that commit needs only the others: it is judged as a lot's last commit is,
+    /// reading the search's runs, where each of the others took less on the lot's last commit than the longest of those
+    /// that failed it took on the step, which is about what checking the works again would take. Where only
+    /// tests and checks run by name failed, no full workflow is known to have passed on the commit; and where the whole
+    /// check failed, as by the time its tests took, nothing of it is left out: neither is judged here.
+    async fn complete(
+        &self,
+        branch: &Branch<'_>,
+        manifest: super::Manifest<'_>,
+        given: &Self::CheckSettings,
+        found: Found<'_>,
+        asking: Asking,
+        _: &tokio::sync::Mutex<()>,
+        stop: &mut Stop,
+    ) -> Result<Completion, Failed> {
+        let Some(Part::Workflows(red)) = &found.last.part else {
+            return Ok(Completion::Unrun);
+        };
+        // default: where no full workflow can run, the works before are not judged, and are checked again, which says why.
+        let Ok(full) = self.full_role(given.ci.as_ref())? else {
+            return Ok(Completion::Unrun);
+        };
+        if !rest_is_shorter(&full.workflows, red, found.last, found.before) {
+            return Ok(Completion::Unrun);
+        }
+        let (work, searched) = found.searched;
+        let reads = fast::SearchRuns {
+            work,
+            asking: searched,
+            workflows: red,
+        };
+        let judged = self.judged(branch, manifest, given, &Part::Whole, asking, true, Some(reads), stop);
+        Ok(match judged.await? {
+            Some(verdict) => Completion::Judged(Box::new(verdict)),
+            None => Completion::Stopped,
+        })
     }
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {
@@ -1552,6 +1606,7 @@ impl<A: Api> GitHub<A> {
                 runs: fast::Runs::Own,
                 given: &given,
                 lot_input: None,
+                reads: None,
             };
             let pushed = tokio::sync::Notify::new();
             let stop = &*stop;

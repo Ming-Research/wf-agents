@@ -1,5 +1,6 @@
 //! The lot of a project: the works checked and merged together, their commits made one on another and the full
-//! workflows run on the last alone, as the project's declaration lets as many as `lot_most` be (decision
+//! workflows run on the last alone, and where it fails on the last of the works before the first failing one, which may
+//! then merge without the others, as the project's declaration lets as many as `lot_most` be (decision
 //! a-project-checks-and-merges-a-lot-at-a-time, and decision a-lot-is-a-datum-the-engine-writes). Which works make the
 //! lot that has the project's turn is worked out by the driver alone, which sees every work, from how each stands as to
 //! the turn ([`choose`]); the list is written into each work of the lot, in the block of the flow whose source is
@@ -288,6 +289,12 @@ impl Stands {
 /// alone, or none while it does not want the turn. A work that cannot
 /// be listed with others makes a lot of its own: none is put in a lot with it, and where it has waited longer than the
 /// next work to be put in, the filling stops at it, so that it keeps its place and takes the turn alone next.
+///
+/// While a work the list names holds the turn with a merge request that may be on main, the list stands as it is: the
+/// works before a failed lot's first failing one merge while others of it have not, and a list written meanwhile would
+/// name works that merge and give no round of its check, which the others' rounds would wait for. A work that leaves
+/// with a merge request of its own that may be on main, as one of a push with no answer that the engine then pauses, is
+/// not such an other: the list is made anew without it, so that the merge of those left does not wait for it.
 pub(crate) fn choose(works: &[Stands], most: usize, first: Option<WorkNumber>) -> Option<Vec<WorkNumber>> {
     let of = |number: WorkNumber| works.iter().find(|w| w.number == number);
     let listable = |number: WorkNumber| of(number).is_none_or(|w| w.listable);
@@ -308,7 +315,12 @@ pub(crate) fn choose(works: &[Stands], most: usize, first: Option<WorkNumber>) -
     let standing = !current.is_empty()
         && (current.iter()).all(|n| stays(*n) || held(*n) || of(*n).is_some_and(|w| w.landed))
         && holders.iter().all(|w| current.contains(&w.number));
-    if standing {
+    // A work listed alone, as one whose flow has no block of the lot, is not listable either: nothing is added to it.
+    let merging = (current.iter()).any(|n| of(*n).is_some_and(|w| w.holds() && !w.listable))
+        // default: a work the choice reads nothing of has no merge request it could read as unanswered.
+        && (current.iter()).all(|n| stays(*n) || held(*n) || of(*n).is_none_or(|w| w.landed || w.listable))
+        && holders.iter().all(|w| current.contains(&w.number));
+    if standing || merging {
         return Some(current);
     }
     let mut lot: Vec<WorkNumber> = current.iter().copied().filter(|n| stays(*n)).collect();

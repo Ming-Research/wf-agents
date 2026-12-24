@@ -436,6 +436,7 @@ async fn the_merge_on_the_local_host() {
             &branch(&place),
             Some(&checked),
             &Held::new(()),
+            &|| {},
             &mut crate::held::Stop::never(),
         ),
     )
@@ -516,6 +517,7 @@ async fn unchecked_merge_after(before: impl FnOnce(&Path)) -> Vec<Made> {
             &branch(&place),
             None,
             &Held::new(()),
+            &|| {},
             &mut crate::held::Stop::never(),
         ),
     )

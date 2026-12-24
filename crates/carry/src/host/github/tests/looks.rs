@@ -66,6 +66,7 @@ async fn a_call_withdrawn_after_the_lookup_starts_no_run() {
         runs: super::super::fast::Runs::Own,
         given: &given,
         lot_input: None,
+        reads: None,
     };
     let held: Held<u8, ()> = Held::new();
     let stop = held.hold(1, ()).expect("held");
@@ -113,6 +114,7 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 runs: super::super::fast::Runs::Own,
                 given: no_given(),
                 lot_input: None,
+                reads: None,
             };
             let stop = Stop::never();
             let runs = host.fast_runs(fast, request, asked, &stop).await?.expect("not stopped");

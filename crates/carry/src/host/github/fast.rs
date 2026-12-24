@@ -111,6 +111,19 @@ pub(super) struct Request<'a> {
     pub(super) given: &'a Given,
     /// The manifest for the commit being judged, where the project accepts it.
     pub(super) lot_input: Option<&'a LotInput<'a>>,
+    /// Where the commit is the last of the works before a failed lot's first failing one, judged by the whole check: the
+    /// runs a step of the lot's search asked for on it, which are read in place of runs of its own. Its full workflows
+    /// are not run again for the time their tests took, which would take as long as the lot's next check.
+    pub(super) reads: Option<SearchRuns<'a>>,
+}
+
+/// The runs of full workflows a step of a lot's search asked for on a commit: by which work and asking, and of which
+/// workflows.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SearchRuns<'a> {
+    pub(super) work: WorkNumber,
+    pub(super) asking: Asking,
+    pub(super) workflows: &'a [String],
 }
 
 /// The test and check selections exactly as the fast workflow receives them.
@@ -816,6 +829,23 @@ impl Judgment {
             runs: Vec::new(),
         }
     }
+}
+
+/// How long each workflow's run in `ran` took, in milliseconds from its first job created to its last job ended, where
+/// its jobs say both.
+fn took(workflows: &[String], ran: &[Ran]) -> BTreeMap<String, u64> {
+    (workflows.iter().zip(ran))
+        .filter_map(|(workflow, one)| {
+            let began = one.jobs.iter().filter_map(|job| job.created).min()?;
+            let ended = (one.jobs.iter())
+                .filter_map(|job| {
+                    // default: a job whose wait GitHub does not say started as it was created.
+                    Some(job.created? + (job.queued.unwrap_or(0) + job.took?) * 1000)
+                })
+                .max()?;
+            Some((workflow.clone(), ended.saturating_sub(began)))
+        })
+        .collect()
 }
 
 /// The runs `ran` holds, each with the workflow it is of.
@@ -3050,17 +3080,24 @@ impl<A: Api> GitHub<A> {
     }
 
     fn call_for(&self, request: Request<'_>, workflow: &str, selection: Option<&Selection>) -> String {
+        let searched = (request.reads).filter(|read| {
+            matches!(request.runs, Runs::Own) && read.workflows.iter().any(|searched| searched == workflow)
+        });
+        let (work, asking, runs) = match searched {
+            Some(read) => (read.work, read.asking, Runs::Search),
+            None => (request.work, request.asking, request.runs),
+        };
         let mut name = format!(
             "work/{}/{}/workflow/{workflow}/commit/{}",
-            request.work.0,
-            request.asking.call_name(),
+            work.0,
+            asking.call_name(),
             request.commit
         );
         // The first run of the tests on the commit is named as it was before a run could be asked for again.
         if request.again > 0 {
             name.push_str(&format!("/again/{}", request.again));
         }
-        match request.runs {
+        match runs {
             Runs::Own => {}
             Runs::First => name.push_str("/first"),
             Runs::Search => name.push_str("/search"),
@@ -4087,6 +4124,7 @@ impl<A: Api> GitHub<A> {
         verdict.notes.extend(flaky.iter().cloned());
         verdict.observations = flaky;
         verdict.budgets = budgets_of(check, &ran);
+        verdict.took = took(&workflows, &ran);
         let slow = match given.ci.as_ref().and_then(Ci::test_limit_millis) {
             Some(limit) => Slow {
                 limit,
@@ -4111,6 +4149,13 @@ impl<A: Api> GitHub<A> {
                 let (failed, notes) = by_time(check, stop.merged_suites().samples, &judged);
                 verdict.notes.extend(notes);
                 by_history = failed;
+            }
+            // The whole check of the works before a lot's first failing one is not run again for time
+            // ([`Host::complete`]): past the history it has failed, and nothing more is asked for.
+            if by_history.is_some() && request.reads.is_some() {
+                verdict.part = Some(Part::Whole);
+                verdict.failed = by_history;
+                return Ok(Some(Judgment { verdict, runs }));
             }
             if by_history.is_some() && again_for_time.is_none() {
                 let first = ForTime {
@@ -4562,6 +4607,7 @@ impl<A: Api> GitHub<A> {
                 runs: Runs::Own,
                 given: request.given,
                 lot_input: None,
+                reads: None,
             };
             let named_main = Named {
                 tests: main_tests.clone(),
@@ -4947,6 +4993,7 @@ impl<A: Api> GitHub<A> {
             runs: Runs::Main,
             given: request.given,
             lot_input: None,
+            reads: None,
         };
         let Some(settled) = self.execute_full(&view, at_main, main, None, Vec::new(), stop).await? else {
             return Ok(None);
@@ -4998,6 +5045,9 @@ impl<A: Api> GitHub<A> {
                     return Ok(None);
                 };
                 let slots = [("commit", request.commit), ("why", why.as_str())];
+                // The runs of this step are not those of a step that ran what failed alone, so no later judging of the
+                // commit reads them in their place ([`Host::complete`]).
+                judged.verdict.took.clear();
                 judged.verdict.notes.insert(0, fill(&check.search_not_judged, &slots));
                 Ok(Some(judged))
             }
@@ -5178,6 +5228,7 @@ impl<A: Api> GitHub<A> {
             by: Some(fill(&words.verdict_by, &[("urls", &urls.join(", "))])),
             notes: flaky.clone(),
             observations: flaky,
+            took: took(&names, &ran),
             ..Verdict::default()
         };
         if red.is_empty() {
@@ -7474,6 +7525,7 @@ mod machines {
             runs: Runs::Own,
             given: crate::host::github::tests::no_given(),
             lot_input: None,
+            reads: None,
         };
         let read = reading(&ran, Source::Full, "ci.yml", request, &[], None);
         let machines: Vec<(&str, Option<&str>)> = (read.tests.iter())

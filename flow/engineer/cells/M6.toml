@@ -6,5 +6,5 @@ watches = ["checked"]
 outputs = ["merged"]
 named_by = "title"
 # The works of a project check and merge a lot at a time, the works `lot` lists: the check and this cell take the
-# project's turn, and the works of a lot land together, by one push.
+# project's turn, and the works a passing verdict names, a lot or those before its first failing work, land by one push.
 takes_turn = true

@@ -350,6 +350,31 @@ rust = [
   "binary_id(=driver::all) & test(=driver::starting::a_release_survives_restart_and_cannot_release_the_next_exchange_on_the_same_line)",
 ]
 
+[group.lot-merge-restarts]
+why = "The driver's two tests of opening again on a store where the works before a failed lot's first failing one merge: one with a merge request sent and no answer yet, one with that merge handed in, each with the next work's check under way. They catch a restart that writes the list anew over a merge part way, so that two lots hold the turn, and one that keeps a merged work listed, so that the round given again waits for good: the tests run before every merge hold how the list is chosen while works merge, on the choice alone, and no opening on such a store. Each needs a driver opened twice on a store with a lot, the least of which is two works, and took 0.10 to 0.39 s in fast runs, over the limit for one test. `paths` holds the crates its program is built from, the schema and migrations the store builds in, the flows' files it reads and the engine builds in, the workspace's manifest and lock, the configuration of cargo and the toolchain."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/reading/",
+  "crates/repo_flows/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/work/",
+  "db/",
+  "flow/",
+  "rust-toolchain.toml",
+]
+rust = [
+  "binary_id(=driver::all) & test(=driver::lots::a_driver_opened_again_after_the_works_before_the_failing_one_merged_lists_the_others_without_them)",
+  "binary_id(=driver::all) & test(=driver::lots::a_driver_opened_again_while_the_works_before_the_failing_one_merge_lets_them_merge_first)",
+]
+
 [group.lot-search]
 why = "The tests of a lot's search on real commits on the GitHub host: two search a red lot of four, once for a red named check and once for a red full workflow, and three search a lot of three that is stopped while both steps are under way, has one step refused while the other ends, or has both steps needing main's head read for the same test. They catch a step that runs more than what failed, shares a check branch with another, leaves one behind that the work's end would not find, or asks for a run under another work or call; a round tried again that asks for a run it has or takes an unfinished step as judged; and one reading of main asked for by each step. The tests before every merge hold which work the search sends back for every mix of verdicts and that a host failure waits for the other judgments, on a stand-in host with no runs or branches, and search lots on GitHub for what fails on a commit, without looking at those. Each takes a repository on disk, and a branch pushed and a run asked for by each step: the two of four took 225 to 259 ms and 220 to 333 ms in three readings of fast runs, and the three of three 350 to 510 ms in two, over the limit for one test. They cannot be smaller: steps going on together need two earlier commits, and a lot of three in place of the two of four saves about one commit of the fixture, which leaves them at the limit (data: `research/lot-search-at-once.md`). `paths` holds the crates the carriers are made of, the flows, the store's tables, the declaration and what decides how they are built, as the group `carriers` does."
 paths = [

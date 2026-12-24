@@ -1,6 +1,8 @@
 //! The works of a lot, which the driver lists in each of them in order (crate `driver`, module `lot`): their checks make
 //! one commit each, each on the one before it, the first on main, and the host judges the last alone, with the commits
-//! before it where it fails; their merges land together, by one push. Each work's round takes its own step, in the
+//! before it where it fails, and then the whole check on the last commit before the first that fails
+//! ([`crate::host::Host::complete`]). The works a passing verdict names, the lot or those before its first failing work,
+//! merge together, by one push. Each work's round takes its own step, in the
 //! lot's order, and waits for what the lot as a whole comes to: no round asks anything of another. What the rounds of a
 //! lot's check share, and apart from it what the rounds of its merge share, is kept in memory, by the list, while any of
 //! those rounds is under way ([`Lots`]): a check made again, as after main moved, shares nothing with a merge of the check
@@ -12,7 +14,7 @@
 //! the lot's verdict, find it all again, as each commit is made of the same and each run of the host is named by the
 //! round that asks for it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use decide::BlockId;
@@ -22,7 +24,7 @@ use tokio::sync::Notify;
 use work::Work;
 
 use crate::held::Stop;
-use crate::host::{Failed, LotEntry, LotVerdict, Pushed, Ready, Verdict};
+use crate::host::{Asking, Failed, LotEntry, LotVerdict, Pushed, Ready, Verdict};
 
 /// The list of the lot the work is checked and merged in, as the latest version of the flow's block of the driver's
 /// source says it, and that block; none where the flow has no such block, or none was written into the work, and the
@@ -101,6 +103,17 @@ impl Lots {
         })
     }
 
+    /// What tells the rounds of the check of the lot of this list that the work's merge is on main. It takes what they
+    /// share only as it is called: a merge's round that held it all along would have a check made again on the same list
+    /// read what the check before it came to.
+    pub(crate) fn landing_of(&self, list: Option<&[WorkNumber]>, work: WorkNumber) -> impl Fn() + Send + Sync {
+        move || {
+            if let Some(checking) = self.place(Act::Check, list, work) {
+                checking.merged();
+            }
+        }
+    }
+
     /// What the rounds of the act of the lot of this list share: the one kept where a round of it holds it, else a new
     /// one.
     fn of(&self, act: Act, list: &[WorkNumber]) -> Arc<Gather> {
@@ -143,8 +156,14 @@ pub(crate) struct State {
     pub(crate) entries: BTreeMap<usize, LotEntry>,
     /// What each work's early run is of, where it has one, by the work's place.
     pub(crate) early: BTreeMap<usize, crate::host::Early>,
-    /// What the host found of the lot's commits.
+    /// What the host found of the lot's commits, and the work and asking its search's runs were asked for by.
     pub(crate) judged: Option<LotVerdict>,
+    pub(crate) searched: Option<(WorkNumber, Asking)>,
+    /// What came of judging the works before the first that fails, once their last work's round has: the whole check's
+    /// verdict on its commit, or none where that commit was not judged by it.
+    pub(crate) completed: Option<Option<Verdict>>,
+    /// The places of the works whose merge the lot's merge rounds know to be on main.
+    pub(crate) merged: BTreeSet<usize>,
     /// The landings of the lot's merges tried, the one under way last: a merge's round joins the last, or begins one
     /// where the last has come to its end.
     pub(crate) landings: Vec<Landing>,
@@ -164,6 +183,18 @@ pub(crate) struct Landing {
     pub(crate) sent: bool,
     /// How the landing ended, once it has.
     pub(crate) ended: Option<Landed>,
+}
+
+/// Held by the round that judges the works before the first failing one: where it ends with nothing said, the lot's other
+/// rounds are told that commit was not judged, so that none waits for it.
+pub(crate) struct Completing<'g>(pub(crate) &'g Gather);
+
+impl Drop for Completing<'_> {
+    fn drop(&mut self) {
+        self.0.set(|shared| {
+            shared.completed.get_or_insert(None);
+        });
+    }
 }
 
 /// How a landing of a lot's merges ended.
@@ -365,6 +396,14 @@ impl InLot {
         }
     }
 
+    /// The work's merge is on main, which the rounds of the lot's check are told.
+    pub(crate) fn merged(&self) {
+        let at = self.at;
+        self.gather.set(|shared| {
+            shared.merged.insert(at);
+        });
+    }
+
     /// Whether the work is the lot's last, whose round asks for the lot's verdict and makes its push.
     pub(crate) fn last(&self) -> bool {
         self.at + 1 == self.list.len()
@@ -372,7 +411,12 @@ impl InLot {
 
     /// The lot's works, as the engine writes their numbers, in order, joined by `between`.
     pub(crate) fn works(&self, between: &str) -> String {
-        let works: Vec<String> = self.list.iter().map(WorkNumber::to_string).collect();
+        self.first_works(self.list.len(), between)
+    }
+
+    /// [`InLot::works`], the first `count` of them.
+    pub(crate) fn first_works(&self, count: usize, between: &str) -> String {
+        let works: Vec<String> = self.list.iter().take(count).map(WorkNumber::to_string).collect();
         works.join(between)
     }
 }

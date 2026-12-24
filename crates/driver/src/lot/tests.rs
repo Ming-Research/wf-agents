@@ -171,3 +171,36 @@ fn while_a_work_merges_first_no_lot_gains_another() {
     assert_eq!(choose(&works, 3, first), Some(numbers(&[8])));
     assert_eq!(choose(&[wants(9, 30, false)], 3, first), None);
 }
+
+// The works before a lot's first failing one merge while that one and the work after it are in the lot still. As the
+// failing one leaves, the list stands until the merges have ended, then lists the work after alone: a list written
+// meanwhile names works that give its check no round (decision a-lot-is-a-datum-the-engine-writes). A work that leaves
+// with an unanswered merge request of its own, as one the engine pauses, is listed out at once, so that the merge of
+// those left does not wait for it (decision a-project-checks-and-merges-a-lot-at-a-time).
+#[test]
+fn a_list_stands_while_works_of_it_merge_unless_the_one_that_leaves_has_a_merge_request_of_its_own() {
+    let lot: &[u64] = &[1, 2, 3, 4];
+    let merging = |number| Stands {
+        listable: false,
+        ..holds(number, 10, Some(lot))
+    };
+    let left = |number| Stands {
+        list: Some(numbers(lot)),
+        ..wants(number, 5, true)
+    };
+    let after = holds(4, 10, Some(lot));
+    let works = [merging(1), merging(2), left(3), after.clone()];
+    assert_eq!(choose(&works, 4, None), Some(numbers(lot)));
+    let landed = |number| Stands {
+        stood: None,
+        landed: true,
+        ..holds(number, 10, Some(lot))
+    };
+    let works = [landed(1), landed(2), left(3), after];
+    assert_eq!(choose(&works, 4, None), Some(numbers(&[4])));
+    let paused = Stands {
+        listable: false,
+        ..left(2)
+    };
+    assert_eq!(choose(&[merging(1), paused], 4, None), Some(numbers(&[1])));
+}

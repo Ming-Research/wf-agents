@@ -26,7 +26,15 @@ fn branch(place: &Place) -> Branch<'_> {
 }
 
 async fn merge_unchecked(repo: &Repo, place: &Place) -> Result<String, NotMerged> {
-    crate::acts::merge(&repo.local(), &branch(place), None, &Mutex::new(()), &mut Stop::never()).await
+    crate::acts::merge(
+        &repo.local(),
+        &branch(place),
+        None,
+        &Mutex::new(()),
+        &|| {},
+        &mut Stop::never(),
+    )
+    .await
 }
 
 /// A merge that would write over an ignored file of the owner's, refused with the file, main and the checkout as they
@@ -1488,6 +1496,7 @@ async fn merge_checked(
         &branch(&place),
         Some(&checked),
         &Mutex::new(()),
+        &|| {},
         &mut Stop::never(),
     )
     .await;
@@ -1514,6 +1523,7 @@ async fn a_checked_merge_lands_with_a_submodule_off_the_recorded_commit() {
         &branch(&place),
         Some(&checked),
         &Mutex::new(()),
+        &|| {},
         &mut Stop::never(),
     )
     .await;

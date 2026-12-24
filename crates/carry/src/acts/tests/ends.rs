@@ -506,6 +506,7 @@ async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_m
         observations: Vec::new(),
         budgets: Default::default(),
         part: None,
+        took: Default::default(),
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
     let code = format!("Greets the user, in commit {head}.");
@@ -638,6 +639,7 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
         observations: Vec::new(),
         budgets: Default::default(),
         part: None,
+        took: Default::default(),
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
     let code = format!("Greets the user, in commit {head}.");

@@ -9,8 +9,8 @@ use tokio::sync::Mutex;
 
 use crate::held::Stop;
 use crate::host::{
-    Asking, Branch, EarlyRun, EarlyStart, Ended, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed,
-    Readied, Ready, Verdict,
+    Asking, Branch, Completion, EarlyRun, EarlyStart, Ended, Failed, Found, Host, Landing, Manifest, Named, NotMerged,
+    Part, Pushed, Readied, Ready, Verdict,
 };
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
@@ -116,6 +116,23 @@ impl<H: Host> Host for Answering<H> {
             .await;
         self.tell(matches!(verdict, Ok(Some(_))));
         verdict
+    }
+
+    async fn complete(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        settings: &Self::CheckSettings,
+        found: Found<'_>,
+        asking: Asking,
+        repository: &Mutex<()>,
+        stop: &mut Stop,
+    ) -> Result<Completion, Failed> {
+        let completion = (self.host)
+            .complete(branch, manifest, settings, found, asking, repository, stop)
+            .await;
+        self.tell(matches!(completion, Ok(Completion::Judged(_))));
+        completion
     }
 
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, stop: &mut Stop) -> Result<String, NotMerged> {

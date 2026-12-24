@@ -29,6 +29,9 @@ pub(crate) struct Readings {
     projects: BTreeMap<Option<String>, OfProject>,
     machines: BTreeMap<String, OfMachine>,
     names: StepNames,
+    /// The runs taken in, by their numbers: what is counted of runs counts each once, however many readings of however
+    /// many works read it, as the works before a failed lot's first failing one read the runs its search asked for.
+    runs: HashSet<u64>,
 }
 
 /// What the readings of the works of a project come to.
@@ -65,9 +68,6 @@ impl Readings {
         *taken = now;
         let of = self.projects.entry(project.map(str::to_string)).or_default();
         timed::fast_times(work, from, &mut of.times);
-        let mut runs: HashSet<u64> = (work.timed.iter().take(from.0))
-            .filter_map(|timed| timed.reading.run)
-            .collect();
         let mut new = Vec::new();
         for timed in work.timed.iter().skip(from.0) {
             let reading = &timed.reading;
@@ -82,8 +82,7 @@ impl Readings {
             if reading.source == Source::Measure {
                 of.measured.push((number, jobs_alone(reading)));
             }
-            // What is counted of runs counts each once, however many readings read it.
-            if !reading.run.is_none_or(|run| runs.insert(run)) {
+            if !reading.run.is_none_or(|run| self.runs.insert(run)) {
                 continue;
             }
             if requests::is_request(reading) {
@@ -168,5 +167,60 @@ fn jobs_alone(reading: &Reading) -> Reading {
         measured_slice: None,
         base: None,
         ..reading.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use decide::Seq;
+    use work::Work;
+    use work::timed::{Job, Reading, Source, Timed};
+
+    use super::*;
+
+    // A run two works read, as a run of a lot's search that the works before the failing one read again, took its
+    // machine once. Fails where each work's readings count it.
+    #[test]
+    fn a_run_two_works_read_takes_its_machine_once() {
+        let work_reading = |source| {
+            let job = Job {
+                name: "proof".to_string(),
+                millis: Some(1_000),
+                queued_millis: None,
+                passed: Some(true),
+                named_check: false,
+                machine: Some("nuc".to_string()),
+                runner: None,
+                created_at: Some(0),
+                failed_step: None,
+                cut_off: false,
+                stopped_step: None,
+            };
+            let mut work = Work::default();
+            work.timed.push(Timed {
+                at: Seq(1),
+                reading: Reading {
+                    asking: "run/1/round/1".to_string(),
+                    source,
+                    commit: "c".to_string(),
+                    workflow: "proof.yml".to_string(),
+                    again: 0,
+                    slice: 0,
+                    measure: String::new(),
+                    base: None,
+                    steps: Vec::new(),
+                    run: Some(7),
+                    picked: None,
+                    jobs: vec![job],
+                    tests: Vec::new(),
+                    measured_slice: None,
+                },
+            });
+            work
+        };
+        let mut readings = Readings::default();
+        readings.take(WorkNumber(1), None, &work_reading(Source::Search));
+        readings.take(WorkNumber(2), None, &work_reading(Source::Full));
+        assert_eq!(readings.of_checks("nuc"), BTreeMap::from([(0, 1_000)]));
     }
 }

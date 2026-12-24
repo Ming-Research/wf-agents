@@ -222,6 +222,7 @@ async fn each_step_of_a_search_is_judged_on_the_part_that_failed_the_last_commit
             [Asked::Verdict("c4".to_string()), step("c2"), step("c3")],
             "{part:?}"
         );
+        assert_eq!(found.before, Some(Verdict::default()), "the second commit's: {part:?}");
         assert_eq!((found.red, found.steps), (Some((2, third)), 2), "{part:?}");
     }
 }
@@ -460,5 +461,57 @@ async fn every_mix_of_verdicts_is_read_by_the_rule_together_and_as_halving_did_o
                 assert_eq!(found.last.held.is_some(), sent_back.is_none(), "{said}");
             }
         }
+    }
+}
+
+// A host that runs the whole check at each step of the search has its verdict on the commit before the first failing one
+// already: it gives it for the works before that one where the whole check is what failed the last commit, and judges
+// nothing where only a part of it did. Fails where a step that ran a part is taken for the whole check.
+#[tokio::test]
+async fn a_step_that_ran_the_whole_check_is_the_verdict_on_the_works_before_the_failing_one() {
+    let repo = crate::git::tests::Repo::new("true");
+    let host = repo.local();
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let entries = entries();
+    let before = Verdict {
+        by: Some("the step".to_string()),
+        ..Verdict::default()
+    };
+    let named = Part::Named {
+        tests: vec!["tools::tests::b".to_string()],
+        checks: Vec::new(),
+        new_tests: Vec::new(),
+    };
+    let judged = Completion::Judged(Box::new(before.clone()));
+    for (part, expected) in [
+        (None, judged.clone()),
+        (Some(Part::Whole), judged),
+        (Some(named), Completion::Unrun),
+    ] {
+        let last_verdict = Verdict {
+            part: part.clone(),
+            ..failing("the last fails")
+        };
+        let found = Found {
+            last: &last_verdict,
+            before: &before,
+            searched: (WorkNumber(4), Asking::Round(RunId(9), 1)),
+        };
+        let completed = host
+            .complete(
+                &last(&place),
+                Manifest::new("m", &entries[..2]).expect("a lot of two"),
+                &(),
+                found,
+                Asking::Round(RunId(10), 1),
+                &Mutex::new(()),
+                &mut Stop::never(),
+            )
+            .await
+            .expect("the host answers");
+        assert_eq!(completed, expected, "{part:?}");
     }
 }

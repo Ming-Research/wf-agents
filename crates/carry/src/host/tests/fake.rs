@@ -15,8 +15,8 @@ use store::Continues;
 use tokio::sync::{Barrier, Notify};
 
 use super::{
-    Asking, Branch, EarlyRun, EarlyStart, Ended, Failed, Host, Landing, LotEntry, Manifest, Named, NotMerged, Part,
-    Pushed, Readied, Ready, Verdict,
+    Asking, Branch, Completion, EarlyRun, EarlyStart, Ended, Failed, Found, Host, Landing, LotEntry, Manifest, Named,
+    NotMerged, Part, Pushed, Readied, Ready, Verdict,
 };
 use crate::held::Stop;
 
@@ -27,6 +27,9 @@ type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 pub(crate) struct Fake {
     main: Mutex<String>,
     verdicts: Mutex<VecDeque<Result<Option<Verdict>, Failed>>>,
+    /// The verdicts it gives, in order, on the last commit of the works before a lot's first failing one; with none, it
+    /// gives the step's verdict where the whole check judged it, as a host that runs the whole check at each step.
+    completions: Mutex<VecDeque<Result<Verdict, Failed>>>,
     /// The verdicts it gives each of these commits, whenever asked, before those it gives in order.
     of_commit: Mutex<BTreeMap<String, Result<Option<Verdict>, Failed>>>,
     /// Whether it judges the commits of a lot's search at the same time.
@@ -133,6 +136,9 @@ pub(crate) enum Asked {
     Verdict(String),
     /// The verdict on this commit by this part of the check alone.
     Part(String, Part),
+    /// The whole check's verdict on this commit, the last of the works before a lot's first failing one, asked for by
+    /// this work and asking.
+    Complete(String, u64, Asking),
     /// The agents' request to run these tests and checks, as they named them.
     RunTests(Named),
     /// To merge, the check having passed this commit.
@@ -165,6 +171,7 @@ impl Fake {
         Fake {
             main: Mutex::new(main.to_string()),
             verdicts: Mutex::new(VecDeque::new()),
+            completions: Mutex::new(VecDeque::new()),
             manifests: Mutex::new(Vec::new()),
             of_commit: Mutex::new(BTreeMap::new()),
             together: false,
@@ -312,6 +319,19 @@ impl Fake {
     /// Gives this verdict when it is next asked for one.
     pub(crate) fn judges(self, verdict: Result<Option<Verdict>, Failed>) -> Fake {
         lock(&self.verdicts).push_back(verdict);
+        self
+    }
+
+    /// Gives this verdict on the last commit of the works before a lot's first failing one, when it is next asked to
+    /// judge them.
+    pub(crate) fn completes(self, verdict: Verdict) -> Fake {
+        lock(&self.completions).push_back(Ok(verdict));
+        self
+    }
+
+    /// Fails as this when it is next asked to judge the works before a lot's first failing one.
+    pub(crate) fn completion_fails(self, failed: Failed) -> Fake {
+        lock(&self.completions).push_back(Err(failed));
         self
     }
 
@@ -499,6 +519,26 @@ impl Host for Fake {
 
     fn judges_together(&self) -> bool {
         self.together
+    }
+
+    async fn complete(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        _: &Self::CheckSettings,
+        found: Found<'_>,
+        asking: Asking,
+        _: &tokio::sync::Mutex<()>,
+        _: &mut Stop,
+    ) -> Result<Completion, Failed> {
+        let asked = Asked::Complete(manifest.tail().to_string(), branch.work.0, asking);
+        lock(&self.asked).push(asked);
+        let whole = matches!(found.last.part, None | Some(Part::Whole));
+        Ok(match lock(&self.completions).pop_front() {
+            Some(verdict) => Completion::Judged(Box::new(verdict?)),
+            None if whole => Completion::Judged(Box::new(found.before.clone())),
+            None => Completion::Unrun,
+        })
     }
 
     async fn verdict(

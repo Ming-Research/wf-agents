@@ -505,8 +505,15 @@ for a test skipped there. On GitHub all of them are judged at the same time, so 
 them; a local repository judges one at a time, halving. Where the answers contradict one another, as a flaky test's may,
 a commit that passes clears those before it: of the commits judged, the work sent back is that of the first that fails
 after the last that passes, the last commit where none does. Halving judges only some of the commits, so a local
-repository may then send back an earlier work than GitHub would. Only that work is sent back, and the others are checked
-again in a new list. A work whose branch merges into main but not onto the works before it leaves the
+repository may then send back an earlier work than GitHub would. Only that work is sent back.
+
+The works before it in the list land without being checked again where the whole check passes the last of their
+commits. On GitHub the engine asks for that check only where full workflows failed the lot's last commit, so that the
+search ran them on that commit, and each other full workflow took less on the lot's last commit than the longest of
+those that failed took on that commit: it runs the first checks and the other full workflows, reading the search's runs, and runs none of them again for the time
+its tests took. A local repository ran its whole command on the commit already. The failing work hands in once their
+merge is on main, and the works after it, or all the others where nothing lands, are checked again in a new list,
+written once no merge of the old one is under way. A work whose branch merges into main but not onto the works before it leaves the
 lot and waits for a list of its own. The works of a lot are checked together: where one work's check is to run again
 while another work of the lot is past its own, the engine writes the same list into each work again, which checks every
 work of the lot again.

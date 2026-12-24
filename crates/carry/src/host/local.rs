@@ -13,8 +13,8 @@ use store::Continues;
 use tokio::sync::Mutex;
 
 use super::{
-    Asking, Branch, Ended, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun,
-    Verdict, commit_to_run, continuing, output,
+    Asking, Branch, Completion, Ended, Failed, Found, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied,
+    Ready, ToRun, Verdict, commit_to_run, completed_by_the_step, continuing, output,
 };
 use crate::git;
 use crate::held::Stop;
@@ -141,6 +141,19 @@ impl Local {
 
 impl Host for Local {
     type CheckSettings = ();
+
+    async fn complete(
+        &self,
+        _: &Branch<'_>,
+        _: Manifest<'_>,
+        _: &Self::CheckSettings,
+        found: Found<'_>,
+        _: Asking,
+        _: &Mutex<()>,
+        _: &mut Stop,
+    ) -> Result<Completion, Failed> {
+        Ok(completed_by_the_step(found))
+    }
 
     fn check_settings(&self) -> Self::CheckSettings {}
 

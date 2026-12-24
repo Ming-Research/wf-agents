@@ -84,8 +84,12 @@ The driver works out once, from the project's works, which lot has the turn and 
 - rejected: an agent proposed the engine writing the turn into each waiting work as a block, as it writes the dependencies; the owner rejected it, because each change of hands would write a version for every waiting work, and a wait kept outside the flow was rejected before.
 
 ### decision a-lot-is-a-datum-the-engine-writes
-The driver writes each work of a lot the list as the datum `lot`, the check's input; a new list stops their acts, and the works begin each check and merge together, the list written anew if need be.
+The driver writes each lot work the list as the datum `lot`; a new list stops their acts; checks begin together, the list written anew if need be; the works a passing verdict names merge together.
 - rejected: an agent proposed keeping the lot in a table of the engine's own, a rule of the engine running the check again when its list changes; the owner rejected it, because the rule would be found only by reading the code, a replay would need the table, and the page a path of its own.
+
+### decision a-failed-lot-lands-the-works-before-its-first-failing-one
+The works before a lot's first red one land if the check passes their last commit; on GitHub it runs only what the search did not, never again for test time, and only where that is shorter.
+- replaced: Checking every other work of a failed lot again was on main; the architect changed it for the owner, because works already passing the slowest part waited for another whole check (data: `research/lot-prefix-landing.md`).
 
 ### decision a-work-that-does-not-merge-onto-its-lot-waits-for-a-list-of-its-own
 A work whose branch merges into main but not onto the works before it in its lot leaves the lot and waits for a new list, given once no work of the list it left holds the turn.

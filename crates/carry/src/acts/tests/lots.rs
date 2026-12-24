@@ -280,8 +280,9 @@ async fn a_lot_whose_failure_fails_on_main_too_holds_every_work() {
 
 // In a lot of four whose last commit fails and whose third is the first that fails, the host judges the last, the
 // second and the third, and only the third work hands in: it fails, and what failed names its commit and the commit
-// before it, which passed. The others give nothing until they are stopped, as the list is to change. Fails where a
-// work other than the first that fails writes what failed, or the words name another commit.
+// before it, which passed. The works before it fail the whole check on their last commit, so none lands, and the others
+// give nothing until they are stopped, as the list is to change. Fails where a work other than the first that fails
+// writes what failed, or the words name another commit.
 #[tokio::test]
 async fn in_a_lot_of_four_only_the_work_whose_commit_fails_first_writes_what_failed() {
     let repo = Repo::new("true");
@@ -295,7 +296,8 @@ async fn in_a_lot_of_four_only_the_work_whose_commit_fails_first_writes_what_fai
     let host = Fake::new(&main)
         .judges(Ok(Some(failing("the last fails"))))
         .judges(Ok(Some(Verdict::default())))
-        .judges(Ok(Some(failing("the third fails"))));
+        .judges(Ok(Some(failing("the third fails"))))
+        .completes(failing("the second fails the whole check"));
     let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
     let (tell, told) = watch::channel(false);
     let (mut s1, mut s2) = (Stop::told_by(told.clone()), Stop::told_by(told.clone()));
@@ -459,6 +461,7 @@ async fn merged(
         checked,
         repository,
         (&in_lot, &words.merge.lot),
+        &|| {},
         stop,
     )
     .await
@@ -1140,6 +1143,47 @@ async fn the_host_of_a_round_is_asked_for_the_verdict_by_the_whole_check_through
     assert!(said.try_recv().is_ok(), "the round was told the host answered");
 }
 
+// The host as the act of a round reaches it asks its host to judge the works before a lot's first failing one, and tells
+// the round once that is answered. Fails where the wrapper does not forward it, so that GitHub's host is never asked.
+#[tokio::test]
+async fn the_host_of_a_round_is_asked_to_judge_the_works_before_the_failing_one() {
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let teller = service::RoundReply::new(WorkNumber(1), RunId(1), to).teller();
+    let fake = Arc::new(Fake::new("m").completes(Verdict::default()));
+    let host = Answering::new(fake.clone(), teller);
+    let place = git::Place {
+        branch: "w/1".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let entries = [LotEntry {
+        work: 1,
+        item: 101,
+        head: "h1".to_string(),
+        commit: "c1".to_string(),
+    }];
+    let last = failing("the last fails");
+    let before = Verdict::default();
+    let asking = Asking::Round(RunId(1), 1);
+    let found = Found {
+        last: &last,
+        before: &before,
+        searched: (WorkNumber(2), asking),
+    };
+    host.complete(
+        &branch_of(&place, WorkNumber(1)),
+        Manifest::new("m", &entries).expect("a lot of one"),
+        &host.check_settings(),
+        found,
+        asking,
+        &Mutex::new(()),
+        &mut Stop::never(),
+    )
+    .await
+    .expect("the host answers");
+    assert_eq!(fake.asked(), [Asked::Complete("c1".to_string(), 1, asking)]);
+    assert!(said.try_recv().is_ok(), "the round was told the host answered");
+}
+
 // The host as the act of a round reaches it, and a host shared, judge together where the host behind them does. Fails
 // where a wrapper does not forward it, so that GitHub's host is asked for one commit of a search at a time.
 #[tokio::test]
@@ -1191,4 +1235,491 @@ async fn a_lots_last_work_hands_in_the_steps_over_their_budget_once_and_names_th
         )),
         "{said:?}"
     );
+}
+
+/// The places of a lot's merge rounds that land the works of `together`, each telling the rounds of the check of `list`
+/// once it knows the merge is on main, as the merge's act does: the merge of the work at this place in `together`.
+async fn merged_before_red(
+    host: &impl Host,
+    place: &git::Place,
+    (lots, list, together, at): (&lot::Lots, &[WorkNumber], &[WorkNumber], usize),
+    checked: &str,
+    repository: &Mutex<()>,
+) -> Result<Option<String>, NotMerged> {
+    let work = together[at];
+    let landed = lots.landing_of(Some(list), work);
+    let mut stop = Stop::never();
+    let branch = branch_of(place, work);
+    match lots.place(lot::Act::Merge, Some(together), work) {
+        Some(in_lot) => {
+            let words = words();
+            let lot = (&in_lot, &words.merge.lot);
+            merge_in_lot(host, &branch, checked, repository, lot, &landed, &mut stop).await
+        }
+        None => merge(host, &branch, Some(checked), repository, &landed, &mut stop)
+            .await
+            .map(Some),
+    }
+}
+
+/// The verdicts on a lot's lots kept of each work, as its stop told them.
+fn lot_checks(told: &[engine::Event]) -> Vec<(Vec<u64>, String, String, work::LotOutcome)> {
+    (told.iter())
+        .filter_map(|event| match event {
+            engine::Event::LotChecked { check } => Some((
+                check.works.clone(),
+                check.commit.clone(),
+                check.judged.clone(),
+                check.outcome,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A verdict that observed this.
+/// The verdict with a flaky test observed, a step over its budget and a budget that matches no step, which every run of
+/// the project's workflows finds alike.
+fn observing(mut verdict: Verdict, observed: &str) -> Verdict {
+    verdict.observations = vec![observed.to_string()];
+    verdict.budgets = crate::host::Budgets {
+        over: vec![format!("- a step, {observed}")],
+        unmatched: vec!["- a budget for no step".to_string()],
+    };
+    verdict
+}
+
+/// The one observation of these that holds `marker`.
+fn the_one<'a>(observations: &'a [String], marker: &str) -> &'a str {
+    let holding: Vec<&String> = observations.iter().filter(|said| said.contains(marker)).collect();
+    assert_eq!(holding.len(), 1, "{marker}: {observations:?}");
+    holding[0]
+}
+
+/// The flaky tests among these observations, each as often as it is handed in.
+fn flaky(observations: &[String]) -> Vec<&str> {
+    let flaky = observations.iter().filter(|said| said.starts_with("flaky"));
+    flaky.map(String::as_str).collect()
+}
+
+// In a lot of four whose third work's commit is the first that fails, the two before it pass, each kept as checked in a
+// lot of those two on the second's commit, which the second's round asked the host to judge. The third hands in only
+// once both merges are on main, landed by one push of the commits the check made, and the fourth waits for its new
+// list. A flaky test of the lot's last commit is observed by the third and one of the two works' last commit by the
+// second, each once. Fails where a work before the failing one is left to be checked again, where the failing one hands
+// in while a merge is not on main, which would list the lot anew and stop it, or where an observation is lost.
+#[tokio::test]
+async fn the_works_before_the_first_failing_one_land_and_the_failing_one_hands_in_once_they_are_on_main() {
+    let repo = Repo::new("true");
+    let works = [
+        (1, "one.txt", "One.\n"),
+        (2, "two.txt", "Two.\n"),
+        (3, "three.txt", "Three.\n"),
+        (4, "four.txt", "Four.\n"),
+    ];
+    let (list, places, main) = started(&repo, &works).await;
+    let host = Fake::new(&main)
+        .judges(Ok(Some(observing(failing("the last fails"), "flaky on the last"))))
+        .judges(Ok(Some(Verdict::default())))
+        .judges(Ok(Some(failing("the third fails"))))
+        .completes(observing(Verdict::default(), "flaky on the second"));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (tell, told) = watch::channel(false);
+    let (r1, t1) = loop_of(list[0], true);
+    let (r2, t2) = loop_of(list[1], true);
+    let mut s1 = Stop::never().hosting(r1.hosting());
+    let mut s2 = Stop::never().hosting(r2.hosting());
+    let (mut third, mut s4) = (Stop::never(), Stop::told_by(told));
+    let order = std::sync::Mutex::new(Vec::new());
+    let lands = async {
+        let (one, two) = tokio::join!(
+            checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1),
+            checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+        );
+        let [one, two] = [one, two].map(|c| c.expect("the work is checked").expect("nothing stopped it"));
+        let together = &list[..2];
+        let (first, second) = tokio::join!(
+            merged_before_red(&host, &places[0], (&lots, &list, together, 0), &one.commit, &repository),
+            merged_before_red(&host, &places[1], (&lots, &list, together, 1), &two.commit, &repository),
+        );
+        first.expect("the first lands");
+        second.expect("the second lands");
+        order.lock().unwrap().push("landed");
+        (one, two)
+    };
+    let red = async {
+        let red = checked(
+            &repo,
+            &host,
+            &places[2],
+            (&lots, &list, list[2]),
+            &repository,
+            &mut third,
+        )
+        .await;
+        order.lock().unwrap().push("handed in");
+        tell.send(true).expect("the fourth listens");
+        red.expect("the work is checked").expect("nothing stopped it")
+    };
+    let ((one, two), red, four) = tokio::join!(
+        lands,
+        red,
+        checked(&repo, &host, &places[3], (&lots, &list, list[3]), &repository, &mut s4),
+    );
+    assert!(matches!(four, Ok(None)), "{four:?}");
+    assert_eq!(*order.lock().unwrap(), ["landed", "handed in"]);
+    assert_eq!(pushes(&host), [vec![one.commit.clone(), two.commit.clone()]]);
+    let completed: Vec<Asked> = (host.asked().into_iter())
+        .filter(|asked| matches!(asked, Asked::Complete(..)))
+        .collect();
+    assert_eq!(
+        completed,
+        [Asked::Complete(two.commit.clone(), 2, Asking::Round(RunId(2), 1))]
+    );
+    for checked in [&one, &two] {
+        assert_eq!((&checked.failed, &checked.held), (&None, &None));
+        let handed = checked_in(&outputs(), checked, "main", &words().check).expect("it hands in");
+        assert_eq!(handed[0].value.as_deref(), Some("yes"));
+        assert!(handed[0].content.contains("W1, W2"), "{}", handed[0].content);
+        assert!(!handed[0].content.contains("W3"), "{}", handed[0].content);
+    }
+    assert!(red.failed.is_some(), "{red:?}");
+    assert_eq!(one.observations, Vec::<String>::new());
+    assert_eq!(flaky(&two.observations), ["flaky on the second"]);
+    assert_eq!(flaky(&red.observations), ["flaky on the last"]);
+    // Each step over its budget is said with the commit its run judged and the works on that commit.
+    let over = the_one(&two.observations, "- a step, flaky on the second");
+    assert!(over.contains(&two.commit) && over.contains("W1, W2"), "{over}");
+    assert!(!over.contains("W3"), "{over}");
+    let over = the_one(&red.observations, "- a step, flaky on the last");
+    let last = &judged(&host)[0];
+    assert!(
+        over.contains(last.as_str()) && over.contains("W1, W2, W3, W4"),
+        "{over}"
+    );
+    assert!(!over.contains(&red.commit), "{over}");
+    the_one(&two.observations, "- a budget for no step");
+    the_one(&red.observations, "- a budget for no step");
+    drop((s1, s2, r1, r2));
+    for (told, commit) in [(t1, &one.commit), (t2, &two.commit)] {
+        let kept = lot_checks(&told.await.expect("the loop ends"));
+        let passed = work::LotOutcome::Passed;
+        assert_eq!(kept, [(vec![1, 2], commit.clone(), two.commit.clone(), passed)]);
+    }
+}
+
+// Where the second work's commit is the first that fails, the one before it lands alone, by the merge of a work checked
+// by itself. Fails where a lot of one work before the failing one is left to be checked again.
+#[tokio::test]
+async fn one_work_before_the_first_failing_one_lands_alone() {
+    let repo = Repo::new("true");
+    let works = [(1, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
+    let (list, places, main) = started(&repo, &works).await;
+    let host = Fake::new(&main)
+        .judges(Ok(Some(failing("the last fails"))))
+        .judges(Ok(Some(Verdict::default())));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (mut s1, mut s2) = (Stop::never(), Stop::never());
+    let lands = async {
+        let one = checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1).await;
+        let one = one.expect("the work is checked").expect("nothing stopped it");
+        let landed = merged_before_red(
+            &host,
+            &places[0],
+            (&lots, &list, &list[..1], 0),
+            &one.commit,
+            &repository,
+        );
+        landed.await.expect("it lands");
+        one
+    };
+    let (one, red) = tokio::join!(
+        lands,
+        checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+    );
+    let red = red.expect("the work is checked").expect("nothing stopped it");
+    assert_eq!((&one.failed, &one.held), (&None, &None));
+    assert!(red.failed.is_some(), "{red:?}");
+    assert!(
+        host.asked().contains(&Asked::Merge(Some(one.commit.clone()))),
+        "{:?}",
+        host.asked()
+    );
+}
+
+// Where the whole check fails the last commit of the works before the failing one, none of them lands: they wait for
+// their new list, and the failing work hands in at once, observing the flaky tests of both runs, each once. Fails where
+// a work lands on a failed check, or where the failing work waits for a merge that will not come.
+#[tokio::test]
+async fn works_before_the_failing_one_whose_last_commit_fails_the_whole_check_do_not_land() {
+    not_landed_after(failing("the second fails the whole check")).await;
+}
+
+// The whole check of the works before the failing one is held, as what failed it fails on main too: they do not land.
+// Fails where a held verdict lands them.
+#[tokio::test]
+async fn works_before_the_failing_one_whose_whole_check_is_held_do_not_land() {
+    let held = Verdict {
+        held: Some("it fails on main too".to_string()),
+        ..Verdict::default()
+    };
+    not_landed_after(held).await;
+}
+
+async fn not_landed_after(completion: Verdict) {
+    let repo = Repo::new("true");
+    let works = [
+        (1, "one.txt", "One.\n"),
+        (2, "two.txt", "Two.\n"),
+        (3, "three.txt", "Three.\n"),
+    ];
+    let (list, places, main) = started(&repo, &works).await;
+    let host = Fake::new(&main)
+        .judges(Ok(Some(observing(failing("the last fails"), "flaky on the last"))))
+        .judges(Ok(Some(Verdict::default())))
+        .judges(Ok(Some(failing("the third fails"))))
+        .completes(observing(completion, "flaky on the second"));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (tell, told) = watch::channel(false);
+    let (mut s1, mut s2) = (Stop::told_by(told.clone()), Stop::told_by(told));
+    let mut third = Stop::never();
+    let red = async {
+        let red = checked(
+            &repo,
+            &host,
+            &places[2],
+            (&lots, &list, list[2]),
+            &repository,
+            &mut third,
+        )
+        .await;
+        tell.send(true).expect("the others listen");
+        red.expect("the work is checked").expect("nothing stopped it")
+    };
+    let (one, two, red) = tokio::join!(
+        checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1),
+        checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+        red,
+    );
+    assert!(matches!((&one, &two), (Ok(None), Ok(None))), "{one:?} {two:?}");
+    assert_eq!(flaky(&red.observations), ["flaky on the last", "flaky on the second"]);
+    // What the failing work hands in of both runs says each run's own commit and works, and what both found once.
+    let second = first_parent(&repo, &red.commit);
+    let over = the_one(&red.observations, "- a step, flaky on the second");
+    assert!(over.contains(&second) && over.contains("W1, W2"), "{over}");
+    assert!(!over.contains("W3"), "{over}");
+    let over = the_one(&red.observations, "- a step, flaky on the last");
+    assert!(over.contains(&red.commit) && over.contains("W1, W2, W3"), "{over}");
+    the_one(&red.observations, "- a budget for no step");
+}
+
+// Where the push of the works before the failing one is refused, as where main moved, the failing work is not told they
+// are on main, so it does not hand in: it waits until the list written anew stops it. Fails where it hands in, which
+// would list the lot anew while their merges may still be tried.
+#[tokio::test]
+async fn a_refused_push_of_the_works_before_the_failing_one_does_not_let_the_failing_one_hand_in() {
+    let repo = Repo::new("true");
+    let works = [
+        (1, "one.txt", "One.\n"),
+        (2, "two.txt", "Two.\n"),
+        (3, "three.txt", "Three.\n"),
+    ];
+    let (list, places, main) = started(&repo, &works).await;
+    let refused = Pushed::Refused("main moved".to_string());
+    let host = Fake::new(&main)
+        .judges(Ok(Some(failing("the last fails"))))
+        .judges(Ok(Some(Verdict::default())))
+        .judges(Ok(Some(failing("the third fails"))))
+        .pushes(Ok(refused));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (tell, told) = watch::channel(false);
+    let (mut s1, mut s2) = (Stop::never(), Stop::never());
+    let mut third = Stop::told_by(told);
+    let lands = async {
+        let (one, two) = tokio::join!(
+            checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1),
+            checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+        );
+        let [one, two] = [one, two].map(|c| c.expect("the work is checked").expect("nothing stopped it"));
+        let together = &list[..2];
+        let (first, second) = tokio::join!(
+            merged_before_red(&host, &places[0], (&lots, &list, together, 0), &one.commit, &repository),
+            merged_before_red(&host, &places[1], (&lots, &list, together, 1), &two.commit, &repository),
+        );
+        assert!(first.is_err() && second.is_err(), "{first:?} {second:?}");
+        // The failing work has had its chance to hand in before it is stopped.
+        tokio::task::yield_now().await;
+        tell.send(true).expect("the failing work listens");
+    };
+    let ((), red) = tokio::join!(
+        lands,
+        checked(
+            &repo,
+            &host,
+            &places[2],
+            (&lots, &list, list[2]),
+            &repository,
+            &mut third
+        ),
+    );
+    assert!(matches!(red, Ok(None)), "{red:?}");
+}
+
+// Main moved before the push of the works before the failing one: neither lands, and the failing work is not let hand
+// in by it. Fails where a merge that found main moved counts as landed.
+#[tokio::test]
+async fn works_before_the_failing_one_that_find_main_moved_do_not_let_the_failing_one_hand_in() {
+    let repo = Repo::new("true");
+    let works = [
+        (1, "one.txt", "One.\n"),
+        (2, "two.txt", "Two.\n"),
+        (3, "three.txt", "Three.\n"),
+    ];
+    let (list, places, main) = started(&repo, &works).await;
+    let host = Fake::new(&main)
+        .judges(Ok(Some(failing("the last fails"))))
+        .judges(Ok(Some(Verdict::default())))
+        .judges(Ok(Some(failing("the third fails"))));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (tell, told) = watch::channel(false);
+    let (mut s1, mut s2) = (Stop::never(), Stop::never());
+    let mut third = Stop::told_by(told);
+    let lands = async {
+        let (one, two) = tokio::join!(
+            checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1),
+            checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+        );
+        let [one, two] = [one, two].map(|c| c.expect("the work is checked").expect("nothing stopped it"));
+        let (moved, checked_first) = ("moved".to_string(), one.commit.clone());
+        let together = &list[..2];
+        let second = merged_before_red(&host, &places[1], (&lots, &list, together, 1), &two.commit, &repository);
+        // The second work's merge is made ready and waits for the first's, which finds main moved.
+        let first = async {
+            tokio::task::yield_now().await;
+            host.unready(NotMerged::Moved {
+                main: moved,
+                checked: checked_first,
+            });
+            merged_before_red(&host, &places[0], (&lots, &list, together, 0), &one.commit, &repository).await
+        };
+        let (second, first) = tokio::join!(second, first);
+        assert!(matches!(first, Err(NotMerged::Moved { .. })), "{first:?}");
+        assert!(matches!(second, Err(NotMerged::Moved { .. })), "{second:?}");
+        assert_eq!(pushes(&host), Vec::<Vec<String>>::new(), "nothing landed");
+        // The failing work has had its chance to hand in before it is stopped.
+        tokio::task::yield_now().await;
+        tell.send(true).expect("the failing work listens");
+    };
+    let ((), red) = tokio::join!(
+        lands,
+        checked(
+            &repo,
+            &host,
+            &places[2],
+            (&lots, &list, list[2]),
+            &repository,
+            &mut third
+        ),
+    );
+    assert!(matches!(red, Ok(None)), "{red:?}");
+}
+
+// The request for the whole check of the works before the failing one fails: the round that made it fails with it, the
+// other rounds of those works go on as where their commit was not judged, and the failing work hands in its failure.
+// Fails where a round waits on for an answer that does not come.
+#[tokio::test]
+async fn a_failed_request_to_judge_the_works_before_the_failing_one_leaves_no_round_waiting() {
+    let repo = Repo::new("true");
+    let works = [
+        (1, "one.txt", "One.\n"),
+        (2, "two.txt", "Two.\n"),
+        (3, "three.txt", "Three.\n"),
+    ];
+    let (list, places, main) = started(&repo, &works).await;
+    let host = Fake::new(&main)
+        .judges(Ok(Some(failing("the last fails"))))
+        .judges(Ok(Some(Verdict::default())))
+        .judges(Ok(Some(failing("the third fails"))))
+        .completion_fails(Failed::passing("the host did not answer".to_string()));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (tell, told) = watch::channel(false);
+    let (mut s1, mut s2) = (Stop::told_by(told.clone()), Stop::told_by(told));
+    let mut third = Stop::never();
+    let red = async {
+        let red = checked(
+            &repo,
+            &host,
+            &places[2],
+            (&lots, &list, list[2]),
+            &repository,
+            &mut third,
+        )
+        .await;
+        tell.send(true).expect("the others listen");
+        red.expect("the work is checked").expect("nothing stopped it")
+    };
+    let (one, two, red) = tokio::join!(
+        checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1),
+        checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+        red,
+    );
+    assert!(matches!(one, Ok(None)), "{one:?}");
+    assert!(two.is_err(), "{two:?}");
+    assert!(red.failed.is_some(), "{red:?}");
+}
+
+// Where the first work of a lot is the first that fails, nothing lands, and it hands in what the run on the lot's last
+// commit found, which the lot's last work, waiting for its new list, does not. Reference: acceptance 9, a flaky test of
+// the lot's last commit is handed in once whatever the failing work's place. Fails where it is lost.
+#[tokio::test]
+async fn a_failing_first_work_of_a_lot_hands_in_the_flaky_test_of_the_lots_last_commit() {
+    let repo = Repo::new("true");
+    let works = [
+        (1, "one.txt", "One.\n"),
+        (2, "two.txt", "Two.\n"),
+        (3, "three.txt", "Three.\n"),
+    ];
+    let (list, places, main) = started(&repo, &works).await;
+    let mut last = failing("the last fails");
+    last.observations = vec!["flaky on the last".to_string()];
+    let host = Fake::new(&main)
+        .judges(Ok(Some(last)))
+        .judges(Ok(Some(failing("an earlier one fails"))))
+        .judges(Ok(Some(failing("an earlier one fails"))));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (tell, told) = watch::channel(false);
+    let mut s1 = Stop::never();
+    let (mut s2, mut s3) = (Stop::told_by(told.clone()), Stop::told_by(told));
+    let red = async {
+        let red = checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1).await;
+        tell.send(true).expect("the others listen");
+        red.expect("the work is checked").expect("nothing stopped it")
+    };
+    let (red, two, three) = tokio::join!(
+        red,
+        checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+        checked(&repo, &host, &places[2], (&lots, &list, list[2]), &repository, &mut s3),
+    );
+    assert!(matches!((&two, &three), (Ok(None), Ok(None))), "{two:?} {three:?}");
+    assert!(red.failed.is_some(), "{red:?}");
+    assert_eq!(red.observations, ["flaky on the last"]);
+}
+
+// What a merge's round holds to say it landed keeps nothing of what the rounds of the lot's check share: a check made
+// again on the same list, as after main moved, while that merge's round has not ended, begins with nothing of the check
+// before it; and what it says once the merge is on main reaches the check's rounds under way then. Fails where the merge's
+// round holds the share of the check all along.
+#[test]
+fn a_merge_round_holds_nothing_of_what_the_rounds_of_its_lots_check_share() {
+    let lots = lot::Lots::default();
+    let list = [WorkNumber(1), WorkNumber(2)];
+    let landed = lots.landing_of(Some(&list), WorkNumber(1));
+    let checking = |work| lots.place(lot::Act::Check, Some(&list), work).expect("in a lot");
+    let before = checking(WorkNumber(2));
+    before.gather.set(|shared| shared.main = Some("old".to_string()));
+    drop(before);
+    let again = checking(WorkNumber(2));
+    assert_eq!(again.gather.read(|shared| shared.main.clone()), None);
+    landed();
+    assert!(again.gather.read(|shared| shared.merged.contains(&0)));
 }
