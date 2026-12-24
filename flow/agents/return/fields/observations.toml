@@ -1,9 +1,9 @@
 # What the cell came across beyond the work.
 told = "listed"
 words = '''
-`observations`: Describe what you found outside this work that someone should act on, and where it occurs: not this
-  work's own state, and not what the engine has added as an observation. For possible repeats, check only this work’s
-  earlier reports (`query` with `LIMIT` if unseen) and give only new evidence with context.'''
+`observations`: problems for another work to fix, and where each occurs. Not this work's evidence, branch or unchecked
+  points, nor what the engine has added as an observation. For possible repeats, check only this work’s earlier reports
+  (`query` with `LIMIT` if unseen) and give only new evidence with context.'''
 
 [shape]
 type = "array"
