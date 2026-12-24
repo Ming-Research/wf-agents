@@ -925,6 +925,14 @@ pub struct ObservedWords {
     pub slower_text: String,
     /// Its text where none did, with the same, but `{work}`.
     pub slower_text_unowned: String,
+    /// The title of the one the engine adds where a step said slower became slower still, with `{command}` and `{step}`.
+    pub slower_again_title: String,
+    /// Its text where a work this engine holds merged the commit, with the slots of `slower_text`, `{before}` what the
+    /// step took before the earlier rise and `{line}` what it must pass to be a further one, and with `{observation}`
+    /// the number of the observation that said it and `{said}` the seconds that rise comes to on this machine.
+    pub slower_again_text: String,
+    /// Its text where none did, with the same, but `{work}`.
+    pub slower_again_text_unowned: String,
     /// The title of the one the engine adds where main holds a declaration of a project that the engine cannot use, so
     /// that it goes on with the last one it could, with `{project}`.
     pub declaration_title: String,

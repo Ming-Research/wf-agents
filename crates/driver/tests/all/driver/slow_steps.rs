@@ -6,7 +6,9 @@
 //! fast runs alone, one name for a rise however it is looked at) and from the definition of a median, never from the
 //! code's own output; the recorded runs are the engine's own, read from its store.
 
-use driver::timed::{self, StepSlower};
+use std::collections::BTreeMap;
+
+use driver::timed::{self, SaidBefore, SaidOf, StepSlower};
 use work::timed::{Base, Job, Reading, Source, Status, Step};
 
 /// The job `test` of a run, which passed or not as `passed` says.
@@ -76,7 +78,7 @@ fn series(source: Source, usual: u64, groups: u64, runs: usize) -> Vec<Reading> 
 }
 
 fn slower(readings: &[Reading]) -> Vec<StepSlower> {
-    timed::steps_slower(readings.iter().map(|r| (Some("p"), r)), None)
+    timed::steps_slower(readings.iter().map(|r| (Some("p"), r)), None, &Default::default())
 }
 
 // A group stands for its commit by the median of its runs, so that one run slowed by a busy machine does not make a
@@ -266,6 +268,7 @@ fn another_project_or_step_name_cannot_supply_a_steps_history() {
                 .map(|reading| (Some("p"), reading))
                 .chain(recent.iter().map(|reading| (Some(project), reading))),
             None,
+            &Default::default(),
         )
     };
     let same = judged("p", after);
@@ -297,14 +300,23 @@ fn a_reading_of_main_is_judged_on_the_steps_it_has_alone() {
     let mut other = at_commit(41, 1_000);
     other.steps[0].unit = "store".to_string();
     assert_eq!(
-        timed::steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("p"), &other))),
+        timed::steps_slower(
+            readings.iter().map(|r| (Some("p"), r)),
+            Some((Some("p"), &other)),
+            &Default::default()
+        ),
         Vec::new(),
         "the steps of the unit store have no history"
     );
     readings.push(other);
     let own = at_commit(41, 1_100);
     assert_eq!(
-        timed::steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("p"), &own))).len(),
+        timed::steps_slower(
+            readings.iter().map(|r| (Some("p"), r)),
+            Some((Some("p"), &own)),
+            &Default::default()
+        )
+        .len(),
         1
     );
 }
@@ -411,7 +423,11 @@ fn the_steps_the_engine_said_slower_in_error_on_its_own_records_are_not_said() {
         by_arrival.sort_by_key(|(reading, _)| *reading);
         for at in 0..by_arrival.len() {
             let kept: Vec<&Reading> = by_arrival[..=at].iter().map(|(_, one)| one).collect();
-            let named = timed::steps_slower(kept.iter().map(|r| (Some("p"), *r)), Some((Some("p"), kept[at])));
+            let named = timed::steps_slower(
+                kept.iter().map(|r| (Some("p"), *r)),
+                Some((Some("p"), kept[at])),
+                &Default::default(),
+            );
             assert_eq!(named, Vec::new(), "{step}: after the run {}", by_arrival[at].0);
         }
     }
@@ -444,6 +460,7 @@ fn a_step_said_slower_gives_its_seconds_to_the_millisecond() {
         used: Vec::new(),
         left_out_runs: 0,
         left_out: Vec::new(),
+        again: None,
     };
     let (_, text) = timed::say_slower(&words, &slower, None);
     assert_eq!(text, "before 0.359, after 0.424, line 0.413");
@@ -657,4 +674,225 @@ fn a_step_kept_with_no_job_name_is_judged_only_where_every_job_of_its_reading_pa
     assert_eq!(named.len(), 1, "{named:?}");
     assert_eq!(named[0].base, "c025");
     assert_eq!(unnamed(true), Vec::new());
+}
+
+/// The runs on the machine `machine` of a run of `source` on each commit from `c000` on, whose step took these
+/// milliseconds.
+fn on_machine(source: Source, machine: &str, took: &[u64]) -> Vec<Reading> {
+    (0..)
+        .zip(took)
+        .map(|(n, millis)| {
+            let mut reading = run(source, &format!("c{n:03}"), n, "carry", *millis);
+            reading.steps[0].machine = Some(machine.to_string());
+            reading
+        })
+        .collect()
+}
+
+/// These values, each `1` of a pair as many times as its `0` says, one after the other.
+fn times(parts: &[(usize, u64)]) -> Vec<u64> {
+    parts.iter().flat_map(|(count, millis)| vec![*millis; *count]).collect()
+}
+
+/// What the engine keeps of one step of `run`'s readings it said slower from the commit `base` on the machine `a`, in
+/// the observation 7 of the project `p`.
+fn said_on_a(base: &str) -> BTreeMap<store::SlowStep, store::SlowStepSaid> {
+    let step = store::SlowStep {
+        base: base.to_string(),
+        command: "rust".to_string(),
+        step: "compiling".to_string(),
+        unit: "carry".to_string(),
+        machine: "a".to_string(),
+    };
+    let by = store::SlowStepSaid {
+        observation: 7,
+        project: "p".to_string(),
+    };
+    BTreeMap::from([(step, by)])
+}
+
+/// The steps slower on the machine `b`, of the runs of the machines `a` and `b`, given what was said.
+fn slower_on_b(a: &[u64], b: &[u64], said: &BTreeMap<store::SlowStep, store::SlowStepSaid>) -> Vec<StepSlower> {
+    slower_of_source(Source::Fast, a, b, said)
+}
+
+/// [`slower_on_b`] of runs of `source`.
+fn slower_of_source(
+    source: Source,
+    a: &[u64],
+    b: &[u64],
+    said: &BTreeMap<store::SlowStep, store::SlowStepSaid>,
+) -> Vec<StepSlower> {
+    let readings = [on_machine(source, "a", a), on_machine(source, "b", b)].concat();
+    let asked = readings.last().expect("a run of b");
+    timed::steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("p"), asked)), said)
+}
+
+// One rise is said once, on whatever processor it is read again and from whatever commit it is read from there (#1966):
+// `a` rose by a fifth at `c025` and it was said; `b` is read slower by that much from `c030`. Fails where only the same
+// commit on the same machine is one thing said.
+#[test]
+fn a_rise_said_on_one_machine_is_not_said_on_another_by_no_more() {
+    let a = times(&[(25, 10_000), (10, 12_000)]);
+    let b = times(&[(30, 10_000), (5, 11_900)]);
+    assert_eq!(
+        slower_on_b(&a, &b, &BTreeMap::new()).len(),
+        1,
+        "said, had nothing been said"
+    );
+    assert_eq!(slower_on_b(&a, &b, &said_on_a("c025")), Vec::new());
+}
+
+// A step said slower that rises further is said again, from the commit of the further rise, with the level said before.
+// Fails where a step said once is silent for good.
+#[test]
+fn a_rise_past_the_level_said_is_said_with_that_level() {
+    let a = times(&[(25, 10_000), (12, 12_000)]);
+    let b = times(&[(30, 10_000), (5, 11_900), (2, 16_000)]);
+    let named = slower_on_b(&a, &b, &said_on_a("c025"));
+    let [one] = named.as_slice() else {
+        panic!("the further rise: {named:?}");
+    };
+    assert_eq!((one.base.as_str(), one.before, one.after), ("c035", 10_000.0, 16_000.0));
+    let again = SaidBefore {
+        level: 12_000.0,
+        of: SaidOf::Observation(7),
+    };
+    assert_eq!(one.again, Some(again));
+}
+
+// The level said is read from the commits since, not from the two that said it: two commits that came out low leave no
+// level that the step's own later commits pass. Fails where the two commits fix the level.
+#[test]
+fn a_level_said_from_two_low_commits_is_read_again_from_the_commits_after_them() {
+    // The history swings by 2 s, so the later commits at 12.8 s are within it of the 11 s the first two gave.
+    let usual: Vec<u64> = (0..25).map(|n| [9_000, 10_000, 11_000][n % 3]).collect();
+    let after = |later: &[u64]| [usual.as_slice(), later].concat();
+    let a = after(&times(&[(2, 11_000), (17, 12_800)]));
+    let b = after(&times(&[(4, 13_500)]));
+    assert_eq!(slower_on_b(&a, &b, &said_on_a("c025")), Vec::new());
+}
+
+// A step that stays slower on a machine that swings more than the rise has not come back, though single commits are as
+// low as before; two high commits within its swing add nothing. Fails where commits under the line of the history end
+// what was said.
+#[test]
+fn a_noisy_machine_that_stays_slower_is_not_said_again() {
+    let a = times(&[(25, 10_000), (30, 12_000)]);
+    let mut b: Vec<u64> = (0..25).map(|n| [8_000, 10_000, 12_000][n % 3]).collect();
+    b.extend((0..28).map(|n| [9_600, 12_000, 14_400][n % 3]));
+    let ending = |millis| [b.as_slice(), &[millis, millis]].concat();
+    assert_eq!(slower_on_b(&a, &ending(15_000), &said_on_a("c025")), Vec::new());
+    // Past the swing it is a further rise, and is told as one: what was said still holds.
+    let named = slower_on_b(&a, &ending(20_000), &said_on_a("c025"));
+    let [one] = named.as_slice() else {
+        panic!("past the swing: {named:?}");
+    };
+    assert!(one.again.is_some(), "{one:?}");
+}
+
+// A further rise is said as any rise is only where two commits are past what was said, and where a step the fast
+// workflow alone reads is past it by half a second: a nightly step is said however small. Fails where one commit, or a
+// small rise of a fast step, is said.
+#[test]
+fn a_further_rise_needs_two_commits_and_of_a_fast_step_half_a_second() {
+    let a = times(&[(25, 10_000), (10, 12_000)]);
+    let said = said_on_a("c025");
+    let one_commit = times(&[(30, 10_000), (5, 11_900), (1, 16_000)]);
+    assert_eq!(slower_on_b(&a, &one_commit, &said), Vec::new());
+    let small = times(&[(30, 10_000), (5, 11_900), (2, 12_300)]);
+    assert_eq!(slower_on_b(&a, &small, &said), Vec::new());
+    let named = slower_of_source(Source::Nightly, &a, &small, &said);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].again.is_some(), "{named:?}");
+}
+
+// What was said is over once the step came back for 19 commits, to its level before or near it, and a rise after is
+// judged as though nothing was said. Where it came back less than half the way, or for fewer commits, what was said
+// still holds, and the rise is told as a further one. Fails where what was said holds for good, or is over before the step came back.
+#[test]
+fn what_was_said_is_over_once_the_step_came_back() {
+    for (back_at, commits, over) in [
+        (10_000, 19, true),
+        (10_500, 19, true),
+        (11_500, 19, false),
+        (10_000, 10, false),
+    ] {
+        let took = times(&[(25, 10_000), (3, 12_000), (commits, back_at), (2, 16_000)]);
+        let named = slower_on_b(&took, &took, &said_on_a("c025"));
+        let [one] = named.as_slice() else {
+            panic!("back at {back_at} for {commits}: {named:?}");
+        };
+        assert_eq!(one.again.is_none(), over, "back at {back_at} for {commits}: {one:?}");
+    }
+}
+
+// What was said holds for its own step of its own project, on a machine that has a history before the commit it was
+// said from. Fails where a rise is silenced by what was said of another, or by a commit the machine has no history
+// before.
+#[test]
+fn what_was_said_of_another_step_or_project_or_with_no_history_before_silences_nothing() {
+    let a = times(&[(25, 10_000), (10, 12_000)]);
+    let b = times(&[(30, 10_000), (5, 12_000)]);
+    let of = |change: fn(&mut store::SlowStep, &mut store::SlowStepSaid)| {
+        let (mut step, mut by) = said_on_a("c025").pop_first().expect("one");
+        change(&mut step, &mut by);
+        BTreeMap::from([(step, by)])
+    };
+    for said in [
+        of(|step, _| step.unit = "store".to_string()),
+        of(|_, by| by.project = "q".to_string()),
+        of(|step, _| step.base = "c010".to_string()),
+    ] {
+        let named = slower_on_b(&a, &b, &said);
+        assert_eq!(named.len(), 1, "{said:?}");
+        assert_eq!(named[0].again, None, "{said:?}");
+    }
+}
+
+// A further rise past the level said plus the machine's swing is said however soon after the first it comes: the
+// history swings from 9 s to 11 s, the commits from `c025` take 14 s, which was said, and later ones 17.5 s. Fails
+// where the level said is read from commits that hold the further rise, so that it takes the further rise in.
+#[test]
+fn a_further_rise_soon_after_the_first_is_said_as_one_long_after_it_is() {
+    for (commits, base) in [(2, "c027"), (20, "c045")] {
+        let mut a: Vec<u64> = (0..25).map(|n| [9_000, 10_000, 11_000][n % 3]).collect();
+        a.extend(times(&[(commits, 14_000), (5, 17_500)]));
+        let readings = on_machine(Source::Fast, "a", &a);
+        let named = timed::steps_slower(readings.iter().map(|r| (Some("p"), r)), None, &said_on_a("c025"));
+        let [one] = named.as_slice() else {
+            panic!("after {commits} commits: {named:?}");
+        };
+        assert_eq!(one.base, base);
+        assert_eq!(one.again.as_ref().map(|again| again.level), Some(14_000.0));
+    }
+}
+
+// The level said is never under what the first two commits gave, which was said: the machine it was said of came down
+// by half from that, and a rise on another machine as large as the one said adds nothing. Fails where the later commits
+// alone give the level.
+#[test]
+fn a_level_said_is_not_lowered_by_the_commits_after_it() {
+    let a = times(&[(25, 10_000), (2, 12_000), (17, 11_000)]);
+    let b = times(&[(30, 10_000), (5, 11_900)]);
+    assert_eq!(slower_on_b(&a, &b, &said_on_a("c025")), Vec::new());
+}
+
+// What was said stays said where the machine it was said of has only two commits left before it, as after the older ones
+// left the window, and those two differ: a rise on another machine as large as the one said adds nothing (#1966,
+// acceptance 1). The history line of two values stands under their median, so a swing read from them is less than
+// nothing. Fails where that leaves no commit to read the level from, and what was said is dropped.
+#[test]
+fn what_was_said_holds_where_its_machine_has_two_commits_left_before_it() {
+    let a = times(&[(23, 10_000), (1, 9_000), (1, 11_000), (10, 14_000)]);
+    let b = times(&[(25, 10_000), (5, 14_000)]);
+    let mut readings = on_machine(Source::Fast, "a", &a).split_off(23);
+    readings.extend(on_machine(Source::Fast, "b", &b));
+    let asked = readings.last().expect("a run of b");
+    let named = timed::steps_slower(
+        readings.iter().map(|r| (Some("p"), r)),
+        Some((Some("p"), asked)),
+        &said_on_a("c025"),
+    );
+    assert_eq!(named, Vec::new());
 }

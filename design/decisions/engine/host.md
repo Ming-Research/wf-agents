@@ -201,6 +201,14 @@ The engine says in an observation `wait` lists a step of fast or nightly runs pa
 - replaced: Judging a step by the seconds of every run, whatever its job or step came to, was on main; the architect changed it for the owner, because 4,059 of 7,501 fast readings with steps had a failed job and six observations rested on such readings.
 - rejected: an agent proposed judging a step by its job's result alone; the architect rejected it for the owner, because the compile steps of wf-agents' own failed test runs (about 2,100) and the other commits of a night with one commit that could not be measured are complete and would be lost.
 
+### decision a-slower-step-is-said-once-to-the-project-whose-runs-were-slower
+A slower step is said to the project whose runs were slower, and again, on any machine, only past the level already said, until it comes back near its level before.
+- replaced: Saying a step once for each base commit and machine was on main; the architect changed it for the owner, because one rise was said up to six times (data: `research/slow-step-repeats-replayed.md`).
+- replaced: Saying every project's slower step under the engine's project was on main; the architect changed it for the owner, because only the slower project's architect can act on it, and the numbers were passed on by hand.
+- rejected: an agent proposed judging one series of all machines, each scaled by its usual; the architect rejected it for the owner, because a rise seen on few machines would be thinned out by the others.
+- rejected: an agent proposed never saying a step again once said; the architect rejected it for the owner, because no later rise would be seen.
+- rejected: an agent proposed saying it to the slower project and the engine's both; the architect rejected it for the owner, because two architects would be woken for each rise.
+
 ### decision a-ci-machines-load-is-judged-from-the-engines-own-waits-and-jobs
 The engine judges a CI machine's load from its own waits, jobs and turns on no timer, each from 19 separate hours: a queue by its worst wait, a hold by its stretches, fast requests by their seconds.
 - rejected: an agent proposed also reading the machine's runners every 5 minutes, to keep each runner's busy history for the whole day; the owner rejected it, because it costs 24 to 144 more GitHub requests an hour (0.5% to 2.9% of 5,000), a timer loop, two tables and some permissions.

@@ -386,7 +386,9 @@ impl Storage for Unreadable {
         self.store.turns_without_end(work, asking)
     }
 
-    fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<store::SlowStep>, store::Fault> {
+    fn slow_steps_said(
+        &self,
+    ) -> Result<std::collections::BTreeMap<store::SlowStep, store::SlowStepSaid>, store::Fault> {
         self.store.slow_steps_said()
     }
 

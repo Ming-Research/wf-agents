@@ -481,9 +481,23 @@ the fast workflow's runs read is said where its medians rose 0.5 s or more, as a
 step a nightly workflow measured is said however small its rise. Where each group is one run, as a nightly reading is, the
 two lines are one. A step with fewer than 19 groups before that
 commit is not judged, and the groups are those of the newest 200 commits of main a project's runs stood on, so that what a
-judgment costs does not grow with the runs kept (`research/fast-step-bases-measured.md`). The engine says it once, in
-an observation for the architect; it holds no work for it, since what a request costs follows what the work changed
+judgment costs does not grow with the runs kept (`research/fast-step-bases-measured.md`). The engine says it in an
+observation of the project whose runs were slower, for its architect; it holds no work for it, since what a request costs follows what the work changed
 (decision `the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit`).
+
+One rise is said once (decision `a-slower-step-is-said-once-to-the-project-whose-runs-were-slower`). What was said of a
+step holds for that step on every machine that has 19 commits before the commit it was said from. Its size is what the
+commits since that commit took on the machine it was said of, over what the commits before took: the median of the first
+2, which said it, or where larger the median of those of the first 19 that are not past that by more than the swing of
+the history before (its line less its median, or nothing where the line stands under it, as of two commits), since a
+commit past that is a further rise. While it holds, the step is
+said again only where its latest commits, two at least, are each past the level before times the largest such size, plus
+the distance of the history's line from its median, and their median is past the level said by 0.5 s or more (the floor
+again not for a nightly step). The words then give the level said and the observation that said it. It stops holding
+once 19 commits since that commit have a median nearer the level before than the level said, and the step is judged as
+if nothing had been said. Three limits follow. A second cause that stays under the level said is not said apart. A step
+that swings widely needs a larger further rise. A step fixed and then slow again to the same level is often not said
+again, since the slow commits of before lift the history's line (`research/slow-step-repeats-replayed.md`).
 
 Only the seconds of a step that ended well are judged, both in the history that draws the line and in the groups it is
 compared with: the seconds of a step that stopped are the time it took to stop, as the 12.2 to 12.4 s of each `proof`

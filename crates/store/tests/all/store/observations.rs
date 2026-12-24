@@ -438,7 +438,7 @@ fn an_observation_the_engine_adds_says_the_work_it_was_added_for_and_no_other_do
 #[test]
 fn an_observation_that_says_a_step_became_slower_is_kept_with_the_step_it_said_and_a_step_said_cannot_be_said_twice() {
     let (_db, mut store, work) = with_an_item();
-    assert_eq!(store.slow_steps_said(), Ok(std::collections::BTreeSet::new()));
+    assert_eq!(store.slow_steps_said(), Ok(std::collections::BTreeMap::new()));
     let said = |machine: &str, unit: &str| store::SlowStep {
         base: "0123abc".to_string(),
         command: "rust".to_string(),
@@ -454,9 +454,14 @@ fn an_observation_that_says_a_step_became_slower_is_kept_with_the_step_it_said_a
         store.add_slow_step_observation(&engine, Time(2), &said("m", "carry")),
         Ok(1)
     );
+    // What was said is read with the observation that said it and the project that reported it.
+    let by = store::SlowStepSaid {
+        observation: 1,
+        project: "one".to_string(),
+    };
     assert_eq!(
         store.slow_steps_said(),
-        Ok(std::collections::BTreeSet::from([said("m", "carry")]))
+        Ok(std::collections::BTreeMap::from([(said("m", "carry"), by)]))
     );
     // The same step is not said twice, and the observation of the attempt is not kept.
     assert!(

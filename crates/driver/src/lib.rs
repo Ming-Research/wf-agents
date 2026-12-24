@@ -554,6 +554,12 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.slower_title", &waits.observed.slower_title),
         ("observed.slower_text", &waits.observed.slower_text),
         ("observed.slower_text_unowned", &waits.observed.slower_text_unowned),
+        ("observed.slower_again_title", &waits.observed.slower_again_title),
+        ("observed.slower_again_text", &waits.observed.slower_again_text),
+        (
+            "observed.slower_again_text_unowned",
+            &waits.observed.slower_again_text_unowned,
+        ),
         ("observed.declaration_title", &waits.observed.declaration_title),
         ("observed.declaration_text", &waits.observed.declaration_text),
         ("observed.queue_title", &waits.observed.queue_title),
@@ -7301,10 +7307,11 @@ impl Driver {
         self.say_load(now, engine_project, &machine, "requests", said)
     }
 
-    /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became
-    /// slower and was not said before ([`timed::steps_slower`]), and gives how many it said: what a run adds to the
-    /// history can change what is said of its own steps alone. See [`Driver::say_slower`] for what is said.
+    /// Says, in one observation of the project whose runs were slower for each, every step of the work's last fast run
+    /// that became slower and was not said before ([`timed::steps_slower`]), and gives how many it said: what a run adds
+    /// to the history can change what is said of its own steps alone. See [`Driver::say_slower`] for what is said.
     pub fn note_slow_steps(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        let said = self.slow_steps_said()?;
         let Some(held) = self.whole(work) else {
             return Ok(0);
         };
@@ -7312,8 +7319,8 @@ impl Driver {
             return Ok(0);
         };
         let only = (held.item.project.as_deref(), &last.reading);
-        let slower = self.slower_steps(Some(only));
-        self.say_slower(now, engine_project, slower)
+        let slower = self.slower_steps(Some(only), &said);
+        self.say_slower(now, engine_project, slower, &said)
     }
 
     /// Says, in one observation of the engine's own project, that an update of a checkout of `project` was left
@@ -7573,8 +7580,9 @@ impl Driver {
         only.steps = kept.iter().flat_map(|reading| reading.steps.iter().cloned()).collect();
         self.main_readings
             .extend(kept.into_iter().map(|reading| (run.project.clone(), reading)));
-        let slower = self.slower_steps(Some((Some(run.project.as_str()), &only)));
-        self.say_slower(now, engine_project, slower)
+        let said = self.slow_steps_said()?;
+        let slower = self.slower_steps(Some((Some(run.project.as_str()), &only)), &said);
+        self.say_slower(now, engine_project, slower, &said)
     }
 
     /// Keeps the list of the tests a whole run of a nightly workflow ran, unless it is kept already. Where the store
@@ -7661,7 +7669,11 @@ impl Driver {
     }
 
     /// The steps that became slower ([`timed::steps_slower`]), of the runs of the works and the readings of main.
-    fn slower_steps(&self, only: Option<(Option<&str>, &work::timed::Reading)>) -> Vec<timed::StepSlower> {
+    fn slower_steps(
+        &self,
+        only: Option<(Option<&str>, &work::timed::Reading)>,
+        said: &BTreeMap<store::SlowStep, store::SlowStepSaid>,
+    ) -> Vec<timed::StepSlower> {
         let taken = self.readings();
         let mut names = timed::StepNames::default();
         let mains: Vec<(Option<&str>, timed::StepsOf)> = (self.main_readings.iter())
@@ -7670,7 +7682,17 @@ impl Driver {
         timed::slower_of(
             (taken.steps()).chain(mains.iter().map(|(project, run)| (*project, run))),
             only,
+            said,
         )
+    }
+
+    /// Every step the engine said became slower. Where the store fails, the driver stops.
+    fn slow_steps_said(&mut self) -> Result<BTreeMap<store::SlowStep, store::SlowStepSaid>, Fault> {
+        self.store.slow_steps_said().map_err(|fault| {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), true);
+            fault
+        })
     }
 
     /// The words of the observations the engine adds, as the flow of a work of the project gives them, where the
@@ -7681,25 +7703,22 @@ impl Driver {
             .map(|held| held.flow.waits.observed.clone())
     }
 
-    /// Says each step in `slower` that was not said before, in one observation of the engine's own project for each, and
-    /// gives how many it said. The observation is of the work whose merge made the commit the step became slower from,
-    /// where the commit names one the engine has; else it is shaped as an architect's, with no work, and the engine's
+    /// Says each step in `slower` that was not said before, in one observation of the project whose runs were slower for
+    /// each, of the engine's own project where they are of none, and gives how many it said. The observation is of the
+    /// work whose merge made the commit the step became slower from, where the commit names one the engine has; else it is shaped as an architect's, with no work, and the engine's
     /// own `wait` lists it all the same. What it said is kept with it, in the same transaction, so that it is not said
     /// again. Where the store fails, the driver stops.
-    fn say_slower(&mut self, now: Time, engine_project: &str, slower: Vec<timed::StepSlower>) -> Result<usize, Fault> {
-        if slower.is_empty() {
-            return Ok(0);
-        }
-        let said = match self.store.slow_steps_said() {
-            Ok(said) => said,
-            Err(fault) => {
-                let fault = Fault::Store(fault);
-                self.stop(fault.clone(), true);
-                return Err(fault);
-            }
-        };
+    fn say_slower(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        slower: Vec<timed::StepSlower>,
+        said: &BTreeMap<store::SlowStep, store::SlowStepSaid>,
+    ) -> Result<usize, Fault> {
+        // The number of each step's observation, for a further rise past one said in the same judgment.
+        let mut numbers = vec![None; slower.len()];
         let mut added = 0;
-        for slower in slower {
+        for (place, mut slower) in slower.into_iter().enumerate() {
             let key = store::SlowStep {
                 base: slower.base.clone(),
                 command: slower.command.clone(),
@@ -7707,7 +7726,7 @@ impl Driver {
                 unit: slower.unit.clone(),
                 machine: slower.machine.clone(),
             };
-            if said.contains(&key) {
+            if said.contains_key(&key) {
                 continue;
             }
             // A work the engine has not, as one whose records it does not hold, cannot be the work an observation is of.
@@ -7716,24 +7735,36 @@ impl Driver {
             let Some(words) = self.observed_words(Some(slower.project.as_deref())) else {
                 continue;
             };
-            let mut slower = slower;
+            if let Some(again) = &mut slower.again
+                && let timed::SaidOf::Earlier(earlier) = again.of
+            {
+                // The earlier one of the same project was left unsaid only for want of words, which leaves this one too.
+                let Some(number) = numbers[earlier] else {
+                    continue;
+                };
+                again.of = timed::SaidOf::Observation(number);
+            }
             let project = slower.project.clone();
             for run in slower.used.iter_mut().chain(&mut slower.left_out) {
                 run.run = self.run_said(project.as_deref(), &run.run);
             }
             let (title, text) = timed::say_slower(&words, &slower, engine_work);
+            // default: runs of a work of no project are compared with the runs of works of no project, which have no
+            // project to say it by, so the engine's project takes the observation and reports it.
+            let of = slower.project.clone().unwrap_or_else(|| engine_project.to_string());
             let new = NewObservation {
                 text,
                 title: Some(title),
                 tags: Vec::new(),
-                project: engine_project.to_string(),
-                // default: runs of a work of no project are compared with the runs of works of no project, which have no
-                // project to say it by, so the engine's project, the one the observation is added to, reports it.
-                reported_by: slower.project.clone().unwrap_or_else(|| engine_project.to_string()),
+                project: of.clone(),
+                reported_by: of,
                 engine_work,
             };
             match self.store.add_slow_step_observation(&new, now, &key) {
-                Ok(number) => self.engine_observed(&new, number),
+                Ok(number) => {
+                    numbers[place] = Some(number);
+                    self.engine_observed(&new, number);
+                }
                 Err(fault) => {
                     let fault = Fault::Store(fault);
                     self.stop(fault.clone(), true);

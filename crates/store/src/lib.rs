@@ -126,7 +126,7 @@ pub use nightly_lists::{Listed, ListedOutcome, NightlyList};
 pub use nightly_starts::{NightlyStart, NightlyStarts, StartAnswer};
 pub use observations::{
     FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
-    ObservationStatus, Observations, Refusal, RunnerLayer, Selection, SlowStep, TagCount,
+    ObservationStatus, Observations, Refusal, RunnerLayer, Selection, SlowStep, SlowStepSaid, TagCount,
 };
 pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
@@ -945,8 +945,8 @@ pub trait Storage {
         unfinished: &UnfinishedUpdate,
     ) -> Result<Option<u64>, Fault>;
 
-    /// Every step the engine said became slower.
-    fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault>;
+    /// Every step the engine said became slower, with the observation that said it.
+    fn slow_steps_said(&self) -> Result<BTreeMap<SlowStep, SlowStepSaid>, Fault>;
 
     /// Adds an observation that says the work's line looped in its session of this number, and keeps that it was said,
     /// in one transaction, and gives its number; none, and nothing added, where that session was said already or the
@@ -2031,7 +2031,7 @@ impl Storage for Store {
         self.write(|db| Observations::insert_unfinished(db, new, at, unfinished))
     }
 
-    fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault> {
+    fn slow_steps_said(&self) -> Result<BTreeMap<SlowStep, SlowStepSaid>, Fault> {
         Observations::said_slow(&self.db)
     }
 

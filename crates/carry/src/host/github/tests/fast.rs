@@ -4241,7 +4241,11 @@ async fn hosted_step_history_separates_each_part_of_the_reported_machine() {
             .collect::<Vec<_>>()
     };
     let judged = |history: &[work::Reading]| {
-        driver::timed::steps_slower(history.iter().map(|reading| (Some("project"), reading)), None)
+        driver::timed::steps_slower(
+            history.iter().map(|reading| (Some("project"), reading)),
+            None,
+            &Default::default(),
+        )
     };
     assert_eq!(read.steps.len(), 6, "{:?}", read.steps);
     assert!(judged(&history(read)).is_empty(), "{:?}", read.steps);

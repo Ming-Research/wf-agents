@@ -308,8 +308,8 @@ fn give_groups(h: &mut H, work: WorkNumber, n: &mut u64, groups: u64, merged: Op
     }
 }
 
-// A step of the fast runs that became slower from a commit of main is said once, to the engine's own project, as an
-// observation of the work whose merge made the commit, and said no more as more runs come. Fails where the history is
+// A step of the fast runs that became slower from a commit of main is said once, to the project whose runs were slower,
+// as an observation of the work whose merge made the commit, and said no more as more runs come. Fails where the history is
 // read as fewer values than it holds, where the step is said twice, or where the observation is of the work whose run was
 // read last.
 #[test]
@@ -337,7 +337,8 @@ fn a_step_that_became_slower_is_said_once_in_an_observation_of_the_work_that_mer
     assert_eq!(kept.len(), 1);
     let o = &kept[0];
     assert_eq!(o.engine_work, Some(merged));
-    assert_eq!(o.project.as_deref(), Some(ENGINE));
+    // It is of the project whose runs were slower.
+    assert_eq!(o.project.as_deref(), Some(PROJECT));
     assert!(
         o.text.contains("c024") && o.text.contains("compiling") && o.text.contains("carry"),
         "{}",
@@ -376,7 +377,7 @@ fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is
     let now = h.now();
     assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(2));
     let said = h.reader.slow_steps_said().expect("the steps said are read");
-    let said: Vec<(&str, &str)> = said.iter().map(|s| (s.base.as_str(), s.unit.as_str())).collect();
+    let said: Vec<(&str, &str)> = said.keys().map(|s| (s.base.as_str(), s.unit.as_str())).collect();
     assert_eq!(said, [("c024", "store"), ("c027", "carry")]);
     let kept = h.reader.engine_observations().expect("the observations are read");
     assert_eq!(
@@ -394,6 +395,119 @@ fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is
     let now = h.now();
     assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(0));
     assert_eq!(h.reader.slow_steps_said().expect("read").len(), 2);
+}
+
+// A step that became slower is one thing said once, however many processors it is read on, to the project whose runs
+// were slower, whether its observation is still open, was deleted or was taken in by an item, and after the engine
+// starts again (#1966). Three steps rise by three times on one machine, one observation is handled each way, and then
+// each rises as much on a second. Fails where each machine is said on its own, where what was said is forgotten with
+// the observation that said it, or where it is said to the engine's project.
+#[test]
+fn a_rise_said_is_not_said_again_on_another_processor_however_its_observation_was_handled() {
+    let mut h = H::with(vec![timed()]);
+    let (taker, _) = h.add_let_on(new_item("Taker", &[], "timed"));
+    let units = ["open", "deleted", "taken"];
+    // A nightly run of `count` commits on `machine` from `c<from>`: each kept at once, so that a history costs one
+    // write. 19 commits and then two three times as long are the fewest that show a rise.
+    let on = |machine: &str, run: u64, from: u64, count: u64, millis: u64| {
+        let steps: Vec<(&str, u64)> = units.iter().map(|unit| (*unit, millis)).collect();
+        let mut of = nightly(run, from, count, None, &steps);
+        for step in of.readings.iter_mut().flat_map(|reading| &mut reading.steps) {
+            step.machine = Some(machine.to_string());
+        }
+        of
+    };
+    let now = h.now();
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, on("m", 1, 0, 19, 1_000)), Ok(0));
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, on("m", 2, 19, 2, 3_000)), Ok(3));
+    let kept = h.reader.engine_observations().expect("the observations are read");
+    assert_eq!(
+        kept.iter().map(|o| o.project.as_deref()).collect::<Vec<_>>(),
+        [Some(PROJECT); 3]
+    );
+    let changes = [
+        (kept[0].number, store::ObservationChange::Deleted),
+        (kept[1].number, store::ObservationChange::TakenIn(taker)),
+    ];
+    let at = h.now();
+    store::Observations::open(&h.db.path)
+        .expect("the observations open")
+        .change("The architect handled them.", &changes, at)
+        .expect("the store answers")
+        .expect("the changes are made");
+    h.restart();
+    let now = h.now();
+    assert_eq!(
+        h.dm().keep_main_readings(now, ENGINE, on("other", 3, 0, 19, 1_500)),
+        Ok(0)
+    );
+    assert_eq!(
+        h.dm().keep_main_readings(now, ENGINE, on("other", 4, 19, 2, 4_500)),
+        Ok(0)
+    );
+}
+
+// A step said slower that becomes slower still is said again, in words that give the level said before and the
+// observation that said it, and the work that merged the commit of the further rise. Fails where the further rise is
+// not said, or where it is told as a first one, against a history of earlier runs that never was.
+#[test]
+fn a_further_rise_past_what_was_said_is_said_again_with_the_observation_that_said_it() {
+    let mut h = H::with(vec![timed()]);
+    let (_, merged) = h.add_let_on(new_item("Merged", &[], "timed"));
+    let now = h.now();
+    let usual = nightly(1, 0, 19, None, &[("carry", 1_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, usual), Ok(0));
+    let slow = nightly(2, 19, 2, None, &[("carry", 3_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow), Ok(1));
+    let first = h.reader.engine_observations().expect("read")[0].number;
+    let slower = nightly(3, 21, 2, Some(merged.0), &[("carry", 6_000)]);
+    assert_eq!(h.dm().keep_main_readings(now, ENGINE, slower), Ok(1));
+    let kept = h.reader.engine_observations().expect("read");
+    let further = kept.iter().find(|o| o.number != first).expect("the further rise");
+    assert_eq!(further.project.as_deref(), Some(PROJECT));
+    assert_eq!(further.engine_work, Some(merged));
+    let title = further.title.as_deref().unwrap_or_default();
+    assert!(title.contains("slower again"), "{title}");
+    // The level said before, three seconds, the level before that rise, one second, and the level now.
+    let text = &further.text;
+    assert!(text.contains(&format!("O{first}")), "{text}");
+    assert!(text.contains(&format!("the work {merged} merged")), "{text}");
+    for figure in ["3.000 s", "1.000 s", "6.000 s", "c021"] {
+        assert!(text.contains(figure), "{figure}: {text}");
+    }
+}
+
+// The readings of one nightly run that find one step slower on two processors say it once, and to the project measured;
+// where the second processor measured a further rise past the first's, that is said too, with the number of the
+// observation just added for the first. Fails where each processor is said on its own, where the one judged second does
+// not heed the first, or where it cannot name it.
+#[test]
+fn a_nightly_run_that_measures_one_rise_on_two_processors_says_it_once() {
+    for (on_other, added) in [(4_000, 1), (8_000, 2)] {
+        let mut h = H::with(vec![timed()]);
+        let (_, _greet) = h.add_let_on(new_item("Greet", &[], "timed"));
+        let two = |mut run: store::MainReadings, millis: u64| {
+            for reading in &mut run.readings {
+                let mut other = reading.steps[0].clone();
+                other.machine = Some("other".to_string());
+                other.millis = millis;
+                reading.steps.push(other);
+            }
+            run
+        };
+        let now = h.now();
+        let usual = two(nightly(1, 0, 24, None, &[("carry", 1_000)]), 1_000);
+        assert_eq!(h.dm().keep_main_readings(now, ENGINE, usual), Ok(0));
+        let slow = two(nightly(2, 24, 3, None, &[("carry", 4_000)]), on_other);
+        assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow), Ok(added));
+        let mut kept = h.reader.engine_observations().expect("the observations are read");
+        kept.sort_by_key(|o| o.number);
+        assert!(kept.iter().all(|o| o.project.as_deref() == Some(PROJECT)));
+        if let [first, further] = kept.as_slice() {
+            let number = format!("O{} ", first.number);
+            assert!(further.text.contains(&number), "{}", further.text);
+        }
+    }
 }
 
 /// The work of each observation the engine added that `wait` lists, in the order it lists them.

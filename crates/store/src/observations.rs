@@ -48,6 +48,14 @@ pub struct SlowStep {
     pub machine: String,
 }
 
+/// The observation that said a step became slower.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlowStepSaid {
+    pub observation: u64,
+    /// The project that reported it, whose runs were slower.
+    pub project: String,
+}
+
 /// A step of a job that failed on a machine for several works of a project, as the engine said it in an observation: the
 /// project, the machine, the workflow, the job and the step. What is said of one is said once while its latest
 /// observation is not handled.
@@ -1051,21 +1059,30 @@ impl Observations {
         Ok(unhandled)
     }
 
-    /// The steps the engine said became slower, each as it was kept.
-    pub(crate) fn said_slow(db: &Connection) -> Result<BTreeSet<SlowStep>, Fault> {
-        let mut query = db.prepare("SELECT base, command, step, unit, machine FROM reported_slow_steps")?;
+    /// The steps the engine said became slower, each as it was kept, with the observation that said it.
+    pub(crate) fn said_slow(db: &Connection) -> Result<BTreeMap<SlowStep, SlowStepSaid>, Fault> {
+        let mut query = db.prepare(
+            "SELECT s.base, s.command, s.step, s.unit, s.machine, s.observation, o.reported_by \
+             FROM reported_slow_steps s JOIN observations o ON o.number = s.observation",
+        )?;
         let rows = query.query_map([], |row| {
-            Ok(SlowStep {
+            let step = SlowStep {
                 base: row.get(0)?,
                 command: row.get(1)?,
                 step: row.get(2)?,
                 unit: row.get(3)?,
                 machine: row.get(4)?,
-            })
+            };
+            let said = SlowStepSaid {
+                observation: row.get(5)?,
+                project: row.get(6)?,
+            };
+            Ok((step, said))
         })?;
-        let mut said = BTreeSet::new();
+        let mut said = BTreeMap::new();
         for row in rows {
-            said.insert(row?);
+            let (step, by) = row?;
+            said.insert(step, by);
         }
         Ok(said)
     }

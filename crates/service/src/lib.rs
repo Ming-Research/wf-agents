@@ -8326,7 +8326,8 @@ mod tests {
         let said = observations(&going);
         assert_eq!(said.len(), 1);
         assert_eq!(said[0].engine_work, Some(work));
-        assert_eq!(said[0].project.as_deref(), Some(Scripted::ENGINE_PROJECT));
+        // It is of the project of the work whose runs were slower.
+        assert_eq!(said[0].project.as_deref(), Some("trial"));
         assert!(
             said[0].text.contains("c024") && said[0].text.contains("compiling"),
             "{}",
