@@ -324,6 +324,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
         [
             BatchAct::Remark {
                 reservation: None,
+                awaits: None,
                 item: item(2),
                 question: "scope".to_string(),
                 version: 3,
@@ -871,6 +872,7 @@ fn a_remark_can_record_that_a_project_rule_reserves_the_question_for_the_owner()
             version: 3,
             text,
             reservation: Some(work::remark::Reservation::ProjectRule),
+            awaits: None,
         }]
             if *target == item(5) && question == "scope" && text.contains("return values")
     ));
@@ -1014,4 +1016,24 @@ fn a_withdrawal_without_a_message_or_a_reason_is_refused() {
         r##"{"withdraw_question": "#2", "message": 3, "reason": " "}"##,
     ));
     assert!(no_reason.contains("needs `reason`"), "{no_reason}");
+}
+
+#[test]
+fn a_remark_can_say_what_a_question_awaits() {
+    for (words, awaits) in [
+        ("overseer", work::remark::Awaits::Overseer),
+        ("two", work::remark::Awaits::Project("two".to_string())),
+        ("#12", work::remark::Awaits::Item(12)),
+    ] {
+        let input = request(&format!(
+            r##"{{"remark": "#5", "question": "scope", "version": 3, "text": "I asked first.", "awaits": "{words}"}}"##
+        ));
+        let parsed = acts(&input);
+        assert!(
+            matches!(parsed.as_slice(), [BatchAct::Remark { awaits: Some(read), .. }] if *read == awaits),
+            "{parsed:?}"
+        );
+    }
+    let input = request(r##"{"remark": "#5", "question": "scope", "version": 3, "text": "Wait.", "awaits": "#x"}"##);
+    assert!(refused(&input).contains("`awaits` holds"), "no item number is read");
 }

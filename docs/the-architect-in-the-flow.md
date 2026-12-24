@@ -185,7 +185,7 @@ on the root and write no `policy_change`; asking deals with the answer."; for `a
 architect or the overseer wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
 `policy`, "The
 policy changed: look at the items the change touches, and hold, unhold or move them as the policy now says."; for
-`owner_waits`, "Clear each current wait you can by the architect's rules before marking the entries dealt with." Two
+`owner_waits`, "Mark the batch dealt with once each current wait is cleared, handed to the owner, or marked with what it awaits." Two
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
 
@@ -200,6 +200,17 @@ When new authority changes who decides, K1 looks up the open reservations and re
 answers where it can, or records that a reservation ended and says why, even with the answering switch off. The
 owner can still answer with the switch off. A standing question whose reservation ended
 runs the architect again if an earlier copy was already acknowledged. A fresh question version has its own status.
+
+Where the architect has asked for what an answer needs, or keeps a merge hold it set, its remark names what the
+question version awaits (`awaits`): the overseer, another project's architect, or an item. The wait then counts as
+dealt with, so K1 is not run again for it, while the question stays unanswered and the page shows what is awaited.
+When the awaited party writes to the architect, or the awaited item ends or one of its lines writes to the architect,
+the engine writes the wait's `owner_waits` entry again, in the same write as the message or the ending, so that one
+round of K1 is given both; a round already under way takes a message put into it, and the wait reaches the next. The
+wait is then due anew: K1 answers it, hands it to the owner, or marks it again. Where what is awaited comes while the
+question holds nothing, its work busy with something else, the wait is given once the question holds again. Each mark
+made while the question holds nothing sets its wait aside, so that it is not handed over as the question starts to hold. A new version of the question, or a
+reservation that hands it to the owner, ends the mark.
 
 The engine checks the current waits in the batch when K1 names it as dealt with. It returns every outstanding reference.
 A live answerable question needs a current reservation or an answer. Ordinary remarks, linked talks and evidence of a
@@ -256,7 +267,7 @@ release the overseer relays for the owner waits no ten minutes.
 | `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran; K1 watches them |
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
-| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a question's version, a limit) is handed once, with another delivery when a reservation ends and the wait is no longer queued, or at a handoff (the switch turned on, a flow installed); a reserved question is the owner's through all such handoffs | those new to K1, the earliest twenty |
+| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a question's version, a limit) is handed once, with another delivery when a reservation ends and the wait is no longer queued, when what a remark says it awaits writes or ends, or at a handoff (the switch turned on, a flow installed); a reserved question is the owner's through all such handoffs | those new to K1, the earliest twenty |
 | `talks` | the engine | each message addressed to the architect in the project's items, the root's included, by the owner or a line, and each option the owner chooses of the architect's questions there | those new to K1, the earliest three, each with its item once, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
@@ -478,8 +489,8 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `order_layer
   given twenty such entries in a round; `answer` answers a version of a question, keeping the batch's reason as the
   answer's, and the work keeps that the architect made it: any option of the engineer's question named `split`, whether
   or not the owner's switch of the architects' answers is on; of any other question any option, only while the switch
-  is on, the engine refusing the act otherwise and saying why. The engine also refuses the owner's own stop before a
-  merge (`owner_only` in the file of the engine's questions) and any question on the root, where the question whether
+  is on, the engine refusing the act otherwise and saying why. The engine also refuses the question of a hold before a
+  merge that the project's architect did not set (`owner_only` in the file of the engine's questions) and any question on the root, where the question whether
   to follow the policy stands. A question that asks for a password, a key or another credential is the rules' to
   refuse, since it is read from what the question says; `close_pull` closes a pull request with a comment, which
   GitHub can undo.
@@ -516,11 +527,11 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `order_layer
   It adds no item on the flow `architect`.
 - It cannot merge, install, change the settings, answer a question to the owner other than `split` while the owner's
   switch of the architects' answers is off, or any question the switch does not reach (the question whether to follow
-  the policy, the hold before a merge, a question the rules keep from it), unfollow an item or clear what is new. While
+  the policy, a hold before a merge it did not set, a question the rules keep from it), unfollow an item or clear what is new. While
   the switch is on, an answer to a question about protected files lets the change merge, as the owner's does. While it
   is on, the architect can set a merge hold, or clear its project's own hold before the first merge check starts. No act
   of the architect names an account: which account an item's work runs under is the owner's, so a request of `act`
-  that carries `account` is refused whole. The owner answers any merge release question. The architect can ask for
+  that carries `account` is refused whole. The architect answers the merge release question of a hold its project's architect set; the owner answers any other. The architect can ask for
   a new session on one line from its next round. The item's Record shows who asked and why as soon as the batch is
   saved. The line's session notice waits for any round under way to return. The engine admits rounds after the whole
   batch is saved, with its final hold and session records. While it is on, `resume` also lifts the engine's pause
@@ -555,7 +566,7 @@ the switch off, so the engine hands that wait on again if it still stands. K1 ch
 each wait it can and records why it leaves a question to the owner.
 
 With the switch on, the architect answers each question except a request for credentials, the decision to follow
-the policy, the owner's hold before a merge and any question the owner expressly kept. The architect checks
+the policy, a hold before a merge that its project's architect did not set and any question the owner expressly kept. The architect checks
 who made a decision before treating it as the owner's own. Advice from the overseer and earlier answers given
 on the owner's behalf do not reserve a question. For a recorded answer, match `answers.work` and `answers.at`
 to `acted.work` and `acted.place`. If there is no matching entry, the author is unknown.

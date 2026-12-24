@@ -46,10 +46,11 @@ What the engine holds for a person (a limit, a spent budget, a pause after a fau
 - rejected: an agent proposed that, while the switch is on, an architect that took no part in a stopped exchange of messages let it on; the architect rejected it for the owner, because the architect may take part in an exchange itself, and no party to an exchange may let it go on spending.
 
 ### decision the-architect-answers-the-owners-questions-while-his-switch-is-on
-With answers on, the architect gives reasons and answers all but credentials, policy adoption, a hold before a merge and matters the owner reserves, sending outside steps to the overseer.
+With answers on, the architect gives reasons and answers all but credentials, policy adoption, a merge hold it did not set and matters the owner reserves, sending outside steps to the overseer.
 - replaced: The architect answering only the option its asker recommends, and never the policy, passwords or money, was on main; the owner changed it, because each question left to him stops its work while he is away.
 - replaced: The architect answering only the question of how a work is split, and no other question, was on main; the owner changed it, because with the owner away the questions piled up and the works stopped at them.
 - rejected: an agent proposed letting the architect answer the question that releases a work the owner chose to hold before its merge, like the others; the owner rejected it, because a hold still means the owner looks before the merge.
+- replaced: The owner alone answering the question of every hold before a merge was on main; the owner changed it, because a hold the architect set to order merges could only wait for the owner to lift it.
 - rejected: an agent proposed that the architect never answer the question about protected files; the owner rejected it, because nearly every work changes protected files, so nearly every work would still wait for the owner at that question.
 
 ### decision the-overseer-answers-for-the-owner-when-told-or-where-a-question-idles-half-the-slots

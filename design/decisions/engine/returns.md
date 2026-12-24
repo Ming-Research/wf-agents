@@ -26,8 +26,10 @@ A return that deals with nothing and asks for no call is sent back only where it
 - replaced: Sending back each return that dealt with nothing and asked for no call was on main; the architect changed it for the owner, because a cell that could deal with none of it had to pad with calls (data: `research/calls-rows-counted-whole-replayed.md`).
 
 ### decision a-wait-left-standing-is-sent-back
-A return acknowledging waits must clear each one still due, explain a wait the flow allows leaving, or have a current reservation on the question version. A wait no act touches is exempt.
+A return acknowledging waits must clear each one due, explain one the flow lets it leave, or find its question reserved or marked with what it awaits. A wait no act touches is exempt.
 - rejected: an agent proposed taking a talk that says the wait is dealt with as the disposition; the architect rejected it for the owner, because the check must not parse the talk, and a remark or a talk with the wait's reference is what the engine already verifies.
+- replaced: A wait the architect may end staying due until answered was on main; the architect changed it for the owner, because an architect that had asked for what its answer needed was run again for the same wait.
+- rejected: an agent proposed that the engine never give a marked wait back and the architect remember it; the architect rejected it for the owner, because a wait it forgot would stay stopped until the owner saw it on the page.
 
 ### decision one-form-for-a-line
 All rounds of a line are given one form of return: the engine's fields, the flow's tools, and each block the line's cells write, as a field of `outputs` under the block's name, in its own shape.

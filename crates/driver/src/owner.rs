@@ -106,7 +106,7 @@ fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
         return Reach::Untouched;
     }
     match ends {
-        Ends::Answer { question, .. } => match architect_answer(kept.flow, answers, question) {
+        Ends::Answer { question, .. } => match architect_answer(kept.flow, kept.item, answers, question) {
             Ok(()) => Reach::Clear,
             Err(AnswerRefusal::OwnersOnly) => Reach::Leave,
             Err(AnswerRefusal::SwitchOff) => Reach::Untouched,
@@ -151,13 +151,20 @@ fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Option<
     reach(kept, answers, ends).ends().then_some(project)
 }
 
-/// Why the project's architect cannot answer this question. The flow names both exceptions to the switch.
+/// Why the project's architect cannot answer this question. The flow names both exceptions to the switch. A question
+/// the flow gives the owner alone, which is one of a hold before a merge, is the architect's to answer where it set the
+/// item's hold itself.
 pub(crate) enum AnswerRefusal {
     SwitchOff,
     OwnersOnly,
 }
 
-pub(crate) fn architect_answer(flow: &flow::Compiled, answers: bool, question: &str) -> Result<(), AnswerRefusal> {
+pub(crate) fn architect_answer(
+    flow: &flow::Compiled,
+    item: &store::Item,
+    answers: bool,
+    question: &str,
+) -> Result<(), AnswerRefusal> {
     if flow
         .cells
         .iter()
@@ -166,7 +173,7 @@ pub(crate) fn architect_answer(flow: &flow::Compiled, answers: bool, question: &
         Ok(())
     } else if !answers {
         Err(AnswerRefusal::SwitchOff)
-    } else if flow.owner_only_questions.iter().any(|name| name == question) {
+    } else if flow.owner_only_questions.iter().any(|name| name == question) && !item.architect_holds_before_merge() {
         Err(AnswerRefusal::OwnersOnly)
     } else {
         Ok(())

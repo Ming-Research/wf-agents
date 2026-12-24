@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::observations::Observations;
+use work::remark::Awaits;
 use work::talk::{ItemAnswer, ItemWithdrawal};
 use work::timed::{
     Base, Job, MachineName, MeasuredRow, MeasuredRule, MeasuredSlice, NamedTest, Picked, Reading, Short, ShortHow,
@@ -2105,11 +2106,11 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
     )? {
         work::talk::keep_withdrawal(&mut out, withdrawal);
     }
-    for (at, question, version, text, reservation) in rows(
+    for (at, question, version, text, reservation, awaits) in rows(
         db,
         query!(
             part,
-            "SELECT at, question, version, text, reservation FROM remarks WHERE work = ?1 ORDER BY at",
+            "SELECT at, question, version, text, reservation, awaits FROM remarks WHERE work = ?1 ORDER BY at",
             End::at("remarks"),
         ),
         &values,
@@ -2120,6 +2121,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
                 row.get(2)?,
                 row.get(3)?,
                 row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
             ))
         },
     )? {
@@ -2131,6 +2133,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
                 version: Seq(version),
                 text,
                 reservation: reservation.map(|kind| from_name("remarks", kind)).transpose()?,
+                awaits: awaits.map(awaited).transpose()?,
             },
         );
     }
@@ -2532,10 +2535,11 @@ pub(crate) fn save(
     }
     for r in remarks {
         let reservation = r.reservation.as_ref().map(|kind| name("remarks", kind)).transpose()?;
+        let awaits = r.awaits.as_ref().map(crate::awaits_words);
         execute(
             db,
-            "INSERT INTO remarks (work, at, question, version, text, reservation) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![w, r.at.0, r.question, r.version.0, r.text, reservation],
+            "INSERT INTO remarks (work, at, question, version, text, reservation, awaits) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![w, r.at.0, r.question, r.version.0, r.text, reservation, awaits],
         )?;
     }
     for e in let_go {
@@ -3584,6 +3588,14 @@ pub(crate) fn name<T: Serialize>(table: &'static str, value: &T) -> Result<Strin
             message: e.to_string(),
         }),
     }
+}
+
+/// What a remark awaits, from the words the store keeps.
+fn awaited(words: String) -> Result<Awaits, Fault> {
+    Awaits::read(&words).ok_or_else(|| Fault::Value {
+        table: "remarks",
+        message: format!("\"{words}\" names nothing to await"),
+    })
 }
 
 /// The variant of this name.

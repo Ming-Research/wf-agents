@@ -858,7 +858,8 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             version,
             text,
             reservation,
-        } => remark::write(flow, work, question, version, text, reservation).map_err(Refused::NoRemark)?,
+            awaits,
+        } => remark::write(flow, work, question, version, text, reservation, awaits).map_err(Refused::NoRemark)?,
         Event::Said { to, words } => spoken::said(flow, work, to, words, effects)?,
         Event::SaidToRound { run, versions } => spoken::heard(flow, work, run, versions)?,
         Event::Anew { line, why } => {

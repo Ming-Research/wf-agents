@@ -108,6 +108,7 @@ fn every_list() -> Work {
     let place = at(&w);
     w.remarks.push(work::Remark {
         reservation: None,
+        awaits: None,
         at: place,
         question: "way".to_string(),
         version: asked,

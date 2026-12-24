@@ -1391,7 +1391,7 @@ pub(crate) struct Gate<'a> {
     pub(crate) judged: Option<(&'a Compiled, &'a CellId)>,
     pub(crate) protecting: &'a Protecting,
     pub(crate) work: &'a Work,
-    /// Whether the work's item holds before its merge, which the check waits for the owner's yes for ([`crate::hold`]).
+    /// Whether the work's item holds before its merge, which the check waits for an answer for ([`crate::hold`]).
     pub(crate) holds: bool,
     /// The tree's rules, which the files of the design tree are held to.
     pub(crate) tree: &'a flow::agents::Tree,
@@ -1621,7 +1621,7 @@ pub(crate) async fn check(
             return Ok(Some(checked));
         }
     }
-    // A work whose item holds before its merge waits for the owner's yes before the host is asked.
+    // A work whose item holds before its merge waits for an answer that lets it go on before the host is asked.
     if let Some(words) = &gate.protecting.hold {
         checked.hold = crate::hold::asking(gate.work, words, gate.holds);
         if checked.hold.is_some() {

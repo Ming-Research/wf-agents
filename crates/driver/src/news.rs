@@ -1436,6 +1436,7 @@ mod tests {
         follow(&mut work, 1, true, FollowCause::Added, None);
         work.remarks.push(work::Remark {
             reservation: None,
+            awaits: None,
             at: Seq(4),
             question: "scope".to_string(),
             version: Seq(2),

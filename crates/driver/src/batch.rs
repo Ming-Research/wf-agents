@@ -63,7 +63,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::records::WaitDisposition;
 use decide::{BlockId, CellId, End, HaltId, Outsider, Room, Seq};
 use engine::{Effect, Event, Gate, Refused};
 use flow::agents::fill;
@@ -71,12 +70,15 @@ use store::{
     BatchOutcome, Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, NewObservation,
     ObservationChange, Place, PullClose, PullClosing, Selection, Storage, WorkHead, WorkNumber,
 };
-use work::{Acted, Actor, Ask, Halt, Taken, Time, Work, remark::Reservation};
+use work::{
+    Acted, Actor, Ask, Halt, Taken, Time, Work,
+    remark::{Awaits, Reservation},
+};
 
 use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
 use crate::owner::{self, Ends};
-use crate::watched::{WaitKey, current_waits};
+use crate::watched::{GivenWaits, WaitKey, current_waits};
 use crate::{
     ADDED_UNDER, Dependency, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo, open_items,
 };
@@ -191,6 +193,8 @@ pub enum BatchAct {
         version: u64,
         text: String,
         reservation: Option<Reservation>,
+        /// What it says the version awaits before the architect can answer.
+        awaits: Option<Awaits>,
     },
     /// Answers this version of the question, taking this option, counted from one, for the batch's reason: the
     /// question in which a cell asks how its work is to be split, always; any other, only while the owner has
@@ -339,6 +343,12 @@ pub enum OutOfReach {
     OwnProject,
     WaitNotForOwner,
     ReservationAnswersOff,
+    /// The remark says what a question awaits, and the owner has not switched on that the architects answer.
+    AwaitsAnswersOff,
+    /// The remark says both that the question awaits something and that it is the owner's.
+    AwaitsReserved,
+    /// The remark says the question awaits this item, whose work has ended: nothing more comes of it.
+    AwaitsEnded(ItemNumber),
     /// No work of the project of this name keeps what other projects' architects say: it has no root on a flow that
     /// keeps it, or there is no such project.
     NoArchitect(String),
@@ -536,6 +546,8 @@ struct Copies {
     observation_acts: Vec<usize>,
     /// The words of each request the acts make of the overseer, in the order of the acts.
     requests: Vec<String>,
+    /// Each other project whose architect the acts tell: its waits for this project's words are brought back once.
+    told: BTreeSet<String>,
     /// Each pull request the acts close, in the order of the acts.
     closes: Vec<PullClose>,
     /// The place in the batch of the act of each close, in the same order.
@@ -564,6 +576,7 @@ enum Disposition {
     Cleared,
     Explained,
     Reserved(Seq),
+    Awaited(Seq),
 }
 
 /// The acts of one batch as they are made on the copies: the driver as it stands, the project's and root's the batch
@@ -804,7 +817,7 @@ impl Driver {
             .or_insert_with(|| self.works[&asking].clone());
         let mut effects = Vec::new();
         for event in block_now(self, copies.planned.as_ref(), held).into_iter().chain(done) {
-            let did = on_copy(held, policy, now, event, room, None)
+            let did = on_copy(held, policy, now, (event, Vec::new()), room, None)
                 .map_err(|refused| Failed::refused(&held.flow, refused))?;
             effects.extend(did);
         }
@@ -812,8 +825,12 @@ impl Driver {
         copies.effects.extend(todos);
         let observation_acts = copies.observation_acts.clone();
         let observations_changed = !copies.observed.is_empty() || !copies.observations.is_empty();
+        let (told, from) = (copies.told.clone(), Awaits::Project(on.project.clone()));
         match self.keep_batch(now, (asking, call), (why, &by), copies)? {
             Keeping::Kept(todos) => {
+                for project in &told {
+                    self.awaited_came(project, &from);
+                }
                 batched.observations_changed = observations_changed;
                 Ok((batched, todos))
             }
@@ -1232,7 +1249,7 @@ fn on_copy(
     held: &mut Held,
     policy: Option<&Policy>,
     now: Time,
-    event: Event,
+    (event, mut following): (Event, Vec<Event>),
     room: Room,
     acted: Option<&Acted>,
 ) -> Result<Vec<Effect>, Refused> {
@@ -1255,7 +1272,11 @@ fn on_copy(
             event,
             room,
             Gate::Every,
-            &mut |flow, work| crate::start(flow, work).into_iter().collect(),
+            &mut |flow, work| {
+                let mut events = std::mem::take(&mut following);
+                events.extend(crate::start(flow, work));
+                events
+            },
         )?,
     };
     if held.work.tick() != before {
@@ -1304,6 +1325,7 @@ impl OnCopies<'_> {
             Disposition::Cleared => !stands,
             Disposition::Explained => stands,
             Disposition::Reserved(version) => stands && work::remark::reservation_on(&held.work, *version).is_some(),
+            Disposition::Awaited(version) => stands && work::remark::awaits_on(&held.work, *version).is_some(),
         }
     }
 
@@ -1312,7 +1334,7 @@ impl OnCopies<'_> {
         &self,
         copies: &Copies,
         act: &BatchAct,
-        delivered: &BTreeMap<String, (ItemNumber, WaitDisposition)>,
+        delivered: &GivenWaits,
     ) -> Vec<(String, (ItemNumber, Disposition))> {
         if delivered.is_empty() || !self.driver.architect_answers() {
             return Vec::new();
@@ -1343,7 +1365,7 @@ impl OnCopies<'_> {
             .flatten()
             .filter_map(|(key, wait)| {
                 let reference = key.reference(item);
-                let (of, proof) = delivered.get(&reference)?;
+                let (of, proof, _) = delivered.get(&reference)?;
                 if *of != item || proof.work != held.head.number.0 {
                     return None;
                 }
@@ -1362,11 +1384,15 @@ impl OnCopies<'_> {
                     }
                     (
                         BatchAct::Remark {
-                            question, reservation, ..
+                            question,
+                            reservation,
+                            awaits,
+                            ..
                         },
                         Ends::Answer { question: q, .. },
                     ) if question == q => match (reservation, key) {
                         (Some(kind), WaitKey::Question(version)) if kind.is_active() => Disposition::Reserved(version),
+                        (_, WaitKey::Question(version)) if awaits.is_some() => Disposition::Awaited(version),
                         (None, _) if left => Disposition::Explained,
                         _ => return None,
                     },
@@ -1383,6 +1409,35 @@ impl OnCopies<'_> {
                 Some((reference, (item, disposition)))
             })
             .collect()
+    }
+
+    /// Refuses what a remark says a question awaits where nothing can come of it.
+    fn may_await(&self, copies: &Copies, awaits: &Awaits) -> Result<(), BatchRefused> {
+        if !self.driver.architect_answers() {
+            return Err(BatchRefused::OutOfReach(OutOfReach::AwaitsAnswersOff));
+        }
+        match awaits {
+            Awaits::Overseer => Ok(()),
+            Awaits::Project(project) if project == &self.project => {
+                Err(BatchRefused::OutOfReach(OutOfReach::OwnProject))
+            }
+            Awaits::Project(project) => {
+                if self.driver.keeping(project, ARCHITECTS, &|_| String::new()).is_empty() {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::NoArchitect(project.clone())));
+                }
+                Ok(())
+            }
+            Awaits::Item(number) => {
+                let item = ItemNumber(*number);
+                let Some(held) = self.held_of(copies, item) else {
+                    return Err(BatchRefused::Failed(Failed::NoSuchItem(item)));
+                };
+                if matches!(held.standing, Standing::Ended(_)) {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::AwaitsEnded(item)));
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Makes one act of a batch, the act at the place `at`, on the copies, as the acts before it left them, or says why
@@ -1566,8 +1621,15 @@ impl OnCopies<'_> {
                 version,
                 text,
                 reservation,
+                awaits,
             } => {
                 let item = self.reached(copies, adds, item)?;
+                if let Some(awaits) = &awaits {
+                    self.may_await(copies, awaits)?;
+                    if reservation.is_some_and(Reservation::is_active) {
+                        return Err(BatchRefused::OutOfReach(OutOfReach::AwaitsReserved));
+                    }
+                }
                 if reservation.is_some_and(Reservation::is_active) && !self.driver.architect_answers() {
                     return Err(BatchRefused::OutOfReach(OutOfReach::ReservationAnswersOff));
                 }
@@ -1576,6 +1638,7 @@ impl OnCopies<'_> {
                     version,
                     text,
                     reservation,
+                    awaits,
                 };
                 self.happened(at, item, remarked, &acted, copies)
             }
@@ -1700,7 +1763,7 @@ impl OnCopies<'_> {
         let Some(held) = self.held_of(copies, item) else {
             return Ok(());
         };
-        owner::architect_answer(&held.flow, self.driver.architect_answers(), question).map_err(|why| {
+        owner::architect_answer(&held.flow, &held.item, self.driver.architect_answers(), question).map_err(|why| {
             let question = question.to_string();
             BatchRefused::OutOfReach(match why {
                 owner::AnswerRefusal::SwitchOff => OutOfReach::AnsweringOff(question),
@@ -1723,6 +1786,10 @@ impl OnCopies<'_> {
         if project == self.project {
             return Err(BatchRefused::OutOfReach(OutOfReach::OwnProject));
         }
+        let mut back = match copies.told.insert(project.to_string()) {
+            true => (self.driver).waits_heard(project, &Awaits::Project(self.project.clone())),
+            false => BTreeMap::new(),
+        };
         let said = |declared: &flow::Block| {
             let places = [("project", self.project.as_str()), ("words", words)];
             fill(declared.writes.must(TEXT), &places)
@@ -1739,7 +1806,9 @@ impl OnCopies<'_> {
                 matters: true,
                 value: None,
             };
-            self.happened_to(at, Target::Work(work), wrote, acted, copies)?;
+            // default: most works told take nothing with the words.
+            let following = back.remove(&work).unwrap_or_default();
+            self.happened_to(at, Target::Work(work), (wrote, following), acted, copies)?;
         }
         Ok(())
     }
@@ -1987,20 +2056,8 @@ impl OnCopies<'_> {
             ItemChange::HoldsBeforeMerge(holds) if *changed == item => Some(*holds),
             _ => None,
         });
-        if !holds && staged.is_none() && held.item.holds_before_merge {
-            let maker = held
-                .item
-                .changes()
-                .iter()
-                .rev()
-                .find_map(|change| match change.what {
-                    ItemChange::HoldsBeforeMerge(true) => Some(change.by.as_ref()),
-                    _ => None,
-                })
-                .flatten();
-            if !matches!(maker, Some(Actor::Architect { project, .. }) if project == &self.project) {
-                return Err(BatchRefused::OutOfReach(OutOfReach::HoldSetBySomeoneElse(item)));
-            }
+        if !holds && staged.is_none() && held.item.holds_before_merge && !held.item.architect_holds_before_merge() {
+            return Err(BatchRefused::OutOfReach(OutOfReach::HoldSetBySomeoneElse(item)));
         }
         Ok(())
     }
@@ -2061,7 +2118,7 @@ impl OnCopies<'_> {
                 Target::Work(*(self.driver.of_item.get(&item)).ok_or(BatchRefused::Failed(Failed::NoSuchItem(item)))?)
             }
         };
-        self.happened_to(at, target, event, acted, copies)
+        self.happened_to(at, target, (event, Vec::new()), acted, copies)
     }
 
     /// Takes one thing that happened to the work, on a copy of it, as [`OnCopies::happened`] takes it.
@@ -2069,7 +2126,7 @@ impl OnCopies<'_> {
         &self,
         at: usize,
         target: Target,
-        event: Event,
+        (event, following): (Event, Vec<Event>),
         acted: &Acted,
         copies: &mut Copies,
     ) -> Result<(), BatchRefused> {
@@ -2098,8 +2155,8 @@ impl OnCopies<'_> {
         // The block of what the work waits for says first what the batch so far leaves its item to wait for, so that
         // the thing that happens is taken as the work will stand once the batch is kept.
         let mut effects = Vec::new();
-        let mut apply = |trial: &mut Held, event, acted| -> Result<(), Refused> {
-            let did = on_copy(trial, driver.policy.as_ref(), self.now, event, room, acted)?;
+        let mut apply = |trial: &mut Held, event, following, acted| -> Result<(), Refused> {
+            let did = on_copy(trial, driver.policy.as_ref(), self.now, (event, following), room, acted)?;
             effects.extend(did);
             Ok(())
         };
@@ -2108,12 +2165,12 @@ impl OnCopies<'_> {
         let at_initial_limit = |trial: &Held| limit.as_ref().is_some_and(|limit| limit.still_at_limit(trial));
         let before = at_initial_limit(&trial);
         let after_block = if let Some(block) = block_now(driver, copies.planned.as_ref(), &trial) {
-            apply(&mut trial, block, None).map_err(|refused| failed(&trial, refused))?;
+            apply(&mut trial, block, Vec::new(), None).map_err(|refused| failed(&trial, refused))?;
             Some(at_initial_limit(&trial))
         } else {
             None
         };
-        if let Err(refused) = apply(&mut trial, event, Some(acted)) {
+        if let Err(refused) = apply(&mut trial, event, following, Some(acted)) {
             // The act may have selected a cell limit before the pending dependency write removed it. The
             // write supplies the reason for the refusal, and the trial is still discarded.
             if before

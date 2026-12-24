@@ -820,7 +820,7 @@ export const ANSWERED_WORD = 'answered';
 export const ARCHITECT_ANSWERS_WORDS = {
   name: 'Architects answer',
   onTitle:
-    "Each project's architect answers ordinary questions and can choose any option. A hold before a merge, credentials and whether to follow the policy stay with the owner. The architect also lets on works the engine paused or stopped at a limit. Only the owner or overseer can release a limit on messages between agents. The architect gives a reason for what it decides.",
+    "Each project's architect answers ordinary questions and can choose any option. It also answers about a hold before a merge that it set itself. Other holds before a merge, credentials and whether to follow the policy stay with the owner. The architect also lets on works the engine paused or stopped at a limit. Only the owner or overseer can release a limit on messages between agents. The architect gives a reason for what it decides.",
   offTitle:
     "Each project's architect can still answer how to split the work and leave remarks. Other questions and works held by the engine wait for the owner.",
 } as const;
@@ -1277,7 +1277,11 @@ export const RECORD_WORDS = {
 } as const;
 
 /// What the architect's remark on a question says, where the question was asked anew since it was written.
-export const REMARK_WORDS = { before: 'on what was asked before' } as const;
+export const REMARK_WORDS = {
+  before: 'on what was asked before',
+  awaits: (what: string): string =>
+    `The architect waits for ${what === 'overseer' ? 'the overseer' : what.startsWith('#') ? what : `the architect of ${what}`}.`,
+} as const;
 
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot, the wait every
 /// work shares and a cell that gathers, the sources outside the work, or else the cells, for a precondition only they
@@ -3285,7 +3289,8 @@ export const ITEM_WINDOW_WORDS = {
   openInConsole: 'Open it in the console',
   showInTree: 'Show it in the tree',
   account: 'Every round of its work runs under this account',
-  holdsTitle: "Its work waits for the owner's yes before the check that precedes the merge",
+  holdsTitle:
+    "Its work waits for a yes before the check that precedes the merge: the owner's, or for a hold the architect set, the architect's too while Architects answer is on",
   holds: 'Holds before merge',
   windowShows: 'What the window shows',
   quote: 'Quote',

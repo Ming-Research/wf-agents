@@ -1900,6 +1900,7 @@ fn an_answer_then_a_remark_on_the_same_question_is_refused_at_the_remark_and_the
     let mut acts = answering(planned, "other", other, 1);
     acts.push(BatchAct::Remark {
         reservation: None,
+        awaits: None,
         item: Named::Item(planned),
         question: "other".to_string(),
         version: other,
@@ -4033,4 +4034,129 @@ fn a_batch_puts_a_layer_in_order_as_the_acts_before_it_leave_the_items_and_refus
     let batched = h.act_batch(keeper, call, "Nothing to move.", acts);
     assert!(batched.made(), "{batched:?}");
     assert_eq!(moves_of(&h, root), 3);
+}
+
+/// Who set the hold before the merge that stands on an item.
+#[derive(Clone, Copy, Debug)]
+enum HeldBy {
+    Architect,
+    Owner,
+    /// The architect set it, and the owner then said too that the item holds.
+    ArchitectThenOwner,
+    /// The owner set it, and the architect then said too that the item holds.
+    OwnerThenArchitect,
+    Overseer,
+}
+
+/// An item whose hold before its merge stands as `by` says, its work asking the question of this name, made by the asks
+/// file the flows use, with the switch on that the architects answer: the harness, the item, its work, the root's work
+/// and the version of the question.
+fn asks_of_a_held_item(question: &str, by: HeldBy) -> (H, ItemNumber, WorkNumber, WorkNumber, u64) {
+    let asks = flow::asks_file();
+    let flow = splitting_with(&[(asks.as_str(), include_str!("../../../../../flow/agents/asks.toml"))]);
+    let mut h = H::with(vec![plain(), deliver(), keeper(), flow]);
+    // Each test checks the store once, at its end.
+    h.checking = false;
+    let (root, keeper) = root(&mut h);
+    let (item, work) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("Plan the greeting", &[], "splitting")
+    });
+    h.set_architect_answers(true);
+    if matches!(by, HeldBy::OwnerThenArchitect) {
+        h.change(item, ItemChange::HoldsBeforeMerge(true));
+    }
+    if matches!(
+        by,
+        HeldBy::Architect | HeldBy::ArchitectThenOwner | HeldBy::OwnerThenArchitect
+    ) {
+        let call = asks_many(&mut h, keeper, 1)[0];
+        let hold = BatchAct::Change {
+            item: Named::Item(item),
+            change: Changing::HoldsBeforeMerge(true),
+        };
+        let batched = h.act_batch(keeper, call, "Read it before it merges.", vec![hold]);
+        assert!(batched.made(), "{batched:?}");
+    }
+    if matches!(by, HeldBy::Owner | HeldBy::ArchitectThenOwner) {
+        h.change(item, ItemChange::HoldsBeforeMerge(true));
+    }
+    if matches!(by, HeldBy::Overseer) {
+        let overseer = work::Actor::Session("overseer".to_string());
+        let hold = Asked::Item(ItemChange::HoldsBeforeMerge(true));
+        h.changes_by(vec![(item, hold)], "Read it before it merges.", &overseer);
+    }
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![asked(question)];
+    h.returns(work, came);
+    let version = (super::happened::waits_on_owner(&h, work).into_iter())
+        .find_map(|wait| match wait.ends {
+            driver::owner::Ends::Answer { version, .. } => version,
+            _ => None,
+        })
+        .expect("the question waits");
+    (h, item, work, keeper, version)
+}
+
+// The hold is the stop of whoever set it: the architect is named for the question of a hold it set, and its answer is
+// taken. Each fails where the question stays the owner's.
+fn answers_its_own_hold(question: &str) {
+    let (mut h, item, work, keeper, version) = asks_of_a_held_item(question, HeldBy::Architect);
+    let waits = super::happened::waits_on_owner(&h, work);
+    let kept = h.d().work(work).expect("the work");
+    assert_eq!(h.d().architect_for_wait(kept, &waits[0].ends), Some(PROJECT));
+    let call = asks(&mut h, keeper);
+    let acts = answering(item, question, version, 1);
+    let batched = h.act_batch(keeper, call, "The plan was read.", acts);
+    assert!(batched.made(), "{batched:?}");
+    h.check();
+}
+
+#[test]
+fn the_architect_answers_before_the_merge_for_a_hold_it_set() {
+    answers_its_own_hold("hold_before_merge");
+}
+
+#[test]
+fn the_architect_answers_before_completing_without_changes_for_a_hold_it_set() {
+    answers_its_own_hold("hold_before_completion");
+}
+
+// A hold the owner set, or said of again after the architect, is the owner's to lift: the architect is not named for
+// its question and its answer is refused. Each fails where the answer is taken.
+fn leaves_the_owners_hold(question: &str, by: HeldBy) {
+    let (mut h, item, work, keeper, version) = asks_of_a_held_item(question, by);
+    let waits = super::happened::waits_on_owner(&h, work);
+    let kept = h.d().work(work).expect("the work");
+    assert_eq!(h.d().architect_for_wait(kept, &waits[0].ends), None);
+    let call = asks(&mut h, keeper);
+    let acts = answering(item, question, version, 1);
+    let batched = h.act_batch(keeper, call, "The plan was read.", acts);
+    let refused = out(0, OutOfReach::OwnersOnly(question.to_string()));
+    assert_eq!(refusals(&batched), [refused]);
+    h.check();
+}
+
+#[test]
+fn the_question_before_the_merge_of_a_hold_the_owner_set_is_the_owners() {
+    leaves_the_owners_hold("hold_before_merge", HeldBy::Owner);
+}
+
+#[test]
+fn a_hold_the_owner_said_of_after_the_architect_is_the_owners() {
+    leaves_the_owners_hold("hold_before_completion", HeldBy::ArchitectThenOwner);
+}
+
+// Saying that the item holds over the owner's hold does not make the hold the architect's: else it could take any hold
+// of the owner's for its own and then answer. Fails where the answer is taken.
+#[test]
+fn a_hold_the_architect_said_of_after_the_owner_stays_the_owners() {
+    leaves_the_owners_hold("hold_before_merge", HeldBy::OwnerThenArchitect);
+}
+
+// A hold the overseer set is not the architect's either. Fails where the answer is taken.
+#[test]
+fn the_question_before_the_merge_of_a_hold_the_overseer_set_is_the_owners() {
+    leaves_the_owners_hold("hold_before_merge", HeldBy::Overseer);
 }

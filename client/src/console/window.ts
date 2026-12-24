@@ -30,6 +30,8 @@ export type Part =
       /// The recorded remark on it.
       remark?: Remark;
       reservation?: Remark;
+      /// What the architect's remark says it awaits, as the engine gives it.
+      awaits?: string;
       answer?: NonNullable<Question['answer']>;
     };
 

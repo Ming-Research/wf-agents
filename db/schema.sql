@@ -415,6 +415,9 @@ CREATE TABLE answers (
 -- Hidden from agents.
 -- An explicit reservation records who follows up. The project's architect can read the active reservation and its
 -- reason through the handoff view. Ordinary remarks stay with the question.
+-- `awaits` says what the architect waits for before it can answer the version: `overseer`, the name of another project,
+-- whose architect it asked, or an item as `#n`, to end or to write to it; NULL where the remark says none. The latest
+-- remark on a version that says one holds, until a later explicit reservation.
 CREATE TABLE remarks (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -422,6 +425,7 @@ CREATE TABLE remarks (
     version INTEGER NOT NULL,
     text TEXT NOT NULL,
     reservation TEXT CHECK (reservation IN ('project_rule', 'owner_decision', 'no_longer_reserved')),
+    awaits TEXT,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, version) REFERENCES questions (work, at)
 );

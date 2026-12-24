@@ -14,11 +14,12 @@
 //! are kept among the overseer's messages, which say how far the overseer had read the project's requests, so that a
 //! stop keeps both or neither ([`Driver::tell`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine::Event;
 use flow::agents::fill;
 use store::{ItemNumber, WorkNumber};
+use work::remark::Awaits;
 use work::talk::Who;
 use work::{Actor, Time};
 
@@ -253,6 +254,11 @@ impl Driver {
         if self.keeping(project, ARCHITECTS, &said).is_empty() {
             return Err(Failed::NoArchitect(project.to_string()));
         }
+        let from = match &sayer {
+            Sayer::Architect(from) => Awaits::Project(from.to_string()),
+            Sayer::Overseer { .. } => Awaits::Overseer,
+        };
+        let back = self.waits_heard(project, &from);
         if let Err(fault) = self.store.open_scope() {
             return Err(self.stop(Fault::Store(fault), false));
         }
@@ -281,9 +287,12 @@ impl Driver {
             },
         };
         let mut todos = Vec::new();
-        if let Err(fault) = self.entry_in_open_scope(now, (project, ARCHITECTS), Writing::Entry, &said, &mut todos) {
+        if let Err(fault) =
+            self.entry_in_open_scope(now, (project, ARCHITECTS), Writing::Entry, &said, back, &mut todos)
+        {
             return Err(self.stop(fault, false));
         }
+        self.awaited_came(project, &from);
         match self.filled(now, todos) {
             Ok(todos) => Ok(Told { message, todos }),
             // What was said is kept, and the driver stopped on what followed from it.
@@ -373,6 +382,9 @@ impl Driver {
     /// A choice requires the entry to be kept in the same transaction. Where that fails, the action is rolled back.
     /// Adds what is to be done to `todos` on success.
     pub(crate) fn talks_entry(&mut self, now: Time, talk: &Talk, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+        let from = (talk.answer.is_none() && talk.sender != Who::Owner).then_some(Awaits::Item(talk.item.0));
+        // default: the owner's words and choices come from nothing a wait awaits.
+        let back = (from.as_ref()).map_or_else(BTreeMap::new, |from| self.waits_heard(&talk.project, from));
         let (item, message) = (talk.item.to_string(), talk.message.to_string());
         let said = |block: &flow::Block| match talk.answer {
             Some((version, option)) => fill(
@@ -405,7 +417,11 @@ impl Driver {
         } else {
             Writing::Entry
         };
-        self.entry_in_open_scope(now, (talk.project.as_str(), TALKS), writing, &said, todos)
+        self.entry_in_open_scope(now, (talk.project.as_str(), TALKS), writing, &said, back, todos)?;
+        if let Some(from) = &from {
+            self.awaited_came(&talk.project, from);
+        }
+        Ok(())
     }
 
     /// Rolls back the scope of the store opened for what happened, where `scoped` says one was, so that nothing written
@@ -442,8 +458,16 @@ impl Driver {
             return Err(fault.clone());
         }
         let mut todos = Vec::new();
-        let written = (self.store.open_scope().map_err(Fault::Store))
-            .and_then(|()| self.entry_in_open_scope(now, (project, source), Writing::Entry, said, &mut todos));
+        let written = (self.store.open_scope().map_err(Fault::Store)).and_then(|()| {
+            self.entry_in_open_scope(
+                now,
+                (project, source),
+                Writing::Entry,
+                said,
+                BTreeMap::new(),
+                &mut todos,
+            )
+        });
         match written {
             Ok(()) => self.filled(now, todos),
             // Nothing of the entry is kept: said again, it is written once.
@@ -463,9 +487,10 @@ impl Driver {
         at: (&str, &str),
         writing: Writing,
         said: &dyn Fn(&flow::Block) -> String,
+        following: BTreeMap<WorkNumber, Vec<Event>>,
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
-        match self.write_outside(now, at, writing, said, todos) {
+        match self.write_outside(now, at, writing, said, following, todos) {
             Ok(_) => self.store.commit_scope().map_err(Fault::Store),
             Err((fault, _)) => match self.store.roll_back_scope() {
                 Ok(()) => Err(fault),

@@ -494,6 +494,9 @@ fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
             (_, true) => lines.push(format!("{head} {first}")),
         }
     }
+    if let Some(awaits) = &q.awaits {
+        lines.push(format!("    awaits: {awaits}"));
+    }
     if let (true, false, Some(version)) = (open(q), q.remarked(), q.version) {
         lines.push(format!(
             "    no remark on it yet: wf-agents remark <work> {} {version} --text TEXT",
@@ -1875,6 +1878,7 @@ mod tests {
             answer: None,
             remark,
             reservation: None,
+            awaits: None,
             skipped: None,
         }
     }
@@ -1929,6 +1933,13 @@ mod tests {
                 .iter()
                 .any(|entry| entry == "    remark, 1970-01-01 00:00 UTC, by the owner: Take 1."),
             "{lines:?}"
+        );
+        let mut awaiting = scope(remark_of(Some(2), "Take 1."));
+        awaiting.awaits = Some("#7".to_string());
+        assert!(
+            question(&awaiting, false, false)
+                .iter()
+                .any(|line| line == "    awaits: #7")
         );
         let lines = said(None, None);
         assert!(

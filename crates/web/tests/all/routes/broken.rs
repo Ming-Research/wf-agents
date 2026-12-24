@@ -784,6 +784,7 @@ async fn an_untimed_question_remark_leaves_the_cancelled_work_detail_available()
                     version: 1,
                     text: "Keep the shorter plan.".to_string(),
                     reservation: None,
+                    awaits: None,
                 },
             )
             .unwrap();

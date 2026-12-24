@@ -112,7 +112,7 @@ pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{
     Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, Pin, Place, TAG_CHARS, WorkHead, WorkNumber,
-    tag_is_bad,
+    awaits_words, tag_is_bad,
 };
 pub use launches::{AppliedRecord, EndHow, LaunchEnd, LaunchRecord};
 pub use main_readings::{MainReadings, OfProject};

@@ -210,6 +210,7 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
         ...(q.skipped ? { skipped: q.skipped } : {}),
         ...(q.remark ? { remark: q.remark } : {}),
         ...(q.reservation ? { reservation: q.reservation } : {}),
+        ...(q.awaits ? { awaits: q.awaits } : {}),
         ...(q.answer !== null ? { answer: q.answer } : {}),
         ...held,
       },
@@ -2746,6 +2747,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
       ) : null}
       {open && p.reservation !== undefined ? <Remark remark={p.reservation} asks={p.asks} /> : null}
       {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
+      {open && p.awaits !== undefined ? <p className="cw-awaits muted">{REMARK_WORDS.awaits(p.awaits)}</p> : null}
       {foot ? (
         <div className="cw-choice-foot">
           {messages.length > 0 ? (

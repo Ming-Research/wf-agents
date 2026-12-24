@@ -186,12 +186,14 @@ pub enum Event {
     /// The architect remarks this on the version of the question, by its number among the versions of its cell's
     /// questions, for the owner to read with it. A reservation can change who is reminded about that version. A
     /// remark on anything but the latest version of a question that stands unanswered, one that says nothing and one on
-    /// a work that has ended are refused ([`Refused::NoRemark`]).
+    /// a work that has ended are refused ([`Refused::NoRemark`]). `awaits` says what the architect waits for before it
+    /// can answer.
     Remarked {
         question: String,
         version: u64,
         text: String,
         reservation: Option<work::remark::Reservation>,
+        awaits: Option<work::remark::Awaits>,
     },
     /// A new session of the line began, or is to begin with the line's next round, for this reason.
     Anew { line: String, why: Why },

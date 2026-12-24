@@ -1631,6 +1631,10 @@ pub struct QuestionPage {
     /// The basis of a live reservation, where it is not already the displayed remark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reservation: Option<RemarkPage>,
+    /// What the architect's remark says the version awaits: `overseer`, another project's name or an item as `#n`;
+    /// none where it says nothing, or the question is answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub awaits: Option<String>,
     /// Why its cell does not run now, said as a stalled work says it, where its condition does not hold; none while it
     /// does. A question of a cell that does not run holds the work at no cell.
     #[serde(default)]
@@ -1808,6 +1812,9 @@ impl QuestionPage {
                     }),
                     remark,
                     reservation,
+                    awaits: work::remark::awaits_on(work, q.latest.at)
+                        .filter(|_| q.unanswered())
+                        .map(store::awaits_words),
                     skipped,
                 })
             })
@@ -8649,6 +8656,7 @@ pub(crate) mod tests {
                 recommends: None,
                 answer: None,
                 reservation: None,
+                awaits: None,
                 remark: on.map(|version| RemarkPage {
                     version,
                     at: 1,
@@ -8686,6 +8694,7 @@ pub(crate) mod tests {
             answer: None,
             remark: None,
             reservation: None,
+            awaits: None,
             skipped: None,
         };
         let answered = QuestionPage {
@@ -9450,6 +9459,25 @@ pub(crate) mod tests {
         keeps_question(&mut work, 1, "how");
         let pages = QuestionPage::all(&stored.kept(&flow, &on, &work)).expect("the question is drawn");
         assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].awaits, None);
+        // What a remark says the version awaits is given with the question, in the words an act writes it.
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+            applied: None,
+        });
+        let remark = work::Remark {
+            at: Seq(5),
+            question: "how".to_string(),
+            version: Seq(4),
+            text: "I asked for the measurement.".to_string(),
+            reservation: None,
+            awaits: Some(work::remark::Awaits::Item(7)),
+        };
+        work::remark::keep(&mut work, remark);
+        let pages = QuestionPage::all(&stored.kept(&flow, &on, &work)).expect("the question is drawn");
+        assert_eq!(pages[0].awaits.as_deref(), Some("#7"));
     }
 
     // Each version is named by who wrote it as a round is told it, worked out from the records as the engine writes

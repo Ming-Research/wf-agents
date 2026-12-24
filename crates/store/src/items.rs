@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use work::remark::Awaits;
 use work::{Actor, Time};
 
 use crate::{Fault, cached, execute};
@@ -32,6 +33,15 @@ pub struct WorkNumber(pub u64);
 impl std::fmt::Display for ItemNumber {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "#{}", self.0)
+    }
+}
+
+/// What a remark awaits, as it is written in an act, kept by the store and shown: the words [`Awaits::read`] reads.
+pub fn awaits_words(awaits: &Awaits) -> String {
+    match awaits {
+        Awaits::Overseer => "overseer".to_string(),
+        Awaits::Project(project) => project.clone(),
+        Awaits::Item(number) => ItemNumber(*number).to_string(),
     }
 }
 
@@ -295,6 +305,21 @@ impl Item {
             self.pins.push((at, self.changes.len()));
         }
         self.changes.push(change);
+    }
+
+    /// Whether the hold before its merge that stands on the item was set by the architect of its own project: the
+    /// maker of the latest change that set it. One that no maker was kept for is not.
+    pub fn architect_holds_before_merge(&self) -> bool {
+        let maker = || {
+            (self.changes().iter().rev())
+                .find_map(|change| match change.what {
+                    ItemChange::HoldsBeforeMerge(true) => Some(change.by.as_ref()),
+                    _ => None,
+                })
+                .flatten()
+        };
+        self.holds_before_merge
+            && matches!(maker(), Some(Actor::Architect { project, .. }) if Some(project) == self.project.as_ref())
     }
 
     /// Each change made to it since it was added, in the order they were made: a change's number among them is its

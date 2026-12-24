@@ -6569,7 +6569,7 @@ impl Driver {
         let mut todos = Vec::new();
         let said = |_: &flow::Block| content.to_string();
         let grown = self.works.growth();
-        match self.write_outside(now, (project, source), Writing::Now, &said, &mut todos) {
+        match self.write_outside(now, (project, source), Writing::Now, &said, BTreeMap::new(), &mut todos) {
             // The head of main is read again and again. One that says what is held, after it could be read, changes
             // nothing, so no work is asked whether it can begin a round.
             Ok(_) if source == MAIN && !was_unreadable && todos.is_empty() && self.works.growth() == grown => Ok(todos),
@@ -6593,6 +6593,7 @@ impl Driver {
         (project, source): (&str, &str),
         writing: Writing,
         content: &dyn Fn(&flow::Block) -> String,
+        mut following: BTreeMap<WorkNumber, Vec<Event>>,
         todos: &mut Vec<Todo>,
     ) -> Result<bool, (Fault, bool)> {
         let mut written = false;
@@ -6656,12 +6657,14 @@ impl Driver {
                 value: None,
             };
             let leave = (room, gate.clone());
-            let paused = match step(
+            // default: most works written take nothing with the write.
+            let following = following.remove(number).unwrap_or_default();
+            let paused = match step_following(
                 self.store.as_mut(),
                 held,
                 self.policy.as_ref(),
                 now,
-                event,
+                (event, following),
                 (room, gate),
                 None,
             ) {

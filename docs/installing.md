@@ -314,7 +314,7 @@ before they merge; one is then cancelled and the other let merge. The commands a
 an item runs under is the owner's: no act of the project's architect names an account, so a request of its `act` that
 carries `account` is refused whole. The architect sets only a merge hold, with `change` (`hold_before_merge`) while the
 owner has switched on that architects answer, and clears only a hold the architect of its own project set, before the
-work's first merge check starts:
+work's first merge check starts; after that it lets such a hold go by answering the hold's question:
 
 - `wf-agents change N:account=NAME` pins item `N` to an account added under that name, whichever program it belongs to;
   `N:no-account` takes the pin away. Every round, keep-warm ping and fork of the item's work then runs under that

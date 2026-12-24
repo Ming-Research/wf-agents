@@ -81,6 +81,7 @@ use crate::entries::{HAPPENED, OWNER_WAITS};
 use crate::nightly::Reason;
 use crate::owner::{self, Ends};
 use crate::{Brief, Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention, cell_now, judged};
+use work::remark::Awaits;
 
 /// The texts the engine fills for an entry of [`HAPPENED`], which its block gives in its `writes`: one for each kind of
 /// thing that happened, and the words they are made of. In each, `{item}` is an item by its number and title.
@@ -241,6 +242,11 @@ pub struct Watched {
     pub on_hold: bool,
     /// The review of the project's items on hold it is in, where its architect's flow sets how far apart they begin.
     pub review: Option<Review>,
+    /// What each question that stands unanswered awaits, where the architect's remark says, by item and the place of
+    /// its version.
+    awaiting: BTreeMap<(ItemNumber, Seq), Awaits>,
+    /// Those of `awaiting` whose awaited item has ended.
+    come: BTreeSet<(ItemNumber, Seq)>,
 }
 
 /// The review of a project's items on hold that it is in: the reviews begin `every` milliseconds apart from `from`, the
@@ -523,8 +529,10 @@ pub(crate) struct OfWork {
     /// the work was let go on.
     limited: Option<(String, usize)>,
     owner_waits: BTreeMap<WaitKey, String>,
-    /// The waits of the work that stood, by occurrence. An active question reservation removes its key so the wait
-    /// can be handed on again when the reservation ends.
+    /// The waits of the work that stood, by occurrence, and those of questions a remark newly marks with what they
+    /// await, which the architect needs not be handed as they come to stand. An active question reservation removes its
+    /// key so the wait can be handed on again when the reservation ends, and so does the coming of what is awaited
+    /// ([`Driver::awaited_came`]).
     stood: BTreeSet<WaitKey>,
     /// Whether the work is stuck, and why the engine cannot go on with it where it cannot.
     stuck: Option<Option<String>>,
@@ -534,6 +542,9 @@ pub(crate) struct OfWork {
     /// How many observations the work's runs kept from their returns.
     observed: usize,
     depends_on: Vec<ItemNumber>,
+    /// What each unanswered question of the work awaits, by the place of its latest version, with the place of the
+    /// remark that says so.
+    awaiting: Vec<(Seq, Seq, Awaits)>,
     /// What whether main of the project is red is read from, of the work.
     main: MainKey,
     /// How many rounds of the work ended, as its records say: where more did than before, those that ended since are
@@ -577,8 +588,15 @@ impl OfWork {
                 })
                 .collect(),
         };
+        let awaiting = (questions.iter())
+            .filter_map(|(_, at, _)| {
+                let (mark, awaits) = work::remark::marked(&held.work, *at)?;
+                Some((*at, mark, awaits.clone()))
+            })
+            .collect();
         OfWork {
             revision: held.revision,
+            awaiting,
             item: held.item.number,
             project: held.item.project.clone(),
             end,
@@ -1057,7 +1075,7 @@ impl Driver {
     /// architect's own acts. Keeps the new sets and sets aside the works whose ends they hold ([`ToldEnd`]).
     fn told_now(&mut self, now: Time, handoff: &Handoff<'_>) -> Result<BTreeMap<WorkNumber, Notices>, Fault> {
         let watching = self.watching();
-        let sets = self.watched_now(&watching, now);
+        let mut sets = self.watched_now(&watching, now);
         self.beside_watched.wait_queues.retain(|work, _| {
             self.works
                 .get(work)
@@ -1067,8 +1085,13 @@ impl Driver {
             self.index_wait_queue(work);
         }
         let mut told = BTreeMap::new();
+        // The waits whose awaited item ended while they do not stand, by their project.
+        let mut absent = Vec::new();
         for (project, set) in &sets {
             let before = self.watched.get(project);
+            let back = Self::come_back(before, set);
+            let gone = back.iter().filter(|key| !set.owner_waits.contains_key(key));
+            absent.extend(gone.map(|key| (project.clone(), key.clone())));
             let works = &watching[project];
             let own = (self.acting.as_ref())
                 .filter(|by| matches!(by, Actor::Architect { work, .. } if works.contains(&WorkNumber(*work))));
@@ -1080,7 +1103,7 @@ impl Driver {
             for &work in works {
                 let waits = self.architect_answers && self.watches_waits(work);
                 let immediate = if waits {
-                    self.wait_entries(work, set, before, handoff)
+                    self.wait_entries(work, set, before, handoff, &back)
                 } else {
                     Vec::new()
                 };
@@ -1100,6 +1123,13 @@ impl Driver {
                 }
             }
         }
+        for (project, key) in &absent {
+            if let Some(set) = sets.get_mut(project) {
+                set.stood.remove(key);
+            }
+        }
+        let absent: Vec<_> = absent.into_iter().map(|(_, key)| key).collect();
+        self.tell_once_it_stands(&absent);
         self.watched = sets;
         self.keep_ends_apart();
         Ok(told)
@@ -1126,8 +1156,10 @@ impl Driver {
     /// project's root.
     fn waits_given(&self, work: WorkNumber, run: RunId) -> Option<(BlockId, Seq, GivenWaits)> {
         let (held, block, from, through) = self.wait_slice(work, run)?;
-        let waits = Self::entry_texts(held, &block, from, through)
-            .filter_map(|text| {
+        let waits = Self::entries(held, &block, from, through)
+            .filter_map(|((_, at), text)| {
+                // default: an entry that cannot be read is left out, and the run given it is refused as it reads it.
+                let text = text.read().ok()?;
                 let reference = text.lines().next()?;
                 let (item, _) = reference.split_once('/')?;
                 let item = ItemNumber::from_written(item)?;
@@ -1143,6 +1175,7 @@ impl Driver {
                             work: source.head.number.0,
                             reference: reference.to_owned(),
                         },
+                        *at,
                     ),
                 ))
             })
@@ -1255,8 +1288,11 @@ impl Driver {
         let records = &self.works[&work].work.records;
         waits
             .into_iter()
-            .filter_map(|(reference, (item, proof))| {
+            .filter_map(|(reference, (item, proof, entry))| {
                 let due = match self.current_wait(item, &reference, &room) {
+                    // Disposed since this entry was given: one given again, as what it awaited came, is due anew.
+                    CurrentWait::Awaited if records.wait_disposed_after(&proof, since.max(entry)) => return None,
+                    CurrentWait::Awaited => WaitDue::Answer,
                     CurrentWait::Absent | CurrentWait::Standing(owner::Reach::Untouched) => return None,
                     CurrentWait::Unknown => WaitDue::Unknown,
                     // The source question decides what remains due. A call that verified a reservation
@@ -1292,7 +1328,12 @@ impl Driver {
         }
         for (key, wait) in waits {
             if key.reference(item) == reference && !is_reserved(&held.work, &key) {
-                return CurrentWait::Standing(self.owner_wait_reach(held.kept(), &wait.ends));
+                let reach = self.owner_wait_reach(held.kept(), &wait.ends);
+                let awaited = matches!(key, WaitKey::Question(at) if work::remark::awaits_on(&held.work, at).is_some());
+                return match reach {
+                    owner::Reach::Clear if awaited => CurrentWait::Awaited,
+                    reach => CurrentWait::Standing(reach),
+                };
             }
         }
         CurrentWait::Absent
@@ -1350,6 +1391,37 @@ impl Driver {
         (!detail.is_empty()).then_some(detail)
     }
 
+    /// What waits of the project await has come from `from`. A marked wait that does not stand now, its question
+    /// holding nothing while its work is busy, is no longer taken as told, so that it is given once it stands. Those
+    /// that stand are given with the write of the message itself ([`Driver::waits_heard`]).
+    pub(crate) fn awaited_came(&mut self, project: &str, from: &Awaits) {
+        let Some(set) = self.watched.get(project) else {
+            return;
+        };
+        let absent: Vec<_> = (set.awaiting.iter())
+            .filter(|(_, awaits)| *awaits == from)
+            .map(|((item, at), _)| (*item, WaitKey::Question(*at)))
+            .filter(|key| !set.owner_waits.contains_key(key))
+            .collect();
+        if let Some(set) = self.watched.get_mut(project) {
+            for key in &absent {
+                set.stood.remove(key);
+            }
+        }
+        self.tell_once_it_stands(&absent);
+    }
+
+    /// Takes these waits as not told, in what is kept of their works.
+    fn tell_once_it_stands(&mut self, waits: &[(ItemNumber, WaitKey)]) {
+        for of in self.of_works.values_mut() {
+            for (item, key) in waits {
+                if of.item == *item {
+                    of.stood.remove(key);
+                }
+            }
+        }
+    }
+
     fn watches_waits(&self, work: WorkNumber) -> bool {
         self.works
             .get(&work)
@@ -1368,13 +1440,43 @@ impl Driver {
         }
     }
 
-    /// New blockers, or current blockers on handoff that have no copy available to the next run.
+    /// The entries that give again the waits a message from this party to the architect of the project brings back, by
+    /// the work they go to. The write of the message takes them with it, so that one round is given both: a write of
+    /// their own after it would reach only the round after the one the message begins.
+    pub(crate) fn waits_heard(&self, project: &str, from: &Awaits) -> BTreeMap<WorkNumber, Vec<Event>> {
+        let Some(set) = self.watched.get(project).filter(|_| self.architect_answers) else {
+            return BTreeMap::new();
+        };
+        let back: BTreeSet<_> = (set.awaiting.iter())
+            .filter(|(_, awaits)| *awaits == from)
+            .map(|((item, at), _)| (*item, WaitKey::Question(*at)))
+            .collect();
+        if back.is_empty() {
+            return BTreeMap::new();
+        }
+        // default: a project no work watches has no architect to give a wait to.
+        let works = self.watching().remove(project).unwrap_or_default();
+        (works.into_iter())
+            .filter(|work| self.watches_waits(*work))
+            .map(|work| {
+                let entries = self.wait_entries(work, set, Some(set), &Handoff::None, &back);
+                let events = entries
+                    .into_iter()
+                    .map(|(block, content)| outside_write(block, content).1);
+                (work, events.collect())
+            })
+            .collect()
+    }
+
+    /// New blockers, blockers whose awaited thing came (`back`), or current blockers on handoff that have no copy
+    /// available to the next run.
     fn wait_entries(
         &self,
         work: WorkNumber,
         current: &Watched,
         before: Option<&Watched>,
         handoff: &Handoff<'_>,
+        back: &BTreeSet<(ItemNumber, WaitKey)>,
     ) -> Vec<(BlockId, String)> {
         let held = &self.works[&work];
         let Some((block, declared)) = record_of(&held.flow, OWNER_WAITS) else {
@@ -1393,16 +1495,20 @@ impl Driver {
             .filter_map(|(key, notice)| {
                 let (item, wait) = key;
                 let moved = matches!(handoff, Handoff::Installed { moved, .. } if moved.contains(item));
-                if !all && !moved && before.is_none_or(|before| before.stood.contains(key)) {
+                let came = back.contains(key);
+                if !all && !moved && !came && before.is_none_or(|before| before.stood.contains(key)) {
                     return None;
                 }
                 let reference = wait.reference(*item);
-                if pending.is_some_and(|(queue, boundary)| {
-                    queue
-                        .latest_by_reference
-                        .get(&reference)
-                        .is_some_and(|&version| version > boundary)
-                }) {
+                // A wait that comes back gets an entry of its own, so that dealing with it is judged from here on.
+                if !came
+                    && pending.is_some_and(|(queue, boundary)| {
+                        queue
+                            .latest_by_reference
+                            .get(&reference)
+                            .is_some_and(|&version| version > boundary)
+                    })
+                {
                     return None;
                 }
                 let text = fill(
@@ -1635,8 +1741,15 @@ impl Driver {
                 }
                 // A key names one occurrence of a wait, normally told once even if it stands again after a run.
                 // An active reservation removes its key so ending the reservation can hand that same wait on again.
+                // A question marked anew may hold nothing yet: its wait, once it stands, is set aside as the mark says.
+                // Of a work kept before the driver opened, what came since its mark is not known, and its wait is told.
                 if let Some(old) = old {
                     of.stood.clone_from(&old.stood);
+                    for (at, mark, _) in &of.awaiting {
+                        if old.awaiting.iter().all(|(_, was, _)| was != mark) {
+                            of.stood.insert(WaitKey::Question(*at));
+                        }
+                    }
                 }
                 for (_, version, _) in &of.questions {
                     let key = WaitKey::Question(*version);
@@ -1717,6 +1830,10 @@ impl Driver {
                     && !matches!(held.standing, Standing::Ended(_))
             });
             set.review = self.review(works, now);
+            set.come = (set.awaiting.iter())
+                .filter(|(_, awaits)| matches!(awaits, Awaits::Item(on) if self.has_ended(ItemNumber(*on))))
+                .map(|(key, _)| *key)
+                .collect();
             set.blocked = (blocked.iter())
                 .filter(|(number, _)| !works.contains(number))
                 .filter_map(|(number, on)| {
@@ -1737,6 +1854,21 @@ impl Driver {
         }
         self.of_works = of_works;
         sets
+    }
+
+    fn has_ended(&self, item: ItemNumber) -> bool {
+        self.held_of(item)
+            .is_some_and(|held| matches!(held.standing, Standing::Ended(_)))
+    }
+
+    /// The questions whose awaited item ended since the sets were last worked out. The wait of each is handed to the
+    /// architect again, though it stood all along. A message that brings a wait back takes it with its own write
+    /// ([`Driver::waits_heard`]).
+    fn come_back(before: Option<&Watched>, set: &Watched) -> BTreeSet<(ItemNumber, WaitKey)> {
+        (set.awaiting.keys())
+            .filter(|key| set.come.contains(key) && before.is_some_and(|before| !before.come.contains(key)))
+            .map(|(item, at)| (*item, WaitKey::Question(*at)))
+            .collect()
     }
 
     /// The works among `live` that wait for items none of which is going on, each with why each of those is not.
@@ -1819,6 +1951,7 @@ impl Driver {
                     at: *at,
                     split: *split,
                 }));
+            (watched.awaiting).extend((one.awaiting.iter()).map(|(at, _, awaits)| ((one.item, *at), awaits.clone())));
             for on in &one.depends_on {
                 let elsewhere = ended_as(on).filter(|(of, _)| *of != Some(project));
                 if elsewhere.is_some_and(|(_, end)| end == End::Cancelled) {
@@ -2413,12 +2546,14 @@ fn adopted(held: &Held) -> Option<Time> {
 }
 
 /// The flow's block that is the record of what happened ([`HAPPENED`]), with its definition, where it has one.
-/// The waits the entries a run was given tell of, by the entry's reference: the item each is of, and the disposition
-/// that clears it, as the engine keeps one.
-type GivenWaits = BTreeMap<String, (ItemNumber, decide::records::WaitDisposition)>;
+/// The waits the entries a run was given tell of, by the entry's reference: the item each is of, the disposition
+/// that clears it, as the engine keeps one, and the place of the latest of those entries.
+pub(crate) type GivenWaits = BTreeMap<String, (ItemNumber, decide::records::WaitDisposition, Seq)>;
 
 enum CurrentWait {
     Standing(owner::Reach),
+    /// It stands, the architect may answer it, and its remark says what it awaits.
+    Awaited,
     Absent,
     Unknown,
 }

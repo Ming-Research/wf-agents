@@ -157,6 +157,18 @@ describe("the architect's remark on a question's card", () => {
     expect(card.querySelector('.cw-options')).not.toBeNull();
   });
 
+  it('says under the remark what the architect waits for before it answers', async () => {
+    const host = draw([
+      question('holds', { waits: true, awaits: 'overseer' }),
+      question('ahead', { awaits: '#41' }),
+      question('other', { awaits: 'two' }),
+    ]);
+    const said = async (name: string) => (await cardOf(host, name)).querySelector('.cw-awaits')?.textContent;
+    expect(await said('holds')).toBe('The architect waits for the overseer.');
+    expect(await said('ahead')).toBe('The architect waits for #41.');
+    expect(await said('other')).toBe('The architect waits for the architect of two.');
+  });
+
   it('is muted where the question was asked anew since it was written, its text with it', async () => {
     const at = Date.now();
     const host = draw([

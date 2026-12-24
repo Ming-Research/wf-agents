@@ -44,6 +44,8 @@ fn one_of_each() -> Watched {
         added: BTreeSet::new(),
         owner_waits: BTreeMap::new(),
         stood: BTreeSet::new(),
+        awaiting: BTreeMap::new(),
+        come: BTreeSet::new(),
         questions: [question(5, "scope", 6, false)].into(),
         observed: [(item(6), 1)].into(),
         cancelled_elsewhere: [(item(7), item(70))].into(),

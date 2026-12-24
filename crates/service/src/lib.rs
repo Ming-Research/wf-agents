@@ -2934,6 +2934,7 @@ impl Service {
                 let before = kept.work.remarks.len();
                 let remarked = Event::Remarked {
                     reservation: None,
+                    awaits: None,
                     question,
                     version,
                     text,

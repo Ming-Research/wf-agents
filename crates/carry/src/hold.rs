@@ -1,5 +1,5 @@
-//! The hold before the merge: an item that holds before its merge (`holds_before_merge`) has its work wait for the
-//! owner's yes at the check before the merge, after what comes before the check has passed and before the host is asked,
+//! The hold before the merge: an item that holds before its merge (`holds_before_merge`) has its work wait for a yes,
+//! the owner's or that of the architect that set the hold, at the check before the merge, after what comes before the check has passed and before the host is asked,
 //! so that nothing is built, tested or merged meanwhile.
 //!
 //! The engine asks the owner once for the work, in the question of `agents/asks.toml` (`[hold]`), which waits for the

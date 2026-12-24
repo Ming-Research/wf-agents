@@ -8,7 +8,7 @@ use decide::{Decision, decide};
 use flow::Compiled;
 use work::{
     Remark, Work,
-    remark::{self, Reservation},
+    remark::{self, Awaits, Reservation},
 };
 
 use crate::asked::number_of;
@@ -46,6 +46,7 @@ pub(crate) fn write(
     version: u64,
     text: String,
     reservation: Option<Reservation>,
+    awaits: Option<Awaits>,
 ) -> Result<(), NoRemark> {
     let r = &work.records;
     if matches!(decide(&flow.flow, r), Decision::Ended(_)) {
@@ -86,6 +87,7 @@ pub(crate) fn write(
             version: on,
             text,
             reservation,
+            awaits,
         },
     );
     Ok(())

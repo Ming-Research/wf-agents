@@ -24,7 +24,7 @@ words = '''
     keep running. The priority ends when the failure clears. Use `""` to remove the link.
   - With `answering` on, `change` takes `hold_before_merge` (true or false).
     Set or clear the item's hold before its work's first merge check starts. Clear only holds your project's architect set.
-    The owner answers the merge hold question.
+    Your own hold's question is yours to answer; any other hold's is the owner's.
   - With `answering` on, `{"new_session": "#n", "line": "..."}` starts the line's next round in a new session.
   - `{"hold": "#n", "reason": "..."}`: puts the item on hold: its work begins no new round, and an item of yours that
     only items of yours on hold depend on is on hold with it. `{"unhold": "#n"}` lifts its own hold. Never your root.
@@ -43,6 +43,9 @@ words = '''
     answer. On a `remark`, give `reserved_for_owner` as `project_rule` or `owner_decision` to hand off this version
     and cite its basis in `text`. Set `"reserved_for_owner": "no_longer_reserved"` to end the handoff, with the reason.
     You can end it while answering is off.
+    On a `remark`, give `"awaits": "overseer"`, another project's name or `"#n"` where you can answer only once that
+    party writes to you, or item n ends or a line of it writes to you: the wait then counts as dealt with, and is
+    given to you again at such a message, whatever it says, to answer or mark again.
   - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: your message in the item's talk to one role:
     `"owner"`, or a line of that item that `conversation` lists now. `after` is the latest message you read. Give
     `"wait": "reference"` only on a message to the owner that explains why that delivered wait needs them.
@@ -89,7 +92,7 @@ words = '''
 # `main_of_other`, `held_by_engine`, `safety_hold`, `not_on_hold`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
 # at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
 # (`{pull}` the pull request, `{why}` why its host does not take it as merged),
-# `answering_off` and `owners_only` (`{question}`),
+# `answering_off` and `owners_only` (`{question}`), `awaits_answers_off`, `awaits_reserved`, `awaits_ended`,
 # `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write or which has a list of values), `long_tell`
 # (`{bytes}` the bytes of its words, `{most}` the most one takes),
 # `pull_of_work` (`{pull}` is the pull request of `{item}`), `other_observation` and `taken_in` (`{observation}` its
@@ -151,6 +154,9 @@ not_on_hold = "{item} is not on hold: a question that decides whether it starts 
 talk_to = "`to` must name the owner or one receiving line of this item"
 wait_not_for_owner = "only a message to the owner may name a `wait`"
 reservation_answers_off = "you can hand a question to the owner only while the owner has switched on that you answer"
+awaits_answers_off = "`awaits` is taken only while the owner has switched on that you answer"
+awaits_reserved = "a question handed to the owner awaits nothing of yours: give `awaits` or `reserved_for_owner`, not both"
+awaits_ended = "{item} has ended, so nothing more comes of it to await"
 not_at_limit = "{item} waits at no limit that you let it go on past"
 limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
 limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
@@ -214,6 +220,7 @@ additionalProperties = false
 add = { type = "string" }
 change = { type = "string" }
 hold_before_merge = { type = "boolean" }
+awaits = { type = "string" }
 new_session = { type = "string" }
 line = { type = "string" }
 hold = { type = "string" }

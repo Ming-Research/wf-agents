@@ -1871,6 +1871,7 @@ mod tests {
             version: Seq(version),
             text: text.into(),
             reservation: None,
+            awaits: None,
         };
         let mut work = Work::default();
         assert_eq!(remark::latest(&work, "which"), None, "a question with no remark");

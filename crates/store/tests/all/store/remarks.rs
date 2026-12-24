@@ -37,6 +37,7 @@ fn asks(d: &mut Driver, names: &[&str]) {
 fn remark(question: &str, version: u64, text: &str) -> Event {
     Event::Remarked {
         reservation: None,
+        awaits: None,
         question: question.to_string(),
         version,
         text: text.to_string(),
@@ -70,6 +71,7 @@ fn a_remark_loads_back_on_its_version_and_the_last_on_a_version_stands() {
         version: 1,
         text: "建议选 1。\n\n它改得少。".into(),
         reservation: Some(work::remark::Reservation::OwnerDecision),
+        awaits: None,
     });
     d.on(remark("scope", 2, "Take 2."));
     d.on(remark("which", 1, "建议选 2。"));
@@ -164,6 +166,7 @@ fn a_remark_on_a_version_the_work_has_no_question_of_is_refused_and_nothing_is_k
     let at = stray.tick();
     stray.remarks.push(Remark {
         reservation: None,
+        awaits: None,
         at,
         question: "which".to_string(),
         version: Seq(at.0 + 100),

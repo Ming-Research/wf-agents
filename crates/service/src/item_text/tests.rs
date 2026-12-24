@@ -459,6 +459,7 @@ fn keep_private_records(driver: &mut Driver, item: ItemNumber, work: WorkNumber)
                 version: 1,
                 text: PRIVATE_REMARK.to_string(),
                 reservation: None,
+                awaits: None,
             },
         )
         .expect("the remark is kept");

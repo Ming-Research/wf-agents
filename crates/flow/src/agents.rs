@@ -166,6 +166,9 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "talk_to",
             "wait_not_for_owner",
             "reservation_answers_off",
+            "awaits_answers_off",
+            "awaits_reserved",
+            "awaits_ended",
             "own_project",
             "no_architect",
             "long_tell",
@@ -2896,8 +2899,8 @@ pub struct AskHold {
     pub options: Vec<AskOption>,
     /// The number of the option, counted from 1, by which the owner lets the check go on to the merge.
     pub merges: u64,
-    /// The question is the owner's alone: a project's architect does not answer it, whatever else the owner has it
-    /// answer, as the hold is the owner's own stop before a merge.
+    /// The question is the owner's: a project's architect does not answer it, whatever else the owner has it answer,
+    /// except of a hold the architect of the item's project set itself.
     #[serde(default)]
     pub owner_only: bool,
 }

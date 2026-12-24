@@ -2024,6 +2024,7 @@ fn handoff(item: ItemNumber, (question, version): (&str, u64), kind: Reservation
         version,
         text: text.to_string(),
         reservation: Some(kind),
+        awaits: None,
     }
 }
 

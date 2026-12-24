@@ -8,12 +8,13 @@ use std::path::Path;
 
 use decide::BlockId;
 use decide::run::Unmet;
-use driver::batch::{Adding, BatchAct, Changing, Named};
+use driver::batch::{Adding, BatchAct, Changing, Hearer, Named};
 use driver::entries::HAPPENED;
 use driver::{Asked, NewItem};
 use flow::{Source, compile};
 use rusqlite::Connection;
 use store::Storage;
+use work::remark::{Awaits, Reservation};
 use work::{Actor, Handed, Question, Way, Work};
 
 use super::entries::{entries, keeper, root};
@@ -422,8 +423,13 @@ fn ask_the_owner(h: &mut H, top: ItemNumber) -> (ItemNumber, Vec<Todo>) {
 }
 
 fn architect_input(h: &H, work: WorkNumber, name: &str) -> String {
+    architect_input_of(h, work, "K1", name)
+}
+
+/// What the round under way of this cell of the architect was given of the block of this name.
+fn architect_input_of(h: &H, work: WorkNumber, of: &str, name: &str) -> String {
     let (run, cell, _, _) = h.round(work);
-    assert_eq!(cell, "K1");
+    assert_eq!(cell, of);
     let kept = h.d().work(work).expect("the architect's work");
     let started = kept.work.records.started_of(run).expect("the run's start");
     let block = block(name);
@@ -432,7 +438,7 @@ fn architect_input(h: &H, work: WorkNumber, name: &str) -> String {
         .get(&block)
         .copied()
         .flatten()
-        .unwrap_or_else(|| panic!("K1 was given no {name}"));
+        .unwrap_or_else(|| panic!("{of} was given no {name}"));
     kept.work.contents[&(block, version)]
         .read()
         .expect("the text is held")
@@ -662,6 +668,7 @@ fn talk_about(item: ItemNumber, text: &str, wait: Option<String>) -> BatchAct {
 fn remark_on(item: ItemNumber, question: &str, version: u64, text: &str) -> BatchAct {
     BatchAct::Remark {
         reservation: None,
+        awaits: None,
         item: Named::Item(item),
         question: question.to_string(),
         version,
@@ -3230,6 +3237,7 @@ fn reservation(
         version,
         text: text.to_string(),
         reservation: Some(kind),
+        awaits: None,
     }
 }
 
@@ -4161,4 +4169,587 @@ fn a_returned_round_judged_against_its_flow_reads_no_value_of_the_works_ended_be
     // the changed works each go over once. Nothing else is gone over for the works that ended, and no value more is read.
     let (gone_over, values) = none;
     assert_eq!(two, (gone_over + 3, values));
+}
+
+/// The least architect that is told of waits: a root flow of one cell that watches them and what is said to it, so that
+/// a test of what a remark awaits stays within the time one test may take, which the architect's own flow does not
+/// leave it.
+fn waiting_architect() -> flow::Compiled {
+    waiting_on(false)
+}
+
+/// [`waiting_architect`], and where `happened` is set, told what happened as well, gathered as the architect's own flow
+/// gathers it, so that no round begins for it alone.
+fn waiting_on(happened: bool) -> flow::Compiled {
+    let flow = r#"
+        name = "waiting"
+        root = true
+        order = ["keep"]
+        data = ["owner_waits", "talks", "architects"]
+        [limits]
+        runs = 8
+        returns = 8
+        calls = 8
+        leaves = 3
+    "#;
+    let mut parts = vec![
+        ("lines/main.toml", ""),
+        ("blocks/kept.toml", "shown = true\n"),
+        (
+            "../data/owner_waits.toml",
+            include_str!("../../../../../flow/data/owner_waits.toml"),
+        ),
+        (
+            "../data/talks.toml",
+            include_str!("../../../../../flow/data/talks.toml"),
+        ),
+        (
+            "../data/architects.toml",
+            include_str!("../../../../../flow/data/architects.toml"),
+        ),
+        RUNNING_BLOCK,
+    ];
+    let mut flow = flow.to_string();
+    let mut keep = r#"
+        title = "Keep the items"
+        kind = "agent"
+        line = "main"
+        task = "Keep the items."
+        watches = ["owner_waits", "talks", "architects"]
+        outputs = ["kept"]
+
+        [kinds]
+        owner_waits = { new_entries = 20 }
+        talks = { latest_entries = 20 }
+        architects = { latest_entries = 20 }
+    "#
+    .to_string();
+    if happened {
+        parts.push((
+            "../data/happened.toml",
+            include_str!("../../../../../flow/data/happened.toml"),
+        ));
+        flow = flow.replace(r#""architects"]"#, r#""architects", "happened"]"#);
+        keep = keep.replace(r#""architects"]"#, r#""architects", "happened"]"#);
+        keep.push_str(
+            "happened = { new_entries = 100 }\n[gathers]\ndata = [\"happened\"]\nwait = \"10m\"\nversions = 20\n",
+        );
+    }
+    let source = Source {
+        flow,
+        cells: test_support::texts(&[("keep", &keep)]),
+        files: test_support::texts(&parts),
+    };
+    compile_architect(&source)
+}
+
+/// The root of the project of this name, on [`waiting_architect`].
+fn waiting_root(project: &str) -> NewItem {
+    NewItem {
+        root: true,
+        project: project.to_string(),
+        ..new_item("the architect", &[], "waiting")
+    }
+}
+
+/// The architect, told of one wait it may end itself: a work of its project asks the question `scope`. The
+/// architect's work, the item and its work are given, with a second item of the project that asks nothing.
+fn one_question_asked() -> (H, WorkNumber, ItemNumber, WorkNumber, ItemNumber, WorkNumber) {
+    one_question_asked_of(waiting_architect())
+}
+
+fn one_question_asked_of(architect: flow::Compiled) -> (H, WorkNumber, ItemNumber, WorkNumber, ItemNumber, WorkNumber) {
+    let mut h = H::with_slots(vec![architect, asking()], SLOTS);
+    // Each test checks the store once, at its end.
+    h.checking = false;
+    let (top, ours) = h.add(waiting_root(PROJECT));
+    h.let_on(ours);
+    h.set_architect_answers(true);
+    let (other, other_work) = h.add(under(top, "What is awaited", "asking"));
+    let (item, work) = h.add(under(top, "A decision", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true)];
+    h.returns(work, came);
+    (h, ours, item, work, other, other_work)
+}
+
+fn awaiting(item: ItemNumber, version: u64, awaits: Awaits) -> BatchAct {
+    BatchAct::Remark {
+        item: Named::Item(item),
+        question: "scope".to_string(),
+        version,
+        text: "I asked for the measurement first.".to_string(),
+        reservation: None,
+        awaits: Some(awaits),
+    }
+}
+
+/// The architect marks the question as awaiting this and returns all it was given as dealt with: the return is taken
+/// and no further round follows.
+fn marks_and_is_done(h: &mut H, ours: WorkNumber, item: ItemNumber, work: WorkNumber, awaits: Awaits) {
+    let act = awaiting(item, version_of(h, work, "scope"), awaits);
+    assert!(one_batch(h, ours, "I wait for what I asked for.", vec![act]));
+    let todos = deals_with_everything(h, ours);
+    assert!(was_taken(h, ours));
+    assert!(rounds(&todos).iter().all(|(work, ..)| *work != ours), "{todos:?}");
+}
+
+// A wait the architect marks as awaiting something counts as dealt with and its return starts no further round, though
+// the owner still waits and the architect is still named for it. A message from another party than the awaited one does
+// not give the wait again. Fails where the return is sent back, or the architect is run again for the same wait.
+#[test]
+fn a_wait_marked_as_awaiting_is_dealt_with_and_not_given_again() {
+    let (mut h, ours, item, work, ..) = one_question_asked();
+    marks_and_is_done(&mut h, ours, item, work, Awaits::Overseer);
+    let waits = waits_on_owner(&h, work);
+    assert_eq!(waits.len(), 1);
+    let kept = h.d().work(work).expect("the work");
+    assert_eq!(h.d().architect_for_wait(kept, &waits[0].ends), Some(PROJECT));
+    h.tell(PROJECT, "two", "Our item waits for one of yours.");
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+    h.check();
+}
+
+// What a wait awaits gives it again: the overseer's words, another project's architect's, the awaited item's line
+// writing, and the item's end. The wait given again is to be answered or marked again: a new remark sets it aside with
+// nothing sent, which the overseer's case shows, and naming it with no act is sent back, which the others show. Each
+// test fails where the wait is not given again, or is let through with no act. They are apart so that each stays within
+// the time one test may take.
+fn given_again(awaited: &str) {
+    let asked = one_question_asked_of(waiting_on(awaited == "end"));
+    let (mut h, ours, item, work, other, other_work) = asked;
+    let awaits = match awaited {
+        "overseer" => Awaits::Overseer,
+        "project" => {
+            h.add(waiting_root("two"));
+            Awaits::Project("two".to_string())
+        }
+        _ => Awaits::Item(other.0),
+    };
+    marks_and_is_done(&mut h, ours, item, work, awaits.clone());
+    match awaited {
+        "overseer" => {
+            let by = Actor::Session("overseer".to_string());
+            let sayer = driver::entries::Sayer::Overseer { by: &by, after: 0 };
+            h.told(PROJECT, sayer, "Here is the measurement.").expect("told");
+        }
+        "project" => {
+            h.tell(PROJECT, "two", "Here is the measurement.");
+        }
+        "line" => {
+            let written = Event::Talked {
+                who: work::talk::Who::Line("main".into()),
+                to: work::talk::Who::Architect,
+                text: "Here is the measurement.".into(),
+                after: 0,
+            };
+            h.on(other_work, written);
+        }
+        _ => {
+            h.changes_by(vec![(other, Asked::Cancel)], "Measured already.", &Actor::Owner);
+            // The item ends once the round of it under way has stopped.
+            h.stops(other_work);
+        }
+    }
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 2);
+    if awaited == "end" {
+        let told = architect_input_of(&h, ours, "keep", "happened");
+        assert!(told.contains("was cancelled by the owner"), "{told}");
+    }
+    let scope = reference_of(&h, ours, "scope");
+    // The message or the end and the wait are given to one round.
+    if awaited == "overseer" {
+        marks_and_is_done(&mut h, ours, item, work, awaits);
+    } else {
+        deals_with_everything(&mut h, ours);
+        assert_eq!(sent_back_kinds(&h, ours, "owner_waits"), [("wait_answerable", scope)]);
+    }
+    h.check();
+}
+
+#[test]
+fn a_wait_is_given_again_once_the_overseer_writes() {
+    given_again("overseer");
+}
+
+#[test]
+fn a_wait_is_given_again_once_the_awaited_architect_writes() {
+    given_again("project");
+}
+
+#[test]
+fn a_wait_is_given_again_once_a_line_of_the_awaited_item_writes() {
+    given_again("line");
+}
+
+#[test]
+fn a_wait_is_given_again_once_the_awaited_item_ends() {
+    given_again("end");
+}
+
+// An awaited architect's message sent as an act of its batch gives the wait again too, with the message. Fails where
+// the wait is not given again, or is let through with no act.
+#[test]
+fn a_wait_is_given_again_once_the_awaited_architect_tells_in_a_batch() {
+    let (mut h, ours, item, work, ..) = one_question_asked();
+    let (_, two) = h.add(waiting_root("two"));
+    h.let_on(two);
+    h.tell("two", PROJECT, "When will you have it?");
+    marks_and_is_done(&mut h, ours, item, work, Awaits::Project("two".to_string()));
+    let tell = BatchAct::Tell {
+        to: Hearer::Architect(PROJECT.to_string()),
+        words: "Here is the measurement.".to_string(),
+    };
+    assert!(one_batch(&mut h, two, "Answer it.", vec![tell]));
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 2);
+    let scope = reference_of(&h, ours, "scope");
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_kinds(&h, ours, "owner_waits"), [("wait_answerable", scope)]);
+    h.check();
+}
+
+// The remark that ends a reservation says what is awaited as any other does. Fails where it is taken and what it
+// awaits is dropped, so that the return is sent back.
+#[test]
+fn a_remark_that_ends_a_reservation_says_what_is_awaited() {
+    let (mut h, ours, item, work, ..) = one_question_asked();
+    let version = version_of(&h, work, "scope");
+    let handed = reservation(item, "scope", version, Reservation::ProjectRule, "A rule.");
+    assert!(one_batch(&mut h, ours, "Hand it over.", vec![handed]));
+    let mut act = awaiting(item, version, Awaits::Overseer);
+    if let BatchAct::Remark { reservation, .. } = &mut act {
+        *reservation = Some(Reservation::NoLongerReserved);
+    }
+    assert!(one_batch(&mut h, ours, "I wait for what I asked for.", vec![act]));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+    h.check();
+}
+
+// The question of a hold the architect set is its to answer, so that a remark that says nothing of what is awaited
+// leaves the wait due: the return that names it is sent back. Fails where such a remark sets the wait aside.
+#[test]
+fn a_plain_remark_leaves_the_wait_of_its_own_hold_due() {
+    let mut held = asking();
+    held.owner_only_questions = vec!["scope".to_string()];
+    let mut h = H::with_slots(vec![waiting_architect(), held], SLOTS);
+    h.checking = false;
+    let (top, ours) = h.add(waiting_root(PROJECT));
+    h.let_on(ours);
+    h.set_architect_answers(true);
+    let (item, work) = h.add(under(top, "A held decision", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true)];
+    h.returns(work, came);
+    let hold = BatchAct::Change {
+        item: Named::Item(item),
+        change: Changing::HoldsBeforeMerge(true),
+    };
+    assert!(one_batch(&mut h, ours, "Read it before it merges.", vec![hold]));
+    let remark = remark_on(item, "scope", version_of(&h, work, "scope"), "I will read it.");
+    assert!(one_batch(&mut h, ours, "Say what I will do.", vec![remark]));
+    let scope = reference_of(&h, ours, "scope");
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_kinds(&h, ours, "owner_waits"), [("wait_answerable", scope)]);
+    h.check();
+}
+
+/// The architect marks the question, at this version of it, as awaiting this: why the batch refused it.
+fn refused_to_await(
+    h: &mut H,
+    ours: WorkNumber,
+    item: ItemNumber,
+    version: u64,
+    awaits: Awaits,
+) -> Vec<driver::batch::BatchRefused> {
+    let call = asks_a_batch(h, ours);
+    let acted = h.act_batch(ours, call, "Wait.", vec![awaiting(item, version, awaits)]);
+    acted.refused.into_iter().map(|refusal| refusal.why).collect()
+}
+
+// A remark says a question awaits something only where something can come of it: another project that has an
+// architect. Fails where one of these is taken.
+#[test]
+fn a_remark_awaiting_a_project_that_cannot_write_is_refused() {
+    use driver::batch::{BatchRefused, OutOfReach};
+    let (mut h, ours, item, work, ..) = one_question_asked();
+    let version = version_of(&h, work, "scope");
+    for (project, why) in [
+        (PROJECT, OutOfReach::OwnProject),
+        ("three", OutOfReach::NoArchitect("three".to_string())),
+    ] {
+        let refused = refused_to_await(&mut h, ours, item, version, Awaits::Project(project.to_string()));
+        assert_eq!(refused, [BatchRefused::OutOfReach(why)], "{project}");
+    }
+    h.check();
+}
+
+// The same of an item: one that has ended and one the store does not have. Fails where one of these is taken.
+#[test]
+fn a_remark_awaiting_an_item_that_cannot_end_is_refused() {
+    use driver::batch::{BatchRefused, OutOfReach};
+    let (mut h, ours, item, work, other, other_work) = one_question_asked();
+    h.changes_by(vec![(other, Asked::Cancel)], "Not needed.", &Actor::Owner);
+    h.stops(other_work);
+    let version = version_of(&h, work, "scope");
+    let refused = refused_to_await(&mut h, ours, item, version, Awaits::Item(other.0));
+    assert_eq!(refused, [BatchRefused::OutOfReach(OutOfReach::AwaitsEnded(other))]);
+    let refused = refused_to_await(&mut h, ours, item, version, Awaits::Item(9999));
+    let unknown = driver::Failed::NoSuchItem(ItemNumber(9999));
+    assert_eq!(refused, [BatchRefused::Failed(unknown)]);
+    h.check();
+}
+
+// No remark awaits anything of a version of the question that is not there, of one the same remark hands to the owner,
+// or while the owner has not switched on that the architects answer. Fails where one of these is taken.
+#[test]
+fn a_remark_awaiting_with_nothing_to_answer_is_refused() {
+    use driver::batch::{BatchRefused, OutOfReach};
+    let (mut h, ours, item, work, ..) = one_question_asked();
+    let version = version_of(&h, work, "scope");
+    let gone = awaiting(item, version + 1, Awaits::Overseer);
+    assert!(!one_batch(&mut h, ours, "Wait on a version that is not.", vec![gone]));
+    let mut both = awaiting(item, version, Awaits::Overseer);
+    if let BatchAct::Remark { reservation, .. } = &mut both {
+        *reservation = Some(Reservation::ProjectRule);
+    }
+    let call = asks_a_batch(&mut h, ours);
+    let acted = h.act_batch(ours, call, "Both.", vec![both]);
+    let refused: Vec<_> = acted.refused.into_iter().map(|refusal| refusal.why).collect();
+    assert_eq!(refused, [BatchRefused::OutOfReach(OutOfReach::AwaitsReserved)]);
+    h.set_architect_answers(false);
+    let refused = refused_to_await(&mut h, ours, item, version, Awaits::Overseer);
+    assert_eq!(refused, [BatchRefused::OutOfReach(OutOfReach::AwaitsAnswersOff)]);
+    h.check();
+}
+
+/// [`one_question_asked`], but for a question its cell does not wait for, on a flow whose merge waits for every
+/// question to be answered: the question is asked and holds nothing until the check hands in.
+fn one_question_ahead_of_the_merge() -> (H, WorkNumber, ItemNumber, WorkNumber, ItemNumber, WorkNumber) {
+    let mut h = H::with_slots(vec![waiting_architect(), asking_with_merge_gate(true)], SLOTS);
+    h.checking = false;
+    let (top, ours) = h.add(waiting_root(PROJECT));
+    h.let_on(ours);
+    h.set_architect_answers(true);
+    let (other, other_work) = h.add(under(top, "What is awaited", "asking"));
+    let (item, work) = h.add(under(top, "A decision", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", false)];
+    h.returns(work, came);
+    (h, ours, item, work, other, other_work)
+}
+
+fn has_round(h: &H, of: WorkNumber) -> bool {
+    (h.d().pending().iter()).any(|todo| todo.work == of && matches!(todo.effect, Effect::Round { .. }))
+}
+
+// The architect may mark a question before it holds its work, as it reads the new question. When the question then
+// begins to hold the work and nothing has come from the awaited party, the wait is already dealt with: a round given it
+// takes a return that names it and does nothing more. An early handoff to the owner applies the same way (decision
+// question-handoffs-follow-the-question-version). Fails where that return is sent back.
+#[test]
+fn a_mark_made_before_the_question_holds_the_work_still_deals_with_its_wait() {
+    let (mut h, ours, item, work, ..) = one_question_ahead_of_the_merge();
+    h.tell(PROJECT, "two", "Our item waits for one of yours.");
+    let early = awaiting(item, 1, Awaits::Overseer);
+    assert!(one_batch(&mut h, ours, "I wait for what I asked for.", vec![early]));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+    h.hands_in(work, &[("checked", None)]);
+    assert_eq!(waits_on_owner(&h, work).len(), 1, "the question holds the merge");
+    if has_round(&h, ours) {
+        deals_with_everything(&mut h, ours);
+        assert!(was_taken(&h, ours), "{:?}", h.round(ours));
+    }
+    h.check();
+}
+
+// What is awaited can come while the question holds nothing for a while, its work busy with something else. Once the
+// work waits on the same question again, the architect must have been given the wait again: the mark says it still
+// awaits what has already come, and nothing else would bring the wait back (decision a-wait-left-standing-is-sent-back:
+// a marked wait is given back by the engine). What has come is not kept over a restart, after which the wait is given as
+// the question holds the work again all the same. Each way what is awaited comes has a case, and the restart one. Fails
+// where the wait stays set aside.
+fn given_again_though_it_came_while_the_work_was_busy(awaited: &str) {
+    let (mut h, ours, item, work, other, other_work) = one_question_ahead_of_the_merge();
+    h.hands_in(work, &[("checked", None)]);
+    let mut two = None;
+    let awaits = match awaited {
+        "overseer" | "restart" => Awaits::Overseer,
+        "batch" => {
+            let (_, architect) = h.add(waiting_root("two"));
+            h.let_on(architect);
+            h.tell("two", PROJECT, "When will you have it?");
+            two = Some(architect);
+            Awaits::Project("two".to_string())
+        }
+        _ => Awaits::Item(other.0),
+    };
+    marks_and_is_done(&mut h, ours, item, work, awaits);
+    h.on(
+        work,
+        Event::Talked {
+            who: work::talk::Who::Owner,
+            to: work::talk::Who::Line("main".into()),
+            text: "One more thing.".into(),
+            after: 0,
+        },
+    );
+    assert!(has_round(&h, work), "the work is busy with the owner's words");
+    match awaited {
+        "overseer" | "restart" => {
+            let by = Actor::Session("overseer".to_string());
+            let sayer = driver::entries::Sayer::Overseer { by: &by, after: 0 };
+            h.told(PROJECT, sayer, "Here is the measurement.").expect("told");
+        }
+        "batch" => {
+            let tell = BatchAct::Tell {
+                to: Hearer::Architect(PROJECT.to_string()),
+                words: "Here is the measurement.".to_string(),
+            };
+            let two = two.expect("the other architect");
+            assert!(one_batch(&mut h, two, "Answer it.", vec![tell]));
+        }
+        "line" => {
+            let written = Event::Talked {
+                who: work::talk::Who::Line("main".into()),
+                to: work::talk::Who::Architect,
+                text: "Here is the measurement.".into(),
+                after: 0,
+            };
+            h.on(other_work, written);
+        }
+        _ => {
+            h.changes_by(vec![(other, Asked::Cancel)], "Measured already.", &Actor::Owner);
+            h.stops(other_work);
+        }
+    }
+    if awaited == "restart" {
+        h.reopen();
+        h.open(item);
+    }
+    if has_round(&h, ours) {
+        deals_with_everything(&mut h, ours);
+    }
+    h.sends(work, work::talk::Who::Owner, "Noted.");
+    deals_with_everything(&mut h, work);
+    let round = has_round(&h, work).then(|| h.round(work));
+    assert_eq!(
+        waits_on_owner(&h, work).len(),
+        1,
+        "the question holds the merge again: {:?} {round:?}",
+        h.decision(work)
+    );
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 2);
+    // A second architect or a restart leaves no time to check the store as well, which the other cases do.
+    if matches!(awaited, "overseer" | "end" | "line") {
+        h.check();
+    }
+}
+
+#[test]
+fn a_wait_is_given_again_though_the_overseer_wrote_while_its_work_was_busy() {
+    given_again_though_it_came_while_the_work_was_busy("overseer");
+}
+
+#[test]
+fn a_wait_is_given_again_though_the_awaited_item_ended_while_its_work_was_busy() {
+    given_again_though_it_came_while_the_work_was_busy("end");
+}
+
+#[test]
+fn a_wait_is_given_again_though_the_awaited_architect_told_while_its_work_was_busy() {
+    given_again_though_it_came_while_the_work_was_busy("batch");
+}
+
+#[test]
+fn a_wait_is_given_again_though_a_line_of_the_awaited_item_wrote_while_its_work_was_busy() {
+    given_again_though_it_came_while_the_work_was_busy("line");
+}
+
+#[test]
+fn a_wait_is_given_again_though_the_driver_restarted_after_the_overseer_wrote() {
+    given_again_though_it_came_while_the_work_was_busy("restart");
+}
+
+// What is awaited is kept with the remark, so that a driver opened anew still gives the wait again when it comes. Fails
+// where the new driver does not know what the wait awaits.
+#[test]
+fn a_wait_is_given_again_to_a_driver_opened_anew() {
+    let (mut h, ours, item, work, ..) = one_question_asked();
+    marks_and_is_done(&mut h, ours, item, work, Awaits::Overseer);
+    h.reopen();
+    let by = Actor::Session("overseer".to_string());
+    let sayer = driver::entries::Sayer::Overseer { by: &by, after: 0 };
+    h.told(PROJECT, sayer, "Here is the measurement.").expect("told");
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 2);
+    h.check();
+}
+
+// The awaited party writes while the owner has the switch off, when the architect is given no wait. Switching it on
+// gives the wait again. Fails where the wait is not given again.
+#[test]
+fn a_marked_wait_is_given_again_as_the_switch_goes_back_on() {
+    let (mut h, ours, item, work, ..) = one_question_asked();
+    marks_and_is_done(&mut h, ours, item, work, Awaits::Overseer);
+    h.set_architect_answers(false);
+    let by = Actor::Session("overseer".to_string());
+    let sayer = driver::entries::Sayer::Overseer { by: &by, after: 0 };
+    h.told(PROJECT, sayer, "Here is the measurement.").expect("told");
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
+    h.set_architect_answers(true);
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 2);
+    h.check();
+}
+
+// A wait that awaits an item is given again for that item alone: neither the overseer's words nor those of a line of
+// another item bring it back. Fails where either does.
+#[test]
+fn a_wait_awaiting_an_item_is_not_given_again_by_others() {
+    let (mut h, ours, item, work, other, _) = one_question_asked();
+    marks_and_is_done(&mut h, ours, item, work, Awaits::Item(other.0));
+    let by = Actor::Session("overseer".to_string());
+    let sayer = driver::entries::Sayer::Overseer { by: &by, after: 0 };
+    h.told(PROJECT, sayer, "Something else.").expect("told");
+    let written = Event::Talked {
+        who: work::talk::Who::Line("main".into()),
+        to: work::talk::Who::Architect,
+        text: "About my own item.".into(),
+        after: 0,
+    };
+    h.on(work, written);
+    assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
+    h.check();
+}
+
+// A second mark on a question that holds nothing deals with its wait as the first does: the awaited party wrote, the
+// architect has read it and says it still waits, and then the question begins to hold the work. Nothing has come since
+// that mark, so a round given the wait takes a return that names it and does nothing more. Fails where that return is
+// sent back.
+#[test]
+fn a_second_mark_made_before_the_question_holds_the_work_still_deals_with_its_wait() {
+    let (mut h, ours, item, work, ..) = one_question_ahead_of_the_merge();
+    h.tell(PROJECT, "two", "Our item waits for one of yours.");
+    let early = awaiting(item, 1, Awaits::Overseer);
+    assert!(one_batch(&mut h, ours, "I wait for what I asked for.", vec![early]));
+    deals_with_everything(&mut h, ours);
+    let by = Actor::Session("overseer".to_string());
+    let sayer = driver::entries::Sayer::Overseer { by: &by, after: 0 };
+    h.told(PROJECT, sayer, "Not yet: tomorrow.").expect("told");
+    let again = awaiting(item, 1, Awaits::Overseer);
+    assert!(one_batch(&mut h, ours, "I still wait for it.", vec![again]));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+    h.hands_in(work, &[("checked", None)]);
+    assert_eq!(waits_on_owner(&h, work).len(), 1, "the question holds the merge");
+    if has_round(&h, ours) {
+        deals_with_everything(&mut h, ours);
+        assert!(was_taken(&h, ours), "{:?}", h.round(ours));
+    }
+    h.check();
 }

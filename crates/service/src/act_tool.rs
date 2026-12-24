@@ -22,6 +22,7 @@ use flow::agents::{Tool, fill};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use store::{Continues, ItemNumber, PullClosing};
+use work::remark::Awaits;
 
 use crate::{Levels, PullClosed, PullClosedSaid};
 
@@ -66,7 +67,10 @@ pub const ACTS: [(&str, &[&str]); 21] = [
     ("cancel", &[]),
     ("reopen", &[]),
     ("follow", &[]),
-    ("remark", &["question", "version", "text", "reserved_for_owner"]),
+    (
+        "remark",
+        &["question", "version", "text", "reserved_for_owner", "awaits"],
+    ),
     ("answer", &["question", "version", "option"]),
     ("talk", &["to", "after", "text", "wait"]),
     ("ask_item", &["choice"]),
@@ -511,6 +515,13 @@ impl Reader<'_> {
                                 None
                             }
                         });
+                let awaits = self.act.get("awaits").and_then(|value| {
+                    let read = value.as_str().and_then(Awaits::read);
+                    if read.is_none() {
+                        faults.push(self.not_a_value("awaits", value));
+                    }
+                    read
+                });
                 if let (Some(item), Some(question), Some(version), Some(text)) = (item, question, version, text) {
                     acts.push(BatchAct::Remark {
                         item,
@@ -518,6 +529,7 @@ impl Reader<'_> {
                         version,
                         text,
                         reservation,
+                        awaits,
                     });
                 }
             }
@@ -1039,6 +1051,9 @@ impl Words<'_> {
             OutOfReach::OwnersOnly(question) => self.said("owners_only", &[("question", question)]),
             OutOfReach::WaitNotForOwner => self.said("wait_not_for_owner", &[]),
             OutOfReach::ReservationAnswersOff => self.said("reservation_answers_off", &[]),
+            OutOfReach::AwaitsAnswersOff => self.said("awaits_answers_off", &[]),
+            OutOfReach::AwaitsReserved => self.said("awaits_reserved", &[]),
+            OutOfReach::AwaitsEnded(item) => at_item("awaits_ended", item),
             OutOfReach::OwnProject => self.said("own_project", &[]),
             OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),
             OutOfReach::PullOfWork { pull, item } => {

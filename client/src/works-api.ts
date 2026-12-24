@@ -1460,6 +1460,9 @@ export interface Question {
   /// asked anew since. None while it has none; absent from an engine that does not give it.
   remark?: Remark | null;
   reservation?: Remark | null;
+  /// What the architect's remark says its latest version awaits: `overseer`, another project's name or an item as
+  /// `#n`; absent where it says nothing.
+  awaits?: string;
   /// Why its cell does not run now, where its condition does not hold: a question of such a cell holds the work at no
   /// cell. None while the cell runs; absent from an engine that does not give it.
   skipped?: string | null;

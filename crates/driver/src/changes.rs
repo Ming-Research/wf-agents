@@ -675,7 +675,11 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
                 Ok(item.continues != *continues)
             }
             ItemChange::Account(account) => Ok(item.account != *account),
-            ItemChange::HoldsBeforeMerge(holds) => Ok(item.holds_before_merge != *holds),
+            // A hold set again over one the architect set is a change too: whoever sets it is then its maker, who alone
+            // lets the work past it.
+            ItemChange::HoldsBeforeMerge(holds) => {
+                Ok(item.holds_before_merge != *holds || *holds && item.architect_holds_before_merge())
+            }
             ItemChange::Hold(Some(reason)) if reason.trim().is_empty() => Err(Refused::BlankHold),
             ItemChange::Hold(Some(reason)) => Ok(item.hold.as_ref() != Some(reason)),
             ItemChange::Hold(None) if item.hold.is_none() => refused(Unchangeable::NotHeld),

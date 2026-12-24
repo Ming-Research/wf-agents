@@ -12,6 +12,7 @@ use super::*;
 fn remarks(question: &str, version: u64, text: &str) -> Event {
     Event::Remarked {
         reservation: None,
+        awaits: None,
         question: question.to_string(),
         version,
         text: text.to_string(),
