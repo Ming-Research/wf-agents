@@ -129,8 +129,9 @@ A project's architect answers the questions of its items, but those its rules or
 owner. The overseer answers none that is the architect's: where the architect leaves one unanswered that it should
 answer, the overseer fixes what led it to (section 4).
 
-A question left to the owner the overseer passes on, with the choices, what each brings and the architect's advice. It
-answers one itself, in the owner's place, only where all of these hold:
+A question left to the owner the overseer passes on as `wf-agents wait` gives it, which is as the architect leaves it,
+whether or not it holds its work, with the choices, what each brings and the architect's advice; `wf-agents reserved`
+lists all of them that wait for an answer. It answers one itself, in the owner's place, only where all of these hold:
 
 1. The question is of a project's own rules or design, such as a rule of the language it builds. A project's policy,
    order or scope, accounts, keys, anything sent outward and what the owner has said to be the owner's own are never

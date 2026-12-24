@@ -420,3 +420,33 @@ rust = [
   "binary_id(=carry) & test(=git::tests::local_host::an_unchecked_merge_lands_in_a_project_checkout_that_is_a_linked_worktree)",
   "binary_id(=carry) & test(=git::tests::local_host::an_unchecked_merge_removes_links_and_modes_and_keeps_an_ignored_leftover_as_a_direct_merge_does)",
 ]
+
+[group.left-questions]
+why = "Four routes' tests of the questions the architect leaves to the owner, over the real architect's flow, each reading many states of the works: a left question is given once for each version, not again as it starts or stops holding its work or as that work cannot be read, and `reserved` passes over none between pages. They catch a question `wait` says again or the list leaves out, which the tests run before every merge do not reach: those hold the held request's waking, the lines of a holding question and of two questions, the list's order, the words of both commands and what a mark tells a left question by. Each makes the works through the driver, about 95 ms of it in run 51571695174, and starts an engine over them for each state it reads, about 45 ms each there; with their stores in memory they read 0.26 to 0.68 s in run 51572051631. A test for each state would set the works up again and still be over the limit. `paths` holds the crates the pages are built from, the schema and the flows they read."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/engine_log/",
+  "crates/flow/",
+  "crates/program/",
+  "crates/repo_flows/",
+  "crates/service/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/web/",
+  "crates/work/",
+  "db/",
+  "flow/",
+]
+rust = [
+  "binary_id(=web::all) & test(=routes::look_lists::a_left_question_is_given_once_for_each_version)",
+  "binary_id(=web::all) & test(=routes::look_lists::a_left_question_that_comes_to_hold_its_work_is_given_as_a_wait_once)",
+  "binary_id(=web::all) & test(=routes::look_lists::a_left_question_of_a_work_that_cannot_be_read_is_listed_and_given_once)",
+  "binary_id(=web::all) & test(=routes::look_lists::reserved_lists_the_left_questions_of_every_project_and_passes_over_none_between_pages)",
+]

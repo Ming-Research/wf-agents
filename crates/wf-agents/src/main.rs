@@ -723,6 +723,7 @@ fn main() -> ExitCode {
             };
             talk::ask(at.port, Asked::Act(work, Act::Say { to, words }))
         }
+        Command::Reserved { after, at } => talk::ask(at.port, Asked::Reserved { after }),
         Command::Wait { since, longest, at } => talk::ask(at.port, Asked::Wait { since, longest }),
         Command::ReleaseExchange {
             work,

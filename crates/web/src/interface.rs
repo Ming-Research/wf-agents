@@ -116,6 +116,10 @@ pub fn router_over_live(
             crate::attention::attention(handle, cache.clone(), standing.get().times, read, copies.clone(), asked)
         }
     };
+    let reserved = {
+        let cache = cache.clone();
+        move |handle: State<Handle>, asked| crate::reserved::reserved(handle, cache.clone(), asked)
+    };
     let did = {
         let talks = talks.clone();
         move |handle: State<Handle>,
@@ -210,6 +214,7 @@ pub fn router_over_live(
         .route("/api/v1/works/{work}/runs/{run}/forks", post(fork).get(fork_preview))
         .route("/api/v1/fork-later/{mark}", get(fork_later))
         .route("/api/v1/attention", get(attention))
+        .route("/api/v1/reserved", get(reserved))
         .route("/api/v1/system", get(system_now))
         .route("/api/v1/system/charts", get(charts))
         .route("/api/v1/system/under-way", get(crate::system::under_way))

@@ -13,6 +13,7 @@ mod observations;
 mod overseer;
 mod plan;
 mod present;
+mod reserved;
 mod said;
 mod system;
 mod talks;
@@ -76,6 +77,10 @@ pub enum Asked {
         limit: usize,
     },
     Act(u64, Act),
+    /// The questions left to the owner, from after this place where one is named.
+    Reserved {
+        after: Option<String>,
+    },
     /// A fork of the session of a round of a run asked a question: the run's last round that ended where none is named.
     Fork {
         work: u64,
@@ -305,6 +310,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::Clear { work, upto } => works::ask_clear(address, work, upto).await,
             Asked::Cancel(work, why) => works::ask_cancel(address, work, why).await,
             Asked::Wait { since, longest } => attention::ask_wait(address, since, longest).await,
+            Asked::Reserved { after } => reserved::ask_reserved(address, after).await,
         }
     });
     match said {

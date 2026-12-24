@@ -840,7 +840,9 @@ pub(super) enum Command {
     },
     /// Waits for what needs whoever plans the work and says it, a line each, with how long each has stood: everything
     /// the owner's page shows as needing someone, counted as the page counts it, each thing a work waits on the owner
-    /// for, by why, and each question the owner may answer ahead; a work at fault, stalled, or whose state cannot be
+    /// for, by why, and each question the owner may answer ahead; each question the architect left to the owner, in a
+    /// line of its own, given as it is left whether or not it holds its work, and again only where it is asked in a new
+    /// version and left again (`wf-agents reserved` gives them all); a work at fault, stalled, or whose state cannot be
     /// worked out; a work that waits for the overseer, with the items it still waits for and where each stands; a
     /// project's red main and the wait every work shares; and what holds work back with no one asked: a project's
     /// turn to check and merge held by a work whose round or call has been under way longer than `wait.turn_minutes`
@@ -863,6 +865,17 @@ pub(super) enum Command {
         /// takes.
         #[arg(long = "for", value_name = "SECONDS")]
         longest: Option<u64>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The questions the architect left to the owner that the owner has not answered, of every work of every project
+    /// that has not ended, those first asked longest ago first: each with its item and work, its name and version,
+    /// whether it holds the work, how long ago it was first asked as it is asked now, and what the architect said. At
+    /// most twenty are given; where there are more, the line after them says how many and the command that gives them.
+    Reserved {
+        /// The place to go on after, as the last answer gave it.
+        #[arg(long, value_name = "PLACE")]
+        after: Option<String>,
         #[command(flatten)]
         at: At,
     },

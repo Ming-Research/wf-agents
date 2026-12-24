@@ -44,6 +44,10 @@
 //! answered at once. While it is held, what the engine holds is read again each time something happens, and at each
 //! time something comes to stand by time alone.
 //!
+//! A question the architect left to the owner has a line of its own, one for each question, whether or not it holds the
+//! work, and is not in the line of those the owner may answer ahead: it is given as it is left, and again only where it
+//! is asked in a new version and left again.
+//!
 //! An answer holds at most [`LINES`] lines: where more are due, it says how many it left out, and the next answer, to
 //! its mark, gives them at once.
 //!
@@ -69,7 +73,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 use work::Time;
 
-use crate::ended::Shown;
+use crate::ended::{Shown, reservations};
 use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::overseer_messages::OverseerMessages;
@@ -270,6 +274,16 @@ pub enum Line {
     /// The owner may answer these questions of the work ahead, as the page counts them, since the oldest was first
     /// asked as it is asked now.
     Ahead { of: Of, since: u64, questions: Vec<Asked> },
+    /// The architect left this question of the work, in this version, to the owner, who has not answered it; since it
+    /// was first asked as it is asked now. Whether the work waits for the answer: `holds`, none where the work's state
+    /// cannot be worked out and nothing says it does.
+    Left {
+        of: Of,
+        since: u64,
+        question: String,
+        version: u64,
+        holds: Option<bool>,
+    },
     /// These items stand at a root, with no parent of their own project, and are on no flow whose items stand at one
     /// ([`driver::parentless`]): of an item that has not ended, no item of its project that depends on it has not
     /// ended. The line is as new as the newest of them, and holds at
@@ -623,6 +637,7 @@ impl Line {
             }
             Line::Requests { of, project, .. } => (22, of.work, project.as_str()),
             Line::MergesFirst { of, .. } => (25, of.work, ""),
+            Line::Left { of, question, .. } => (27, of.work, question.as_str()),
         };
         Hash::new().bytes([kind]).num(work).bytes(name.bytes()).finish()
     }
@@ -638,6 +653,9 @@ impl Line {
             // A work whose state cannot be worked out says since the last thing that happened to it, which every step
             // of the engine moves, a start of the engine among them: what is to be done about it is the work alone.
             Line::Broken { .. } => 0,
+            // A question left to the owner is the same thing while it stands in the same version, since whenever it
+            // was first asked so: a new version is judged anew.
+            Line::Left { .. } => 0,
             _ => self.since(),
         };
         let mut hash = Hash::new();
@@ -792,6 +810,10 @@ impl Line {
             Line::Talk { messages, .. } => {
                 hash.num(*messages);
             }
+            // Whether it holds the work is said beside it and no more: the wait on the owner is what says it anew.
+            Line::Left { version, .. } => {
+                hash.num(*version);
+            }
             Line::Unremarked { questions, .. } => {
                 hash.num(questions.len() as u64);
                 for asked in questions {
@@ -828,6 +850,7 @@ impl Line {
             | Line::Talk { since, .. }
             | Line::Requests { since, .. }
             | Line::Unremarked { since, .. }
+            | Line::Left { since, .. }
             | Line::Ended { since, .. } => *since,
         }
     }
@@ -1066,7 +1089,7 @@ pub(crate) fn gather(
 }
 
 /// The item of the work of this number, as the pages are given it.
-fn item_of_work(cache: &ItemsCache, driver: &Driver, work: u64) -> Result<Arc<Item>, Failed> {
+pub(crate) fn item_of_work(cache: &ItemsCache, driver: &Driver, work: u64) -> Result<Arc<Item>, Failed> {
     (driver.work_listed(WorkNumber(work)))
         .and_then(|listed| cache.item(listed.item.number.0))
         .ok_or_else(|| {
@@ -1343,8 +1366,23 @@ fn every(
         if !going {
             continue;
         }
+        // A question the architect left to the owner has a line of its own, so that it is given as it is left, whether
+        // or not it holds the work; a work at fault and one whose state cannot be worked out keep it, so that it is not
+        // lost, nor given again once the work is mended.
+        let left = left(driver, item)?;
+        for question in &left {
+            let line = Line::Left {
+                of: of_item(item),
+                since: question.since,
+                question: question.name.clone(),
+                version: question.version,
+                holds: question.holds,
+            };
+            things.push(thing(line, 2, work));
+        }
         if s.ahead > 0 {
-            let questions = ahead(driver, item)?;
+            let mut questions = ahead(driver, item)?;
+            questions.retain(|asked| !left.iter().any(|left| left.name == asked.name));
             if let Some(oldest) = questions.iter().map(|q| q.since).min() {
                 let line = Line::Ahead {
                     of: of_item(item),
@@ -1597,6 +1635,53 @@ fn ahead(driver: &Driver, item: &Item) -> Result<Vec<Asked>, Failed> {
             name: q.name,
         })
         .collect())
+}
+
+/// A question of a work the architect left to the owner, which the owner has not answered.
+pub(crate) struct LeftQuestion {
+    pub(crate) name: String,
+    pub(crate) version: u64,
+    /// When it was first asked as it is asked now.
+    pub(crate) since: u64,
+    /// Whether the work waits for its answer; none where it cannot be told.
+    pub(crate) holds: Option<bool>,
+    /// What the architect said in leaving it to the owner.
+    pub(crate) said: String,
+}
+
+/// The questions of the item's work that the architect left to the owner, as [`reservations`] reads them.
+pub(crate) fn left(driver: &Driver, item: &Item) -> Result<Vec<LeftQuestion>, Failed> {
+    let kept = kept_of(driver, item)?;
+    let reserved = reservations(&kept);
+    if reserved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let standing = decide::questions::questions(&kept.work.records);
+    (reserved.into_iter())
+        .map(|reservation| {
+            let name = reservation.question;
+            let first = kept.work.asked_alike_since(&name).map(|version| version.at);
+            let latest = || standing.get(name.as_str()).map(|standing| standing.latest.at);
+            let since = first
+                .or_else(latest)
+                .and_then(|at| kept.work.time_of(at))
+                .ok_or_else(|| {
+                    let work = kept.head.number;
+                    Failed::Broken(Broken(format!("{work} has no time its question {name} was asked at")))
+                })?;
+            let key = format!("answer-{name}");
+            let waited = item.work.waits.iter().any(|wait| wait.key == key);
+            // Of a work whose state cannot be worked out, the waits may be short of some: only one that is there tells.
+            let unread = matches!(item.work.now, Now::Broken { .. });
+            Ok(LeftQuestion {
+                version: reservation.version,
+                since: since.0,
+                holds: (waited || !unread).then_some(waited),
+                said: reservation.said,
+                name,
+            })
+        })
+        .collect()
 }
 
 /// When the question a wait on the owner waits for an answer to was first asked as it is asked now: of a cell's
@@ -2000,6 +2085,26 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_left_question_is_the_same_thing_while_its_version_is_whether_or_not_it_holds_its_work() {
+        let left = |version: u64, holds: bool, since: u64| {
+            let Line::Ahead { of, .. } = ahead(1, since, &[]) else {
+                unreachable!("made as such a line");
+            };
+            let question = "scope".to_string();
+            Line::Left {
+                of,
+                since,
+                question,
+                version,
+                holds: Some(holds),
+            }
+            .fingerprint()
+        };
+        assert_eq!(left(1, true, 5), left(1, false, 7));
+        assert_ne!(left(1, false, 5), left(2, false, 5));
     }
 
     /// A work that ended at this time.

@@ -96,7 +96,10 @@ wf-agents runs coding agents through a defined flow.
   `wf-agents wait` gives them until they are answered. On a question put to the owner, the architect writes a remark
   that the owner reads on the question's card and no agent is given, with
   `wf-agents remark <work> <question> <version> --text <words>` (or `--file <file>`); `wf-agents show <work> questions`
-  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. A project's
+  says each question's remark, and `wf-agents wait` names the questions whose latest version has none. A question the
+  architect leaves to the owner `wf-agents wait` names in a line of its own as it is left, whether or not it holds its
+  work, and `wf-agents reserved` lists all of them that the owner has not answered, of every project
+  (`--after <place>` for the next twenty). A project's
   architect asks the overseer, the session outside the engine that does what no act can, with its act `tell`;
   `wf-agents wait` names each project whose architect asked what the overseer has not answered, and each work on the
   flow `outside` that waits for the overseer's `outside_step` and is not on hold, with the items it still waits for (the

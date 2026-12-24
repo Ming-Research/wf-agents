@@ -308,6 +308,22 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 format!("has {them} the owner may answer ahead: {}", asked.join(", ")),
             )
         }
+        Line::Left {
+            of,
+            since,
+            question,
+            version,
+            holds,
+        } => (
+            of,
+            format!(
+                "has a question the architect left to the owner, {}: {question} (version {version}, asked {} \
+                 ago): `wf-agents show {} questions` gives it",
+                super::reserved::holding(*holds),
+                duration(now.saturating_sub(*since)),
+                of.work
+            ),
+        ),
         Line::Roots {
             items, more, others, ..
         } => {
@@ -1598,6 +1614,26 @@ mod tests {
             heed(&ahead, 2 * hour),
             "Item #3 \"item 3\", work W3: has questions the owner may answer ahead: scope (1h 00m), bench (10m 00s)."
         );
+        for (holds, words) in [
+            (Some(false), "not holding the work"),
+            (Some(true), "holding the work"),
+            (None, "whether it holds the work cannot be read"),
+        ] {
+            let left = Line::Left {
+                of: of(3),
+                since: hour,
+                question: "scope".to_string(),
+                version: 2,
+                holds,
+            };
+            assert_eq!(
+                heed(&left, 2 * hour),
+                format!(
+                    "Item #3 \"item 3\", work W3: has a question the architect left to the owner, {words}: \
+                     scope (version 2, asked 1h 00m ago): `wf-agents show 3 questions` gives it."
+                )
+            );
+        }
         let mut unremarked = vec![
             Unremarked {
                 name: "bench".to_string(),

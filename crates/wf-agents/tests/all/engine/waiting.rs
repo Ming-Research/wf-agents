@@ -101,3 +101,19 @@ fn wait_refuses_a_mark_that_is_none_and_one_later_than_the_engines_clock() {
         "{refused}"
     );
 }
+
+// The command reaches the engine's list of the questions left to the owner.
+#[test]
+fn reserved_says_that_no_question_waits_for_the_owner_and_refuses_a_place_that_is_none() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    assert_eq!(
+        engine.says(&["reserved"]),
+        "No question left to the owner waits for an answer.\n"
+    );
+    assert!(
+        engine
+            .refuses(&["reserved", "--after", "soon"])
+            .contains("is no place among the questions left to the owner")
+    );
+}

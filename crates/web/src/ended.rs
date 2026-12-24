@@ -372,7 +372,7 @@ pub(crate) struct Reservation {
 
 /// The questions of the work the owner may answer that the architect left to the owner, in the order of their blocks and
 /// versions; none of a work on a version no longer installed that ended.
-fn reservations(kept: &Kept<'_>) -> Vec<Reservation> {
+pub(crate) fn reservations(kept: &Kept<'_>) -> Vec<Reservation> {
     if kept.on.end().is_some() {
         return Vec::new();
     }

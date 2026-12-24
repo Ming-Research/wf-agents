@@ -2980,3 +2980,591 @@ fn a_stalled_work_that_also_waits_for_the_owner_is_shown_stuck_in_both_views() {
         row.standing
     );
 }
+
+/// Agents that answer no round unless a test does, keeping each with the work it is of.
+#[derive(Clone, Default)]
+struct Unanswered(std::sync::Arc<std::sync::Mutex<Vec<(WorkNumber, service::RoundReply)>>>);
+
+impl Unanswered {
+    /// Takes the way to answer a round of this work.
+    fn take(&self, work: WorkNumber) -> service::RoundReply {
+        let mut rounds = self.0.lock().unwrap();
+        let at = rounds
+            .iter()
+            .position(|(of, _)| *of == work)
+            .expect("a round of the work is out");
+        rounds.remove(at).1
+    }
+}
+
+impl service::Rounds for Unanswered {
+    fn give(&self, round: service::Round, reply: service::RoundReply) {
+        self.0.lock().unwrap().push((round.work, reply));
+    }
+
+    fn stop(&self, _: service::Round, reply: service::RoundReply) {
+        reply.ended(engine::Came::default(), engine::Spent::NOTHING);
+    }
+}
+
+/// The engine over the store in this directory, with these agents, and the trial flow beside the architect's.
+fn serving(dir: tempfile::TempDir, trial: &flow::Compiled, agents: &Unanswered) -> crate::routes::Running {
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    serving_over(Box::new(store), dir, trial, agents)
+}
+
+/// [`serving`], through this reading of the store.
+fn serving_over(
+    store: Box<dyn Storage + Send>,
+    dir: tempfile::TempDir,
+    trial: &flow::Compiled,
+    agents: &Unanswered,
+) -> crate::routes::Running {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut carriers = crate::routes::acts::replying(crate::routes::trial_script());
+    carriers.agents = std::sync::Arc::new(agents.clone());
+    carriers.acting = Some(std::sync::Arc::new(service::Acting {
+        tool: toml::from_str(include_str!("../../../../../flow/agents/tools/act.toml")).expect("the file of act reads"),
+        levels: crate::routes::levels(),
+    }));
+    let (running, _, _) = crate::routes::running_compiled_flows(
+        store,
+        dir,
+        carriers,
+        vec![trial.clone(), architect_flow(&path, false, None)],
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    running
+}
+
+/// The engine over a copy of the store in this directory as it stands, which leaves the store as it was.
+fn served(dir: &Path, trial: &flow::Compiled) -> crate::routes::Running {
+    serving(copied(dir), trial, &Unanswered::default())
+}
+
+/// A copy of the store in this directory.
+fn copied(dir: &Path) -> tempfile::TempDir {
+    let copy = in_memory_dir();
+    for file in std::fs::read_dir(dir).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), copy.path().join(file.file_name())).unwrap();
+    }
+    copy
+}
+
+/// What `wait` answers from this mark, or with none.
+async fn waited(dir: &Path, trial: &flow::Compiled, mark: Option<&str>) -> Value {
+    let since = mark.map_or_else(String::new, |mark| format!("?since={mark}"));
+    crate::routes::get_json(&served(dir, trial).router, &format!("/api/v1/attention{since}")).await
+}
+
+fn marked(answer: &Value) -> String {
+    answer["mark"].as_str().unwrap().to_string()
+}
+
+/// The lines of an answer of this kind that name the question.
+fn naming(answer: &Value, kind: &str, name: &str) -> Vec<Value> {
+    (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == kind && line.to_string().contains(name))
+        .cloned()
+        .collect()
+}
+
+/// The round of this cell of the work returns this.
+fn returns_of(driver: &mut driver::Driver, work: WorkNumber, cell: &str, came: engine::Came) {
+    let run = (driver.pending().into_iter())
+        .find_map(|todo| match todo.effect {
+            engine::Effect::Round {
+                run,
+                cell: of,
+                number: 1,
+                ..
+            } if todo.work == work && of.as_str() == cell => Some(run),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a round of {cell} is due"));
+    let ran = engine::Event::Ran {
+        run,
+        attempt: 1,
+        on: opus(),
+    };
+    happened(driver, START, work, ran);
+    let returned = engine::Event::Returned {
+        run,
+        came,
+        spent: engine::Spent::NOTHING,
+    };
+    happened(driver, START, work, returned);
+}
+
+/// The architect's round, whichever of its run's it is, asks for the act tool, and the batch of these acts is made. Its
+/// run goes on, so that the architect can be given more acts to make.
+fn architect_does(driver: &mut driver::Driver, architect: WorkNumber, acts: Vec<BatchAct>) {
+    let (run, number) = (driver.pending().into_iter())
+        .find_map(|todo| match todo.effect {
+            engine::Effect::Round { run, number, .. } if todo.work == architect => Some((run, number)),
+            _ => None,
+        })
+        .expect("a round of the architect is due");
+    if number == 1 {
+        let ran = engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: opus(),
+        };
+        happened(driver, START, architect, ran);
+    }
+    let asks = engine::Came::asks(vec![engine::Ask::Tool {
+        name: "act".to_string(),
+        input: "{}".to_string(),
+    }]);
+    let returned = engine::Event::Returned {
+        run,
+        came: asks,
+        spent: engine::Spent::NOTHING,
+    };
+    happened(driver, START, architect, returned);
+    let call = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
+    let (batch, _) = driver
+        .act_batch(
+            Time(START),
+            (architect, call),
+            "Record who decides.",
+            acts,
+            &Default::default(),
+            |_| "The batch was made.".to_string(),
+        )
+        .unwrap();
+    assert!(batch.made(), "{batch:?}");
+}
+
+/// The answer of the owner to the first option of this version of the question.
+fn owner_answers(driver: &mut driver::Driver, work: WorkNumber, question: &str, version: u64) {
+    let acted = Acted {
+        by: Actor::Owner,
+        why: None,
+    };
+    let answer = engine::Event::Answer {
+        question: question.to_string(),
+        version,
+        option: 1,
+        why: None,
+    };
+    driver.happened_by(Time(START), work, Some(&acted), answer).unwrap();
+}
+
+/// A store with the architect answering, and an item of `trial` whose plan asked these questions, ahead unless the work
+/// waits for them; the architect's work with it. The versions of the questions count from one in the order named.
+struct Asked {
+    dir: tempfile::TempDir,
+    trial: flow::Compiled,
+    driver: driver::Driver,
+    architect: WorkNumber,
+    item: ItemNumber,
+    work: WorkNumber,
+}
+
+/// The plan's return that asks these questions, waiting for them only where `waits`.
+fn asks(names: &[String], waits: bool) -> engine::Came {
+    let mut came = asks_all(names);
+    for question in &mut came.said.questions {
+        let work::Question::Asked { waits: each, .. } = question else {
+            panic!("the trial asks a question");
+        };
+        *each = waits;
+    }
+    came
+}
+
+fn asked_of_the_architect(names: &[String], waits: bool) -> Asked {
+    let trial = asking_trial(&[]);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    driver.set_architect_answers(Time(START), true).unwrap();
+    let (item, work) = add_at(&mut driver, START, ("Prepare the change", "trial"), (&[root], &[]));
+    let_on(&mut driver, START, work, "Prepare the change.");
+    finish_round(&mut driver, START, work, asks(names, waits));
+    Asked {
+        dir,
+        trial,
+        driver,
+        architect,
+        item,
+        work,
+    }
+}
+
+/// The owner's request written anew, which the plan runs on.
+fn asked_anew() -> engine::Event {
+    engine::Event::Wrote {
+        block: decide::BlockId("request".to_string()),
+        by: decide::Outsider::Person,
+        content: "Ask again.".to_string(),
+        matters: true,
+        value: None,
+    }
+}
+
+fn left_to_owner(item: ItemNumber, name: &str, version: u64) -> BatchAct {
+    handoff(item, (name, version), Reservation::OwnerDecision, "The owner decides.")
+}
+
+// A request held open across the architect's handoff is answered with the question's line, long before its time.
+#[tokio::test(start_paused = true)]
+async fn a_held_wait_is_answered_as_the_architect_leaves_a_question_to_the_owner() {
+    let name = "release-wording";
+    let Asked {
+        dir,
+        trial,
+        driver,
+        architect,
+        item,
+        ..
+    } = asked_of_the_architect(&[name.to_string()], false);
+    drop(driver);
+    let agents = Unanswered::default();
+    let running = serving(dir, &trial, &agents);
+    let router = running.router.clone();
+    crate::routes::pass(1000).await;
+    let first = crate::routes::get_json(&router, "/api/v1/attention").await;
+    assert!(naming(&first, "left", name).is_empty(), "{first}");
+    let path = format!("/api/v1/attention?since={}&wait=600", marked(&first));
+    let began = tokio::time::Instant::now();
+    let held = tokio::spawn(async move { crate::routes::get_json(&router, &path).await });
+    crate::routes::pass(1000).await;
+    assert!(!held.is_finished(), "answered with nothing new");
+    let batch = serde_json::json!({
+        "why": "Record who decides.",
+        "acts": [{
+            "remark": item.to_string(),
+            "question": name,
+            "version": 1,
+            "reserved_for_owner": "owner_decision",
+            "text": "The owner decides the wording.",
+        }],
+    });
+    let act = engine::Ask::Tool {
+        name: "act".to_string(),
+        input: batch.to_string(),
+    };
+    agents
+        .take(architect)
+        .ended(engine::Came::asks(vec![act]), engine::Spent::NOTHING);
+    let answer = held.await.unwrap();
+    assert!(began.elapsed() < std::time::Duration::from_secs(600), "{answer}");
+    assert_eq!(naming(&answer, "left", name).len(), 1, "{answer}");
+}
+
+// Of one version: once, not again as the remark is written over; a new version is not listed until it is left too, and
+// is then given once, to a mark that read in between and to one that did not.
+#[tokio::test(start_paused = true)]
+async fn a_left_question_is_given_once_for_each_version() {
+    let name = "release-wording";
+    let names = [name.to_string()];
+    let Asked {
+        dir,
+        trial,
+        mut driver,
+        architect,
+        item,
+        work,
+    } = asked_of_the_architect(&names, false);
+    architect_does(&mut driver, architect, vec![left_to_owner(item, name, 1)]);
+    let first = waited(dir.path(), &trial, None).await;
+    let left = naming(&first, "left", name);
+    assert_eq!(left.len(), 1, "{first}");
+    assert_eq!(
+        (&left[0]["version"], &left[0]["holds"]),
+        (&Value::from(1), &Value::from(false))
+    );
+    assert!(naming(&first, "ahead", name).is_empty(), "{first}");
+    let seen = marked(&first);
+
+    // The architect writes over its remark, in other words.
+    let over = handoff(
+        item,
+        (name, 1),
+        Reservation::OwnerDecision,
+        "The release is the owner's to word.",
+    );
+    architect_does(&mut driver, architect, vec![over]);
+    let written_over = waited(dir.path(), &trial, Some(&seen)).await;
+    assert!(naming(&written_over, "left", name).is_empty(), "{written_over}");
+
+    happened(&mut driver, START, work, asked_anew());
+    // The build's round is under way: the plan's next run begins once it returns.
+    returns_of(&mut driver, work, "build", hand_in("code"));
+    returns_of(&mut driver, work, "plan", asks(&names, false));
+    let between = waited(dir.path(), &trial, Some(&seen)).await;
+    assert!(naming(&between, "left", name).is_empty(), "{between}");
+    let listed = crate::routes::get_json(&served(dir.path(), &trial).router, "/api/v1/reserved").await;
+    assert!(!listed.to_string().contains(name), "{listed}");
+
+    architect_does(&mut driver, architect, vec![left_to_owner(item, name, 2)]);
+    for mark in [seen, marked(&between)] {
+        let answer = waited(dir.path(), &trial, Some(&mark)).await;
+        let left = naming(&answer, "left", name);
+        assert_eq!(left.len(), 1, "{answer}");
+        assert_eq!(left[0]["version"], 2);
+        let after = waited(dir.path(), &trial, Some(&marked(&answer))).await;
+        assert!(naming(&after, "left", name).is_empty(), "{after}");
+    }
+}
+
+// A left question already given that comes to hold its work is said by the wait on the owner, once, and not by its own
+// line again.
+#[tokio::test(start_paused = true)]
+async fn a_left_question_that_comes_to_hold_its_work_is_given_as_a_wait_once() {
+    let name = "release-wording";
+    let Asked {
+        dir,
+        trial,
+        mut driver,
+        architect,
+        item,
+        work,
+        ..
+    } = asked_of_the_architect(&[name.to_string()], false);
+    architect_does(&mut driver, architect, vec![left_to_owner(item, name, 1)]);
+    let first = waited(dir.path(), &trial, None).await;
+    assert_eq!(naming(&first, "left", name).len(), 1, "{first}");
+    // A return that deals with nothing and names the question leaves the work waiting for the answer.
+    let mut built = engine::Came::hands_in(vec![]);
+    built.dealt_with = Some(Vec::new());
+    built.said.waits_for_questions = Some(vec![name.into()]);
+    returns_of(&mut driver, work, "build", built);
+    let holds = waited(dir.path(), &trial, Some(&marked(&first))).await;
+    assert!(naming(&holds, "left", name).is_empty(), "{holds}");
+    let wait = naming(&holds, "forAPerson", name);
+    assert_eq!(wait.len(), 1, "{holds}");
+    assert_eq!(wait[0]["waits"][0]["architect"], Value::Null);
+    let after = waited(dir.path(), &trial, Some(&marked(&holds))).await;
+    assert!(naming(&after, "forAPerson", name).is_empty(), "{after}");
+
+    // The plan is asked again, and the build's next return ends its wait: the question holds nothing, and is not given.
+    happened(&mut driver, START, work, asked_anew());
+    returns_of(&mut driver, work, "plan", hand_in("plan"));
+    let mut built = hand_in("code");
+    built.said.waits_for_questions = Some(Vec::new());
+    returns_of(&mut driver, work, "build", built);
+    let stands = waited(dir.path(), &trial, None).await;
+    assert_eq!(naming(&stands, "left", name)[0]["holds"], false, "{stands}");
+    let stopped = waited(dir.path(), &trial, Some(&marked(&after))).await;
+    assert!(naming(&stopped, "left", name).is_empty(), "{stopped}");
+}
+
+// A question that holds its work as it is left has its own line, and the wait on the owner is given again as the
+// owner's.
+#[tokio::test(start_paused = true)]
+async fn a_holding_question_left_to_the_owner_is_given_as_left_and_as_a_wait_on_the_owner() {
+    let name = "release-wording";
+    let Asked {
+        dir,
+        trial,
+        mut driver,
+        architect,
+        item,
+        ..
+    } = asked_of_the_architect(&[name.to_string()], true);
+    let first = waited(dir.path(), &trial, None).await;
+    architect_does(&mut driver, architect, vec![left_to_owner(item, name, 1)]);
+    let answer = waited(dir.path(), &trial, Some(&marked(&first))).await;
+    let left = naming(&answer, "left", name);
+    assert_eq!(left.len(), 1, "{answer}");
+    assert_eq!(left[0]["holds"], true);
+    let wait = naming(&answer, "forAPerson", name);
+    assert_eq!(wait.len(), 1, "{answer}");
+    assert_eq!(wait[0]["waits"][0]["architect"], Value::Null);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_left_question_of_a_work_has_a_line_of_its_own() {
+    let names = ["first-wording".to_string(), "second-wording".to_string()];
+    let Asked {
+        dir,
+        trial,
+        mut driver,
+        architect,
+        item,
+        work,
+        ..
+    } = asked_of_the_architect(&names, false);
+    let acts = (names.iter().zip(1..))
+        .map(|(name, version)| left_to_owner(item, name, version))
+        .collect();
+    architect_does(&mut driver, architect, acts);
+    let first = waited(dir.path(), &trial, None).await;
+    for name in &names {
+        assert_eq!(naming(&first, "left", name).len(), 1, "{first}");
+    }
+    owner_answers(&mut driver, work, &names[0], 1);
+    let answer = waited(dir.path(), &trial, Some(&marked(&first))).await;
+    assert!(naming(&answer, "left", &names[1]).is_empty(), "{answer}");
+}
+
+// `reserved` lists those of every project that wait for an answer, with whether each holds its work, and goes on after
+// the last it gave, though one of the first page was answered between the two reads.
+#[tokio::test(start_paused = true)]
+async fn reserved_lists_the_left_questions_of_every_project_and_passes_over_none_between_pages() {
+    let many: Vec<String> = (1..=21).map(|n| format!("choice-{n:02}")).collect();
+    let Asked {
+        dir,
+        trial,
+        mut driver,
+        architect,
+        item,
+        work,
+    } = asked_of_the_architect(&many, false);
+    let (other_root, other_architect) = started_architect_of(&mut driver, "other");
+    let (held, held_work) = add_at(&mut driver, START, ("Choose", "other"), (&[other_root], &[]));
+    let_on(&mut driver, START, held_work, "Choose.");
+    let kept = ["held-choice".to_string(), "revoked-choice".to_string()];
+    finish_round(&mut driver, START, held_work, asks_all(&kept));
+    let acts = (many.iter().zip(1..))
+        .map(|(name, version)| left_to_owner(item, name, version))
+        .collect();
+    architect_does(&mut driver, architect, acts);
+    let acts = (kept.iter().zip(1..))
+        .map(|(name, version)| left_to_owner(held, name, version))
+        .collect();
+    architect_does(&mut driver, other_architect, acts);
+
+    let first = crate::routes::get_json(&served(dir.path(), &trial).router, "/api/v1/reserved").await;
+    let questions = first["questions"].as_array().unwrap();
+    assert_eq!((questions.len(), &first["more"]), (20, &Value::from(3)), "{first}");
+    assert_eq!(
+        (&questions[0]["question"], &questions[0]["holds"]),
+        (&Value::from("choice-01"), &false.into())
+    );
+    let last = &questions[19];
+    let after = format!(
+        "{}/{}/{}",
+        last["since"],
+        last["of"]["work"],
+        last["question"].as_str().unwrap()
+    );
+    // One of the first page, and the one the next page goes on after.
+    owner_answers(&mut driver, work, "choice-01", 1);
+    owner_answers(&mut driver, work, "choice-20", 20);
+    let path = format!("/api/v1/reserved?after={after}");
+    let next = crate::routes::get_json(&served(dir.path(), &trial).router, &path).await;
+    let rest: Vec<(&str, &str, bool)> = (next["questions"].as_array().unwrap().iter())
+        .map(|q| {
+            let text = |key: &str| q[key].as_str().unwrap();
+            (text("project"), text("question"), q["holds"].as_bool().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        rest,
+        [
+            ("trial", "choice-21", false),
+            ("other", "held-choice", true),
+            ("other", "revoked-choice", true),
+        ],
+        "{next}"
+    );
+
+    let revoked = handoff(
+        held,
+        ("revoked-choice", 2),
+        Reservation::NoLongerReserved,
+        "The architect's.",
+    );
+    architect_does(&mut driver, other_architect, vec![revoked]);
+    let whole = crate::routes::get_json(&served(dir.path(), &trial).router, "/api/v1/reserved").await;
+    let names: Vec<&str> = (whole["questions"].as_array().unwrap().iter())
+        .map(|q| q["question"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.first(), Some(&"choice-02"), "{whole}");
+    assert!(!names.contains(&"choice-20"), "{whole}");
+    let rest = crate::routes::get_json(&served(dir.path(), &trial).router, &path)
+        .await
+        .to_string();
+    assert!(
+        rest.contains("held-choice") && !rest.contains("revoked-choice"),
+        "{rest}"
+    );
+    driver
+        .happened_by(Time(START), held_work, None, engine::Event::Cancelled { why: None })
+        .unwrap();
+    let last = crate::routes::get_json(&served(dir.path(), &trial).router, &path).await;
+    let listed = last.to_string();
+    assert!(
+        listed.contains("choice-21") && !listed.contains("held-choice"),
+        "{last}"
+    );
+}
+
+// The question first asked longest ago comes first, though its work and its name come after the other's.
+#[tokio::test(start_paused = true)]
+async fn reserved_lists_the_question_asked_longest_ago_first() {
+    let trial = asking_trial(&[]);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    driver.set_architect_answers(Time(START), true).unwrap();
+    let (later, later_work) = add_at(&mut driver, START, ("Choose later", "trial"), (&[root], &[]));
+    let (earlier, earlier_work) = add_at(&mut driver, START, ("Choose earlier", "trial"), (&[root], &[]));
+    let_on(&mut driver, START, later_work, "Choose.");
+    let_on(&mut driver, START, earlier_work, "Choose.");
+    let (first, second) = (["b-first".to_string()], ["a-second".to_string()]);
+    finish_round(&mut driver, START, earlier_work, asks(&first, false));
+    finish_round(&mut driver, START + 1000, later_work, asks(&second, false));
+    let acts = vec![
+        left_to_owner(earlier, &first[0], 1),
+        left_to_owner(later, &second[0], 1),
+    ];
+    architect_does(&mut driver, architect, acts);
+    let listed = crate::routes::get_json(&served(dir.path(), &trial).router, "/api/v1/reserved").await;
+    let names: Vec<&str> = (listed["questions"].as_array().unwrap().iter())
+        .map(|q| q["question"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["b-first", "a-second"], "{listed}");
+}
+
+// A work whose state cannot be worked out has not ended: its left question is still given and listed, with no word on
+// whether it holds the work, and is not given again, neither then nor once the work can be read.
+#[tokio::test(start_paused = true)]
+async fn a_left_question_of_a_work_that_cannot_be_read_is_listed_and_given_once() {
+    use crate::routes::broken::{MissingWorkData, Unreadable};
+
+    let name = "release-wording";
+    let Asked {
+        dir,
+        trial,
+        mut driver,
+        architect,
+        item,
+        work,
+    } = asked_of_the_architect(&[name.to_string()], false);
+    architect_does(&mut driver, architect, vec![left_to_owner(item, name, 1)]);
+    // The work is paused with no round under way, so that the engine saves nothing of it as it starts.
+    returns_of(&mut driver, work, "build", hand_in("code"));
+    engine_paused(&mut driver, START, work, "Stop here.");
+    let readable = waited(dir.path(), &trial, None).await;
+    let copy = copied(dir.path());
+    let store = Unreadable {
+        store: Store::open(copy.path().join("store.sqlite")).unwrap(),
+        missing: MissingWorkData::Given,
+    };
+    let running = serving_over(Box::new(store), copy, &trial, &Unanswered::default());
+    let get = |path: String| {
+        let router = running.router.clone();
+        async move { crate::routes::get_json(&router, &path).await }
+    };
+    let items = get("/api/v1/items".to_string()).await.to_string();
+    assert!(items.contains(r#""kind":"broken""#), "{items}");
+    let since = get(format!("/api/v1/attention?since={}", marked(&readable))).await;
+    assert!(naming(&since, "left", name).is_empty(), "{since}");
+    let whole = get("/api/v1/attention".to_string()).await;
+    let left = naming(&whole, "left", name);
+    assert_eq!(left.len(), 1, "{whole}");
+    assert_eq!(left[0]["holds"], Value::Null);
+    let listed = get("/api/v1/reserved".to_string()).await;
+    assert_eq!(listed["questions"][0]["question"], name, "{listed}");
+    assert_eq!(listed["questions"][0]["holds"], Value::Null, "{listed}");
+    let after = waited(dir.path(), &trial, Some(&marked(&whole))).await;
+    assert!(naming(&after, "left", name).is_empty(), "{after}");
+}
