@@ -2557,6 +2557,84 @@ fn item_message(who: work::talk::Who, line: &str, text: &str) -> Event {
     }
 }
 
+/// A message of the architect's to a line that asks for nothing.
+fn note(line: &str, text: &str) -> Event {
+    Event::Fyi {
+        who: work::talk::Who::Architect,
+        to: work::talk::Who::Line(line.to_string()),
+        after: 0,
+        text: text.to_string(),
+    }
+}
+
+// A message that asks for nothing starts no round. A round under way of its line has it put in, and the line's session
+// is not given it again; a line with no round under way is given it, once, in the round something else starts, which
+// need not name it. Fails where the message starts a round or is not given, is given twice to one session, or is left
+// new to a cell for a run of its own.
+#[test]
+fn a_message_that_asks_for_nothing_is_given_once_to_its_line_in_a_round_under_way_or_the_next() {
+    let (mut sim, review) = until("P1");
+    tried(&mut sim, &review);
+    let later = "The release moved to Friday.";
+    let effects = sim.take(note("engineer", later));
+    assert!(effects.is_empty(), "{effects:?}");
+    let now = "The other branch merged.";
+    let effects = sim.take(note("plan_reviewer", now));
+    let told = tellings(&effects);
+    assert_eq!(told.len(), 1, "{effects:?}");
+    assert!(told[0].entry.contains(now), "{}", told[0].entry);
+    assert!(told[0].entry.contains("it asks for nothing"), "{}", told[0].entry);
+    sim.take(Event::SaidToRound {
+        run: review.run,
+        versions: told[0].versions.clone(),
+    });
+    sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
+
+    let next = sim.round().expect("the review continues");
+    assert_eq!(next.cell.as_str(), "P2");
+    let input = sim.enter(&next, sim.begins(&next));
+    assert!(!input.text.contains(now), "given twice: {}", input.text);
+    assert!(!input.text.contains(later), "{}", input.text);
+    sim.tries(&next, 1, input.fills);
+    sim.hands_in(&next, &[("tree_ok", "", Some("yes"))]);
+
+    let choices = sim.round().expect("the owner choices follow");
+    assert_eq!(sim.line(&choices), "engineer");
+    let input = sim.enter(&choices, sim.begins(&choices));
+    assert_eq!(input.text.matches(later).count(), 1, "{}", input.text);
+    sim.tries(&choices, 1, input.fills);
+    sim.hands_in(&choices, &[]);
+    let implement = sim.round().expect("the implementation follows");
+    assert_eq!(implement.cell.as_str(), "I1");
+    let input = sim.enter(&implement, sim.begins(&implement));
+    assert!(!input.text.contains(later), "given twice: {}", input.text);
+}
+
+// Only the latest three of the messages that ask for nothing are given, however many wait, and a message that asks for
+// something behind them begins a run and is given by it. Fails where they stand in the queue the message waits in.
+#[test]
+fn a_message_behind_more_that_ask_for_nothing_than_a_round_takes_is_given_by_the_first_run_it_begins() {
+    let (mut sim, review) = until("P1");
+    tried(&mut sim, &review);
+    let notes = ["Note A.", "Note B.", "Note C.", "Note D.", "Note E."];
+    for text in notes {
+        sim.take(note("engineer", text));
+    }
+    let request = "Verify the premises against O4773.";
+    sim.take(item_message(work::talk::Who::Architect, "engineer", request));
+    sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
+    let delivery = sim.round().expect("the engineer receives the request");
+    assert_eq!(sim.line(&delivery), "engineer");
+    let input = sim.enter(&delivery, true);
+    assert_eq!(input.text.matches(request).count(), 1, "{}", input.text);
+    let given: Vec<&str> = (notes.into_iter()).filter(|text| input.text.contains(text)).collect();
+    assert_eq!(given, ["Note C.", "Note D.", "Note E."], "{}", input.text);
+    sim.tries(&delivery, 1, input.fills);
+    sim.hands_in(&delivery, &[]);
+    let next = sim.round().expect("the review continues");
+    assert_eq!(next.cell.as_str(), "P2", "no second run for the request");
+}
+
 /// What the research hands in where the work needs no deep research: that it needs none, and the plan.
 const RESEARCHED: [(&str, &str, Option<&str>); 4] = [
     ("deep_needed", "", Some("no")),

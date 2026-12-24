@@ -598,7 +598,8 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
     let asking = ["deep_researcher", "engineer"];
     let owner_messages = asking.map(|name| format!("{name}_owner_messages"));
     let messages = lines.map(|name| format!("{name}_agent_messages"));
-    recorded.extend(owner_messages.iter().chain(&messages).map(String::as_str));
+    let fyi = lines.map(|name| format!("{name}_fyi_messages"));
+    recorded.extend(owner_messages.iter().chain(&messages).chain(&fyi).map(String::as_str));
     recorded.extend(["fork_runs", "test_runs"]);
     recorded.sort_unstable();
     assert_eq!(records, recorded);

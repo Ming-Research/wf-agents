@@ -4,6 +4,7 @@
 
 mod asking;
 mod dialogue_marks;
+mod fyi;
 mod groups;
 mod landing;
 mod merging;

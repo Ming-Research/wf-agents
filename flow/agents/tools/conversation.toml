@@ -6,7 +6,9 @@ words = '''
   - `{"before":0}` gives the latest messages and the roles you may address now; the returned `before` gives the page
     before. Only the project architect may add `"item":n`, to read another item of the project.
   - A work line sends `{"to":"owner","text":"..."}` to one of those roles; its work and line say who sent it. The
-    project architect sends through `act`. Write to `owner` plainly, in `owner.language`.'''
+    project architect sends through `act`. Write to `owner` plainly, in `owner.language`.
+    On a message to a line that asks for nothing, not even on a condition, add `"fyi":true`: it starts no round and
+    holds no merge, and only a round that runs anyway reads it. Unsure, leave it out.'''
 after_compaction = "Read your item's messages with `conversation` and `before` zero. A line sends with `to` and `text`."
 
 [texts]
@@ -22,6 +24,6 @@ more = "To read earlier messages ask with before {before}."
 
 [request]
 type = "object"
-properties = { before = { type = "integer" }, item = { type = "integer" }, to = { type = "string" }, text = { type = "string" } }
+properties = { before = { type = "integer" }, item = { type = "integer" }, to = { type = "string" }, text = { type = "string" }, fyi = { type = "boolean" } }
 required = []
 additionalProperties = false

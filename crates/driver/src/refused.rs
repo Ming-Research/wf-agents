@@ -181,6 +181,7 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::NotFollowed => w.not_followed.clone(),
         Refused::NoSuchMessage => w.no_such_message.clone(),
         Refused::SameRole => w.same_role.clone(),
+        Refused::NoFyi => w.no_fyi.clone(),
         Refused::SaysNothing => w.says_nothing.clone(),
         Refused::ReadTooFar { after, latest } => fill(
             &w.read_too_far,

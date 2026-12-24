@@ -469,6 +469,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         } => {
             spoken::addressed(flow, work, who, line, after, text, effects)?;
         }
+        Event::Fyi { who, to, after, text } => spoken::fyi(flow, work, who, to, after, text, effects)?,
         event @ (Event::Look
         | Event::Paused { .. }
         | Event::SlotHeld { .. }
@@ -1139,6 +1140,17 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 }));
             }
             spoken::talked(work, who, to, after, text)?;
+        }
+        // Without a live flow no line has an input to write it into.
+        Event::Fyi { to, .. } => {
+            let work::talk::Who::Line(line) = to else {
+                return Err(Refused::NoFyi);
+            };
+            return Err(Refused::NoOneSpokenTo(if end(work).is_some() {
+                spoken::NoOne::Ended
+            } else {
+                spoken::NoOne::NoneOfTheLine(line)
+            }));
         }
         Event::AskedInTalk { question } => ask_in_talk(work, question)?,
         Event::AnsweredInTalk {

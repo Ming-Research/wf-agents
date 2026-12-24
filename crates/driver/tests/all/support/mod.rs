@@ -4161,7 +4161,8 @@ impl H {
     pub fn send_to(&mut self, work: WorkNumber, call: HaltId, to: work::talk::Who, text: String) {
         let now = self.now();
         let result = "Sent.".to_string();
-        let todos = (self.dm().send_message(now, work, call, to, text, result.clone())).expect("the line sends");
+        let message = driver::entries::Outgoing { to, text, fyi: false };
+        let todos = (self.dm().send_message(now, work, call, message, result.clone())).expect("the line sends");
         self.answered(work, &Event::Brought { halt: call, result });
         self.given(&todos);
         self.check();

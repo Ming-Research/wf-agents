@@ -48,7 +48,9 @@ words = '''
     given to you again at such a message, whatever it says, to answer or mark again.
   - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: your message in the item's talk to one role:
     `"owner"`, or a line of that item that `conversation` lists now. `after` is the latest message you read. Give
-    `"wait": "reference"` only on a message to the owner that explains why that delivered wait needs them.
+    `"wait": "reference"` only on a message to the owner that explains why that delivered wait needs them. On a
+    message to a line that asks for nothing, not even on a condition, give `"fyi": true`: it starts no round and holds
+    no merge, and only a round that runs anyway reads it. Unsure, leave it out.
   - `{"ask_item": "#n", "choice": {"ask": "...", "options": [{"does": "...", "follows": "..."}, ...],
     "recommends": n, "why": "..."}}`: asks the owner in the item's talk. Number the recommended option from one
     and give its reason. Each option must give you a complete decision from the selection alone.
@@ -237,6 +239,7 @@ reserved_for_owner = { type = "string", enum = ["project_rule", "owner_decision"
 answer = { type = "string" }
 talk = { type = "string" }
 to = { type = "string" }
+fyi = { type = "boolean" }
 ask_item = { type = "string" }
 withdraw_question = { type = "string" }
 message = { type = "integer" }

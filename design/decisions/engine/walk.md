@@ -29,7 +29,7 @@ A choice or list changes meaning when its value changes; prose when its writer s
 - rejected: an agent proposed that the engine not record such an empty write as a version when it takes the return; the owner rejected it, because the record would no longer show that the cell wrote it, and a later reader could not replay it by the rule of that time.
 
 ### decision every-way-round-has-a-limit
-Five limits hold a work for a person: a sender's send-backs, a run's rejected returns, runs only asking for calls, returns leaving versions undealt with, a sender's deliveries and put-ins to a line.
+Five limits hold a work for a person: a sender's send-backs, a run's rejected returns, runs only asking for calls, returns leaving versions undealt with, a sender's requests delivered to a line.
 - rejected: an agent proposed counting toward the limit of deliveries only the round trips, where the line also writes back to the sender; the architect rejected it for the owner, because repeated sends then stop whether they go one way or both, with no need to tell which sends make one round trip.
 - replaced: Recording and reporting counts of a work's loops, with nothing limited, was on main; the owner changed it, because a loop that spends nothing but keeps going round still needs a limit or a count.
 - replaced: Counting all of a cell's ways round together, whoever sent it back, was on main; the owner changed it, because a work stopped at five send-backs from three different reviews, each mended in one round (data: `research/send-back-per-judge-measured.md`).

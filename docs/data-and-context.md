@@ -426,6 +426,12 @@ new session lacks it.
       of the line dealt with is taken, and no later cell of the line is given it again (8). Where no cell of the line can take a message
       it is refused as it is sent, and the sender chooses again: it never goes to another role unsaid. The owner's
       words to a cell of a line that takes owner messages are the owner's message to that line: the cell only names the line.
+    - A message an agent marks `fyi` asks for nothing: it is a version of `{line}_fyi_messages`, which the line's cells
+      that receive agents' messages, those that only handle messages aside, read and do not watch, given as its latest
+      three. It starts no cell, releases no question, holds no merge and counts toward no limit. A round under way of
+      those cells is told it, else it comes with the next round something else starts; one the work ends without giving
+      stays in the conversation. Only an agent's message to a line can be marked, and one to a line whose flow has no
+      such datum is refused (decision a-message-that-asks-for-nothing-is-read-and-not-watched).
     - Each message is given as its title, which names its sender and recipient and ends with a header that says what
       to do with it, then a blank line and its words (decision a-message-says-what-to-do-with-it). Of the owner's, the header asks for a reply now and, where it asks for work,
       the work and a report of its result; where the line's replies cover it already, it says so and asks only for the
@@ -466,7 +472,7 @@ new session lacks it.
       session right after its next use of one of its program's own tools, as its title, header and words alone, so that
       it does not wait for the round's end (decision words-are-put-into-a-round-under-way); an agent's waits while the
       work is paused, and counts toward its exchange's limit as one that began a run does, but the limit withholds it
-      from no round under way. So is
+      from no round under way; one that asks for nothing is counted by none. So is
       the owner's answer to a question. A message that did not reach the round before it ended is still new to the
       line, and runs it again.
     - While the cell spoken to has no round under way and waits, for the results of calls or for the answer to a
@@ -481,7 +487,7 @@ new session lacks it.
       a work no cell of which ends it, as the keeping of a project's items, is an agent's like any other, and is told.
     - Which data turn to the cells so their files say (`interrupts`): a cell's questions and a line's
       `{line}_owner_messages`, and no other. Which are put into a round under way (`put_in`): a line's
-      `{line}_owner_messages` and `{line}_agent_messages`, and the architect's `talks`.
+      `{line}_owner_messages`, `{line}_agent_messages` and `{line}_fyi_messages`, and the architect's `talks`.
 
 ## Dialogues between a maker and those who judge it
 
@@ -573,8 +579,8 @@ new session lacks it.
     `completion_submission`. Ordinary works have nothing in the last two blocks.
     A dialogue is named by the datum its two sides write. Every agent's cell reads every cell's questions (33); each
     cell that may ask also watches its own questions, or another cell of its line does, and each cell that receives
-    watches its line's `{line}_agent_messages`, and its `{line}_owner_messages` where the line may ask the owner, and
-    replies with `conversation` (30, 35); a cell that
+    watches its line's `{line}_agent_messages`, and its `{line}_owner_messages` where the line may ask the owner,
+    reads its line's `{line}_fyi_messages` unless it only handles messages, and replies with `conversation` (30, 35); a cell that
     reads `tree_entries` is given the entries it names whole, and reads the tree further as its rules say (25). None of
     this is repeated in the table, and a blank under "Runs where" is every work.
 

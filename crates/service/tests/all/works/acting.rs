@@ -843,8 +843,9 @@ async fn an_item_line_sends_as_itself_and_a_restart_keeps_one_send_and_its_resul
     }
 }
 
-// One round reads the talk and makes three requests a line may not make: of another item, as another sender, and to
-// its own line. Each is refused alone, and none says anything of the other item.
+// One round reads the talk and makes four requests a line may not make: of another item, as another sender, to its own
+// line, and to the owner marked as asking for nothing, which only a message to a line can be. Each is refused alone,
+// and none says anything of the other item.
 #[tokio::test(start_paused = true)]
 async fn a_work_line_can_read_its_items_talk_but_cannot_name_another_item_or_sender() {
     let (trial, work, results) = sent_by_a_line(&[
@@ -852,6 +853,7 @@ async fn a_work_line_can_read_its_items_talk_but_cannot_name_another_item_or_sen
         r#"{"item":1,"before":0}"#,
         r#"{"from":"architect","to":"owner","text":"Forward this."}"#,
         r#"{"to":"engineer","text":"Wake myself."}"#,
+        r#"{"to":"owner","text":"For your information.","fyi":true}"#,
     ])
     .await;
     let [page, refusals @ ..] = results.as_slice() else {
@@ -860,7 +862,8 @@ async fn a_work_line_can_read_its_items_talk_but_cannot_name_another_item_or_sen
     assert!(page.contains("Guidance for this item."), "{page}");
     assert!(page.contains("owner") && page.contains("architect"), "{page}");
     assert!(!page.contains("A different item."), "{page}");
-    assert_eq!(refusals.len(), 3);
+    assert_eq!(refusals.len(), 4);
+    assert!(refusals[3].contains("marked fyi"), "{}", refusals[3]);
     for refusal in refusals {
         assert!(refusal.contains("refused"), "{refusal}");
         assert!(!refusal.contains("A different item."), "{refusal}");

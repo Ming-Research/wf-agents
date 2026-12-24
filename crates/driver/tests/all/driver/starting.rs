@@ -80,6 +80,10 @@ pub(super) fn speaking(by_line: bool) -> flow::Compiled {
             "../data/of_a_line/agent_messages.toml",
             include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
         ));
+        parts.push((
+            "../data/of_a_line/fyi_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/fyi_messages.toml"),
+        ));
         // As in the repository's flows, the writer asks in its questions and is spoken to through its line's messages,
         // and answers the owner by `conversation`.
         writer = writer.replace(
@@ -87,11 +91,16 @@ pub(super) fn speaking(by_line: bool) -> flow::Compiled {
             r#"watches = ["request", "write_questions", "main_owner_messages", "main_agent_messages"]"#,
         );
         writer = writer.replace(
+            "        task =",
+            "        reads = [\"main_fyi_messages\"]\n        task =",
+        );
+        writer = writer.replace(
             r#"outputs = ["text", "write_words"]"#,
             r#"outputs = ["text", "write_questions"]"#,
         );
         writer = writer.replace("        write_words = \"all\"\n", "        write_questions = \"all\"\n");
         writer.push_str("main_agent_messages = { new_entries = 3 }\n");
+        writer.push_str("main_fyi_messages = { latest_entries = 3 }\n");
         writer.push_str("main_owner_messages = { new_entries = 3 }\n");
     } else {
         parts.push(words);

@@ -72,7 +72,7 @@ pub const ACTS: [(&str, &[&str]); 21] = [
         &["question", "version", "text", "reserved_for_owner", "awaits"],
     ),
     ("answer", &["question", "version", "option"]),
-    ("talk", &["to", "after", "text", "wait"]),
+    ("talk", &["to", "after", "text", "wait", "fyi"]),
     ("ask_item", &["choice"]),
     ("withdraw_question", &["message", "reason"]),
     ("tell", &["text"]),
@@ -668,18 +668,23 @@ impl Reader<'_> {
                 let text = self.required_text(name, "text", faults);
                 let to = self.required_words(name, "to", faults);
                 let wait = self.optional_text("wait", faults);
+                // default: a message not marked asks for something.
+                let fyi = self.flag("fyi", faults).unwrap_or(false);
                 if let (Some(item), Some(to), Some(after), Some(text)) = (item, to, after, text) {
                     match work::talk::Who::named(&to) {
                         None | Some(work::talk::Who::Architect) => faults.push(self.said("talk_to", &[])),
                         Some(work::talk::Who::Line(_)) if wait.is_some() => {
                             faults.push(self.said("wait_not_for_owner", &[]))
                         }
-                        Some(to) => acts.push(BatchAct::Talk {
-                            item,
-                            to,
-                            after,
-                            text,
-                            wait,
+                        Some(to) => acts.push(match fyi {
+                            true => BatchAct::Fyi { item, to, after, text },
+                            false => BatchAct::Talk {
+                                item,
+                                to,
+                                after,
+                                text,
+                                wait,
+                            },
                         }),
                     }
                 }

@@ -32,7 +32,7 @@ watches = [
   "engineer_owner_messages",
   "engineer_agent_messages",
 ]
-reads = ["tree", "tree_entries", "plan", "found", "deep_needed", "dependencies"]
+reads = ["tree", "tree_entries", "plan", "found", "deep_needed", "dependencies", "engineer_fyi_messages"]
 outputs = [
   "deep_needed",
   "found",
@@ -61,6 +61,7 @@ r1_questions = """One of your questions in `r1_questions` is answered, either wi
 [kinds]
 engineer_owner_messages = { new_entries = 3 }
 engineer_agent_messages = { new_entries = 3 }
+engineer_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

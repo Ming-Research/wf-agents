@@ -42,7 +42,7 @@ watches = [
   "engineer_owner_messages",
   "engineer_agent_messages",
 ]
-reads = ["background", "tree", "tree_entries", "test_times", "code", "title", "evidence", "main", "work_result"]
+reads = ["background", "tree", "tree_entries", "test_times", "code", "title", "evidence", "main", "work_result", "engineer_fyi_messages"]
 outputs = [
   "code",
   "title",
@@ -73,6 +73,7 @@ mergeable_found = """Fix what `mergeable_found` found and commit."""
 [kinds]
 engineer_owner_messages = { new_entries = 3 }
 engineer_agent_messages = { new_entries = 3 }
+engineer_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

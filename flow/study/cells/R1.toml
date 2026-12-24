@@ -14,7 +14,7 @@ gains and costs.
 Before handing in, ask yourself where the conclusion is most likely wrong, and check that point.
 '''
 watches = ["background", "r1_questions", "study_owner_messages", "study_agent_messages"]
-reads = ["tree", "tree_entries", "conclusion"]
+reads = ["tree", "tree_entries", "conclusion", "study_fyi_messages"]
 outputs = ["conclusion", "r1_questions", "tree_entries"]
 must_write = ["conclusion"]
 
@@ -28,6 +28,7 @@ r1_questions = """One of your questions in `r1_questions` is answered, either wi
 [kinds]
 study_owner_messages = { new_entries = 3 }
 study_agent_messages = { new_entries = 3 }
+study_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the study was worked from, whole.

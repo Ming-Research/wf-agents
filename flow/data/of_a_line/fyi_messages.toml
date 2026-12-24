@@ -1,0 +1,13 @@
+# Other agents' messages to the line that ask for nothing: their sender marked them `fyi`. No cell watches the datum, so
+# a message starts no round, holds no merge and is counted by no limit; the line's cells that take agents' messages are
+# only given it: put into a round under way, else with the next round something else starts.
+name = "{line}_fyi_messages"
+from = "conversation"
+what = "Messages to {line} that ask for nothing: the latest three; `conversation` reads earlier ones."
+records_entries = true
+put_in = true
+
+# How a message is given, as an agent's message that asks for something is.
+[writes]
+text = "Message {message}, from {sender} to {line}. {header}\n\n{words}"
+header = "For your information: it asks for nothing."

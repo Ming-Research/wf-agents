@@ -48,6 +48,7 @@ reads = [
   "test_times",
   "test_runs",
   "fork_runs",
+  "code_reviewer_fyi_messages",
   "needs_testing",
 ]
 outputs = ["test_review", "test_ok", "needs_testing"]
@@ -63,6 +64,7 @@ test_review = """Look at what changed: accept each answer in `test_review` or sa
 
 [kinds]
 code_reviewer_agent_messages = { new_entries = 3 }
+code_reviewer_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

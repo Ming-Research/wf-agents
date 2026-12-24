@@ -399,6 +399,75 @@
       },
       {
         "default": null,
+        "name": "code_reviewer_fyi_messages",
+        "readBy": {
+          "cells": [
+            "T1",
+            "T2",
+            "T3"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "Messages to code_reviewer that ask for nothing: the latest three; `conversation` reads earlier ones.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to code_reviewer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "For your information: it asks for nothing."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "completed",
         "readBy": {
           "cells": [],
@@ -927,6 +996,74 @@
       },
       {
         "default": null,
+        "name": "deep_researcher_fyi_messages",
+        "readBy": {
+          "cells": [
+            "D1",
+            "Q2"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "Messages to deep_researcher that ask for nothing: the latest three; `conversation` reads earlier ones.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to deep_researcher. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "For your information: it asks for nothing."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "deep_researcher_owner_messages",
         "readBy": {
           "cells": [
@@ -1258,6 +1395,75 @@
               {
                 "piece": "text",
                 "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "engineer_fyi_messages",
+        "readBy": {
+          "cells": [
+            "R1",
+            "Q1",
+            "I1"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "Messages to engineer that ask for nothing: the latest three; `conversation` reads earlier ones.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to engineer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "For your information: it asks for nothing."
               }
             ]
           ]
@@ -2327,6 +2533,74 @@
               {
                 "piece": "text",
                 "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "plan_reviewer_fyi_messages",
+        "readBy": {
+          "cells": [
+            "P1",
+            "P2"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "Messages to plan_reviewer that ask for nothing: the latest three; `conversation` reads earlier ones.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to plan_reviewer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "For your information: it asks for nothing."
               }
             ]
           ]
@@ -3800,6 +4074,73 @@
       },
       {
         "default": null,
+        "name": "tester_fyi_messages",
+        "readBy": {
+          "cells": [
+            "T4"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "Messages to tester that ask for nothing: the latest three; `conversation` reads earlier ones.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to tester. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "For your information: it asks for nothing."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "testing",
         "readBy": {
           "cells": [
@@ -4283,6 +4624,13 @@
             "list": "reads"
           },
           {
+            "block": "engineer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "background",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -4388,6 +4736,12 @@
               "dependencies"
             ],
             "name": "dependencies"
+          },
+          {
+            "blocks": [
+              "engineer_fyi_messages"
+            ],
+            "name": "engineer_fyi_messages"
           }
         ],
         "requires": [],
@@ -4656,6 +5010,13 @@
             "list": "reads"
           },
           {
+            "block": "deep_researcher_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "background",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -4751,6 +5112,12 @@
               "acceptance"
             ],
             "name": "plan"
+          },
+          {
+            "blocks": [
+              "deep_researcher_fyi_messages"
+            ],
+            "name": "deep_researcher_fyi_messages"
           }
         ],
         "requires": [],
@@ -5038,6 +5405,13 @@
             "list": "reads"
           },
           {
+            "block": "plan_reviewer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "plan_owner",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -5105,6 +5479,12 @@
               "tree_entries"
             ],
             "name": "tree_entries"
+          },
+          {
+            "blocks": [
+              "plan_reviewer_fyi_messages"
+            ],
+            "name": "plan_reviewer_fyi_messages"
           }
         ],
         "requires": [],
@@ -5192,6 +5572,13 @@
             "list": "reads"
           },
           {
+            "block": "plan_reviewer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "plan_owner",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -5253,6 +5640,12 @@
               "tree_entries"
             ],
             "name": "tree_entries"
+          },
+          {
+            "blocks": [
+              "plan_reviewer_fyi_messages"
+            ],
+            "name": "plan_reviewer_fyi_messages"
           }
         ],
         "requires": [],
@@ -5355,6 +5748,13 @@
             "list": "reads"
           },
           {
+            "block": "engineer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "plan_owner",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -5448,6 +5848,12 @@
               "tree_entries"
             ],
             "name": "tree_entries"
+          },
+          {
+            "blocks": [
+              "engineer_fyi_messages"
+            ],
+            "name": "engineer_fyi_messages"
           }
         ],
         "requires": [
@@ -5569,6 +5975,13 @@
             "list": "reads"
           },
           {
+            "block": "deep_researcher_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "plan_owner",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -5667,6 +6080,12 @@
               "tree_entries"
             ],
             "name": "tree_entries"
+          },
+          {
+            "blocks": [
+              "deep_researcher_fyi_messages"
+            ],
+            "name": "deep_researcher_fyi_messages"
           }
         ],
         "requires": [
@@ -5807,6 +6226,13 @@
           {
             "block": "work_result",
             "kind": "latest",
+            "list": "reads"
+          },
+          {
+            "block": "engineer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
             "list": "reads"
           },
           {
@@ -5955,6 +6381,12 @@
               "work_result"
             ],
             "name": "work_result"
+          },
+          {
+            "blocks": [
+              "engineer_fyi_messages"
+            ],
+            "name": "engineer_fyi_messages"
           }
         ],
         "requires": [],
@@ -6243,6 +6675,13 @@
             "list": "reads"
           },
           {
+            "block": "code_reviewer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "code",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -6337,6 +6776,12 @@
               "tree_entries"
             ],
             "name": "tree_entries"
+          },
+          {
+            "blocks": [
+              "code_reviewer_fyi_messages"
+            ],
+            "name": "code_reviewer_fyi_messages"
           }
         ],
         "requires": [],
@@ -6469,6 +6914,13 @@
             "list": "reads"
           },
           {
+            "block": "code_reviewer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "needs_testing",
             "kind": "latest",
             "list": "reads"
@@ -6591,6 +7043,12 @@
           },
           {
             "blocks": [
+              "code_reviewer_fyi_messages"
+            ],
+            "name": "code_reviewer_fyi_messages"
+          },
+          {
+            "blocks": [
               "needs_testing"
             ],
             "name": "needs_testing"
@@ -6707,6 +7165,13 @@
             "list": "reads"
           },
           {
+            "block": "code_reviewer_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "code",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -6796,6 +7261,12 @@
               "tree_entries"
             ],
             "name": "tree_entries"
+          },
+          {
+            "blocks": [
+              "code_reviewer_fyi_messages"
+            ],
+            "name": "code_reviewer_fyi_messages"
           }
         ],
         "requires": [],
@@ -6907,6 +7378,13 @@
             "list": "reads"
           },
           {
+            "block": "tester_fyi_messages",
+            "kind": {
+              "latestEntries": 3
+            },
+            "list": "reads"
+          },
+          {
             "block": "needs_testing",
             "kind": "latest",
             "list": "watches"
@@ -6988,6 +7466,12 @@
               "tests"
             ],
             "name": "tests"
+          },
+          {
+            "blocks": [
+              "tester_fyi_messages"
+            ],
+            "name": "tester_fyi_messages"
           }
         ],
         "requires": [],

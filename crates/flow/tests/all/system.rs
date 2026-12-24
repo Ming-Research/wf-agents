@@ -723,7 +723,12 @@ fn every_agent_gets_the_questions_but_only_its_own_lines_messages() {
                 "{id}: {}",
                 given.block
             );
-            assert_eq!(given.list, flow::Listed::Watches);
+            // Messages that ask for nothing are only read; every other is watched.
+            let listed = match given.block.as_str().ends_with("_fyi_messages") {
+                true => flow::Listed::Reads,
+                false => flow::Listed::Watches,
+            };
+            assert_eq!(given.list, listed, "{id}: {}", given.block);
         }
         assert!(!cell.watches.is_empty(), "{id}");
     }

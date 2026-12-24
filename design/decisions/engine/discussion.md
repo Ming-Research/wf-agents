@@ -13,14 +13,19 @@ The owner's words to a work are an item message to a line that may ask the owner
 - rejected: an agent proposed one datum for both a cell's questions and the owner's words to it; the owner rejected it, because a question is a question, carries no words, and is answered only by an option.
 
 ### decision a-line-that-stops-applying-handles-its-messages-read-only
-A line whose cells cease to apply while messages it accepted are outstanding handles them, before the work ends as usual, in a messages cell of its own that changes no file.
+A line whose cells cease to apply while messages it accepted that ask for something are outstanding handles them, before the work ends as usual, in a messages cell of its own that changes no file.
 - rejected: an agent proposed no messages cell, the messages waiting until the line's own work applies again; the architect rejected it for the owner, because the messages a line accepted must be handled, or the owner may get no answer.
 
 ### decision words-are-put-into-a-round-under-way
-Every message to a line or the architect is put into a round under way that watches it, after its next tool use, as title, header and body; only the owner's hurries another cell's round.
+Every message to a line or the architect is put into a round under way that is given it, after its next tool use, as title, header and body; only the owner's hurries another cell's round.
 - rejected: an agent proposed that the words wait for the round to end, and the cell then run again for them; the owner rejected it, because when the owner speaks, the owner usually wants the work under way to change course now.
 - replaced: Putting in the owner's message alone, with a text telling the round to stop and hand in its answer, was on main; the owner changed it, because every message is to be delivered as early as possible, and its header, not a stop, says what to do with it.
 
+### decision a-message-that-asks-for-nothing-is-read-and-not-watched
+A message an agent marks `fyi` goes into a datum its line reads and does not watch: it starts no cell, holds no merge and counts toward no limit.
+- rejected: an agent proposed no mark, a checked lot waiting while the work told handles every message; the architect rejected it for the owner, because the lot's other works wait and the queue's rules grow.
+- rejected: an agent proposed that a message hold no merge unless marked as asking to; the architect rejected it for the owner, because a forgotten mark loses a request to change something.
+
 ### decision a-message-says-what-to-do-with-it
-Each message to a line or the architect has a header saying what to do with it, chosen by its sender, whether it was replied to and whether the run began held back; no task says it.
+Each message to a line or the architect has a header saying what to do with it, chosen by its sender, its `fyi` mark, a reply to it and a run begun held back; no task says it.
 - replaced: An instruction in each cell's task for each input of messages it watches was on main; the owner changed it, because one way is general and simple: every message is sent alike, whatever cell gets it, with a short header saying what to do, and no prompt says how to treat anyone's words.

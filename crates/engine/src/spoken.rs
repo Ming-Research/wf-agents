@@ -307,12 +307,51 @@ pub fn named(work: &Work, block: &BlockId, at: Seq) -> Result<String, String> {
     })
 }
 
-/// The line whose input the block is: the line of the cells it runs.
+/// Whether the block is a line's input that no cell watches: the line's messages that ask for nothing (`fyi`). A cell
+/// of the line is only given it, so a version of it starts no round.
+fn asks_nothing(flow: &Compiled, block: &BlockId) -> bool {
+    !flow.flow.is_words(block) && flow.flow.receivers(block).is_some_and(|cells| cells.is_empty())
+}
+
+fn given(cell: &flow::CellSpec, block: &BlockId) -> bool {
+    cell.given.iter().any(|given| &given.block == block)
+}
+
+/// The line whose input the block is: the line of the cells it runs, or, where it runs none, of the cells given it.
 fn line_of<'f>(flow: &'f Compiled, block: &BlockId) -> Option<&'f String> {
     let cells = flow.flow.receivers(block)?;
+    let none = asks_nothing(flow, block);
     (flow.cells.iter())
-        .find(|c| cells.contains(&c.id))
+        .find(|c| cells.contains(&c.id) || none && given(c, block))
         .and_then(|c| c.line.as_ref())
+}
+
+/// Takes an agent's message to a line that asks for nothing: it is kept in the talk and written into the line's input
+/// no cell watches, and given to a round under way. It is no one's exchange, having no limit to count toward. Refused
+/// of the owner, of a role that is no line, and of a line the work's flow gives no such input.
+pub(crate) fn fyi(
+    flow: &Compiled,
+    work: &mut Work,
+    who: Who,
+    to: Who,
+    after: u64,
+    text: String,
+    effects: &mut Vec<Effect>,
+) -> Result<(), Refused> {
+    let Who::Line(line) = to else {
+        return Err(Refused::NoFyi);
+    };
+    if who == Who::Owner {
+        return Err(Refused::NoFyi);
+    }
+    receiving(flow, work).map_err(Refused::NoOneSpokenTo)?;
+    let block = (flow.blocks.keys())
+        .find(|block| asks_nothing(flow, block) && line_of(flow, block) == Some(&line))
+        .ok_or(Refused::NoFyi)?
+        .clone();
+    let n = talked(work, who, Who::Line(line), after, text)?;
+    let at = write(work, &block, reference(n), None);
+    put_in(flow, work, &block, at, effects)
 }
 
 /// A version of a line's input as the line is given it, through a hook or in its next round: the block's text, with the
@@ -385,9 +424,11 @@ pub(crate) fn addressed(
 /// Gives the version just written at this place of a block put into a round under way ([`decide::Flow::puts_in`]) to
 /// the round under way of each cell it runs, through its carrier after the round's next use of a tool
 /// ([`Effect::Tell`]): of a line's input as the line is given it ([`render`]), of any other block as it was written. A
-/// round that does not hold the version before it is given none, so that a round never holds a later message without
-/// an earlier one; and while the work is paused only the owner's messages are given. The limit of an exchange withholds
-/// nothing from a round under way, which something else has paid for.
+/// round that does not hold the version before it is given none, so that a round never holds a later message without an
+/// earlier one. Of messages that ask for nothing, which run no cell and of which a round is given only the latest, each
+/// goes to the round under way of each cell given the block, whatever that round holds. And while the work is paused
+/// only the owner's messages are given. The limit of an exchange withholds nothing from a round under way, which
+/// something else has paid for.
 pub(crate) fn put_in(
     flow: &Compiled,
     work: &Work,
@@ -404,14 +445,19 @@ pub(crate) fn put_in(
     }
     let number = (work.records.number(block, at)).expect("a version written has a number among its block's");
     let before = work.records.place(block, number - 1);
-    for cell in (flow.flow.cells().iter()).filter(|c| c.runs_on.contains(block)) {
+    let fyi = asks_nothing(flow, block);
+    let cells = (flow.flow.cells().iter().zip(&flow.cells)).filter(|(cell, spec)| match fyi {
+        true => given(spec, block),
+        false => cell.runs_on.contains(block),
+    });
+    for (cell, _) in cells {
         let Some(run) = work.run_under_way(&cell.id) else {
             continue;
         };
         let Some(started) = work.records.started_of(run) else {
             continue;
         };
-        if work.records.told(started, block, None) != before {
+        if !fyi && work.records.told(started, block, None) != before {
             continue;
         }
         let line = flow.flow.receivers(block).is_some();

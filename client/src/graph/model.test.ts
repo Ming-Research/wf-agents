@@ -442,6 +442,7 @@ describe('the flowchart of the engineer flow', () => {
       'evidence latest reads',
       'main latest reads',
       'work_result latest reads',
+      'engineer_fyi_messages {"latestEntries":3} reads',
       'plan_owner lastAndLatest watches',
       'plan_agent lastAndLatest watches',
       'acceptance lastAndLatest watches',

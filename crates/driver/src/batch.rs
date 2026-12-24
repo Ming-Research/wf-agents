@@ -213,6 +213,13 @@ pub enum BatchAct {
         text: String,
         wait: Option<String>,
     },
+    /// As [`BatchAct::Talk`], to a line, of something that asks for nothing ([`Event::Fyi`]).
+    Fyi {
+        item: Named,
+        to: work::talk::Who,
+        after: u64,
+        text: String,
+    },
     /// Puts a choice to the owner in the named item's talk: one that asks whether the item, on hold by its own hold, is
     /// to start ([`work::talk::ItemQuestion::controls_start`]) only of such an item.
     AskItem {
@@ -1694,6 +1701,17 @@ impl OnCopies<'_> {
                     text,
                 };
                 self.happened(at, item, talked, &acted, copies)
+            }
+            BatchAct::Fyi { item, to, after, text } => {
+                let item = self.named(copies, adds, item)?;
+                self.own(copies, item)?;
+                let told = Event::Fyi {
+                    who: work::talk::Who::Architect,
+                    to,
+                    after,
+                    text,
+                };
+                self.happened(at, item, told, &acted, copies)
             }
             BatchAct::AskItem { item, question } => {
                 let item = self.named(copies, adds, item)?;

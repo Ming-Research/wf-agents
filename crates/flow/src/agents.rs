@@ -856,6 +856,7 @@ pub struct RefusedWhy {
     pub no_such_message: String,
     pub says_nothing: String,
     pub same_role: String,
+    pub no_fyi: String,
     pub read_too_far: String,
     pub not_cancelled: String,
     pub already_stopped: String,

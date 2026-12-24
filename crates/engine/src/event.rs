@@ -87,6 +87,15 @@ pub enum Event {
         after: u64,
         text: String,
     },
+    /// An agent told a line something that asks for nothing: a message as of [`Event::Talked`], kept in the talk and
+    /// written into the line's input no cell watches, so that it starts no round and holds no merge. Refused
+    /// ([`Refused::NoFyi`]) of the owner, of a role that is no line, and of a line the flow gives no such input.
+    Fyi {
+        who: work::talk::Who,
+        to: work::talk::Who,
+        after: u64,
+        text: String,
+    },
     /// The architect puts a choice to the owner in the item's talk: one that asks whether the item, on hold, is to
     /// start among the rest, the driver having held it to that ([`work::talk::ItemQuestion::controls_start`]).
     AskedInTalk { question: work::talk::ItemQuestion },
@@ -677,6 +686,9 @@ pub enum Refused {
     SaysNothing,
     /// An item message must name two different roles.
     SameRole,
+    /// A message was marked `fyi` where none can be: it is the owner's, it goes to a role that is no line, or the
+    /// work's flow gives that line no input for such messages.
+    NoFyi,
     /// A message of the item's talk says it was said as having read up to the message numbered `after`, and the talk
     /// holds only `latest`.
     ReadTooFar { after: u64, latest: u64 },

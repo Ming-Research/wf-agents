@@ -13,7 +13,7 @@ use super::{compiled, engineer, engineer_source};
 pub(super) struct W {
     pub(super) flow: Compiled,
     pub(super) work: Work,
-    clock: u64,
+    pub(super) clock: u64,
     /// Whether the look at whether the work merges finds nothing wherever the walk comes to it after the
     /// implementation ([`W::looks`]); a test of that look turns it off.
     pub(super) finds_nothing: bool,

@@ -510,6 +510,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.not_followed", &waits.refused_why.not_followed),
         ("refused_why.no_such_message", &waits.refused_why.no_such_message),
         ("refused_why.same_role", &waits.refused_why.same_role),
+        ("refused_why.no_fyi", &waits.refused_why.no_fyi),
         ("refused_why.says_nothing", &waits.refused_why.says_nothing),
         ("refused_why.read_too_far", &waits.refused_why.read_too_far),
         ("refused_why.not_cancelled", &waits.refused_why.not_cancelled),

@@ -133,6 +133,15 @@ pub(crate) struct Talk {
     by_overseer: bool,
 }
 
+/// A line's message as [`Driver::send_message`] sends it: to whom, its words, and `fyi` where it asks for nothing
+/// ([`Event::Fyi`]).
+#[derive(Clone, Debug)]
+pub struct Outgoing {
+    pub to: Who,
+    pub text: String,
+    pub fyi: bool,
+}
+
 /// The engine's item-scoped conversation tool.
 pub const CONVERSATION: &str = "conversation";
 
@@ -173,10 +182,10 @@ impl Driver {
         now: Time,
         work: WorkNumber,
         call: decide::HaltId,
-        to: Who,
-        text: String,
+        message: Outgoing,
         result: String,
     ) -> Result<Vec<Todo>, Failed> {
+        let Outgoing { to, text, fyi } = message;
         let kept = self.work(work).ok_or(Failed::NoSuchWork(work))?;
         if kept.work.records.done_at(call).is_some() {
             return Ok(Vec::new());
@@ -192,11 +201,10 @@ impl Driver {
             }
             _ => 0,
         };
-        let event = Event::Talked {
-            who: Who::Line(line.clone()),
-            to,
-            text,
-            after,
+        let who = Who::Line(line.clone());
+        let event = match fyi {
+            true => Event::Fyi { who, to, after, text },
+            false => Event::Talked { who, to, after, text },
         };
         let scoped = self.open_watch_by(Some(actor))?;
         let acted = work::Acted::by(actor.clone());

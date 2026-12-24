@@ -293,6 +293,31 @@ fn an_item_message_addresses_one_role_and_only_the_owner_can_receive_a_wait() {
     assert!(why.contains("wait") && why.contains("owner"), "{why}");
 }
 
+// Fails where `fyi` is lost, so that a message that asks for nothing is sent as one that does, or is taken where it
+// says no.
+#[test]
+fn an_item_message_marked_as_asking_for_nothing_reads_into_its_own_act() {
+    let said = |fyi: &str| {
+        acts(&request(&format!(
+            r##"{{"talk":"#2","to":"engineer","after":4,"text":"It moved."{fyi}}}"##
+        )))
+    };
+    assert_eq!(
+        said(r#","fyi":true"#),
+        [BatchAct::Fyi {
+            item: item(2),
+            to: work::talk::Who::Line("engineer".to_string()),
+            after: 4,
+            text: "It moved.".to_string(),
+        }]
+    );
+    assert_eq!(said(r#","fyi":false"#), said(""));
+    let why = refused(&request(
+        r##"{"talk":"#2","to":"engineer","after":0,"text":"It moved.","fyi":"yes"}"##,
+    ));
+    assert!(why.contains("`fyi`"), "{why}");
+}
+
 // The acts of questions, talks, other projects, observations and pull requests each read into their own act: a remark
 // and an answer, each of a version of a question; a talk after the message read; an item question with two choices;
 // words to another project's

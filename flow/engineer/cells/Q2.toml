@@ -7,7 +7,7 @@ when = { deep_needed = "yes" }
 # Asked only on a plan its reviews passed, and the implementation comes after.
 requires = { plan_ok = "yes", tree_ok = "yes" }
 watches = ["plan", "q1_questions", "q2_questions", "deep_researcher_owner_messages", "deep_researcher_agent_messages"]
-reads = ["background", "better_found", "plan_review", "tree_review", "plan_doubts", "tree", "tree_entries"]
+reads = ["background", "better_found", "plan_review", "tree_review", "plan_doubts", "tree", "tree_entries", "deep_researcher_fyi_messages"]
 outputs = ["plan_owner", "plan_agent", "acceptance", "tree_entries", "q2_questions"]
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
@@ -21,6 +21,7 @@ q2_questions = """One of your questions is answered with an option other than th
 [kinds]
 deep_researcher_owner_messages = { new_entries = 3 }
 deep_researcher_agent_messages = { new_entries = 3 }
+deep_researcher_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

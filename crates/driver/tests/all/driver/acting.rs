@@ -3859,6 +3859,38 @@ fn send(h: &mut H, keeper: WorkNumber, item: ItemNumber, n: u32) {
     assert!(batch.made(), "{batch:?}");
 }
 
+// The architect's message that asks for nothing is made as one: it begins no round of the line it is told to, and is
+// written where the line reads it and no cell watches. Fails where the act is carried out as an ordinary message.
+#[test]
+fn an_architects_message_that_asks_for_nothing_begins_no_round_of_its_line() {
+    let mut h = H::with(vec![keeper(), super::starting::speaking(true)]);
+    let (top, keeper) = root(&mut h);
+    let (item, work) = h.add_let_on(NewItem {
+        under: vec![top],
+        writes: vec![first_write("request", None)],
+        ..new_item("Check the greeting", &[], "spoken")
+    });
+    h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    let began = |h: &H| h.d().work(work).expect("the work").work.records.rounds.len();
+    let before = began(&h);
+    let call = asks(&mut h, keeper);
+    let told = BatchAct::Fyi {
+        item: Named::Item(item),
+        to: work::talk::Who::Line("main".into()),
+        after: 0,
+        text: "The release moved.".to_string(),
+    };
+    let batched = h.act_batch(keeper, call, "The line should know.", vec![told]);
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(began(&h), before, "a round began");
+    let records = &h.d().work(work).expect("the work").work.records;
+    let written: Vec<&str> = (records.written.iter())
+        .map(|w| w.block.as_str())
+        .filter(|b| b.ends_with("_messages"))
+        .collect();
+    assert_eq!(written, ["main_fyi_messages"]);
+}
+
 #[test]
 fn letting_the_writer_past_its_calls_cannot_let_the_architect_send_it_past_its_messages_limit() {
     use driver::owner::Ends;

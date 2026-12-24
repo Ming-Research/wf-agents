@@ -1091,7 +1091,10 @@ fn the_latest_entries_of_what_is_no_record_and_the_open_questions_of_what_are_no
                 file,
                 "watches",
                 Unreadable {
-                    message: "take `engineer_owner_messages` as new entries on its own line only".to_string(),
+                    message:
+                        "take `engineer_owner_messages` on its own line only, as new entries where a cell watches it, \
+                              else as latest entries"
+                            .to_string(),
                 },
             ),
         ]

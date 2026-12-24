@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 
 use decide::Seq;
+use driver::entries::Outgoing;
 use driver::{Driver, Failed, Todo, conversation};
 use engine::{Effect, Event};
 use flow::agents::{Tool, fill};
@@ -21,6 +22,8 @@ struct Request {
     item: Option<u64>,
     to: Option<String>,
     text: Option<String>,
+    /// The message sent asks for nothing: it starts no round.
+    fyi: Option<bool>,
     /// Keys of no request, such as a sender the line names for itself: a request that holds any is refused.
     #[serde(flatten)]
     other: serde_json::Map<String, serde_json::Value>,
@@ -29,7 +32,7 @@ struct Request {
 #[derive(Debug)]
 pub(super) enum Action {
     Read(String),
-    Send(Who, String),
+    Send(Outgoing),
 }
 
 fn page(
@@ -124,7 +127,7 @@ pub(super) fn read(
         _ => unavailable(),
     })?;
     match (req.before, req.to, req.text) {
-        (Some(before), None, None) => page(
+        (Some(before), None, None) if req.fyi.is_none() => page(
             tool,
             kept,
             driver.words(target).ok_or_else(unavailable)?,
@@ -137,7 +140,9 @@ pub(super) fn read(
             if !conversation::recipients(kept, &sender).contains(&to) {
                 return Err(unavailable());
             }
-            Ok(Action::Send(to, text))
+            // default: a message not marked asks for something.
+            let fyi = req.fyi.unwrap_or(false);
+            Ok(Action::Send(Outgoing { to, text, fyi }))
         }
         _ => Err(invalid()),
     }
@@ -174,10 +179,13 @@ impl Service {
         let event = match read(tool, &self.driver, work, actor, input) {
             Err(why) => refused(&why),
             Ok(Action::Read(result)) => Event::Done { halt, result },
-            Ok(Action::Send(to, text)) => {
+            Ok(Action::Send(message)) => {
                 let n = work::talk::latest(kept.work) + 1;
-                let result = fill(&tool.texts["sent"], &[("message", &n.to_string()), ("to", to.name())]);
-                match self.driver.send_message(now, work, halt, to, text, result) {
+                let result = fill(
+                    &tool.texts["sent"],
+                    &[("message", &n.to_string()), ("to", message.to.name())],
+                );
+                match self.driver.send_message(now, work, halt, message, result) {
                     Ok(todos) => {
                         self.acted = true;
                         return Ok(Some(todos));

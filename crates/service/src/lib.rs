@@ -399,6 +399,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::Cleared { .. } => "Cleared",
         Event::Marked { .. } => "Marked",
         Event::Talked { .. } => "Talked",
+        Event::Fyi { .. } => "Fyi",
         Event::AskedInTalk { .. } => "AskedInTalk",
         Event::AnsweredInTalk { .. } => "AnsweredInTalk",
         Event::WithdrewInTalk { .. } => "WithdrewInTalk",

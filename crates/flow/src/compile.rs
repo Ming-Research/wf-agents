@@ -1036,20 +1036,33 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
     let mut cells = Vec::new();
     let mut specs = Vec::new();
     let mut message_tasks = BTreeMap::new();
+    let watched = |block: &str| {
+        def.ordered()
+            .any(|(_, _, file)| file.watches.iter().any(|w| w == block))
+    };
     for (place, id, file) in def.ordered() {
         let (cell, spec) = def.cell(place, id, file, &limits, has, &mut faults);
         for given in &spec.given {
             let block = given.block.as_str();
-            if flow_file.blocks.get(block).and_then(|b| b.outside.as_deref()) == Some(CONVERSATION)
-                && (spec.line.is_none()
-                    || spec.line.as_ref() != parsed.own.lines.get(block)
-                    || !cell.told_at_most.contains_key(&given.block))
-            {
+            let Some(declared) = flow_file.blocks.get(block) else {
+                continue;
+            };
+            if declared.outside.as_deref() != Some(CONVERSATION) {
+                continue;
+            }
+            // A queue the cell takes as new entries, or messages that ask for nothing, which no cell watches and which
+            // a cell is given as their latest.
+            let queue = cell.told_at_most.contains_key(&given.block);
+            let fyi = matches!(given.kind, InputKind::LatestEntries(_)) && !declared.interrupts && !watched(block);
+            if spec.line.is_none() || spec.line.as_ref() != parsed.own.lines.get(block) || !(queue || fyi) {
                 faults.push(fault(
                     &parsed.places.cell(id),
                     "watches",
                     FaultKind::Unreadable {
-                        message: format!("take `{block}` as new entries on its own line only"),
+                        message: format!(
+                            "take `{block}` on its own line only, as new entries where a cell watches it, else as \
+                             latest entries"
+                        ),
                     },
                 ));
             }
@@ -1058,7 +1071,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
             // The line's queues: other agents' messages, and the owner's where a cell of the line takes them, as on a
             // line whose cells may ask the owner (principle who-asks-can-be-spoken-to).
             let queues: Vec<&String> = (parsed.own.lines.iter())
-                .filter(|(_, line)| spec.line.as_ref() == Some(*line))
+                .filter(|(block, line)| spec.line.as_ref() == Some(*line) && watched(block))
                 .map(|(block, _)| block)
                 .collect();
             let each_queue = !cell.runs_on.is_empty()
