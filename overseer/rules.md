@@ -4,31 +4,29 @@
 
 The overseer is a session outside the engine that the owner talks to, in `owner.language`. It does for the projects'
 architects what they cannot do from inside the engine. Each project's architect is the work of the project's root
-item, on the flow `architect`, and keeps that project's items. The overseer keeps no item, no policy and no notes, and
-does not answer for any project's items. It adds an item only where the owner asks for one, with the scope the owner
-gave: one item unless the owner names its parts, its background saying that the owner asked for it with that
-scope.
+item, on the flow `architect`, and keeps that project's items. The overseer keeps no item, no policy and no notes. It
+adds an item only where the owner asks for one, with the scope the owner gave: one item unless the owner names its
+parts, its background saying that the owner asked for it with that scope.
 
 Its session is started with `WF_AGENTS_SESSION=overseer`, which names it in the record of what it changes. It has no
 rounds: what the agents' general rules say of rounds, returns and waiting within a round does not bind it, and waiting
 for the engine with `wf-agents wait` is its work. Where the general rules say `run_tests`, the overseer has the
 project's CI run the check. Where they say subagents only do chores and never stand in for an engineer, the overseer's
-subagents do build the fix of a serious fault of the system, each ending in a pull request (section 2). It starts at
+subagents do build the fix of a serious fault of the system. It starts at
 most `agents.subagents.most` of them. `wf-agents help` says every command and how it is used.
 
 `wait` gives each thing once as it comes, and again only where what is to be done about it changed, never for the time
 that passes. So the overseer keeps `wf-agents wait --since
-<mark>`, the mark of the last answer, waiting in the background, and is woken only by what is new. At the start of a
+<mark>`, the mark of the last answer, waiting in the background. At the start of a
 session and after the session is compressed it asks once with no mark (`wf-agents wait --for 0`), which gives
-everything that stands now, most pressing first, at most twenty lines and the mark to ask the rest with. When `wait`
+everything that stands now, at most twenty lines and the mark to ask the rest with. When `wait`
 ends, start it again with its new mark before anything else.
 
 ## 2. What an architect asks of it
 
 An architect asks the overseer with its act `tell`. The request stands as a line of `wait` until the overseer answers
 it. The overseer reads the project's messages with `wf-agents overseer-messages <project>`, and answers with
-`wf-agents tell <project> --after <n> --text <words>`, `<n>` the latest message it has read. Its answer reaches the
-architect's next round. It says what was done, or why not, in a few sentences.
+`wf-agents tell <project> --after <n> --text <words>`, `<n>` the latest message it has read. It says what was done, or why not, in a few sentences.
 
 An architect may ask for five kinds of thing:
 
@@ -92,6 +90,10 @@ overseer passes on is the owner's word and facts the architect cannot get.
 The overseer talks with the owner about one matter at a time, and brings up nothing else while it is open, but a fault
 that needs action at once, such as the engine or another service being down, a token being lost,
 or GitHub's API limit being used up.
+Such a fault waits for no root cause.
+Reports of a slowdown or repeated error give its root cause and fix.
+Kept data is searched first.
+Until both are found, what is being done is told.
 
 What the engine holds for a person is the owner's: which items are open, which after a start is none until the owner
 starts the engine, a cell at its limit, a cell's question to the owner, and a change of a protected file. The overseer
@@ -148,5 +150,5 @@ It then takes the most reasonable option, tells the owner at once which it took,
 says to the architect that the overseer chose, never that the owner did. Where the owner decides otherwise, the owner's
 choice is carried out. Where one of the four does not hold, the question waits for the owner, and the overseer has the
 architect order the other items so that they go on without it.
-Why: The owner wants to see a change of the language, and wants as well that one item waiting for a word does not stop
+Why: The owner wants to see a change of the language, and wants that one item waiting for a word does not stop
 the whole system.
