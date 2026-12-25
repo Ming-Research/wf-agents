@@ -1,5 +1,5 @@
 //! A work that main keeps sending back merges before the others of its project (the flow's `[merge_first]`): while it
-//! does, no other work of the project begins a lot ([`crate::lot::choose`]). The driver writes into the work, in the
+//! does, no other work of the project but one put first in the queue by hand begins a lot ([`crate::lot::choose`]). The driver writes into the work, in the
 //! block of the flow whose source is [`flow::MERGE_FIRST`], when it begins and when it stops before the work has ended,
 //! so that the records tell each time; a work that ends while it merges first stops with it. When it begins is worked
 //! out from that work's records alone ([`reached`]), and which work of a project is picked, from them all.

@@ -60,10 +60,11 @@
 //! The works of a project take turns to check and merge, a lot at a time ([`turn`], [`lot`]). Whose turn it is in a
 //! project is worked out from the records of its works: the works that hold the turn, which each does from a round of a
 //! cell that takes it while its walk stays at such cells or at the engine's own acts, with the works the list of their
-//! lot names; else the works that have wanted it longest, the lower number first where two began to want it at one
-//! time, as many as the project's declaration lets be in a lot. A work whose turn it is not waits for it in its walk,
-//! as for a slot; the work whose turn it is, where it has no round under way, is looked at each time something was
-//! kept, as the free slots are given, so that it begins its round the moment the work before it lets go.
+//! lot names; else the works first in the queue for it ([`lot`]): those put first by hand, then those that have wanted
+//! it longest, the lower number first where two began to want it at one time, as many as the project's declaration lets
+//! be in a lot. A work whose turn it is not waits for it in its walk, as for a slot; the work whose turn it is, where
+//! it has no round under way, is looked at each time something was kept, as the free slots are given, so that it begins
+//! its round the moment the work before it lets go.
 //!
 //! What happens to one work also reaches every other where a round of an agent failed for a cause outside every work,
 //! such as the account's usage limit: no agent's round of any work begins while that wait stands ([`outage`]). It is
@@ -214,6 +215,7 @@ use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
     ItemNumber, Mains, NewObservation, OnRestart, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
+pub use turn::Lent;
 use turn::{Turned, Turns};
 use versions::Installed;
 pub use versions::{Misread, On};
@@ -8310,17 +8312,20 @@ impl Driver {
     /// `since`, or is still open, with each of its stretches: found by halving the project's stretches by their ends
     /// ([`Turns::reaching`]). A work none of whose stretches reaches `since` stands as to the turn at no time from it on,
     /// so a reading from `since` on reads the same without it.
-    pub fn turns_reaching(&self, project: Option<&str>, since: Time) -> Vec<(WorkNumber, &[TurnSpan])> {
+    pub fn turns_reaching(&self, project: Option<&str>, since: Time) -> Vec<Lent<'_>> {
         let works = self.held_all().turns.reaching(project, since);
         (works.into_iter())
-            .filter_map(|number| self.works.get(&number).map(|held| (number, held.turn_spans())))
+            .filter_map(|number| {
+                let held = self.works.get(&number)?;
+                Some((number, held.turn_spans(), held.item.queue_marks()))
+            })
             .collect()
     }
 
     /// The works of the project of the work of this number whose stretches of the turn reach its first moment, with
     /// each of their stretches ([`Driver::turns_reaching`]): what the work waited for is read by those, as no other work
     /// stood as to the turn in the work's time.
-    fn turns_of_project(&self, work: WorkNumber) -> Vec<(WorkNumber, &[TurnSpan])> {
+    fn turns_of_project(&self, work: WorkNumber) -> Vec<Lent<'_>> {
         let Some(held) = self.whole(work) else {
             return Vec::new();
         };
@@ -9596,6 +9601,7 @@ impl Brief {
             // push, which all landed or none did: a work beside it could be checked on a main that already holds it.
             listable: lot::block_of(&self.flow).is_some() && !may_have_landed,
             waits: self.checking.is_some_and(|checking| checking.waits),
+            put_first: self.item.queue_first,
         }
     }
 

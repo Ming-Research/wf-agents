@@ -2154,14 +2154,14 @@
           "timeout",
           "stopped"
         ],
-        "what": "Whether the work merges before every other work of its project: `open` while it does.",
+        "what": "Whether the work merges before every other work of its project, but those put first by hand: `open` while it does.",
         "writes": [
           [
             "open",
             [
               {
                 "piece": "text",
-                "text": "Merges first: no other work of the project begins to merge until this one has, for at most "
+                "text": "Merges first: no other work of the project, but one put first in the merge queue by hand, begins to merge until this one has, for at most "
               },
               {
                 "name": "minutes",

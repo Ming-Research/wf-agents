@@ -680,6 +680,7 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
             ItemChange::HoldsBeforeMerge(holds) => {
                 Ok(item.holds_before_merge != *holds || *holds && item.architect_holds_before_merge())
             }
+            ItemChange::QueueFirst(first) => Ok(item.queue_first != *first),
             ItemChange::Hold(Some(reason)) if reason.trim().is_empty() => Err(Refused::BlankHold),
             ItemChange::Hold(Some(reason)) => Ok(item.hold.as_ref() != Some(reason)),
             ItemChange::Hold(None) if item.hold.is_none() => refused(Unchangeable::NotHeld),

@@ -1158,3 +1158,59 @@ fn a_driver_opened_again_while_the_works_before_the_failing_one_merge_lets_them_
     assert_eq!(stopped(&todos), [b]);
     assert_eq!(lists(&h, b), [listed(&[a, b]), listed(&[b])]);
 }
+
+/// Puts the item first in the queue, or takes it back; gives what is to be done.
+fn put_first(h: &mut H, item: ItemNumber, first: bool) -> Vec<Todo> {
+    let (changed, todos) = h.change(item, store::ItemChange::QueueFirst(first));
+    assert!(changed, "the mark is made");
+    todos
+}
+
+// A work put first in the queue while another is checked changes nothing of that check; as the next lot is chosen, it
+// takes the turn ahead of the work that has wanted it longer. A work put first and taken back waits its turn again,
+// though it has wanted the turn longer than the one that stays first. Fails where the mark stops a check under way or
+// writes a list, where the longer wanter is taken before the marked work, or where a mark taken back still counts.
+#[test]
+fn a_work_put_first_leads_the_next_list_and_stops_no_check_of_the_lot_that_has_the_turn() {
+    let (mut h, added, _) = due(3, 1);
+    let [a, c] = [added[0].1, added[2].1];
+    let todos = put_first(&mut h, added[2].0, true);
+    assert_eq!((stopped(&todos), begun(&todos)), (vec![], vec![]));
+    put_first(&mut h, added[1].0, true);
+    put_first(&mut h, added[1].0, false);
+    assert_eq!(lists(&h, a), [listed(&[a])]);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), [(c, "check")]);
+}
+
+// A work put first that its agent is still mending does not want the turn and is listed in no lot, though the turn comes
+// free; it takes it only once its walk comes to the check. Fails where the mark lists a work before what comes before
+// its check is done.
+#[test]
+fn a_work_put_first_is_listed_only_once_it_comes_to_its_check() {
+    let mut h = H::with_slots(vec![mending_flow()], 8);
+    declare(&mut h, 1);
+    let added: Vec<(ItemNumber, WorkNumber)> = (0..2)
+        .map(|n| h.add_let_on(new_item(&format!("work {n}"), &[], "lots")))
+        .collect();
+    let [a, b] = [added[0].1, added[1].1];
+    let note = support::wrote("note", decide::Outsider::Person, None);
+    assert_eq!(begun(&h.on(b, note)), [(b, "mend")]);
+    assert_eq!(begun(&h.outside("main", "Main is at 1.")), [(a, "check")]);
+    put_first(&mut h, added[1].0, true);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), []);
+    assert_eq!(lists(&h, b), Vec::<String>::new());
+    assert_eq!(begun(&h.hands_in(b, &[("mended", None)])), [(b, "check")]);
+}
+
+// A work put on hold while it waits for the turn keeps its place in the queue: it takes the turn as the work before it
+// lets go. Fails where a hold passes a waiting work over, as the engine's pause does.
+#[test]
+fn a_work_put_on_hold_while_it_waits_for_the_turn_keeps_its_place() {
+    let (mut h, added, _) = due(2, 1);
+    let [a, b] = [added[0].1, added[1].1];
+    h.change(added[1].0, store::ItemChange::Hold(Some("Not yet.".to_string())));
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), [(b, "check")]);
+}

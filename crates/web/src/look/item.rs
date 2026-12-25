@@ -793,6 +793,8 @@ pub(super) fn changed(said: &Said<'_>, what: &ItemChanged) -> String {
         ItemChanged::Account { account: None } => said.text("course_no_account", &[]),
         ItemChanged::HoldsBeforeMerge { holds: true } => said.text("course_holds", &[]),
         ItemChanged::HoldsBeforeMerge { holds: false } => said.text("course_holds_not", &[]),
+        ItemChanged::QueueFirst { first: true } => said.text("course_queue_first", &[]),
+        ItemChanged::QueueFirst { first: false } => said.text("course_queue_first_not", &[]),
         ItemChanged::RepairsMain { failure: Some(failure) } => {
             said.text("course_repairs_main", &[("failure", failure)])
         }

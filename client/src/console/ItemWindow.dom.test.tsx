@@ -558,6 +558,29 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Cancel item')).toBeDefined();
   });
 
+  // Reference: decision the-items-window-says-why-its-work-is-first-in-the-merge-queue. While an item's work is first in
+  // its project's merge queue, the window says why, who put it there and when on a line of their own, and has no control
+  // that sets it. An item whose work has ended shows no line, and one reopened still marked shows it again. Fails where
+  // no line says an item is first, an ended item shows one, or the acts row gains a button.
+  it("says why an item's work is first in the merge queue, only while it has not ended, and sets nothing", () => {
+    const i = itemOf(2);
+    const el = draw(i, answered([]));
+    expect(el.querySelector('.cw-reason')).toBeNull();
+
+    const time = new Date(2026, 11, 18, 22, 57).getTime();
+    const first: Item = { ...i, queueFirst: { reason: 'The fix is urgent', by: 'Owner', time } };
+    const line = 'First in the merge queue: The fix is urgent — the owner, 12-18 22:57';
+    draw(first, answered([]));
+    expect(el.querySelector('.cw-reason')?.textContent).toBe(line);
+    expect(text(el, '.cw-acts button')).toEqual(['Hold', 'Cancel item']);
+
+    draw({ ...first, work: { ...first.work, now: { kind: 'merged', time: null } as Now } }, answered([]));
+    expect(el.querySelector('.cw-reason')).toBeNull();
+    // Reopened, its mark still on it.
+    draw(first, answered([]));
+    expect(el.querySelector('.cw-reason')?.textContent).toBe(line);
+  });
+
   // Reference: decision an-items-acts-ask-in-a-framed-box-under-them. An act that asks why opens its box under the acts
   // row, which stays whole: pressing the other act puts that act's box in place of the open one, each keeping its own
   // reason. While an act is sent its box says so, and neither button opens another box until the engine answers. Fails

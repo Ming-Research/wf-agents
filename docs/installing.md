@@ -332,6 +332,12 @@ work's first merge check starts; after that it lets such a hold go by answering 
   no more (`N:no-hold-before-merge`) does not withdraw a question already asked: the answer lets the work on. The
   question is asked by the check, so an item set to hold after its work's check has passed asks nothing and its work
   merges: set it before the work's check begins.
+- `wf-agents change N:queue-first` puts the item's work first in its project's queue to check and merge, and
+  `N:no-queue-first` takes it back; each says why, and the engine records the reason, who and when. The owner and the
+  overseer set it by this command; the item's window shows it and has no control for it, and the project's architect
+  has no act for it. A lot already being checked goes on, and the next list names the work first, before the works
+  that wait longer, once it has come to its check: it passes every check and review as any work does. It also goes
+  ahead of a work that merges first (below), and the two are not listed together.
 
 A login account is run in the login directory of its own program, which is `logins/<name>/`, and removing it deletes
 that directory. A Codex login directory that holds a guide (`AGENTS.md`, `AGENTS.override.md`) or a file of hooks
@@ -493,7 +499,7 @@ workflows that reported it. The work is held where it fails on main's head and f
 run does not judge it, the work fails without saying that main passes it. Whether it was flaky is not judged.
 
 A project may let several works be checked and merged together, as a lot (`lot_most` of `[pull_request]`, 1 where left
-out): the works that have waited longest for the project's turn, in that order, each told the list. Each work's commit
+out): the works put first in the queue, then those that have waited longest for the project's turn, each told the list. Each work's commit
 is made on the commit of the work before it, the first on main, and the full workflows run on the last commit alone,
 under the last work. Green, every work passes, and one push lands them all: main to the last commit and, for a squash,
 each pull request's branch to its own commit. Red on main too, every work waits for main: the tests and checks that
@@ -529,16 +535,17 @@ while another work of the lot is past its own, the engine writes the same list i
 work of the lot again.
 
 Where the flow has a `[merge_first]` table, a work that main keeps sending back merges first: once its content is done
-and main has failed to merge into its branch the table's number of times, no other work of the project begins a lot until
-it has merged, the table's time is over, or it cannot go on: the engine paused it, it is at a limit that only a person
+and main has failed to merge into its branch the table's number of times, no other work of the project but one put first
+in the queue begins a lot until it has merged, the table's time is over, or it cannot go on: the engine paused it, it is at a limit that only a person
 lets it past, or it is on hold or out of the running scope while not in the queue. A wait for the owner's answer does
 not end it. The lot that has the turn finishes. One work of a project
 merges first at a time.
 
 A normal stop and a close of the running scope let works already in line finish their checks and merge into main. A
-work that needs an agent or a person gives way. No check or approval is skipped. A work paused by the engine, put on
-hold or left outside the running scope releases its place once its current round ends. The works of its lot can then
-proceed without it. If the group changes, the engine checks the new list before merging.
+work that needs an agent or a person gives way. No check or approval is skipped. A work paused by the engine releases
+its place once its current round ends, and the works of its lot can then proceed without it. A work put on hold or left
+outside the running scope while in the queue keeps its place: it is checked and merges. One not yet in the queue does
+not join it. If the group changes, the engine checks the new list before merging.
 
 On GitHub the check pushes each commit it judges to a branch of
 the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, and deletes the branch once it

@@ -79,6 +79,7 @@ import {
   REASON_WORDS,
   FOLD_WORDS,
   HOLD_WORDS,
+  QUEUE_WORDS,
   MESSAGE_BOX,
   REMARK_WORDS,
   REPLY_READ,
@@ -1908,6 +1909,7 @@ function ItemView({
         </ItemLine>
         <WorkLine w={work} page={read} />
         <ReasonLine w={work} page={read} />
+        {!ended(work) && <QueueLine item={item} />}
         {!ended(work) && (
           <Acts
             key={work.number}
@@ -2129,6 +2131,28 @@ function ReasonLine({ w, page }: { w: Summary; page: WorkPage | null }) {
       <span className="muted">{REASON_WORDS.at}</span>
       <span className="mono muted" title={fullTime(reason.time)}>
         {clock(reason.time)}
+      </span>
+    </p>
+  );
+}
+
+/// Why the item's work goes first in its project's merge queue, who put it there and when, on a line of its own like
+/// the reason of a state. No line where it is not first.
+function QueueLine({ item }: { item: Item }) {
+  const put = item.queueFirst;
+  if (put == null) return null;
+  return (
+    <p className="cw-reason">
+      <span title={QUEUE_WORDS.reasonTitle}>
+        {QUEUE_WORDS.lead}
+        {put.reason !== null && <Coded text={put.reason} />}
+      </span>
+      <span className="muted">{REASON_WORDS.by}</span>
+      {/* default: a change that kept no maker names no one, which `Who` says. */}
+      <Who by={put.by ?? null} />
+      <span className="muted">{REASON_WORDS.at}</span>
+      <span className="mono muted" title={fullTime(put.time)}>
+        {clock(put.time)}
       </span>
     </p>
   );

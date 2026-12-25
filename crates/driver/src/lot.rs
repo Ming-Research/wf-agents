@@ -254,6 +254,30 @@ pub(crate) struct Stands {
     /// Whether its check, past on its latest list, waits for main, as where its lot's verdict held it
     /// ([`Checking::waits`]).
     pub waits: bool,
+    /// Whether its item is put first in the queue ([`store::Item::queue_first`]).
+    pub put_first: bool,
+}
+
+/// A work that waits for the turn, as the order of the queue reads it ([`queue`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Waiting {
+    pub number: WorkNumber,
+    /// Since when it has wanted the turn.
+    pub since: Time,
+    pub put_first: bool,
+}
+
+/// The order in which the works that wait for the turn are let in, which the choice of the lot ([`choose`]) and the
+/// reading of whose turn it was ([`crate::turn::whose`]) share: those put first ahead of the others, then those that
+/// have wanted it longest, the lower number first where two began to want it at one time. While a work merges first
+/// (`first`), only those put first are let in, or with none of them that work alone.
+pub(crate) fn queue(mut waiting: Vec<Waiting>, first: Option<WorkNumber>) -> Vec<Waiting> {
+    waiting.sort_by_key(|w| (!w.put_first, w.since, w.number));
+    if let Some(first) = first {
+        let put_first = waiting.iter().any(|w| w.put_first);
+        waiting.retain(|w| if put_first { w.put_first } else { w.number == first });
+    }
+    waiting
 }
 
 impl Stands {
@@ -281,12 +305,13 @@ impl Stands {
 /// list is being written into does, or, holding that list, waits for main past its check, as each work of a lot its
 /// verdict held does once it has handed in while the others hand in theirs; and every work that holds the turn is named
 /// in it. Otherwise, as where a work of it was sent back, paused, cancelled or left the lot, the list is made anew: the
-/// works of it that stay, in its order, then any other work that holds the turn, then the works that have wanted it
-/// longest, the lower number first where two began to want it at one time, up to `most`. A work its own pause holds is
+/// works of it that stay, in its order, then any other work that holds the turn, then those waiting in the order of the
+/// queue ([`queue`]), up to `most`; in the list so made the works put first then lead. A work its own pause holds is
 /// passed over; so is one that left a lot and waits for a list of its own while a work that lot named holds the turn,
 /// so that it is put in no lot with the works it did not merge onto before they have landed or left. While a work merges
-/// first (`first`), a lot gains no other work: the lot that has the turn stays or loses works, and the next is that work
-/// alone, or none while it does not want the turn. A work that cannot
+/// first (`first`), a lot gains no work but those put first: the lot that has the turn otherwise stays or loses works,
+/// and the next is that work alone, or none while it does not want the turn, unless works put first wait, which then
+/// make it without that work. A work that cannot
 /// be listed with others makes a lot of its own: none is put in a lot with it, and where it has waited longer than the
 /// next work to be put in, the filling stops at it, so that it keeps its place and takes the turn alone next.
 ///
@@ -329,20 +354,30 @@ pub(crate) fn choose(works: &[Stands], most: usize, first: Option<WorkNumber>) -
             lot.push(holder.number);
         }
     }
-    let mut waiting: Vec<(Time, WorkNumber)> = (works.iter())
+    let waiting: Vec<Waiting> = (works.iter())
         .filter(|w| !lot.contains(&w.number))
-        .filter(|w| first.is_none_or(|first| w.number == first && lot.is_empty()))
         .filter(|w| !(w.anew && w.list.as_ref().is_some_and(|left| left.iter().any(|n| holds(*n)))))
-        .filter_map(|w| Some((w.wanting()?, w.number)))
+        .filter_map(|w| {
+            Some(Waiting {
+                number: w.number,
+                since: w.wanting()?,
+                put_first: w.put_first,
+            })
+        })
         .collect();
-    waiting.sort();
-    for (_, number) in waiting {
+    for Waiting { number, put_first, .. } in queue(waiting, first) {
+        // The work that merges first joins no lot that holds other works.
+        if first == Some(number) && !put_first && !lot.is_empty() {
+            continue;
+        }
         let alone = !listable(number) || lot.iter().any(|n| !listable(*n));
         if lot.len() >= most || (alone && !lot.is_empty()) {
             break;
         }
         lot.push(number);
     }
+    // A list made anew is checked anew, so the works put first can lead it: each then lands though a later one fails.
+    lot.sort_by_key(|n| !of(*n).is_some_and(|w| w.put_first));
     (!lot.is_empty()).then_some(lot)
 }
 

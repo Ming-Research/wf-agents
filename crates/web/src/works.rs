@@ -239,6 +239,10 @@ pub struct Item {
     /// it does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_before_merge: bool,
+    /// Why, by whom and when it was put first in its project's queue to check and merge, where it is; left out where
+    /// it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_first: Option<QueueFirst>,
     /// The items it depends on, in its order of them, the first the first to be done: the order the owner's page draws
     /// them under it in, and the order its project's free slots go to them in ([`store::Item::order`]); left out where
     /// it depends on none.
@@ -251,6 +255,28 @@ pub struct Item {
     pub hold: Option<ItemHold>,
     /// The one work done for it, which was added with it.
     pub work: Summary,
+}
+
+/// An item put first in the queue, as the change that put it there says ([`store::Item::queue_first_put`]): `why` and
+/// `by` are none for a change that kept none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueFirst {
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub by: Option<work::Actor>,
+    pub time: u64,
+}
+
+impl QueueFirst {
+    pub(crate) fn of(item: &store::Item) -> Option<QueueFirst> {
+        item.queue_first_put().map(|put| QueueFirst {
+            reason: put.why.clone(),
+            by: put.by.clone(),
+            time: put.at.0,
+        })
+    }
 }
 
 /// Why an item is on hold: the item that was put on hold, itself or one that depends on it, the reason given, and who
@@ -436,6 +462,8 @@ pub enum ItemChanged {
     Account { account: Option<Pin> },
     /// Its work came to stop, or came no more to stop, before the check that precedes the merge.
     HoldsBeforeMerge { holds: bool },
+    /// Its work came to go first, or came to go no more first, in its project's queue to check and merge.
+    QueueFirst { first: bool },
     /// The item was linked to an occurrence of a failure on main, or the link was cleared.
     RepairsMain { failure: Option<String> },
     /// It was put on hold for this reason, or, with none, its own hold was lifted.
@@ -2845,6 +2873,9 @@ pub enum ChangeAsked {
     /// The item's work stops, or stops no more, before the check that precedes the merge, until the owner lets it
     /// merge.
     HoldsBeforeMerge { item: u64, holds: bool },
+    /// The item's work goes first, or goes no more first, in its project's queue to check and merge: the next lot lists
+    /// it ahead of the works that wait without this, and it passes every check as they do.
+    QueueFirst { item: u64, first: bool },
     /// The item is put on hold, for this reason: its work begins no round until it is let go on, nor does any item of its
     /// project only items on hold wait for. A project's root is refused.
     Hold { item: u64, why: String },
@@ -2907,6 +2938,7 @@ impl ChangeAsked {
             | ChangeAsked::Continues { item, .. }
             | ChangeAsked::Account { item, .. }
             | ChangeAsked::HoldsBeforeMerge { item, .. }
+            | ChangeAsked::QueueFirst { item, .. }
             | ChangeAsked::Hold { item, .. }
             | ChangeAsked::Unhold { item }
             | ChangeAsked::Cancel { item }
@@ -2944,6 +2976,7 @@ impl ChangeAsked {
                 program: String::new(),
             }))),
             ChangeAsked::HoldsBeforeMerge { holds, .. } => Asked::Item(C::HoldsBeforeMerge(holds)),
+            ChangeAsked::QueueFirst { first, .. } => Asked::Item(C::QueueFirst(first)),
             ChangeAsked::Hold { why, .. } => Asked::Item(C::Hold(Some(why))),
             ChangeAsked::Unhold { .. } => Asked::Item(C::Hold(None)),
             ChangeAsked::Order {
@@ -3814,6 +3847,7 @@ impl Item {
             continues: item.continues.as_ref().map(Continues::of),
             account: item.account.as_ref().map(Pin::of),
             holds_before_merge: item.holds_before_merge,
+            queue_first: QueueFirst::of(item),
             order: item.order.iter().map(|on| on.0).collect(),
             hold: ItemHold::of(every.standings(), item.number),
             work,
@@ -3866,6 +3900,7 @@ impl ItemChanged {
                 account: account.as_ref().map(Pin::of),
             },
             store::ItemChange::HoldsBeforeMerge(holds) => ItemChanged::HoldsBeforeMerge { holds: *holds },
+            store::ItemChange::QueueFirst(first) => ItemChanged::QueueFirst { first: *first },
             store::ItemChange::RepairsMain(failure) => ItemChanged::RepairsMain {
                 failure: failure.clone(),
             },
@@ -4450,11 +4485,7 @@ impl<'d> Holding<'d> {
     /// Each work of the work's project, its own among them, with each stretch it held or wanted the turn, of those whose
     /// stretches reach `since`, or the work's first moment where none is given: no other stood as to the turn in the
     /// times a reading from then on reads. Lent, as the driver or the copy holds them.
-    pub(crate) fn turns_of_project(
-        &self,
-        kept: &Kept<'_>,
-        since: Option<Time>,
-    ) -> Vec<(store::WorkNumber, &'d [work::TurnSpan])> {
+    pub(crate) fn turns_of_project(&self, kept: &Kept<'_>, since: Option<Time>) -> Vec<driver::Lent<'d>> {
         // default: a work with no moment has no time, and is read from the start of all.
         let first = kept.work.moments.first().map_or(Time(0), |moment| moment.at);
         // default: a reading of the work's whole time reads from its first moment.
@@ -4467,7 +4498,7 @@ impl<'d> Holding<'d> {
                 .filter(|(of, _, spans)| {
                     of.as_deref() == project && spans.iter().any(|span| span.until.is_none_or(|until| until >= since))
                 })
-                .map(|(_, work, spans)| (*work, spans.as_slice()))
+                .map(|(_, work, spans)| (*work, spans.as_slice(), &[][..]))
                 .collect(),
         }
     }

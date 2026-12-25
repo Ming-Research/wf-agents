@@ -178,7 +178,7 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
             "{given:?} is no change: {why}. A change is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT, \
              level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, \
              continue-branch=BRANCH, continue-pull=PULL, no-longer-continues, account=ACCOUNT, no-account, \
-             hold-before-merge, no-hold-before-merge, cancel, merged-outside=PULL and reopen"
+             hold-before-merge, no-hold-before-merge, queue-first, no-queue-first, cancel, merged-outside=PULL and reopen"
         )
     };
     let mut changes = Vec::new();
@@ -268,6 +268,14 @@ pub fn changes(given: &[String]) -> Result<Vec<ChangeAsked>, String> {
             "no-hold-before-merge" => {
                 none(&value)?;
                 ChangeAsked::HoldsBeforeMerge { item, holds: false }
+            }
+            "queue-first" => {
+                none(&value)?;
+                ChangeAsked::QueueFirst { item, first: true }
+            }
+            "no-queue-first" => {
+                none(&value)?;
+                ChangeAsked::QueueFirst { item, first: false }
             }
             "cancel" => {
                 none(&value)?;
@@ -729,6 +737,20 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
             ),
             (ChangeAsked::HoldsBeforeMerge { item, holds: false }, false) => {
                 format!("{item} did not hold its work before its merge already.", item = item_number(*item))
+            }
+            (ChangeAsked::QueueFirst { item, first: true }, true) => format!(
+                "{item} is first in the merge queue: the next lot lists its work ahead of those that wait, once it has come to its check, and it passes every check as they do.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::QueueFirst { item, first: true }, false) => {
+                format!("{item} was first in the merge queue already.", item = item_number(*item))
+            }
+            (ChangeAsked::QueueFirst { item, first: false }, true) => format!(
+                "{item} is no longer first in the merge queue: its work waits by the time it has wanted its turn.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::QueueFirst { item, first: false }, false) => {
+                format!("{item} was not first in the merge queue already.", item = item_number(*item))
             }
             (ChangeAsked::Hold { item, .. }, true) => format!(
                 "{item} is put on hold: its work begins no round until it is taken off hold.",
@@ -1273,6 +1295,34 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    // An item's work is put first in its project's merge queue and taken back by two kinds that take no value, and each
+    // change is said as what was done. Fails where a kind is read as another, a value is taken, or the two read alike.
+    #[test]
+    fn an_item_is_put_first_in_the_merge_queue_and_taken_back_by_two_kinds() {
+        let given: Vec<String> = ["5:queue-first", "#6:no-queue-first"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            changes(&given),
+            Ok(vec![
+                ChangeAsked::QueueFirst { item: 5, first: true },
+                ChangeAsked::QueueFirst { item: 6, first: false },
+            ])
+        );
+        for wrong in ["5:queue-first=yes", "6:no-queue-first=x"] {
+            let refused = changes(&[wrong.to_string()]).expect_err(wrong);
+            assert!(
+                refused.contains("A change is ITEM:KIND or ITEM:KIND=VALUE"),
+                "{refused}"
+            );
+        }
+        let said = |first, taken| changed(&[ChangeAsked::QueueFirst { item: 5, first }], &[taken], None);
+        assert_ne!(said(true, true), said(false, true));
+        assert_ne!(said(true, true), said(true, false));
+        assert_ne!(said(false, true), said(false, false));
     }
 
     // A change that holds an item's work before its merge says whom the work then waits for: the owner, by name, and

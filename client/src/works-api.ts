@@ -243,10 +243,10 @@ export type Waited =
   /// A source outside the work, as main moving: only this cell can make a precondition hold, and what its latest run
   /// wrote, `why` in its own words, waits for that source before the cell runs again.
   | { kind: 'outside'; source: string; cell: string; why: string }
-  /// The project's turn to check and merge, which this work has: it holds it, or has wanted it longer than the work.
-  /// The cell waits for it since this time, from when the work first wanted it. The works of a project check and merge
-  /// in lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder among
-  /// them, or the holder alone.
+  /// The project's turn to check and merge, which this work has: it holds it, or is before the work in the queue for
+  /// it. The cell waits for it since this time, from when the work first wanted it. The works of a project check and
+  /// merge in lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder
+  /// among them, or the holder alone.
   | { kind: 'turn'; holder: number; lot: number[]; since: number; first?: boolean }
   /// The items the work's item depends on that are still open, by their numbers: a precondition only they make hold,
   /// as they end.
@@ -629,6 +629,9 @@ export interface Item {
   /// Whether its work stops before the check that precedes the merge until the owner lets it merge; absent where it
   /// does not, and from an engine that does not give it yet.
   holdsBeforeMerge?: boolean;
+  /// Why, by whom and when it was put first in its project's queue to check and merge, where it is; absent where it is
+  /// not.
+  queueFirst?: QueueFirst | null;
   /// The items it depends on, in its order of them, the first the first to be done: the order the console draws them
   /// under it in. Absent from an engine that does not give it yet, read as the order of their numbers.
   order?: number[];
@@ -637,6 +640,14 @@ export interface Item {
   hold?: ItemHold | null;
   /// The one work done for it, which was added with it.
   work: Summary;
+}
+
+/// Why an item was put first in its project's queue to check and merge, who put it there and when, as the change that
+/// put it there says; who is none for a change that kept no maker.
+export interface QueueFirst {
+  reason: string | null;
+  by?: Actor | null;
+  time: number;
 }
 
 /// Why an item is on hold: the item that was put on hold, itself or one that depends on it, the reason given, and who
@@ -817,6 +828,8 @@ export type ItemChanged =
   | { kind: 'account'; account: Pin | null }
   /// Its work came to stop, or came no more to stop, before the check that precedes the merge.
   | { kind: 'holdsBeforeMerge'; holds: boolean }
+  /// Its work came to go first, or no more first, in its project's queue to check and merge.
+  | { kind: 'queueFirst'; first: boolean }
   | { kind: 'repairsMain'; failure: string | null }
   /// It was put on hold for this reason, or, with none, its own hold was lifted.
   | { kind: 'hold'; reason: string | null }
@@ -1570,6 +1583,8 @@ export type ChangeAsked =
   | { kind: 'account'; item: number; account: string | null }
   /// The item's work stops, or stops no more, before the check that precedes the merge.
   | { kind: 'holdsBeforeMerge'; item: number; holds: boolean }
+  /// The item's work goes first, or no more first, in its project's queue to check and merge.
+  | { kind: 'queueFirst'; item: number; first: boolean }
   /// The item is put on hold, for this reason: its work begins no round until the hold is lifted, nor does any item of
   /// its project that only items on hold wait for. A project's root is put on hold as any item.
   | { kind: 'hold'; item: number; why: string }

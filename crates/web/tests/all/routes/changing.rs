@@ -530,3 +530,38 @@ async fn a_title_longer_than_the_installation_allows_is_refused_as_added_and_as_
         StatusCode::OK
     );
 }
+
+// An item is put first in its project's merge queue by a change that says why: the list of the items then says it is
+// first, why, who put it there and when, and a second time changes nothing. Taken back it says none of it; an item that
+// has ended takes neither. Fails where the list leaves out the reason, the maker or the time, keeps them once the item
+// is taken back, or an ended item is put first.
+#[tokio::test(start_paused = true)]
+async fn an_item_put_first_in_the_merge_queue_says_why_who_and_when_until_it_is_taken_back() {
+    let running = running();
+    let router = &running.router;
+    rooted(router, "trial").await;
+    add_item(router, &item("First", json!([]))).await;
+    let first = |first: bool| {
+        changes(
+            "The fix is urgent",
+            json!([{ "kind": "queueFirst", "item": 3, "first": first }]),
+        )
+    };
+    let changed = |changed: bool| (StatusCode::OK, json!({ "changed": [changed] }));
+    assert_eq!(post(router, CHANGES, &first(true)).await, changed(true));
+    assert_eq!(post(router, CHANGES, &first(true)).await, changed(false));
+    let items = get_json(router, "/api/v1/items").await;
+    let put = &items["items"][2]["queueFirst"];
+    assert_eq!(put["reason"], "The fix is urgent", "{items}");
+    assert_eq!(put["by"], "Owner", "{items}");
+    assert!(put["time"].is_u64(), "{items}");
+    assert_eq!(post(router, CHANGES, &first(false)).await, changed(true));
+    let items = get_json(router, "/api/v1/items").await;
+    assert!(items["items"][2].get("queueFirst").is_none(), "{items}");
+    let cancel = changes("Not wanted", json!([{ "kind": "cancel", "item": 3 }]));
+    assert_eq!(post(router, CHANGES, &cancel).await.0, StatusCode::OK);
+    assert_eq!(
+        post(router, CHANGES, &first(true)).await,
+        refused("#3 is cancelled: an item that has ended takes no change, and is what it ended as; reopen it first.")
+    );
+}

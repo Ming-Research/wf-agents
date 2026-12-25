@@ -41,6 +41,10 @@ The item's window puts its item on hold, one on hold with another too, and takes
 - replaced: On hold with (#x) after it and the hold's reason on the work's line was on main; the owner changed it, because nothing said to go to #x, the line was full, and the reason is read on a line of its own.
 - replaced: An item on hold with another offering neither Hold nor Unhold was on main; the owner changed it, because a hold of its own keeps the item on hold when #x is let go, and an Unhold there would do nothing.
 
+### decision the-items-window-says-why-its-work-is-first-in-the-merge-queue
+While an item's work is first in the merge queue, the item's window says why, who put it there and when; the page has no control that sets it.
+- rejected: an agent proposed a button beside Hold that puts the work first or takes it back; the architect rejected it for the owner, because it would be seldom used and the overseer can act on the owner's word.
+
 ### decision the-reason-of-a-works-state-stands-on-a-line-of-its-own
 Under the item's line and the work's, the item's window writes the reason of the work's state, a hold's or an end's, whole, then who gave it and when; a state with none has no line.
 - replaced: The reason of a hold, and a cancel's reason or that none was given, written on the work's line was on main; the owner changed it, because the line is full, and a long reason pushed what else it says away.

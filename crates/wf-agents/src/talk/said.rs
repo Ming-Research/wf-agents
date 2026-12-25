@@ -42,6 +42,8 @@ pub(super) fn item_changed(what: &ItemChanged) -> String {
         ItemChanged::HoldsBeforeMerge { holds: false } => {
             "no longer stops before the check that precedes the merge".to_string()
         }
+        ItemChanged::QueueFirst { first: true } => "put first in the merge queue".to_string(),
+        ItemChanged::QueueFirst { first: false } => "no longer first in the merge queue".to_string(),
         ItemChanged::RepairsMain { failure: Some(_) } => "linked to a failure on main".to_string(),
         ItemChanged::RepairsMain { failure: None } => "unlinked from the failure on main".to_string(),
         ItemChanged::Hold { reason: Some(reason) } => format!("put on hold: {reason}"),

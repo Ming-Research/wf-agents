@@ -873,6 +873,13 @@ export const HOLD_WORDS = {
   cannot: 'This page cannot change items.',
 } as const;
 
+/// The words that lead the line of the reason an item was put first in its project's queue to check and merge, and
+/// what pointing at that line says.
+export const QUEUE_WORDS = {
+  lead: 'First in the merge queue: ',
+  reasonTitle: 'Why the item was put first in the merge queue',
+} as const;
+
 /// What a count of the things that wait for the owner counts, after the number.
 export const waitCounted = (n: number): string => `${n === 1 ? 'thing waits' : 'things wait'} for the owner`;
 
@@ -1134,6 +1141,8 @@ export function changedPieces(what: ItemChanged): ChangePiece[] {
       return what.holds
         ? ['Made it stop before the check that precedes the merge']
         : ['Made it no longer stop before the check that precedes the merge'];
+    case 'queueFirst':
+      return what.first ? ['Put it first in the merge queue'] : ['Took it off the front of the merge queue'];
     case 'repairsMain':
       return what.failure === null ? ['Unlinked it from the failure on main'] : ['Linked it to a failure on main'];
     case 'hold':

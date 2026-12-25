@@ -494,6 +494,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "course_no_account",
             "course_holds",
             "course_holds_not",
+            "course_queue_first",
+            "course_queue_first_not",
             "course_repairs_main",
             "course_repairs_main_not",
             "course_hold",

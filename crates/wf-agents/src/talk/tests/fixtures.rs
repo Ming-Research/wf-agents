@@ -35,6 +35,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
         continues: None,
         account: None,
         holds_before_merge: false,
+        queue_first: None,
         order: depends_on.to_vec(),
         hold: None,
         work: Summary {

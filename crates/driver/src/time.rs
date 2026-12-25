@@ -27,7 +27,7 @@ use work::{Ask, Back, Halt, Stretch, Time, TurnSpan, Went, Work};
 use crate::attention::on_items;
 use crate::history::Tally;
 use crate::outage::{OutsideFailure, OutsideSpan, Service};
-use crate::{Kept, Span, StopSpan, owner, turn};
+use crate::{Kept, Lent, Span, StopSpan, owner, turn};
 
 /// Each stretch of the work's time that ran, from its begin to its end, one under way to `now`: each round, a model's
 /// where `model` says its run is an agent's, else the tools'; and each call of a tool, the tools', from when it was made
@@ -510,16 +510,18 @@ pub fn stretches(
     spans: &[Span],
     stops: &[StopSpan],
     outside: &[OutsideSpan],
-    turns: Vec<(WorkNumber, &[TurnSpan])>,
+    turns: Vec<Lent<'_>>,
     now: Time,
 ) -> Vec<Stretch> {
     stretches_to(kept, spans, stops, outside, turns, now, None, &mut Decided::default())
 }
 
 /// The stretches each work of a project held or wanted the turn, as a reading of a work's waits is lent them: each
-/// work's as a part of the list it is kept in, not a copy.
-pub fn lent(turns: &[(WorkNumber, Vec<TurnSpan>)]) -> Vec<(WorkNumber, &[TurnSpan])> {
-    (turns.iter()).map(|(work, spans)| (*work, spans.as_slice())).collect()
+/// work's as a part of the list it is kept in, not a copy, of works none of which was ever put first in the queue.
+pub fn lent(turns: &[(WorkNumber, Vec<TurnSpan>)]) -> Vec<Lent<'_>> {
+    (turns.iter())
+        .map(|(work, spans)| (*work, spans.as_slice(), &[][..]))
+        .collect()
 }
 
 /// What the work's time went to ([`stretches`]), its waits carried on after the last of what ran up to `to`, where one
@@ -533,7 +535,7 @@ pub fn stretches_to(
     spans: &[Span],
     stops: &[StopSpan],
     outside: &[OutsideSpan],
-    turns: Vec<(WorkNumber, &[TurnSpan])>,
+    turns: Vec<Lent<'_>>,
     now: Time,
     to: Option<Time>,
     decided: &mut Decided,
@@ -561,7 +563,7 @@ pub fn waits_of(
     spans: &[Span],
     stops: &[StopSpan],
     outside: &[OutsideSpan],
-    turns: Vec<(WorkNumber, &[TurnSpan])>,
+    turns: Vec<Lent<'_>>,
     now: Time,
     to: Option<Time>,
     since: Option<Time>,
@@ -655,7 +657,7 @@ pub struct Waits<'a> {
     /// Each time the engine held a call or an act's round back for the host, which nothing of the work ran in.
     pub held: Vec<(Time, Time, Went)>,
     /// Each stretch each work of the work's project, its own among them, held or wanted the turn to check and merge.
-    turns: Vec<(WorkNumber, &'a [TurnSpan])>,
+    turns: Vec<Lent<'a>>,
     /// What ran ([`ran`]), as of the time given.
     pub ran: Vec<Stretch>,
     /// What ran, as stretches that do not overlap or touch, in order.
@@ -750,7 +752,7 @@ impl<'a> Waits<'a> {
         spans: &'a [Span],
         stops: &'a [StopSpan],
         outside: &'a [OutsideSpan],
-        turns: Vec<(WorkNumber, &'a [TurnSpan])>,
+        turns: Vec<Lent<'a>>,
         now: Time,
     ) -> Waits<'a> {
         let (flow, work) = (kept.flow, kept.work);
@@ -812,7 +814,7 @@ impl<'a> Waits<'a> {
         spans: &'a [Span],
         stops: &'a [StopSpan],
         outside: &'a [OutsideSpan],
-        turns: Vec<(WorkNumber, &'a [TurnSpan])>,
+        turns: Vec<Lent<'a>>,
         now: Time,
         since: Time,
     ) -> Waits<'a> {
@@ -894,7 +896,7 @@ impl<'a> Waits<'a> {
         let (agents, host) = shared.split_at(shared.partition_point(|span| span.service == Service::Agents));
         debug_assert!(in_order(agents, |s| s.from, |s| s.until) && in_order(host, |s| s.from, |s| s.until));
         let turns = (self.turns.iter().enumerate())
-            .filter(|(_, (_, spans))| {
+            .filter(|(_, (_, spans, _))| {
                 count_held(1);
                 !reaching_times(spans, lo, hi, |s| s.from, |s| s.until).is_empty()
             })
@@ -1126,9 +1128,12 @@ impl<'a> Waits<'a> {
             points.extend([*a, *b]);
         }
         for &i in &within.turns {
-            let spans = reaching_times(self.turns[i].1, start, until, |s| s.from, |s| s.until);
+            let (_, spans, marks) = self.turns[i];
+            let spans = reaching_times(spans, start, until, |s| s.from, |s| s.until);
             count_held(spans.len());
             points.extend((spans.iter()).flat_map(|span| [Some(span.from), span.until]).flatten());
+            // A work put first in the queue, or taken back, can change whose turn is next.
+            points.extend((marks.iter()).map(|&(at, _)| at));
         }
         points.retain(|at| *at >= start && *at <= until);
         points.sort();
@@ -2494,10 +2499,10 @@ mod tests {
         );
     }
 
-    // Where another work of the project held the turn to check and merge, or wanted it longer, a work that would begin a
-    // round of a cell that takes it waited for it, as the walk says it in that room; a cell that takes none is not held
-    // back by it. The work here is paused from 1000 to 3000 and would begin its round from then to 6000. Fails where the
-    // wait is read with the turn free, or not stopped at the time the holder let go.
+    // Where another work of the project held the turn to check and merge, or was before it in the queue, a work that
+    // would begin a round of a cell that takes it waited for it, as the walk says it in that room; a cell that takes
+    // none is not held back by it. The work here is paused from 1000 to 3000 and would begin its round from then to
+    // 6000. Fails where the wait is read with the turn free, or not stopped at the time the holder let go.
     #[test]
     fn a_work_that_would_begin_a_round_of_a_cell_that_takes_the_turn_waits_for_it_while_another_work_holds_it() {
         let flow = flow_with("takes_turn = true\n");
@@ -4030,7 +4035,7 @@ mod tests {
         }
         points.extend(
             (waits.turns.iter())
-                .flat_map(|(_, spans)| spans.iter())
+                .flat_map(|(_, spans, _)| spans.iter())
                 .flat_map(|span| [Some(span.from), span.until])
                 .flatten(),
         );
@@ -4060,7 +4065,7 @@ mod tests {
         }
         edges.extend(
             (waits.turns.iter())
-                .flat_map(|(_, spans)| spans.iter())
+                .flat_map(|(_, spans, _)| spans.iter())
                 .flat_map(|span| [Some(span.from), span.until])
                 .flatten(),
         );

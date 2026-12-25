@@ -126,7 +126,8 @@ pub(super) enum Command {
     /// account, of whichever agents' program it was added for, with that program's model of the item's level; where
     /// its usage limit stands the work waits for it and takes no other account), no-account, hold-before-merge (the work
     /// stops before the check that precedes the merge, and goes on once the owner lets it merge) and
-    /// no-hold-before-merge, cancel, merged-outside=PULL (the item's work was done and merged
+    /// no-hold-before-merge, queue-first (the item's work goes first in its project's merge queue: the next lot lists it
+    /// ahead of the works that wait, and it passes every check as they do) and no-queue-first, cancel, merged-outside=PULL (the item's work was done and merged
     /// outside the engine by that pull request, which the host of the item's project must say is merged into its main:
     /// where the host could not answer for now, nothing is made and the refusal says in how many seconds to ask again)
     /// and reopen. Every refusal is said at once, by the change's place among them. The changes together are judged by

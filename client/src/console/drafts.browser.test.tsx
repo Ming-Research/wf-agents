@@ -41,7 +41,7 @@ afterEach(() => {
 
 type Handlers = Partial<Pick<ItemPanelProps, 'act' | 'sayInTalk'>>;
 
-function panel(number: number, handlers: Handlers, store: Drafts, source: Source) {
+function panel(number: number, handlers: Handlers, store: Drafts, source: Source, over: Partial<Item> = {}) {
   const given = fixtureItems().items.find((item) => item.number === number);
   if (given === undefined) throw new Error(`No fixture item ${number}`);
   const item: Item = {
@@ -53,6 +53,7 @@ function panel(number: number, handlers: Handlers, store: Drafts, source: Source
       news: [],
       unreadMessages: [],
     },
+    ...over,
   };
   const page: WorkPage = {
     summary: item.work,
@@ -86,7 +87,7 @@ function panel(number: number, handlers: Handlers, store: Drafts, source: Source
   );
 }
 
-function draw(number: number, handlers: Handlers = {}, source: Source = FIXTURES) {
+function draw(number: number, handlers: Handlers = {}, source: Source = FIXTURES, over: Partial<Item> = {}) {
   if (root === undefined) {
     host = document.createElement('div');
     host.className = 'console';
@@ -94,7 +95,7 @@ function draw(number: number, handlers: Handlers = {}, source: Source = FIXTURES
     root = createRoot(host);
   }
   const current = root;
-  flushSync(() => current.render(panel(number, handlers, drafts, source)));
+  flushSync(() => current.render(panel(number, handlers, drafts, source, over)));
 }
 
 const cancel = () => browserPage.getByRole('button', { name: 'Cancel item', exact: true });
@@ -709,6 +710,18 @@ describe('the item window drafts', () => {
     drafts = new Drafts();
     draw(2);
     expect((talkBox().element() as HTMLTextAreaElement).value).toBe('');
+  });
+
+  // Decision the-items-window-says-why-its-work-is-first-in-the-merge-queue: the line that says an item is first stands
+  // above the acts row, in the window. Fails where it takes no room or stands under the acts.
+  it('puts the line of an item put first above the acts row', () => {
+    draw(2, {}, FIXTURES, { queueFirst: { reason: 'The fix is urgent', by: 'Owner', time: 0 } });
+    const line = document.querySelector('.cw-reason');
+    if (line === null) throw new Error('No line that says the item is first');
+    expect(line.textContent).toContain('First in the merge queue: The fix is urgent');
+    expect(line.getBoundingClientRect().height).toBeGreaterThan(0);
+    const acts = document.querySelector('.cw-acts');
+    expect(line.getBoundingClientRect().bottom).toBeLessThanOrEqual(acts?.getBoundingClientRect().top ?? 0);
   });
 
   // Principle a-control-says-what-it-does: a control that cannot be used now says why.

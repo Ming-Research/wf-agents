@@ -9,9 +9,10 @@
 //! is given to it, so that no works of a project hold the turn at once but those of one lot. A work that comes to such a
 //! cell and does not hold the turn wants it. The driver alone sees every work, so it alone says which lot has the turn
 //! in a project ([`crate::lot::choose`]): the works that hold it, with the works that have wanted it longest where the
-//! project lets the lot hold more, the lower number first where two began to want it at one time. A work that its own
-//! pause holds is passed over, and keeps the place it has wanted the turn
-//! from, a pause of its own not breaking the stretch it has wanted it. Nor does the engine's look at whether the work
+//! project lets the lot hold more, in the order of the queue ([`crate::lot::queue`]): those put first by hand ahead,
+//! then those that have wanted it longest, the lower number first where two began to want it at one time. A work that
+//! its own pause holds is passed over, and keeps the place it has wanted the turn from, a pause of its own not breaking
+//! the stretch it has wanted it. Nor does the engine's look at whether the work
 //! merges, which it makes again as main moves while the work waits: the stretch of wanting is broken only where the
 //! work's walk leaves the cells that take the turn and the engine's own acts ([`decide::keeps_wanting`]).
 //!
@@ -32,6 +33,7 @@ use store::WorkNumber;
 use work::{Stand, Time, TurnSpan, Work};
 
 use crate::held_all::{self, HeldChanged};
+use crate::lot::{Waiting, queue};
 use crate::merge_first;
 
 /// How a work stands as to the turn of its project, from the stretches of its records.
@@ -236,35 +238,36 @@ fn span_at(spans: &[TurnSpan], at: Option<Time>) -> Option<&TurnSpan> {
 }
 
 /// Which works had the turn to check and merge in a project at a time, from how its works stood then, as the stretches
-/// they kept say: those that held it, in the order they began to hold it, the works of a lot holding it together;
-/// else the one that had wanted it longest, the lower number first where two began to want it at one time, a work that
-/// its own pause held passed over. None where no work held or wanted it. The lists the lots were written are not in the
-/// stretches: a work that wanted the turn while others held it is read as kept from it by them.
-pub(crate) fn whose(works: impl IntoIterator<Item = (WorkNumber, Option<Stood>)>) -> Option<Vec<WorkNumber>> {
-    let works: Vec<(WorkNumber, Stood)> = works
-        .into_iter()
-        .filter_map(|(number, stood)| Some((number, stood?)))
-        .collect();
-    let mut holders: Vec<(Time, WorkNumber)> = (works.iter())
-        .filter_map(|(number, stood)| match stood {
-            Stood::Holds { from } => Some((*from, *number)),
-            Stood::Wants { .. } => None,
-        })
-        .collect();
+/// they kept say, each with whether its item was put first in the queue then: those that held it, in the order they
+/// began to hold it, the works of a lot holding it together; else the one the queue let in next
+/// ([`crate::lot::queue`], `first` the work that merged first then), a work that its own pause held passed over. None
+/// where no work held or wanted it. The lists the lots were written are not in the stretches: a work that wanted the
+/// turn while others held it is read as kept from it by them.
+pub(crate) fn whose(
+    works: impl IntoIterator<Item = (WorkNumber, Option<Stood>, bool)>,
+    first: Option<WorkNumber>,
+) -> Option<Vec<WorkNumber>> {
+    let mut holders: Vec<(Time, WorkNumber)> = Vec::new();
+    let mut waiting: Vec<Waiting> = Vec::new();
+    for (number, stood, put_first) in works {
+        match stood {
+            Some(Stood::Holds { from }) => holders.push((from, number)),
+            Some(Stood::Wants {
+                since,
+                passed_over: false,
+            }) => waiting.push(Waiting {
+                number,
+                since,
+                put_first,
+            }),
+            Some(Stood::Wants { passed_over: true, .. }) | None => {}
+        }
+    }
     holders.sort();
     if !holders.is_empty() {
         return Some(holders.into_iter().map(|(_, number)| number).collect());
     }
-    (works.iter())
-        .filter_map(|(number, stood)| match stood {
-            Stood::Wants {
-                since,
-                passed_over: false,
-            } => Some((*since, *number)),
-            _ => None,
-        })
-        .min()
-        .map(|(_, number)| vec![number])
+    queue(waiting, first).first().map(|next| vec![next.number])
 }
 
 /// What keeps the work from the turn, where `lot` is the lot that has it in the work's project and `first` the work of
@@ -302,36 +305,31 @@ pub(crate) fn standing_of(
     })
 }
 
-/// What keeps the work from the turn at a time ([`standing_of`]), from the stretches of each work of its project, its
-/// own among them.
+/// A work of a project as a reading of a past time is lent it: its number, each stretch it held or wanted the turn
+/// ([`Turned::spans`]), and each time its item was put first in the queue or taken back ([`store::Item::queue_marks`]).
+pub type Lent<'a> = (WorkNumber, &'a [TurnSpan], &'a [(Time, bool)]);
+
+/// What keeps the work from the turn at a time ([`standing_of`]), from what each work of its project is lent with
+/// ([`Lent`]), its own among them.
 pub(crate) fn standing_at<'a>(
-    works: impl IntoIterator<Item = (WorkNumber, &'a [TurnSpan])>,
+    works: impl IntoIterator<Item = Lent<'a>>,
     at: Time,
     work: WorkNumber,
 ) -> Option<TurnWait> {
     let mut mine = None;
     let mut firsts: Vec<(Time, WorkNumber)> = Vec::new();
-    let stands: Vec<(WorkNumber, Option<Stood>)> = (works.into_iter())
-        .map(|(number, spans)| {
+    let stands: Vec<(WorkNumber, Option<Stood>, bool)> = (works.into_iter())
+        .map(|(number, spans, marks)| {
             firsts.extend((span_at(spans, Some(at)).filter(|span| span.first)).map(|span| (span.from, number)));
             let stood = stood(spans, Some(at));
             if number == work {
                 mine = stood;
             }
-            (number, stood)
+            (number, stood, store::put_first_at(marks, at))
         })
         .collect();
     let first = firsts.into_iter().min().map(|(_, number)| number);
-    // As the lot is chosen ([`crate::lot::choose`]): while a work merges first, a lot that holds the turn goes on and
-    // no other begins.
-    let held = stands
-        .iter()
-        .any(|(_, stood)| matches!(stood, Some(Stood::Holds { .. })));
-    let lot = whose(
-        stands
-            .into_iter()
-            .filter(|(number, _)| held || first.is_none_or(|first| first == *number)),
-    );
+    let lot = whose(stands, first);
     standing_of(lot.as_deref(), work, mine, None, first)
 }
 
@@ -582,15 +580,18 @@ mod tests {
             seen: 0,
             changed: None,
         };
-        fn works<'a>(held: &'a Turned, waiting: &'a Turned) -> [(WorkNumber, Option<Stood>); 2] {
-            [(WorkNumber(1), held.now()), (WorkNumber(2), waiting.now())]
+        fn works<'a>(held: &'a Turned, waiting: &'a Turned) -> [(WorkNumber, Option<Stood>, bool); 2] {
+            [
+                (WorkNumber(1), held.now(), false),
+                (WorkNumber(2), waiting.now(), false),
+            ]
         }
-        assert_eq!(whose(works(&held.turned, &waiting)), Some(vec![WorkNumber(1)]));
+        assert_eq!(whose(works(&held.turned, &waiting), None), Some(vec![WorkNumber(1)]));
         let kept = held.work.clone();
         held.hold_at_fault(kept, None, Time(2000), None);
         assert!(matches!(held.standing, Standing::AtFault(Some(_))));
         assert_eq!(held.turned.now(), None);
-        assert_eq!(whose(works(&held.turned, &waiting)), Some(vec![WorkNumber(2)]));
+        assert_eq!(whose(works(&held.turned, &waiting), None), Some(vec![WorkNumber(2)]));
     }
 
     // A driver opened on the store works the turn out at every moment of a work, each moment but the last read before
@@ -644,14 +645,19 @@ mod tests {
     fn a_work_its_own_pause_holds_is_passed_over_and_keeps_since_when_it_wanted_the_turn() {
         let paused = [wants(100, Some(300), 100, false), wants(300, None, 100, true)];
         let later = [wants(200, None, 200, false)];
-        let both = |at| [(WorkNumber(1), stood(&paused, at)), (WorkNumber(2), stood(&later, at))];
+        let both = |at| {
+            [
+                (WorkNumber(1), stood(&paused, at), false),
+                (WorkNumber(2), stood(&later, at), false),
+            ]
+        };
         // Before its pause the first wants it longest; once it is paused the second has the turn.
-        assert_eq!(whose(both(Some(Time(250)))), Some(vec![WorkNumber(1)]));
-        assert_eq!(whose(both(Some(Time(350)))), Some(vec![WorkNumber(2)]));
+        assert_eq!(whose(both(Some(Time(250))), None), Some(vec![WorkNumber(1)]));
+        assert_eq!(whose(both(Some(Time(350))), None), Some(vec![WorkNumber(2)]));
         // The first is kept from it by the second, since 100, whether or not its pause passes it over.
         let kept_from = |at| {
             let works = both(at);
-            standing_of(whose(works).as_deref(), WorkNumber(1), works[0].1, None, None)
+            standing_of(whose(works, None).as_deref(), WorkNumber(1), works[0].1, None, None)
         };
         let since_100 = Some(TurnWait {
             holder: 2,
@@ -692,11 +698,14 @@ mod tests {
             })
         };
         let at = |works: [Option<Stood>; 3]| {
-            whose([
-                (WorkNumber(1), works[0]),
-                (WorkNumber(2), works[1]),
-                (WorkNumber(3), works[2]),
-            ])
+            whose(
+                [
+                    (WorkNumber(1), works[0], false),
+                    (WorkNumber(2), works[1], false),
+                    (WorkNumber(3), works[2], false),
+                ],
+                None,
+            )
         };
         assert_eq!(
             at([wanting(1, false), holds(9), wanting(2, false)]),
@@ -718,6 +727,31 @@ mod tests {
             Some(vec![WorkNumber(3)])
         );
         assert_eq!(at([wanting(1, true), None, None]), None);
+    }
+
+    // With no work holding the turn, the one put first then is the one read as next, ahead of one that wanted it
+    // longer, and ahead of the work that merged first; before it was put first, and after it was taken back, the
+    // order is by the time wanted. Fails where the past is read by the time wanted alone, or by the mark as it is now.
+    #[test]
+    fn a_past_time_reads_the_work_put_first_then_as_next_in_the_queue() {
+        let older = [wants(100, None, 100, false)];
+        let newer = [wants(200, None, 200, false)];
+        let marks = [(Time(300), true), (Time(400), false)];
+        let kept_from = |at, first: bool| {
+            let mut older = older;
+            older[0].first = first;
+            let works: [Lent<'_>; 3] = [
+                (WorkNumber(1), &older, &[]),
+                (WorkNumber(2), &newer, &marks),
+                (WorkNumber(3), &[], &[]),
+            ];
+            standing_at(works, Time(at), WorkNumber(1)).map(|wait| wait.holder)
+        };
+        for first in [false, true] {
+            assert_eq!(kept_from(250, first), None, "it wanted the turn longest");
+            assert_eq!(kept_from(350, first), Some(2), "the other is put first");
+            assert_eq!(kept_from(450, first), None, "the other was taken back");
+        }
     }
 
     // Stretches kept as a work ended before they were made in order may go back, as the clock may have been set back

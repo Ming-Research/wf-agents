@@ -160,6 +160,8 @@ pub struct Item {
     pub account: Option<Pin>,
     /// Whether its work stops before the check that precedes the merge, until the owner lets it merge.
     pub holds_before_merge: bool,
+    /// Whether its work goes first in its project's queue to check and merge.
+    pub queue_first: bool,
     /// The occurrence of a failure of main this item repairs, if it was linked to one.
     pub repairs_main: Option<String>,
     /// What it was as it was added.
@@ -173,6 +175,9 @@ pub struct Item {
     /// The positions of the changes that set or cleared the pin, ordered by time. A later record with an earlier
     /// time supersedes subsequent times, just as it supersedes them in a lookup by record order.
     pins: Vec<(Time, usize)>,
+    /// Each time it was put first in the queue or taken back, with which of the two, ordered by time, a later record
+    /// with an earlier time superseding as with the pins.
+    queue_marks: Vec<(Time, bool)>,
 }
 
 #[cfg(test)]
@@ -241,6 +246,9 @@ pub enum ItemChange {
     /// Its work comes to stop, or comes no more to stop, before the check that precedes the merge, until the owner lets
     /// it merge.
     HoldsBeforeMerge(bool),
+    /// Its work comes to go first, or comes to go no more first, in its project's queue to check and merge: ahead of
+    /// every work that waits for the turn without this.
+    QueueFirst(bool),
     /// Links the item to a failure of main, or clears its link.
     RepairsMain(Option<String>),
     /// It is put on hold for this reason, or, with none, taken off hold: on hold, its work begins nothing new that is
@@ -279,11 +287,13 @@ impl Item {
             continues: first.continues.clone(),
             account: None,
             holds_before_merge: false,
+            queue_first: false,
             repairs_main: None,
             first,
             changes: Vec::new(),
             by_time: Vec::new(),
             pins: Vec::new(),
+            queue_marks: Vec::new(),
         };
         for change in changes {
             item.changed(change);
@@ -304,6 +314,11 @@ impl Item {
             self.pins.truncate(i);
             self.pins.push((at, self.changes.len()));
         }
+        if let ItemChange::QueueFirst(first) = change.what {
+            let i = self.queue_marks.partition_point(|&(time, _)| time < at);
+            self.queue_marks.truncate(i);
+            self.queue_marks.push((at, first));
+        }
         self.changes.push(change);
     }
 
@@ -320,6 +335,21 @@ impl Item {
         };
         self.holds_before_merge
             && matches!(maker(), Some(Actor::Architect { project, .. }) if Some(project) == self.project.as_ref())
+    }
+
+    /// The change that put it first in the queue, where it is: the latest [`ItemChange::QueueFirst`] made to it, which
+    /// says why, who and when.
+    pub fn queue_first_put(&self) -> Option<&Change> {
+        if !self.queue_first {
+            return None;
+        }
+        (self.changes.iter().rev()).find(|change| matches!(change.what, ItemChange::QueueFirst(_)))
+    }
+
+    /// Each time it was put first in the queue or taken back, in the order of their times, as [`put_first_at`] reads
+    /// whether it was first at a time.
+    pub fn queue_marks(&self) -> &[(Time, bool)] {
+        &self.queue_marks
     }
 
     /// Each change made to it since it was added, in the order they were made: a change's number among them is its
@@ -361,6 +391,7 @@ impl Item {
             ItemChange::Continues(continues) => self.continues.clone_from(continues),
             ItemChange::Account(account) => self.account.clone_from(account),
             ItemChange::HoldsBeforeMerge(holds) => self.holds_before_merge = *holds,
+            ItemChange::QueueFirst(first) => self.queue_first = *first,
             ItemChange::RepairsMain(failure) => self.repairs_main.clone_from(failure),
             ItemChange::Hold(why) => self.hold.clone_from(why),
             ItemChange::Order { item, to } => {
@@ -434,6 +465,12 @@ impl Item {
         }
         made
     }
+}
+
+/// Whether the item whose marks these are ([`Item::queue_marks`]) was put first in the queue at this time.
+pub fn put_first_at(marks: &[(Time, bool)], at: Time) -> bool {
+    let after = marks.partition_point(|&(time, _)| time <= at);
+    after.checked_sub(1).is_some_and(|last| marks[last].1)
 }
 
 /// What a work is, apart from what is kept of it: whose it is and on what flow.
@@ -801,6 +838,29 @@ mod tests {
             ItemChange::DependsOn(ItemNumber(1)),
         ]);
         assert_eq!(numbers(&item.order), [2, 1]);
+    }
+
+    // An item is first in the merge queue by its latest mark, the change that put it there is kept, and a past time
+    // reads the mark as it stood then. Fails where a mark taken off still counts or its change is kept, or a past time
+    // reads the latest mark.
+    #[test]
+    fn an_items_place_first_in_the_queue_is_its_latest_and_keeps_its_times() {
+        let never = depending(Vec::new());
+        assert!(!never.queue_first && never.queue_first_put().is_none());
+        let put = depending(vec![ItemChange::QueueFirst(true)]);
+        assert!(put.queue_first);
+        assert_eq!(put.queue_first_put().map(|change| change.at), Some(Time(1)));
+        // Put at time 1, taken off at time 2, put again at time 3.
+        let again = depending(vec![
+            ItemChange::QueueFirst(true),
+            ItemChange::QueueFirst(false),
+            ItemChange::QueueFirst(true),
+        ]);
+        assert_eq!(again.queue_first_put().map(|change| change.at), Some(Time(3)));
+        let at = |time| put_first_at(again.queue_marks(), Time(time));
+        assert_eq!([at(0), at(1), at(2), at(3)], [false, true, false, true]);
+        let off = depending(vec![ItemChange::QueueFirst(true), ItemChange::QueueFirst(false)]);
+        assert!(!off.queue_first && off.queue_first_put().is_none());
     }
 
     #[test]

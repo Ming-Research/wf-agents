@@ -12,7 +12,7 @@
 //! or not. The turn is wanted by every round of a cell that takes it, and likewise by nothing else.
 //!
 //! The turn is a function of the records of the works of a project: a work holds it from a round of a cell that takes
-//! it for as long as its walk stays at such cells, and the work that has wanted it longest is the one to have it next.
+//! it for as long as its walk stays at such cells, and the work first in the queue for it is the one to have it next.
 //! Whether the walk stands where a hold goes on ([`keeps_turn`]), and whether it comes to a cell that takes the turn
 //! ([`comes_to_turn`]), is said here of the records as they are; whether the walk stayed so since the round began, and
 //! so whether the work holds the turn, is the scheduler's to work out over the moments of the work (crate `driver`).
@@ -31,8 +31,8 @@ pub struct Room {
     /// Whether a slot is free for the work, were it to begin a round of a cell that takes one.
     pub slot: bool,
     /// What keeps the work from the turn to check and merge, were it to begin a round of a cell that takes the turn:
-    /// another work of its project holds the turn, or has wanted it longer. None where the turn is the work's, or the
-    /// work wants none (a work that comes to no cell that takes the turn is held by nothing of it).
+    /// another work of its project holds the turn, or is before it in the queue for it. None where the turn is the
+    /// work's, or the work wants none (a work that comes to no cell that takes the turn is held by nothing of it).
     pub turn: Option<TurnWait>,
     /// What keeps the work, which holds the turn in a lot, from beginning a round of its lot's check, a cell that takes
     /// the turn and that a datum stopping the engine's acts runs ([`checks_a_lot`]): another work of the lot, which is
@@ -89,7 +89,7 @@ pub enum Holder {
     Stopped,
     /// No slot is free.
     Slot,
-    /// It is not the work's turn: another work of its project holds the turn, or has wanted it longer.
+    /// It is not the work's turn: another work of its project holds the turn, or is before it in the queue for it.
     Turn(TurnWait),
 }
 
@@ -345,7 +345,7 @@ fn waits_for_acts_anew(flow: &Flow, on: &[Waited]) -> bool {
 /// Whether the work's walk comes to a cell that takes the turn of its project, to begin a round of it, or, its own pause
 /// holding it back, would; or waits at the cells of the turn only for a new version of a block that stops the engine's
 /// acts, which comes with the turn, as a check that left its lot waits for a list of its own. A work that comes to one
-/// and does not hold the turn wants it, and the one that has wanted it longest has it next.
+/// and does not hold the turn wants it, and the one first in the queue for it has it next.
 pub fn comes_to_turn(flow: &Flow, records: &Records) -> bool {
     comes_to_turn_before(flow, records, None)
 }

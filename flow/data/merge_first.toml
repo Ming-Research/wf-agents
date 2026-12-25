@@ -1,7 +1,7 @@
 # Whether the work merges first: the engine writes `open` into one work of a project once main has kept sending it back,
-# as `[merge_first]` of the flow's `flow.toml` says, and no other work of the project begins a lot until it is closed
-# again, by a `timeout` or a `stopped`; a work that ends while it is open closes it too. No cell reads it.
-what = "Whether the work merges before every other work of its project: `open` while it does."
+# as `[merge_first]` of the flow's `flow.toml` says, and no other work of the project begins a lot, but one put first in
+# the merge queue by hand, until it is closed again, by a `timeout` or a `stopped`; a work that ends while it is open closes it too. No cell reads it.
+what = "Whether the work merges before every other work of its project, but those put first by hand: `open` while it does."
 values = ["open", "timeout", "stopped"]
 from = "merge_first"
 # The engine reads it back; no cell does.
@@ -9,6 +9,6 @@ shown = true
 
 # What the engine writes with each value. Filled in a run: `{minutes}` the longest the work merges first.
 [writes]
-open = "Merges first: no other work of the project begins to merge until this one has, for at most {minutes} minutes."
+open = "Merges first: no other work of the project, but one put first in the merge queue by hand, begins to merge until this one has, for at most {minutes} minutes."
 timeout = "No longer merges first: it has not merged in time, and conflicts with main are counted anew."
 stopped = "No longer merges first while it cannot go on: it does again once it can, with the conflicts counted so far."

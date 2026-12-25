@@ -224,9 +224,9 @@ pub enum Waited {
     /// A free slot: the cell takes one, and as many rounds that take one are under way as the engine has slots. The
     /// engine gives it the first that comes free, in its order.
     Slot,
-    /// The turn of the work's project: the cell takes it, and another work of the project holds it, or has wanted it
-    /// longer: whose it is, and since when the work has wanted it, as the room says. The engine gives it to the work
-    /// that has wanted it longest once the work that holds it lets go.
+    /// The turn of the work's project: the cell takes it, and another work of the project holds it, or is before this
+    /// one in the queue for it: whose it is, and since when the work has wanted it, as the room says. The engine gives
+    /// it to the work first in the queue once the work that holds it lets go.
     Turn(TurnWait),
     /// The owner's answer to the latest version of this question, which the cell waits for: one it asked with
     /// `waits`, or one it named.

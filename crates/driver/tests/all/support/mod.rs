@@ -2579,7 +2579,7 @@ impl H {
             for project in of_turns {
                 for &since in &times {
                     let reaching: Vec<WorkNumber> = (d.turns_reaching(project, since).into_iter())
-                        .map(|(work, _)| work)
+                        .map(|(work, _, _)| work)
                         .collect();
                     let scanned: Vec<WorkNumber> = (turns.iter())
                         .filter(|(of, _, spans)| {
