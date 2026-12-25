@@ -579,6 +579,32 @@ td.unsaved-row,
   text-align: right;
 }
 
+/* The turning arrow after the name of the account in use: a mark with no box, filled under the pointer. */
+.account-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--stroke);
+  height: var(--stroke);
+  margin-left: var(--space-4);
+  padding: 0;
+  border: 0;
+  border-radius: var(--corner);
+  background: transparent;
+  color: var(--muted);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.account-check:not(:disabled):hover {
+  background: var(--choice-hover);
+  color: var(--text);
+}
+
+.account-check:disabled {
+  cursor: default;
+}
+
 .ask-line {
   white-space: nowrap;
 }
