@@ -1846,6 +1846,7 @@ mod tests {
                 passed_over: false,
             },
             first: false,
+            leads_since: None,
         };
         vec![(WorkNumber(2), other), (WorkNumber(1), vec![wants])]
     }
@@ -2372,6 +2373,7 @@ mod tests {
                 until: Some(Time(5800)),
                 stand: Stand::Holds,
                 first: false,
+                leads_since: None,
             }])
         };
         let read = read_both(&flow, &work, &spans, &stops, holds);
@@ -2517,6 +2519,7 @@ mod tests {
             until: until.map(Time),
             stand: Stand::Holds,
             first: false,
+            leads_since: None,
         };
         let rest = [
             stretch(0, 1000, Went::Model),
@@ -2551,6 +2554,7 @@ mod tests {
                 passed_over,
             },
             first: false,
+            leads_since: None,
         };
         assert_eq!(
             at(vec![wants(2000, 2000, false)]),
@@ -2594,6 +2598,7 @@ mod tests {
                     passed_over: false,
                 },
                 first: false,
+                leads_since: None,
             };
             vec![
                 (WorkNumber(2), other.into_iter().collect()),
@@ -2605,6 +2610,7 @@ mod tests {
             until: None,
             stand: Stand::Holds,
             first: false,
+            leads_since: None,
         };
         let to = |other: Option<TurnSpan>| {
             with_kept(&flow, &work, |kept| {
@@ -2661,6 +2667,7 @@ mod tests {
             until: Some(Time(6000)),
             stand: Stand::Holds,
             first: false,
+            leads_since: None,
         }]);
         let got = with_kept(&flow, &work, |kept| {
             stretches(kept, &[], &[], &[], lent(&turns), Time(9000))
@@ -2677,6 +2684,7 @@ mod tests {
             until: Some(Time(6000)),
             stand: Stand::Holds,
             first: false,
+            leads_since: None,
         }]);
         let stops = [StopSpan {
             from: Time(3500),
@@ -2876,6 +2884,7 @@ mod tests {
             until: Some(Time(6000)),
             stand: Stand::Holds,
             first: false,
+            leads_since: None,
         }]);
         let turned = with_kept(&takes_turn, &work, |kept| {
             stretches(kept, &[], &[], &limit, lent(&turns), Time(9000))
@@ -3977,6 +3986,7 @@ mod tests {
                             until,
                             stand,
                             first: false,
+                            leads_since: None,
                         }
                     })
                     .collect();
@@ -4176,6 +4186,7 @@ mod tests {
                         until: Some(Time(d * day + 9 * hour)),
                         stand: Stand::Holds,
                         first: false,
+                        leads_since: None,
                     };
                     (WorkNumber(100 + d), vec![held])
                 })

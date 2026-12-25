@@ -13,11 +13,7 @@ use super::single::{W, wrote};
 
 fn prepared() -> W {
     let mut w = W::planned();
-    w.room.turn = Some(TurnWait {
-        holder: 9,
-        since: 0,
-        first: false,
-    });
+    w.room.turn = Some(TurnWait { holder: 9, since: 0 });
     w.hands_in(
         "I1",
         &[
@@ -510,11 +506,7 @@ fn the_added_completion_inputs_keep_ordinary_reviews_until_the_evidence_changes(
         *task = task.replace("work_result = \"latest\"\ncompletion_submission = \"latest\"\n", "");
     }
     let mut w = W::planned_on(super::compiled(&previous));
-    w.room.turn = Some(TurnWait {
-        holder: 9,
-        since: 0,
-        first: false,
-    });
+    w.room.turn = Some(TurnWait { holder: 9, since: 0 });
     w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     let before = w.decision();

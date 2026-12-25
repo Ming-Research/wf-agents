@@ -63,7 +63,7 @@ pub(crate) struct Left {
     /// What each of its calls cost, of a work whose flow never ends: what it spent lately is worked out to the time of
     /// each read ([`Driver::spent_lately`]).
     pub(crate) spends: Vec<history::Spend>,
-    /// Each beginning and end of merging first written into it ([`Driver::merge_first_said_since`]).
+    /// Each version of the block [`flow::MERGE_FIRST`] written into it ([`Driver::merge_first_said_since`]).
     pub(crate) merged_first: Vec<merge_first::Written>,
     pub(crate) page: Option<Page>,
 }

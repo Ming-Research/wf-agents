@@ -52,8 +52,6 @@ pub struct TurnWait {
     /// The time, in milliseconds, since the work has wanted the turn without a break, neither its own pause nor the
     /// engine's look at whether it merges breaking it ([`keeps_wanting`]).
     pub since: u64,
-    /// Whether the holder merges first of its project.
-    pub first: bool,
 }
 
 impl Room {

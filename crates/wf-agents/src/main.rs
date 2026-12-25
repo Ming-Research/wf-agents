@@ -784,7 +784,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// The names of the sources outside a work that write its blocks, which every definition is compiled against:
 /// `dependencies`, `running`, `lot`, `start` and `session`, written by the engine's driver, `running` as whether the
 /// work's item runs changes, `lot` as the work is given its project's turn with the works checked and merged together
-/// with it, `merge_first` as a work begins or stops merging before the others of its project, `start` as the work first comes to run and
+/// with it, `merge_first` as a work comes to lead the merge queue of its project, `start` as the work first comes to run and
 /// `session` as it begins a new session of a line one of whose cells is given it;
 /// `answer`, written by the engine's loop, a cell's own questions, as a question of it is asked, asked anew or
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;

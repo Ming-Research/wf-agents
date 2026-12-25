@@ -2632,6 +2632,7 @@ mod tests {
                     until: Some(Time(9_400)),
                     stand: work::Stand::Holds,
                     first: false,
+                    leads_since: None,
                 };
                 held.turns.push((None, store::WorkNumber(9), vec![span]));
             }

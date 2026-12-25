@@ -1,14 +1,13 @@
-# Whether the work merges first: the engine writes `open` into one work of a project once main has kept sending it back,
-# as `[merge_first]` of the flow's `flow.toml` says, and no other work of the project begins a lot, but one put first in
-# the merge queue by hand, until it is closed again, by a `timeout` or a `stopped`; a work that ends while it is open closes it too. No cell reads it.
-what = "Whether the work merges before every other work of its project, but those put first by hand: `open` while it does."
-values = ["open", "timeout", "stopped"]
+# Whether the work leads the merge queue: the engine writes `leads` into a work once main has kept sending it back, as
+# `[merge_first]` of the flow's `flow.toml` says. Once it waits for the turn to check and merge, it is listed in the next
+# lot ahead of every work but those put first by hand, and no work is held back. No cell reads it. Records of the rule
+# before say `open`, under which the work held the others back, and `timeout` or `stopped`, which ended that.
+what = "Whether the work leads the merge queue, after works put first by hand: `leads` from when it does."
+values = ["leads"]
 from = "merge_first"
 # The engine reads it back; no cell does.
 shown = true
 
-# What the engine writes with each value. Filled in a run: `{minutes}` the longest the work merges first.
+# What the engine writes with each value.
 [writes]
-open = "Merges first: no other work of the project, but one put first in the merge queue by hand, begins to merge until this one has, for at most {minutes} minutes."
-timeout = "No longer merges first: it has not merged in time, and conflicts with main are counted anew."
-stopped = "No longer merges first while it cannot go on: it does again once it can, with the conflicts counted so far."
+leads = "Leads the next lot once in the merge queue, holding no work back; only works put first by hand go ahead of it."

@@ -175,7 +175,7 @@ pub(crate) fn turns_differ(a: &[TurnSpan], b: &[TurnSpan]) -> Option<Time> {
 /// Of the same stretch of the turn in two copies, the earlier of its ends where it stands alike and ends otherwise;
 /// none where it stands otherwise, which differs from its start.
 fn turn_differ(x: &TurnSpan, y: &TurnSpan) -> Option<Time> {
-    ((x.stand, x.first) == (y.stand, y.first))
+    ((x.stand, x.first, x.leads_since) == (y.stand, y.first, y.leads_since))
         .then(|| ended(x.until, y.until))
         .flatten()
 }
@@ -283,6 +283,25 @@ mod tests {
     use super::*;
     use crate::{OutsideFailure, Service};
 
+    // A past time is read by when a stretch's work came to lead. Fails where two copies that differ in that alone are
+    // taken for the same, so that what waited behind the work is not worked out again.
+    #[test]
+    fn stretches_that_differ_only_in_when_the_work_led_differ_from_their_start() {
+        let span = TurnSpan {
+            from: Time(5),
+            until: Some(Time(9)),
+            stand: Stand::Holds,
+            first: false,
+            leads_since: None,
+        };
+        let led = TurnSpan {
+            until: Some(Time(12)),
+            leads_since: Some(Time(3)),
+            ..span
+        };
+        assert_eq!(turns_differ(&[span], &[led]), Some(Time(5)));
+    }
+
     // The earliest time what holds every work at once differs is the start of a stretch one holds and the other does
     // not, the end of a stretch that ends otherwise, the first cause of a held service that differs, and the start of
     // a turn that stands otherwise; none where the two are the same. Fails where a change is read later than it is.
@@ -308,6 +327,7 @@ mod tests {
                 until: until.map(Time),
                 stand,
                 first: false,
+                leads_since: None,
             };
             (None, WorkNumber(9), vec![span])
         };
@@ -392,6 +412,7 @@ mod tests {
             until: Some(Time(until)),
             stand: Stand::Holds,
             first: false,
+            leads_since: None,
         };
         let project = Some("trial".to_string());
         let base = HeldAll {

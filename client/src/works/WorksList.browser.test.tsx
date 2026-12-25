@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { Shell, Views } from '../App';
+import { fixtureItems } from './fixtures';
+import { NowLine } from './marks';
 import { INTERFACE, SourceContext, type Source } from './source';
 
 const source: Source = {
@@ -179,6 +181,30 @@ describe("the works list's state filters", () => {
       await expect.poll(() => trigger?.getAttribute('aria-expanded')).toBe('false');
     } finally {
       await browserPage.viewport(innerWidth, innerHeight);
+    }
+  });
+});
+
+describe("a work's state line in a narrow column", () => {
+  it('keeps the state in sight beside the mark of a work that leads the merge queue', () => {
+    const { work } = fixtureItems().items.find((item) => item.work.number === 46)!;
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      flushSync(() =>
+        root.render(
+          <div style={{ width: 400 }}>
+            <NowLine work={{ ...work, leads: true }} why={false} />
+          </div>,
+        ),
+      );
+      const words = host.querySelector<HTMLElement>('.now-words')!;
+      expect(words.textContent).not.toBe('');
+      expect(words.scrollWidth).toBeLessThanOrEqual(words.clientWidth);
+    } finally {
+      root.unmount();
+      host.remove();
     }
   });
 });

@@ -325,8 +325,8 @@ pub const ANSWERING: &str = "answering";
 /// The texts the engine fills for a block of [`ANSWERING`]: what it says while the switch is on, and while it is off.
 pub const ANSWERING_WORDS: [&str; 2] = ["on", "off"];
 
-/// The values the driver writes of whether a work merges first (module `merge_first`), each with the text of its name.
-const MERGE_FIRST_VALUES: [&str; 3] = [merge_first::OPEN, merge_first::TIMEOUT, merge_first::STOPPED];
+/// The values the driver writes of whether a work leads the queue (module `merge_first`), each with the text of its name.
+const MERGE_FIRST_VALUES: [&str; 1] = [merge_first::LEADS];
 
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the words of [`DEPENDENCIES_WORDS`], the three values
@@ -1348,18 +1348,18 @@ struct Brief {
     stalled: bool,
     /// The cell at whose limit the work waits, where the walk says it waits at a limit that is the owner's to let it go
     /// on past ([`owner::limit_ends`]): worked out with how it stands, and read by what the architect of its project
-    /// watches ([`watched`]) and by whether it can go on to merge first. A wait for the owner's answer is no limit.
+    /// watches ([`watched`]). A wait for the owner's answer is no limit.
     limited: Option<CellId>,
     /// When the work's cell that gathers will have gathered long enough, as the walk decides the work
     /// ([`engine::gathered_until`]): worked out with how it stands, from its records, and read by the wake; none where
     /// the work waits for no such cell.
     gathered: Option<Time>,
-    /// Since when the work has merged first ([`merge_first::since`]), where it does and is going. Worked out again each
-    /// time the work grows.
-    first_since: Option<Time>,
-    /// When main kept it out for the time that makes it merge first ([`merge_first::reached`]), where it is going and
-    /// does not merge first. Worked out again each time the work grows.
-    first_due: Option<Time>,
+    /// When main had kept it out for the time that makes it lead ([`merge_first::reached`]), where it leads and is
+    /// going. Worked out again each time the work grows.
+    leads_since: Option<Time>,
+    /// Whether it has reached that count, is going and is not yet said to lead. Worked out again each time the work
+    /// grows.
+    leads_due: bool,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The works its latest list of a lot names, where one was written into it ([`lot::list_of`]). Worked out again
@@ -6037,7 +6037,6 @@ impl Driver {
             host,
             ping.filter(pending),
             self.next_gathered().filter(pending),
-            self.next_first_end().filter(pending),
             review.filter(pending),
         ]
         .into_iter()
@@ -8521,8 +8520,7 @@ impl Driver {
                 .collect()
         });
         let (number, stood) = (held.head.number, held.turned.now());
-        let first = self.first_of(held.item.project.as_deref());
-        if let Some(wait) = turn::standing_of(going.as_deref(), number, stood, coming, first) {
+        if let Some(wait) = turn::standing_of(going.as_deref(), number, stood, coming) {
             return Some(wait);
         }
         let listed = listing.or(held.lot.as_deref());
@@ -8543,7 +8541,6 @@ impl Driver {
         Some(TurnWait {
             holder: holder.0,
             since: since.0,
-            first: holder != number && first == Some(holder),
         })
     }
 
@@ -8571,7 +8568,6 @@ impl Driver {
         Some(TurnWait {
             holder: keeper.0,
             since: since.0,
-            first: self.first_of(held.item.project.as_deref()) == Some(keeper),
         })
     }
 
@@ -8721,7 +8717,7 @@ impl Driver {
             .map(|held| held.stands(held.work.merge_may_have_landed()))
             .chain(landed)
             .collect();
-        lot::choose(&works, most, self.first_of(project))
+        lot::choose(&works, most)
     }
 
     /// The lot that would follow `turn`, the lot that has the turn of the project ([`lot::following`]).
@@ -8737,7 +8733,7 @@ impl Driver {
             .filter(|held| !self.sent_back(held))
             .map(|held| held.stands(held.work.merge_may_have_landed()))
             .collect();
-        lot::following(&works, turn, most, self.first_of(project))
+        lot::following(&works, turn, most)
     }
 
     /// Asks the early run of the lot after `turn`, a lot just given the turn of a project whose declaration names
@@ -8922,15 +8918,12 @@ impl Driver {
                     asks.push((held.head.number, event));
                 }
             }
-            let first = self.first_of(Some(project));
             let can_land = |beneath @ (number, head): &(WorkNumber, String)| {
                 self.has_landed(beneath)
                     || (turn.contains(number)
                         && (self.works.get(number)).is_some_and(|held| held.precheck.head.as_ref() == Some(head)))
             };
-            // The work that merges first is left out, not asked alone as the lot after this one would be.
-            let waiting = lot::following(&stands, &turn, usize::MAX, None);
-            for number in waiting.into_iter().filter(|number| Some(*number) != first) {
+            for number in lot::following(&stands, &turn, usize::MAX) {
                 let Some(held) = self.works.going(&number) else {
                     continue;
                 };
@@ -8970,138 +8963,25 @@ impl Driver {
         self.write_prechecks(now, asks)
     }
 
-    /// The work of the project that merges first, where one does; the earliest where the records of two say so.
-    fn first_of(&self, project: Option<&str>) -> Option<WorkNumber> {
-        (self.works.unsettled())
-            .filter(|held| held.item.project.as_deref() == project)
-            .filter_map(|held| Some((held.first_since?, held.head.number)))
-            .min()
-            .map(|(_, number)| number)
-    }
-
-    /// Whether the work cannot go on to merge: the engine paused it, it is at a limit, or its item is on hold or
-    /// outside the running scope while it neither holds nor wants the turn, so that it does not go on to merge as one
-    /// in the queue does (decision a-project-checks-and-merges-a-lot-at-a-time).
-    fn cannot_merge(&self, items: &store::standing::Items<'_>, held: &Held) -> bool {
-        decide::paused(&held.work.records)
-            || held.limited.is_some()
-            || (held.turned.now().is_none()
-                && !matches!(items.standing(held.item.number), store::standing::ItemStanding::Running))
-    }
-
-    /// Closes the merge-first of each work that has not merged in time or cannot go on, and then, in each project where
-    /// none merges first, opens it for the work that has waited longest among those main has kept out often enough
-    /// (module `merge_first`); gives what is to be done. None is opened while the engine stops.
+    /// Writes into each work main has kept out often enough, and whose records do not yet say it, that it leads (module
+    /// `merge_first`), and gives what is to be done.
     fn merge_first(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
-        self.end_first_at_fault(now)?;
-        let mut todos = Vec::new();
-        let closed: Vec<(WorkNumber, engine::Event)> = {
-            let items = self.standings();
-            (self.works.unsettled())
-                .filter_map(|held| {
-                    let since = held.first_since?;
-                    // default: a flow with a window has its end; one without closes nothing by time.
-                    let late = merge_first::until(&held.flow, since).is_some_and(|until| now >= until);
-                    let value = match late {
-                        true => merge_first::TIMEOUT,
-                        false if self.cannot_merge(&items, held) => merge_first::STOPPED,
-                        false => return None,
-                    };
-                    Some((held.head.number, merge_first::write(&held.flow, value)?))
-                })
-                .collect()
-        };
-        for (number, event) in closed {
-            todos.extend(self.write_first(now, number, event)?);
-        }
-        if self.stopping().is_some() {
-            return Ok(todos);
-        }
-        let opened: Vec<(WorkNumber, engine::Event)> = {
-            let items = self.standings();
-            let mut due: BTreeMap<Option<&str>, (Time, WorkNumber)> = BTreeMap::new();
-            for held in self.works.unsettled() {
-                let project = held.item.project.as_deref();
-                let Some(at) = held.first_due else { continue };
-                if self.cannot_merge(&items, held) || self.first_of(project).is_some() {
-                    continue;
-                }
-                let own = (at, held.head.number);
-                let first = due.entry(project).or_insert(own);
-                *first = own.min(*first);
-            }
-            (due.into_values())
-                .filter_map(|(_, number)| {
-                    let held = self.works.get(&number)?;
-                    Some((number, merge_first::write(&held.flow, merge_first::OPEN)?))
-                })
-                .collect()
-        };
-        for (number, event) in opened {
-            todos.extend(self.write_first(now, number, event)?);
-        }
-        Ok(todos)
-    }
-
-    /// Writes, into each work held at fault while it merged first, that it no longer does, so that its records say when
-    /// that was and it does not go on from the old beginning once the fault is cleared. Nothing more is decided of such a
-    /// work, so the version goes straight into its records. Where the store does not take it, the driver stops: the work
-    /// is as the store gave it, so only a store that fails refuses it, and a window whose end was lost would go on once
-    /// the fault was cleared.
-    fn end_first_at_fault(&mut self, now: Time) -> Result<(), Fault> {
-        let faulted: Vec<WorkNumber> = (self.works.unsettled())
-            .filter(|held| matches!(held.standing, Standing::AtFault(_)))
-            .filter(|held| merge_first::since(&held.flow, &held.work).is_some())
-            .map(|held| held.head.number)
+        let due: Vec<(WorkNumber, engine::Event)> = (self.works.unsettled())
+            .filter(|held| held.leads_due)
+            .filter_map(|held| {
+                let number = held.head.number;
+                Some((number, merge_first::write(&held.flow, merge_first::LEADS)?))
+            })
             .collect();
-        for number in faulted {
-            let Some(change) = self.works.get_mut(&number) else {
-                continue;
-            };
-            let held = &mut *change.held;
-            let Some(event) = merge_first::write(&held.flow, merge_first::STOPPED) else {
-                continue;
-            };
-            let taken = held.taken_for(now, &event);
-            let engine::Event::Wrote {
-                block,
-                by,
-                content,
-                matters,
-                value,
-            } = event
-            else {
-                continue;
-            };
-            let at = engine::write_version(&mut held.work, &block, by, content, matters, value);
-            held.work.moments.push(Moment::of(at, taken));
-            held.revision = next_revision();
-            if let Err(fault) = self.store.save(number, &held.work) {
-                drop(change);
-                let fault = Fault::Store(fault);
-                self.stop(fault.clone(), true);
-                return Err(fault);
-            }
-        }
-        Ok(())
-    }
-
-    /// Writes into the work's block of whether it merges first.
-    fn write_first(&mut self, now: Time, number: WorkNumber, event: engine::Event) -> Result<Vec<Todo>, Fault> {
-        let from = match &event {
-            engine::Event::Wrote { block, .. } => Source::OutsideWrite { block: block.clone() },
-            _ => Source::Slot,
-        };
         let mut todos = Vec::new();
-        self.step_one(now, number, (from, event), false, &mut todos)?;
+        for (number, event) in due {
+            let from = match &event {
+                engine::Event::Wrote { block, .. } => Source::OutsideWrite { block: block.clone() },
+                _ => Source::Slot,
+            };
+            self.step_one(now, number, (from, event), false, &mut todos)?;
+        }
         Ok(todos)
-    }
-
-    /// When the soonest merge-first of a going work runs out.
-    fn next_first_end(&self) -> Option<Time> {
-        (self.works.unsettled())
-            .filter_map(|held| merge_first::until(&held.flow, held.first_since?))
-            .min()
     }
 
     /// The lot the work is in now: the list the driver wrote into it, in the order its commits are made, where that list
@@ -9602,6 +9482,7 @@ impl Brief {
             listable: lot::block_of(&self.flow).is_some() && !may_have_landed,
             waits: self.checking.is_some_and(|checking| checking.waits),
             put_first: self.item.queue_first,
+            leads_since: self.leads_since,
         }
     }
 
@@ -9712,8 +9593,8 @@ impl Held {
                 stalled: false,
                 limited: None,
                 gathered: None,
-                first_since: None,
-                first_due: None,
+                leads_since: None,
+                leads_due: false,
                 turned: Turned::default(),
                 lot: None,
                 lot_at: None,
@@ -9781,8 +9662,8 @@ impl Held {
         self.stalled = false;
         self.limited = None;
         self.gathered = None;
-        self.first_since = None;
-        self.first_due = None;
+        self.leads_since = None;
+        self.leads_due = false;
         self.turned.clear();
         let rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work, Some(&self.item));
         // default: the hold already has its cause. If the records give no readable rounds, the driver has no rounds
@@ -9978,19 +9859,24 @@ impl Held {
         let brief = &self.brief;
         let (number, version, outline) = (brief.head.number, brief.on.version(), brief.on.outline());
         (self.rounds).catch_up(number, version, outline, &self.work, Some(&brief.item))?;
+        let reached = self
+            .on
+            .installed()
+            .then(|| merge_first::reached(&self.flow, &self.work))
+            .flatten();
         if self.on.installed() {
             let brief = &mut self.brief;
-            let firsts = merge_first::block_of(&brief.flow).map(|(block, _)| block);
+            let merge =
+                merge_first::block_of(&brief.flow).map(|(block, _)| merge_first::MergeReading { block, reached });
             let going = brief.standing == Standing::Going;
-            (brief.turned).update(&brief.flow.flow, &self.work, firsts, going);
+            (brief.turned).update(&brief.flow.flow, &self.work, merge.as_ref(), going);
         } else {
             self.turned.clear();
         }
         let going = self.standing == Standing::Going && self.on.installed();
-        self.first_since = going.then(|| merge_first::since(&self.flow, &self.work)).flatten();
-        self.first_due = (going && self.first_since.is_none())
-            .then(|| merge_first::reached(&self.flow, &self.work))
-            .flatten();
+        let leads = going && merge_first::leads(&self.flow, &self.work);
+        self.leads_since = reached.filter(|_| leads);
+        self.leads_due = going && !leads && reached.is_some();
         (self.lot, self.lot_at) = match lot::listed(&self.flow, &self.work)? {
             Some((list, at)) => (Some(list), Some(at)),
             None => (None, None),

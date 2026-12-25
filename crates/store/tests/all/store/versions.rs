@@ -88,6 +88,7 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
                 until: Some(Time(START + 500)),
                 stand: Stand::Holds,
                 first: false,
+                leads_since: None,
             },
             TurnSpan {
                 from: Time(START + 500),
@@ -97,6 +98,7 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
                     passed_over: false,
                 },
                 first: false,
+                leads_since: None,
             },
             TurnSpan {
                 from: Time(START + 800),
@@ -106,6 +108,7 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
                     passed_over: true,
                 },
                 first: false,
+                leads_since: None,
             },
         ]),
         separated: true,
@@ -212,6 +215,7 @@ fn stretches_kept_before_wanting_was_kept_are_read_as_holding() {
         until: until.map(Time),
         stand: Stand::Holds,
         first: false,
+        leads_since: None,
     };
     assert_eq!(
         loaded.kept_time[0].turn,

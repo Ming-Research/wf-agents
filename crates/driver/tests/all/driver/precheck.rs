@@ -25,10 +25,6 @@ fn flow() -> Compiled {
         returns = 2
         calls = 3
         leaves = 3
-        [merge_first]
-        conflicts = 100
-        minutes = 60
-        done = { block = "verdict", value = "yes" }
     "#;
     let early = r#"
         title = "Early"
@@ -84,11 +80,6 @@ fn flow() -> Compiled {
              writes = { text = \"Checked now: {works}. Run ahead: {next}.\", between = \", \" }\n",
         ),
         ("blocks/ahead_run.toml", "shown = true\n"),
-        (
-            "blocks/merge_first.toml",
-            "from = \"merge_first\"\nshown = true\nvalues = [\"open\", \"timeout\", \"stopped\"]\nwrites = { open = \
-             \"First, for {minutes} minutes.\", timeout = \"Out of time.\", stopped = \"Cannot go on.\" }\n",
-        ),
         ("blocks/found.toml", "shown = true\n"),
         ("blocks/verdict.toml", "values = [\"yes\", \"held\"]\n"),
         ("blocks/merged.toml", "shown = true\n"),
@@ -105,7 +96,6 @@ fn flow() -> Compiled {
         driver::precheck::PRECHECK,
         driver::ahead::AHEAD,
         "head",
-        "merge_first",
     ] {
         has.sources.insert(source.to_string());
     }
@@ -369,27 +359,6 @@ fn a_paused_work_whose_check_has_not_begun_gives_up_its_place() {
     pauses(&mut h, b);
     h.hands_in(b, &[("ahead_run", None)]);
     assert_eq!(requests(&h, b), [run(b, &[a]), String::new()]);
-    assert_eq!(requests(&h, c), [run(c, &[a])]);
-}
-
-// The work that merges first is not asked, and the works that wait with it are. Fails where it is asked, or the others
-// wait for it.
-#[test]
-fn the_work_that_merges_first_is_passed_over_for_the_next() {
-    let (mut h, [a, b, c]) = due(0);
-    h.on(
-        b,
-        Event::Wrote {
-            block: "merge_first".into(),
-            by: decide::Outsider::Outside,
-            content: "First, for 60 minutes.".to_string(),
-            matters: true,
-            value: Some("open".to_string()),
-        },
-    );
-    declare(&mut h, 1, false);
-    h.outside("main", "Main is at 2.");
-    assert_eq!(requests(&h, b), Vec::<String>::new());
     assert_eq!(requests(&h, c), [run(c, &[a])]);
 }
 

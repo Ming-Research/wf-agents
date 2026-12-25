@@ -36,7 +36,8 @@ import {
   clock,
   dollars,
   duration,
-  mergesFirstWords,
+  LEADS,
+  LEADS_MARK,
   ranLast,
   runTook,
 } from './words';
@@ -422,12 +423,12 @@ describe('the list of works', () => {
     expect(fault.querySelector('.now')?.className).toContain('now-failed');
   });
 
-  it('says beside its state that a work merges first, and until when', () => {
+  it('says beside its state that a work leads the merge queue', () => {
     const items = fixtureItems();
-    const until = Date.UTC(2026, 10, 9, 15, 30);
-    items.items.find((item) => item.work.number === 46)!.work.mergesFirstUntil = until;
+    items.items.find((item) => item.work.number === 46)!.work.leads = true;
     const page = draw(<WorksTable items={items} />, fixtureSource());
-    expect(page.querySelector('[data-work="46"] .now-first')?.textContent).toBe(mergesFirstWords(until));
+    const mark = page.querySelector<HTMLElement>('[data-work="46"] .now-first');
+    expect([mark?.textContent, mark?.title]).toEqual([LEADS_MARK, LEADS]);
   });
 
   it("says the owner's pause beside its state wherever it holds the work, and the engine's pause by the state alone", () => {

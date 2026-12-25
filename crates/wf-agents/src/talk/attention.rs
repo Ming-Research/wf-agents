@@ -152,18 +152,10 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
         } => {
             return nightly_unknown(project, workflow, reason, *since, now);
         }
-        // Told once, as it begins and as it stops: the words are the flow's.
-        Line::MergesFirst {
-            of,
-            since,
-            words,
-            until,
-        } => {
-            let until = until
-                // default: an end has no time to name.
-                .map_or_else(String::new, |until| format!(" At latest until {}.", utc(until)));
+        // Told once, as it begins: the words are the flow's.
+        Line::Leads { of, since, words } => {
             return format!(
-                "Item {item} \"{title}\", work {work}, {held} ago: {words}{until}",
+                "Item {item} \"{title}\", work {work}, {held} ago: {words}",
                 item = item_number(of.item),
                 title = cut_title(&of.title),
                 work = work_number(of.work),
@@ -1837,30 +1829,24 @@ mod tests {
         assert_eq!(said.matches("Open it?").count(), 1, "{said}");
     }
 
-    // A line of `wait` for what waits on the owner, and the lines of a halt, give the first line of a reason, say it was
-    // cut and where the whole is.
-    // The beginning of a work's merging first says the work, in the flow's words, and the latest time it lasts to; its
-    // end says no time. Fails where the time is left out of the beginning or said of the end.
+    // The line of a work that leads names the work and gives the flow's words, with no time it ends at. Microseconds.
+    // Fails where the work or the words are left out, or something is said after them.
     #[test]
-    fn a_line_of_merging_first_names_the_work_and_the_latest_it_lasts() {
-        let line = |words: &str, until| Line::MergesFirst {
-            of: web::attention::Of {
-                work: 5,
-                item: 40,
-                title: "Greet".to_string(),
+    fn a_line_of_a_work_that_leads_names_the_work_and_gives_the_flows_words() {
+        let words = "Leads the next lot once in the merge queue, holding no work back.";
+        let said = heed(
+            &Line::Leads {
+                of: web::attention::Of {
+                    work: 5,
+                    item: 40,
+                    title: "Greet".to_string(),
+                },
+                since: 0,
+                words: words.to_string(),
             },
-            since: 0,
-            words: words.to_string(),
-            until,
-        };
-        let began = heed(&line("Merges first.", Some(3_600_000)), 0);
-        assert!(began.contains("work W5") && began.contains("Merges first."), "{began}");
-        assert!(
-            began.ends_with(&format!(" At latest until {}.", utc(3_600_000))),
-            "{began}"
+            0,
         );
-        let ended = heed(&line("Cannot go on.", None), 0);
-        assert!(ended.ends_with("Cannot go on."), "{ended}");
+        assert!(said.contains("work W5") && said.ends_with(words), "{said}");
     }
 
     #[test]

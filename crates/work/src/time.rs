@@ -78,9 +78,13 @@ pub struct TurnSpan {
     /// stretches then kept.
     #[serde(default)]
     pub stand: Stand,
-    /// Whether the work merged first of its project then. What was kept before a work could has none.
+    /// Whether the work merged first of its project then and held the others back, as the rule before did: no new
+    /// record says it. What was kept before a work could has none.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub first: bool,
+    /// Since when it had reached the count that makes it lead, where it led then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leads_since: Option<Time>,
 }
 
 /// How a work stands as to the turn of its project.
@@ -98,8 +102,8 @@ pub enum Stand {
         /// Whether the work's own pause holds it, so that another work has the turn before it.
         passed_over: bool,
     },
-    /// The work neither holds the turn nor wants it: a stretch of this is kept only while the work merges first, which
-    /// keeps the turn from the others of its project all the same.
+    /// The work neither holds the turn nor wants it: a stretch of this is read only for a time under the rule before,
+    /// when a work that merged first kept the turn from the others of its project all the same.
     Out,
 }
 

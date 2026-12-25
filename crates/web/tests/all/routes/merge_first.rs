@@ -1,4 +1,4 @@
-//! A work that merges first, as `wait` and the list of items give it.
+//! A work that leads the merge queue, as `wait` and the list of items give it.
 
 use std::sync::Arc;
 
@@ -27,25 +27,24 @@ impl Rounds for Conflicted {
     }
 }
 
-/// The lines of an answer of `wait` that say a work merges first or stopped.
+/// The lines of an answer of `wait` that say a work leads.
 fn merging(answer: &Value) -> Vec<Value> {
     (answer["lines"].as_array().unwrap().iter())
-        .filter(|line| line["kind"] == "mergesFirst")
+        .filter(|line| line["kind"] == "leads")
         .cloned()
         .collect()
 }
 
-// `wait` gives a work's beginning to merge first once, with the latest time it lasts to, and the list of items gives
-// that time with the work. Fails where the line or the time is left out, or the line is given again.
+// `wait` gives a work's coming to lead once, in the flow's words, and the list of items says of the work that it
+// leads. Fails where the line or the mark is left out, or the line is given again.
 #[tokio::test(start_paused = true)]
-async fn wait_gives_a_beginning_of_merging_first_once_and_the_list_the_latest_it_lasts() {
+async fn wait_gives_a_work_coming_to_lead_once_and_the_list_says_it_leads() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let mut carriers = Scripted::new(trial_script()).carriers(&projects());
     carriers.agents = Arc::new(Conflicted);
     let mut source = trial_flow();
-    (source.flow)
-        .push_str("\n[merge_first]\nconflicts = 1\nminutes = 60\ndone = { block = \"ready\", value = \"yes\" }\n");
+    (source.flow).push_str("\n[merge_first]\nconflicts = 1\ndone = { block = \"ready\", value = \"yes\" }\n");
     let source = set(
         source,
         "blocks/ready.toml",
@@ -89,11 +88,13 @@ async fn wait_gives_a_beginning_of_merging_first_once_and_the_list_the_latest_it
     let path = format!("/api/v1/attention?since={}", mark.as_str().unwrap());
     let told = get_json(router, &path).await;
     let [line] = &merging(&told)[..] else {
-        panic!("one line of merging first: {told}");
+        panic!("one line of a work that leads: {told}");
     };
     assert_eq!(line["of"]["work"], json!(2), "{line}");
-    let until = line["since"].as_u64().unwrap() + 60 * 60 * 1000;
-    assert_eq!(line["until"], json!(until), "{line}");
+    assert!(
+        line["words"].as_str().unwrap().contains("holding no work back"),
+        "{line}"
+    );
     let path = format!("/api/v1/attention?since={}", told["mark"].as_str().unwrap());
     let again = get_json(router, &path).await;
     assert_eq!(merging(&again), Vec::<Value>::new(), "{again}");
@@ -101,5 +102,5 @@ async fn wait_gives_a_beginning_of_merging_first_once_and_the_list_the_latest_it
     let item = (listed["items"].as_array().unwrap().iter())
         .find(|item| item["number"] == 2)
         .unwrap_or_else(|| panic!("no item: {listed}"));
-    assert_eq!(item["work"]["mergesFirstUntil"], json!(until), "{item}");
+    assert_eq!(item["work"]["leads"], json!(true), "{item}");
 }

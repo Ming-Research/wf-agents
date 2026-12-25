@@ -18,14 +18,14 @@ fn engineer() -> Compiled {
     compiled(&flow::read(&root().join("engineer")).expect("the engineer's flow is read"))
 }
 
-// The engineer's flow says when a work merges first: after ten conflicts with main once its code review has passed, for
-// at most two hours (research/merge-first.md). Fails where the flow says otherwise or not at all.
+// The engineer's flow says when a work leads the merge queue: after ten conflicts with main once its code review has
+// passed (flow/engineer/flow.toml). Fails where the flow says otherwise or not at all.
 #[test]
-fn the_engineers_flow_merges_first_after_ten_conflicts_once_the_review_has_passed() {
-    let said = engineer().merge_first.expect("the flow says when a work merges first");
+fn the_engineers_flow_leads_after_ten_conflicts_once_the_review_has_passed() {
+    let said = engineer().merge_first.expect("the flow says when a work leads");
     assert_eq!(
-        (said.conflicts, said.minutes, said.done.as_str(), said.value.as_str()),
-        (10, 120, "review_ok", "yes")
+        (said.conflicts, said.done.as_str(), said.value.as_str()),
+        (10, "review_ok", "yes")
     );
 }
 

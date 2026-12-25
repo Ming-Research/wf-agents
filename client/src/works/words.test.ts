@@ -17,7 +17,7 @@ import {
   causeWords,
   clock,
   copiesFailedWords,
-  mergesFirstWords,
+  LEADS,
   costWords,
   dollars,
   duration,
@@ -170,11 +170,8 @@ describe("a work's number and an item's, as the engine writes them", () => {
     expect(waitedWords(turn)).toContain('W7');
   });
 
-  it('says that the holder of the turn merges first, and until when the work that does merges first', () => {
-    const turn: Waited = { kind: 'turn', holder: 7, lot: [7], since: 0, first: true };
-    expect(waitedWords(turn)).toBe('W7, which merges first, to merge');
-    const until = new Date(2027, 10, 9, 15, 30).getTime();
-    expect(mergesFirstWords(until)).toBe('Merges first (until 11-09 15:30 at latest)');
+  it('says that a work that leads holds no work back', () => {
+    expect(LEADS).toBe('Leads the next lot once in the merge queue, holding no work back');
   });
 });
 

@@ -112,15 +112,9 @@ pub struct Attention {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Line {
-    /// A work began to merge before the others of its project, or stopped before it ended, at this time, in the words
-    /// of its flow. Told once, as it comes.
-    MergesFirst {
-        of: Of,
-        since: u64,
-        words: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        until: Option<u64>,
-    },
+    /// A work came to lead the merge queue of its project at this time, in the words of its flow. Told once, as it
+    /// comes.
+    Leads { of: Of, since: u64, words: String },
     /// Keeping the copies has failed in two or more steps in a row, since the first of them: each part of the latest
     /// step that failed, and which parts have failed twice or more. It is about no work.
     Backup {
@@ -636,7 +630,7 @@ impl Line {
                 (21, 0, joined.as_str())
             }
             Line::Requests { of, project, .. } => (22, of.work, project.as_str()),
-            Line::MergesFirst { of, .. } => (25, of.work, ""),
+            Line::Leads { of, .. } => (25, of.work, ""),
             Line::Left { of, question, .. } => (27, of.work, question.as_str()),
         };
         Hash::new().bytes([kind]).num(work).bytes(name.bytes()).finish()
@@ -799,8 +793,8 @@ impl Line {
                     hash.num(waited.item).kind(&waited.why);
                 }
             }
-            // A beginning is told from an end by its words, and each from another by the time it was written.
-            Line::MergesFirst { words, .. } => {
+            // One is told from another by the time it was written.
+            Line::Leads { words, .. } => {
                 hash.text(words);
             }
             // A request made or answered changes how many stand, which is what the overseer acts on.
@@ -835,7 +829,7 @@ impl Line {
             | Line::NightlyUnknown { since, .. }
             | Line::Observed { since, .. }
             | Line::Moved { since, .. }
-            | Line::MergesFirst { since, .. }
+            | Line::Leads { since, .. }
             | Line::Fault { since, .. }
             | Line::Broken { since, .. }
             | Line::Stalled { since, .. }
@@ -1062,11 +1056,10 @@ pub(crate) fn gather(
     for said in driver.merge_first_said_since(from) {
         let item = item_of_work(cache, driver, said.work.0)?;
         gathered.told.push(Told {
-            line: Line::MergesFirst {
+            line: Line::Leads {
                 of: of_item(&item),
                 since: said.at.0,
                 words: said.words,
-                until: said.until.map(|time| time.0),
             },
             came: said.at,
             work: said.work.0,

@@ -362,11 +362,10 @@ fn the_last_cell_whose_act_ends_the_work_has_no_condition() {
 }
 
 #[test]
-fn when_a_work_merges_first_names_a_value_of_a_choice_and_needs_the_data_the_engine_writes() {
+fn when_a_work_leads_names_a_value_of_a_choice_and_needs_the_data_the_engine_writes() {
     let said = |block: &str, value: &str| {
-        let table = format!(
-            "[merge_first]\nconflicts = 1\nminutes = 1\ndone = {{ block = \"{block}\", value = \"{value}\" }}\n\n[limits]"
-        );
+        let table =
+            format!("[merge_first]\nconflicts = 1\ndone = {{ block = \"{block}\", value = \"{value}\" }}\n\n[limits]");
         edit(valid(), "flow.toml", "[limits]", &table)
     };
     let no_data = NoSuchData {

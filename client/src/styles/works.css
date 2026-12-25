@@ -119,9 +119,21 @@
   color: var(--red-text);
 }
 
+.now-paused {
+  flex: none;
+}
+
+/* The mark of a work that leads gives way before the state does: its whole sentence is in its title. */
+.now-first {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .now-paused,
 .now-first {
-  flex: none;
   color: var(--muted);
   font-size: var(--size-label);
   letter-spacing: var(--label-spacing);

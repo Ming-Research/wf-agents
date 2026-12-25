@@ -229,17 +229,15 @@ pub struct FlowDef {
     pub engine_asks_in: Option<String>,
     /// The table of earlier ids, as `flow.toml` writes it.
     pub earlier_ids: Vec<RenumberingFile>,
-    /// When a work of the flow merges first, as `flow.toml` says.
+    /// When a work of the flow leads the merge queue, as `flow.toml` says.
     pub merge_first: Option<MergeFirstFile>,
 }
 
-/// `[merge_first]` of `flow.toml`: when a work that main keeps sending back merges before the others of its project.
+/// `[merge_first]` of `flow.toml`: when a work that main keeps sending back leads the next lot it waits for.
 #[derive(Clone, Debug, Deserialize)]
 pub struct MergeFirstFile {
-    /// How many times main must fail to merge into its branch, after `done`, before it merges first.
+    /// How many times main must fail to merge into its branch, after `done`, before it leads.
     pub conflicts: i64,
-    /// The longest it merges first, in minutes.
-    pub minutes: i64,
     /// The verdict that says its content is done: a block of the flow and the value it says it with.
     pub done: DoneFile,
 }

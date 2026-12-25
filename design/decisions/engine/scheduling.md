@@ -59,14 +59,17 @@ A project's slots may be 0: then no round of its works that takes a slot begins,
 - replaced: At least one slot for each project was on main; the owner changed it, because a project's architect must be able to organise its policy and items while no other work of the project runs, and holds keep a project back whole, the architect included.
 
 ### decision a-work-main-keeps-sending-back-merges-first
-A work main has kept from merging the flow's number of times, its content done, merges first: for a limited time its project begins no lot but of works put first by hand, and pauses no work.
+A work main has kept from merging the flow's number of times, its content done, leads the next lot it waits for, after works put first by hand; it holds no work back.
+- replaced: No other work of its project beginning a lot, for a limited time, but those put first by hand, was on main; the architect changed it for the owner, because the queue stood empty while such a work was not in it, 37 minutes with 10 works waiting (data: `research/merge-first.md`).
+- rejected: an agent proposed holding the others only once the work is in the queue, and checking it alone; the architect rejected it for the owner, because the others would wait one whole check more each time it came, and the holding and its time limit would stay to be kept.
+- rejected: an agent proposed holding back only the works that conflict with it in text; the architect rejected it for the owner, because the engine would need trial merges, and merging speed comes first.
 - replaced: The overseer closing every item and opening that one by hand was on main; the owner changed it, because works with no conflict with it stopped for nothing, as they would were the whole engine paused.
 - rejected: the owner proposed also trying it against each unmerged work and pausing those that conflict; the owner rejected it, because the others would lose progress and the engine would need a mechanism to try and pause, though their later conflict may then be larger.
 - rejected: an agent proposed that works wait for one another at any conflict; the owner rejected it, because 27 works running together would fall to about 14, and most conflicts happen once and are cheap (data: `research/merge-first.md`).
 - rejected: an agent proposed telling engineers ahead which works collide in which file; the owner rejected it, because they change what they must anyway, so only tokens would be spent.
 
 ### decision a-project-checks-and-merges-a-lot-at-a-time
-A project checks and merges up to `lot_most` works, those put first by hand, then by waiting, or one merging first alone; one held or closed in the queue goes on, one the engine paused gives up.
+A project checks and merges up to `lot_most` works, those put first by hand, then those that lead, then by waiting; one held or closed in the queue goes on, one the engine paused gives up.
 - rejected: an agent proposed that a work put on hold leave the check and merge queue at once, while one out of the running scope merges; the owner rejected it, because the two rules would differ, and the other works of its lot would be listed and checked again, one more check of 8 to 9 minutes.
 - replaced: One work of a project at a time at the cells that take the turn was on main; the owner changed it, because each check and merge takes 8 to 9 minutes, so a project merged at most about 7 works an hour however many slots ran.
 - rejected: an agent proposed naming the works checked together a train, as GitLab's merge train; the owner rejected it, because a merge train usually means a queue run ahead of time, which was decided against, and it would be taken for one.
@@ -78,8 +81,8 @@ A project checks and merges up to `lot_most` works, those put first by hand, the
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.
 
 ### decision a-work-put-first-by-hand-leads-the-next-lot
-The owner or the overseer may put an item's work first in the queue by command: the next lot lists it first, ahead of a merge-first work, and a lot being checked goes on.
-- rejected: an agent proposed that the work put first be checked alone, as a work merging first is; the architect rejected it for the owner, because the other waiting works would then wait one whole check more.
+The owner or the overseer may put an item's work first in the queue by command: the next lot lists it first, ahead of a work that leads, and a lot being checked goes on.
+- rejected: an agent proposed that the work put first be checked alone, as a work merging first then was; the architect rejected it for the owner, because the other waiting works would then wait one whole check more.
 
 ### decision whose-turn-it-is-is-read-once
 The driver works out once, from the project's works, which lot has the turn and since when a work has wanted it; the walk, what holds a run back, the page and the time bar read that one.

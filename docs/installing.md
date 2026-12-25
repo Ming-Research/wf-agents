@@ -337,7 +337,7 @@ work's first merge check starts; after that it lets such a hold go by answering 
   overseer set it by this command; the item's window shows it and has no control for it, and the project's architect
   has no act for it. A lot already being checked goes on, and the next list names the work first, before the works
   that wait longer, once it has come to its check: it passes every check and review as any work does. It also goes
-  ahead of a work that merges first (below), and the two are not listed together.
+  ahead of a work that leads the queue (below), which is listed behind it.
 
 A login account is run in the login directory of its own program, which is `logins/<name>/`, and removing it deletes
 that directory. A Codex login directory that holds a guide (`AGENTS.md`, `AGENTS.override.md`) or a file of hooks
@@ -537,12 +537,11 @@ lot and waits for a list of its own. The works of a lot are checked together: wh
 while another work of the lot is past its own, the engine writes the same list into each work again, which checks every
 work of the lot again.
 
-Where the flow has a `[merge_first]` table, a work that main keeps sending back merges first: once its content is done
-and main has failed to merge into its branch the table's number of times, no other work of the project but one put first
-in the queue begins a lot until it has merged, the table's time is over, or it cannot go on: the engine paused it, it is at a limit that only a person
-lets it past, or it is on hold or out of the running scope while not in the queue. A wait for the owner's answer does
-not end it. The lot that has the turn finishes. One work of a project
-merges first at a time.
+Where the flow has a `[merge_first]` table, a work that main keeps sending back leads the merge queue: once its content
+is done and main has failed to merge into its branch the table's number of times, it heads the next lot it waits for,
+after works put first by hand, with the other waiting works behind it. It holds no work back: while it is not waiting for
+the turn, the others are checked and merged as usual. Of several such works, the one that reached the number first comes
+first. The lot that has the turn finishes.
 
 A normal stop and a close of the running scope let works already in line finish their checks and merge into main. A
 work that needs an agent or a person gives way. No check or approval is skipped. A work paused by the engine releases

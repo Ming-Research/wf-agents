@@ -13,6 +13,7 @@ fn holds(number: u64, from: u64, list: Option<&[u64]>) -> Stands {
         listable: true,
         waits: false,
         put_first: false,
+        leads_since: None,
     }
 }
 
@@ -30,6 +31,7 @@ fn wants(number: u64, since: u64, paused: bool) -> Stands {
         listable: true,
         waits: false,
         put_first: false,
+        leads_since: None,
     }
 }
 
@@ -50,11 +52,11 @@ fn with_no_holder_the_works_that_have_wanted_the_turn_longest_make_the_lot() {
         wants(1, 50, true),
         wants(5, 200, false),
     ];
-    assert_eq!(choose(&works, 3, None), Some(numbers(&[2, 3, 5])));
-    assert_eq!(choose(&works, 1, None), Some(numbers(&[2])));
-    assert_eq!(choose(&works, 9, None), Some(numbers(&[2, 3, 5, 4])));
-    assert_eq!(choose(&[wants(1, 50, true)], 3, None), None);
-    assert_eq!(choose(&[], 3, None), None);
+    assert_eq!(choose(&works, 3), Some(numbers(&[2, 3, 5])));
+    assert_eq!(choose(&works, 1), Some(numbers(&[2])));
+    assert_eq!(choose(&works, 9), Some(numbers(&[2, 3, 5, 4])));
+    assert_eq!(choose(&[wants(1, 50, true)], 3), None);
+    assert_eq!(choose(&[], 3), None);
 }
 
 // A lot whose works all hold the turn, have landed, or want it to begin their check stands as written, and a work that
@@ -69,10 +71,10 @@ fn a_lot_that_stands_takes_in_no_work_that_comes_to_want_the_turn() {
     let mut to_begin = wants(2, 5, false);
     to_begin.list = Some(numbers(lot));
     let works = [holds(3, 10, Some(lot)), landed, to_begin, wants(9, 1, false)];
-    assert_eq!(choose(&works, 5, None), Some(numbers(lot)));
+    assert_eq!(choose(&works, 5), Some(numbers(lot)));
     // A work that holds the turn alone, with no list written into it, as one that held it before lots, is a lot of one.
     assert_eq!(
-        choose(&[holds(7, 10, None), wants(9, 1, false)], 3, None),
+        choose(&[holds(7, 10, None), wants(9, 1, false)], 3),
         Some(numbers(&[7]))
     );
 }
@@ -93,7 +95,7 @@ fn a_lot_a_work_leaves_is_made_anew_of_those_that_stay_and_the_longest_waiting()
         wants(8, 40, false),
         wants(9, 30, false),
     ];
-    assert_eq!(choose(&works, 3, None), Some(numbers(&[3, 2, 9])));
+    assert_eq!(choose(&works, 3), Some(numbers(&[3, 2, 9])));
     let mut paused = wants(1, 5, true);
     paused.list = Some(numbers(lot));
     let works = [
@@ -102,7 +104,7 @@ fn a_lot_a_work_leaves_is_made_anew_of_those_that_stay_and_the_longest_waiting()
         holds(2, 10, Some(lot)),
         wants(8, 40, false),
     ];
-    assert_eq!(choose(&works, 4, None), Some(numbers(&[3, 2, 8])));
+    assert_eq!(choose(&works, 4), Some(numbers(&[3, 2, 8])));
 }
 
 // A work whose check left its lot, as it does not merge onto the works before it, waits for a list of its own: it is
@@ -120,13 +122,13 @@ fn a_work_that_left_its_lot_is_listed_only_once_no_work_of_that_list_holds_the_t
         holds(3, 10, Some(lot)),
         wants(9, 50, false),
     ];
-    assert_eq!(choose(&works, 3, None), Some(numbers(&[1, 3, 9])));
+    assert_eq!(choose(&works, 3), Some(numbers(&[1, 3, 9])));
     // The work before it was sent back, and the one after it landed: none of its list holds the turn.
     let mut landed = holds(3, 10, Some(lot));
     landed.stood = None;
     landed.landed = true;
     let works = [anew, landed, wants(9, 50, false)];
-    assert_eq!(choose(&works, 3, None), Some(numbers(&[2, 9])));
+    assert_eq!(choose(&works, 3), Some(numbers(&[2, 9])));
 }
 
 // Works that hold the turn and are not in the list of the first of them to hold it, as after a list was kept from them
@@ -135,8 +137,8 @@ fn a_work_that_left_its_lot_is_listed_only_once_no_work_of_that_list_holds_the_t
 #[test]
 fn every_work_that_holds_the_turn_is_in_the_lot() {
     let works = [holds(1, 10, Some(&[1])), holds(2, 20, None), wants(3, 5, false)];
-    assert_eq!(choose(&works, 3, None), Some(numbers(&[1, 2, 3])));
-    assert_eq!(choose(&works, 1, None), Some(numbers(&[1, 2])));
+    assert_eq!(choose(&works, 3), Some(numbers(&[1, 2, 3])));
+    assert_eq!(choose(&works, 1), Some(numbers(&[1, 2])));
 }
 
 // A work whose flow has no block of the lot cannot be listed with others, and takes the turn alone: where it has waited
@@ -150,28 +152,12 @@ fn a_work_that_cannot_be_listed_takes_the_turn_alone_and_keeps_its_place() {
         ..stands
     };
     let first = [alone(wants(1, 100, false)), wants(2, 200, false), wants(3, 300, false)];
-    assert_eq!(choose(&first, 3, None), Some(numbers(&[1])));
+    assert_eq!(choose(&first, 3), Some(numbers(&[1])));
     let between = [wants(1, 100, false), alone(wants(2, 200, false)), wants(3, 300, false)];
-    assert_eq!(choose(&between, 3, None), Some(numbers(&[1])));
+    assert_eq!(choose(&between, 3), Some(numbers(&[1])));
     // Once the work before it has landed, it holds the turn alone, and no other is put in with it.
     let holding = [alone(holds(2, 400, None)), wants(3, 300, false), wants(4, 500, false)];
-    assert_eq!(choose(&holding, 3, None), Some(numbers(&[2])));
-}
-
-// While a work merges first a lot gains no other work: the lot that has the turn goes on and is not filled up where a
-// work leaves it, and the next lot is that work alone, or none while it does not want the turn. Fails where the lot is
-// filled up, from the first work or from another that waits, or another work is given the turn.
-#[test]
-fn while_a_work_merges_first_no_lot_gains_another() {
-    let first = Some(WorkNumber(8));
-    let lot: &[u64] = &[3, 1];
-    let mut left = holds(1, 10, Some(lot));
-    left.stood = None;
-    let works = [holds(3, 10, Some(lot)), left, wants(8, 40, false), wants(9, 30, false)];
-    assert_eq!(choose(&works, 3, first), Some(numbers(&[3])));
-    let works = [wants(8, 40, false), wants(9, 30, false)];
-    assert_eq!(choose(&works, 3, first), Some(numbers(&[8])));
-    assert_eq!(choose(&[wants(9, 30, false)], 3, first), None);
+    assert_eq!(choose(&holding, 3), Some(numbers(&[2])));
 }
 
 // The works before a lot's first failing one merge while that one and the work after it are in the lot still. As the
@@ -192,19 +178,19 @@ fn a_list_stands_while_works_of_it_merge_unless_the_one_that_leaves_has_a_merge_
     };
     let after = holds(4, 10, Some(lot));
     let works = [merging(1), merging(2), left(3), after.clone()];
-    assert_eq!(choose(&works, 4, None), Some(numbers(lot)));
+    assert_eq!(choose(&works, 4), Some(numbers(lot)));
     let landed = |number| Stands {
         stood: None,
         landed: true,
         ..holds(number, 10, Some(lot))
     };
     let works = [landed(1), landed(2), left(3), after];
-    assert_eq!(choose(&works, 4, None), Some(numbers(&[4])));
+    assert_eq!(choose(&works, 4), Some(numbers(&[4])));
     let paused = Stands {
         listable: false,
         ..left(2)
     };
-    assert_eq!(choose(&[merging(1), paused], 4, None), Some(numbers(&[1])));
+    assert_eq!(choose(&[merging(1), paused], 4), Some(numbers(&[1])));
 }
 
 /// The same work, its item put first in the queue.
@@ -227,8 +213,8 @@ fn a_work_put_first_leads_the_lot_and_the_others_fill_it() {
         put_first(wants(4, 300, false)),
         put_first(wants(5, 50, true)),
     ];
-    assert_eq!(choose(&works, 3, None), Some(numbers(&[4, 3, 1])));
-    assert_eq!(choose(&works, 1, None), Some(numbers(&[4])));
+    assert_eq!(choose(&works, 3), Some(numbers(&[4, 3, 1])));
+    assert_eq!(choose(&works, 1), Some(numbers(&[4])));
 }
 
 // A lot that holds the turn stands as written, whatever is put first meanwhile; made anew, it has the works put first
@@ -241,41 +227,72 @@ fn a_work_put_first_waits_for_the_lot_that_holds_the_turn_and_leads_the_next_lis
         holds(2, 10, Some(&[1, 2])),
         put_first(wants(3, 300, false)),
     ];
-    assert_eq!(choose(&standing, 3, None), Some(numbers(&[1, 2])));
+    assert_eq!(choose(&standing, 3), Some(numbers(&[1, 2])));
     // The second left the lot, so that the list is made anew.
     let anew = [holds(1, 10, Some(&[1, 2])), put_first(wants(3, 300, false))];
-    assert_eq!(choose(&anew, 3, None), Some(numbers(&[3, 1])));
+    assert_eq!(choose(&anew, 3), Some(numbers(&[3, 1])));
     // A lot already as long as the project lets it be keeps its works, and the marked one leads the next.
-    assert_eq!(choose(&anew, 1, None), Some(numbers(&[1])));
-    assert_eq!(following(&standing, &numbers(&[1, 2]), 3, None), numbers(&[3]));
+    assert_eq!(choose(&anew, 1), Some(numbers(&[1])));
+    assert_eq!(following(&standing, &numbers(&[1, 2]), 3), numbers(&[3]));
 }
 
-// While a work merges first, a work put first goes ahead of it, and it is not listed with that work; a work put first
-// that cannot be let in now, as it does not want the turn, is paused, or waits for a list of its own, leaves the
-// merging work its turn. Fails where the mark waits for the merging work, or an unfit marked work sets its turn aside.
+/// The same work, which reached the count that makes it lead at this time.
+fn leads(reached: u64, stands: Stands) -> Stands {
+    Stands {
+        leads_since: Some(Time(reached)),
+        ..stands
+    }
+}
+
+// A work that leads is listed ahead of those that have wanted the turn longer, and the others fill the lot behind it up
+// to the project's size. While it does not want the turn, or its own pause passes it over, it keeps no work from a lot.
+// Fails where the lot holds it alone, or waits for it.
 #[test]
-fn a_work_put_first_goes_ahead_of_the_work_that_merges_first() {
-    let merging = wants(1, 100, false);
-    let first = Some(WorkNumber(1));
-    let marked = put_first(wants(2, 300, false));
-    let works = [merging.clone(), marked.clone(), wants(3, 200, false)];
-    assert_eq!(choose(&works, 3, first), Some(numbers(&[2])));
-    assert_eq!(following(&works, &numbers(&[9]), 3, first), numbers(&[2]));
+fn a_work_that_leads_heads_the_lot_and_the_others_fill_it() {
+    let leading = leads(50, wants(8, 400, false));
+    let works = [wants(1, 100, false), wants(2, 200, false), leading.clone()];
+    assert_eq!(choose(&works, 3), Some(numbers(&[8, 1, 2])));
+    assert_eq!(choose(&works, 2), Some(numbers(&[8, 1])));
     let not_wanting = Stands {
         stood: None,
-        ..marked.clone()
+        ..leading.clone()
     };
-    let paused = put_first(wants(2, 300, true));
+    let paused = leads(50, wants(8, 400, true));
     for unfit in [not_wanting, paused] {
-        let works = [merging.clone(), unfit, wants(3, 200, false)];
-        assert_eq!(choose(&works, 3, first), Some(numbers(&[1])));
+        let works = [wants(1, 100, false), wants(2, 200, false), unfit];
+        assert_eq!(choose(&works, 3), Some(numbers(&[1, 2])));
     }
-    // One that left the lot of the work that holds the turn waits for that work, and no other comes in.
-    let left = Stands {
-        list: Some(numbers(&[9, 2])),
-        anew: true,
-        ..marked
-    };
-    let works = [holds(9, 10, Some(&[9])), merging, left];
-    assert_eq!(choose(&works, 3, first), Some(numbers(&[9])));
+}
+
+// A work put first by hand is listed ahead of one that leads, and of two that lead the one that reached the count first
+// is listed first, whichever has waited longer. Fails where the order is by the time wanted, or the hand's mark does
+// not come first.
+#[test]
+fn put_first_goes_ahead_of_leading_and_the_work_that_reached_the_count_first_ahead_of_the_other() {
+    let works = [
+        leads(90, wants(1, 100, false)),
+        leads(80, wants(2, 300, false)),
+        put_first(wants(3, 400, false)),
+        wants(4, 50, false),
+    ];
+    assert_eq!(choose(&works, 4), Some(numbers(&[3, 2, 1, 4])));
+}
+
+// A lot that holds the turn stands as written though a work that leads arrives; that work heads the next, and a list
+// made anew has it ahead of the works that stay. Fails where the lot under its check is rewritten, or the leading work
+// is put behind them.
+#[test]
+fn a_work_that_leads_waits_for_the_lot_that_holds_the_turn_and_heads_the_next_list() {
+    let lot: &[u64] = &[1, 2];
+    let standing = [
+        holds(1, 10, Some(lot)),
+        holds(2, 10, Some(lot)),
+        leads(50, wants(3, 300, false)),
+        wants(4, 100, false),
+    ];
+    assert_eq!(choose(&standing, 3), Some(numbers(lot)));
+    assert_eq!(following(&standing, &numbers(lot), 3), numbers(&[3, 4]));
+    // The second left the lot, so that the list is made anew.
+    let anew = [holds(1, 10, Some(lot)), leads(50, wants(3, 300, false))];
+    assert_eq!(choose(&anew, 3), Some(numbers(&[3, 1])));
 }

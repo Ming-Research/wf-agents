@@ -256,6 +256,8 @@ pub(crate) struct Stands {
     pub waits: bool,
     /// Whether its item is put first in the queue ([`store::Item::queue_first`]).
     pub put_first: bool,
+    /// Since when main has kept it out for the time that makes it lead, where it leads ([`crate::merge_first`]).
+    pub leads_since: Option<Time>,
 }
 
 /// A work that waits for the turn, as the order of the queue reads it ([`queue`]).
@@ -265,18 +267,22 @@ pub(crate) struct Waiting {
     /// Since when it has wanted the turn.
     pub since: Time,
     pub put_first: bool,
+    /// Since when it reached the count that makes it lead, where it leads.
+    pub leads_since: Option<Time>,
+}
+
+/// Where a work stands in the order of the queue before the time it has wanted the turn: those put first by hand, then
+/// those that lead, the one that reached the count first ahead, then the others.
+fn rank(put_first: bool, leads_since: Option<Time>) -> (bool, bool, Option<Time>) {
+    (!put_first, leads_since.is_none(), leads_since)
 }
 
 /// The order in which the works that wait for the turn are let in, which the choice of the lot ([`choose`]) and the
-/// reading of whose turn it was ([`crate::turn::whose`]) share: those put first ahead of the others, then those that
-/// have wanted it longest, the lower number first where two began to want it at one time. While a work merges first
-/// (`first`), only those put first are let in, or with none of them that work alone.
-pub(crate) fn queue(mut waiting: Vec<Waiting>, first: Option<WorkNumber>) -> Vec<Waiting> {
-    waiting.sort_by_key(|w| (!w.put_first, w.since, w.number));
-    if let Some(first) = first {
-        let put_first = waiting.iter().any(|w| w.put_first);
-        waiting.retain(|w| if put_first { w.put_first } else { w.number == first });
-    }
+/// reading of whose turn it was ([`crate::turn::whose`]) share: those put first by hand, then those that lead
+/// ([`crate::merge_first`]), then those that have wanted it longest, the lower number first where two began to want it
+/// at one time.
+pub(crate) fn queue(mut waiting: Vec<Waiting>) -> Vec<Waiting> {
+    waiting.sort_by_key(|w| (rank(w.put_first, w.leads_since), w.since, w.number));
     waiting
 }
 
@@ -306,12 +312,10 @@ impl Stands {
 /// verdict held does once it has handed in while the others hand in theirs; and every work that holds the turn is named
 /// in it. Otherwise, as where a work of it was sent back, paused, cancelled or left the lot, the list is made anew: the
 /// works of it that stay, in its order, then any other work that holds the turn, then those waiting in the order of the
-/// queue ([`queue`]), up to `most`; in the list so made the works put first then lead. A work its own pause holds is
+/// queue ([`queue`]), up to `most`; in the list so made the works put first come first, then those that lead, so that
+/// their commits are made under the others' and can land though a work behind them fails. A work its own pause holds is
 /// passed over; so is one that left a lot and waits for a list of its own while a work that lot named holds the turn,
-/// so that it is put in no lot with the works it did not merge onto before they have landed or left. While a work merges
-/// first (`first`), a lot gains no work but those put first: the lot that has the turn otherwise stays or loses works,
-/// and the next is that work alone, or none while it does not want the turn, unless works put first wait, which then
-/// make it without that work. A work that cannot
+/// so that it is put in no lot with the works it did not merge onto before they have landed or left. A work that cannot
 /// be listed with others makes a lot of its own: none is put in a lot with it, and where it has waited longer than the
 /// next work to be put in, the filling stops at it, so that it keeps its place and takes the turn alone next.
 ///
@@ -320,7 +324,7 @@ impl Stands {
 /// name works that merge and give no round of its check, which the others' rounds would wait for. A work that leaves
 /// with a merge request of its own that may be on main, as one of a push with no answer that the engine then pauses, is
 /// not such an other: the list is made anew without it, so that the merge of those left does not wait for it.
-pub(crate) fn choose(works: &[Stands], most: usize, first: Option<WorkNumber>) -> Option<Vec<WorkNumber>> {
+pub(crate) fn choose(works: &[Stands], most: usize) -> Option<Vec<WorkNumber>> {
     let of = |number: WorkNumber| works.iter().find(|w| w.number == number);
     let listable = |number: WorkNumber| of(number).is_none_or(|w| w.listable);
     let holds = |number: WorkNumber| of(number).is_some_and(Stands::holds);
@@ -362,35 +366,28 @@ pub(crate) fn choose(works: &[Stands], most: usize, first: Option<WorkNumber>) -
                 number: w.number,
                 since: w.wanting()?,
                 put_first: w.put_first,
+                leads_since: w.leads_since,
             })
         })
         .collect();
-    for Waiting { number, put_first, .. } in queue(waiting, first) {
-        // The work that merges first joins no lot that holds other works.
-        if first == Some(number) && !put_first && !lot.is_empty() {
-            continue;
-        }
+    for Waiting { number, .. } in queue(waiting) {
         let alone = !listable(number) || lot.iter().any(|n| !listable(*n));
         if lot.len() >= most || (alone && !lot.is_empty()) {
             break;
         }
         lot.push(number);
     }
-    // A list made anew is checked anew, so the works put first can lead it: each then lands though a later one fails.
-    lot.sort_by_key(|n| !of(*n).is_some_and(|w| w.put_first));
+    // A list made anew is checked anew, so the works put first and those that lead can come first in it: each then lands
+    // though a later one fails.
+    // default: a work the choice reads nothing of is neither put first nor leads.
+    lot.sort_by_key(|n| of(*n).map_or(rank(false, None), |w| rank(w.put_first, w.leads_since)));
     (!lot.is_empty()).then_some(lot)
 }
 
 /// The lot that would have the turn after `turn`, the lot that has it, of the works of its project that stand so: the
 /// lot [`choose`] makes of the other works, none of which holds the turn; none where no other wants it. A work that
-/// left a lot `turn` still names a work of is in no lot until that work has landed or left, as [`choose`] says. While a
-/// work merges first (`first`) that `turn` does not name, the next lot is that work alone.
-pub(crate) fn following(
-    works: &[Stands],
-    turn: &[WorkNumber],
-    most: usize,
-    first: Option<WorkNumber>,
-) -> Vec<WorkNumber> {
+/// left a lot `turn` still names a work of is in no lot until that work has landed or left, as [`choose`] says.
+pub(crate) fn following(works: &[Stands], turn: &[WorkNumber], most: usize) -> Vec<WorkNumber> {
     let waiting: Vec<Stands> = (works.iter())
         .filter(|w| !turn.contains(&w.number) && !w.holds())
         .filter(|w| {
@@ -402,7 +399,7 @@ pub(crate) fn following(
         .cloned()
         .collect();
     // default: no work waits for the turn, so no lot follows.
-    choose(&waiting, most, first.filter(|first| !turn.contains(first))).unwrap_or_default()
+    choose(&waiting, most).unwrap_or_default()
 }
 
 #[cfg(test)]

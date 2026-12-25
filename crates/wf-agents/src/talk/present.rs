@@ -18,11 +18,14 @@ pub(super) fn now(now: &Now, item: u64, fit: Fit) -> String {
 /// The current state in `show`, where the pause's maker and the waits in its summary have their own lines.
 pub(super) fn now_for_show(s: &Summary, fit: Fit) -> String {
     let stands = stands_for_show(s, fit);
-    match s.merges_first_until {
-        Some(until) => format!("{stands}; merges first (until {} at latest)", utc(until)),
-        None => stands,
+    match s.leads {
+        true => format!("{stands}; {LEADS}"),
+        false => stands,
     }
 }
+
+/// What `show` says of a work that leads the merge queue of its project.
+const LEADS: &str = "leads the next lot once in the merge queue, holding no work back";
 
 fn stands_for_show(s: &Summary, fit: Fit) -> String {
     let naming = if s.paused.is_some() {
@@ -337,12 +340,6 @@ fn waited(waited: &Waited, fit: Fit) -> String {
         ),
         Waited::Slot {} => "a free slot".to_string(),
         Waited::Answer { question } => format!("the owner to answer the question {question}"),
-        Waited::Turn {
-            holder, first: true, ..
-        } => {
-            let holder = work_number(*holder);
-            format!("work {holder}, which merges first, to merge")
-        }
         Waited::Turn { holder, lot, .. } => match lot.as_slice() {
             [] | [_] => {
                 let holder = work_number(*holder);
@@ -875,30 +872,15 @@ mod tests {
         );
     }
 
-    // A work that waits for one that merges first says so. Fails where it is said as an ordinary turn.
+    // `show` says of a work that leads that it does and holds no work back, with no time it ends at. Fails where the
+    // words are left out.
     #[test]
-    fn a_wait_for_a_work_that_merges_first_says_so() {
-        let waited_for = Waited::Turn {
-            holder: 7,
-            lot: vec![7],
-            since: 0,
-            first: true,
-        };
-        assert_eq!(
-            waited(&waited_for, Fit::Excerpt(7)),
-            "work W7, which merges first, to merge"
-        );
-    }
-
-    // `show` says of a work that merges first that it does, and the latest it lasts to. Fails where the words are left
-    // out.
-    #[test]
-    fn show_says_that_a_work_merges_first_and_until_when() {
+    fn show_says_that_a_work_leads_the_merge_queue_and_holds_no_work_back() {
         let mut work = item(1, false, &[], &[]).work;
-        work.merges_first_until = Some(3_600_000);
+        work.leads = true;
         let said = now_for_show(&work, Fit::Excerpt(7));
         assert!(
-            said.ends_with(&format!("; merges first (until {} at latest)", utc(3_600_000))),
+            said.ends_with("; leads the next lot once in the merge queue, holding no work back"),
             "{said}"
         );
     }
@@ -912,7 +894,6 @@ mod tests {
                 holder: 7,
                 lot: lot.to_vec(),
                 since: 0,
-                first: false,
             };
             waited(&waited_for, Fit::Excerpt(7))
         };

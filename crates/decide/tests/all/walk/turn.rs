@@ -12,11 +12,7 @@ use decide::{Gathers, Room, Test, TestKind, TurnWait, comes_to_turn, decide_in, 
 use super::*;
 
 /// What keeps the work from the turn: work 2 has it, and this work has wanted it since 700.
-const THEIRS: TurnWait = TurnWait {
-    holder: 2,
-    since: 700,
-    first: false,
-};
+const THEIRS: TurnWait = TurnWait { holder: 2, since: 700 };
 
 /// Another work of the project holds the turn, a slot free.
 const NOT_OURS: Room = Room {

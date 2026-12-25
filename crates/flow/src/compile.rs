@@ -54,7 +54,7 @@ pub struct Compiled {
     pub groups: BTreeMap<String, Vec<String>>,
     /// The limits of the flow as a whole.
     pub limits: Limits,
-    /// When a work of the flow merges first; none where none does.
+    /// When a work of the flow leads the merge queue; none where none does.
     pub merge_first: Option<MergeFirst>,
     /// What the engine says to the owner of why a work waits on them and why it paused a work, as the file beside the
     /// flows says it ([`crate::agents::WAITS_FILE`]); every text empty where there is no such file, a flow the engine
@@ -277,16 +277,14 @@ pub struct Line {
     pub entry_kinds: Vec<String>,
 }
 
-/// The source of the block the engine writes of whether a work merges first.
+/// The source of the block the engine writes of whether a work leads the merge queue.
 pub const MERGE_FIRST: &str = "merge_first";
 
-/// When a work that main keeps sending back merges before the others of its project.
+/// When a work that main keeps sending back leads the merge queue of its project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeFirst {
-    /// How many times main must fail to merge into its branch, after the verdict, before it merges first.
+    /// How many times main must fail to merge into its branch, after the verdict, before it leads.
     pub conflicts: u32,
-    /// The longest it merges first, in minutes.
-    pub minutes: u32,
     /// The verdict that says its content is done: this block, saying `value`.
     pub done: BlockId,
     pub value: String,
@@ -2364,19 +2362,15 @@ impl<'a> Definition<'a> {
         }
     }
 
-    /// When a work merges first, as `flow.toml` says, with the faults of what it names: a verdict the flow declares, by
+    /// When a work leads the merge queue, as `flow.toml` says, with the faults of what it names: a verdict the flow declares, by
     /// a value it offers, and a block the engine writes.
     fn merge_first(&self, faults: &mut Vec<Fault>) -> Option<MergeFirst> {
         let said = self.flow.merge_first.as_ref()?;
-        let mut limit = |field: &str, value: i64| {
-            // default: as the flow's other limits, 0 only after its fault, and a flow with a fault is no flow.
-            count(value).unwrap_or_else(|what| {
-                faults.push(fault(FLOW_FILE, field, what));
-                0
-            })
-        };
-        let conflicts = limit("merge_first.conflicts", said.conflicts);
-        let minutes = limit("merge_first.minutes", said.minutes);
+        // default: as the flow's other limits, 0 only after its fault, and a flow with a fault is no flow.
+        let conflicts = count(said.conflicts).unwrap_or_else(|what| {
+            faults.push(fault(FLOW_FILE, "merge_first.conflicts", what));
+            0
+        });
         let done = &said.done;
         let wrong = match self.flow.blocks.get(&done.block) {
             None => Some(FaultKind::NoSuchBlock {
@@ -2402,7 +2396,6 @@ impl<'a> Definition<'a> {
         }
         Some(MergeFirst {
             conflicts,
-            minutes,
             done: BlockId(done.block.clone()),
             value: done.value.clone(),
         })

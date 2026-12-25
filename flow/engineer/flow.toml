@@ -45,11 +45,11 @@ plan = ["plan_owner", "plan_agent", "acceptance"]
 change = ["code", "title", "evidence", "tests", "head", "work_result", "completion_submission"]
 
 # A work whose content its code review has passed and that main has then kept from merging into its branch `conflicts`
-# times merges before every other work of its project, for at most `minutes`; `done` is the verdict that says its content
-# is done. `conflicts` and `done` rest on `research/merge-first.md`; `minutes` is chosen, not measured.
+# times leads the next lot it waits for, after works put first by hand, and holds no work back; `done` is the verdict
+# that says its content is done. `done` rests on `research/merge-first.md`. `conflicts` is kept from the rule before,
+# which held the other works back and chose it for what that cost them; it has not been weighed again.
 [merge_first]
 conflicts = 10
-minutes = 120
 done = { block = "review_ok", value = "yes" }
 
 # `runs` is how many times in a row one cell may send a cell back: the work waits for the owner at the send that makes
