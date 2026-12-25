@@ -79,11 +79,13 @@ describe("the Settings view's accounts", () => {
     expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Ceiling', 'Resets', 'Open to moves', '']);
     expect(rows.map((r) => cell(r, 1).querySelector('.mono')?.textContent)).toEqual(['work', 'home', 'old']);
     expect(rows.map((r) => cell(r, 2).textContent)).toEqual(['claude', 'claude', 'claude']);
-    // The account in use is a button that says so and can be pressed to check it; the others say Use.
+    // The account in use is a button that says so and cannot be pressed, so that it is greyed; the others say Use.
     const inUse = useOf(rows[0]);
-    expect([inUse.textContent, inUse.disabled, inUse.classList.contains('button-taken')]).toEqual(['In use', false, false]);
-    expect(inUse.title).toBe(
-      'The agents run under work. Press to check it now with a short request: if it can run, waiting rounds start; if it is still at a limit, they wait for its reset; a usage ceiling still holds',
+    expect([inUse.textContent, inUse.disabled]).toEqual(['In use', true]);
+    expect(inUse.title).toBe('The agents run under work');
+    // Checking it is a button of its own, at the end of its row.
+    expect(button(rows[0], 'Check').title).toBe(
+      'Check work now with a short request: if it can run, waiting rounds start; if it is still at a limit, they wait for its reset; a usage ceiling still holds',
     );
     expect(useOf(rows[2]).textContent).toBe('Use');
     expect(useOf(rows[2]).disabled).toBe(false);
@@ -120,7 +122,7 @@ describe("the Settings view's accounts", () => {
     expect(page.textContent).not.toContain('Said by the service');
     expect(page.textContent).not.toContain('No account is');
     // Remove: none on the row of the account in use. A ceiling is set in its box, with no button of its own.
-    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use', 'On', 'Off']);
+    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use', 'On', 'Off', 'Check']);
     expect(buttons(rows[1] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
     expect(buttons(rows[2] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
   });
@@ -483,9 +485,9 @@ describe("the Settings view's accounts", () => {
     // No question is asked: the act is sent as it is pressed.
     expect(s.asked).toEqual([{ kind: 'take', name: 'old' }]);
     expect(page.querySelector('.said')?.textContent).toBe('The agents run under old.');
-    // The account in use is pressed to check it: the same act, and the words say a check was asked.
+    // Check on the account in use checks it: the same act, and the words say a check was asked.
     s.asked.length = 0;
-    act(() => useOf(accountRows(page)[0]).click());
+    act(() => button(accountRows(page)[0], 'Check').click());
     await settle();
     expect(s.asked).toEqual([{ kind: 'take', name: 'work' }]);
     expect(page.querySelector('.said')?.textContent).toBe('Checking work now: waiting rounds start if it can run.');

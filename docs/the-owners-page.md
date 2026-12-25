@@ -159,9 +159,8 @@ and those of its look.
     side from 1200 pixels, with an edge between them to drag, and one above the other, under a line, below it.
 
 24. The Accounts section is a table over the full width. At the left of each row is its button: the account in use says
-    In use, and pressing it checks that account at once with a short request, so that the rounds waiting for it start if
-    it can run again, however far off the reset the wait was told; any other says Use, which takes it at once, with no
-    question, since taking an account is undone by taking another. An account at its usage limit can be taken too, since
+    In use, greyed, and cannot be pressed; any other says Use, which takes it at once, with no question, since taking an
+    account is undone by taking another. An account at its usage limit can be taken too, since
     a service may reset early or be given more, and taking the account is how the owner finds out: its Use says on
     pointing "At its limit until" the time, and that taking it checks now whether it runs again. Whether an account is
     at its limit is one answer of the engine, which the page does not work out again: a window the service refuses, the
@@ -169,8 +168,9 @@ and those of its look.
     a window the service only warns of is no limit. Then the row's name, its program, how much of its week is used (a
     bar and the share, in red at the limit, with a line across the bar at the weekly ceiling where one is set, which the
     bar says on pointing), its usage ceilings (below), when the week resets (a bar of how much of it is left, in the
-    accent, how long, and when), whether the account is open to moves, and Remove, which the account in use has none of
-    and which asks in its own row, "Remove?" with Remove and Cancel. Open to moves is a switch, On or Off, that acts as
+    accent, how long, and when), whether the account is open to moves, and Remove, which asks in its own row,
+    "Remove?" with Remove and Cancel. In its place the account in use has Check, which checks it at once with a short
+    request, so that the rounds waiting for it start if it can run again, however far off the reset the wait was told. Open to moves is a switch, On or Off, that acts as
     it is pressed: On says the engine may take the account at a usage limit, as it may every account added; Off says the
     engine takes it at none, though the owner may still take it and the items pinned to it still run under it. While
     Move on at the limit is Off, each choice says on pointing that it takes effect once that is On. After the share, in
