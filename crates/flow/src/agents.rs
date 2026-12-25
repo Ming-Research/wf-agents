@@ -4668,6 +4668,9 @@ pub struct Check {
     pub first_checks_flaky: String,
     pub first_checks_not_judged: String,
     pub first_checks_not_run: String,
+    /// A note of a verdict given before every full workflow ended, the commit having failed by others: `{workflows}` those
+    /// cancelled with no result, each as `check_named` says it, joined by `tests_between`, and `{commit}`.
+    pub called_off: String,
     /// A run started before the work's turn (`ahead` of `[ci.full]`) that could not be read, so that the check did not
     /// wait for it: `{workflow}` the workflow, `{why}` why.
     pub early_unread: String,

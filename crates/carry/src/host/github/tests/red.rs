@@ -111,7 +111,7 @@ impl Hub {
 
     /// The work's commit, whose full workflows pass the lint and fail `tools::tests::b`, the job of the tests failing
     /// with it; and the head of main on GitHub.
-    async fn red_by_b(&self) -> (String, String) {
+    pub(super) async fn red_by_b(&self) -> (String, String) {
         let head = self.committed().await;
         let jobs = vec![passed("lint"), check("test", red())];
         self.github()
@@ -156,7 +156,7 @@ impl Hub {
     }
 
     /// The fast workflow on the commit passes the lint, and passes or fails `tools::tests::b`.
-    fn fast_on(&self, commit: &str, passes: bool, lint: Outcome) {
+    pub(super) fn fast_on(&self, commit: &str, passes: bool, lint: Outcome) {
         let test = if passes { passed("test") } else { check("test", red()) };
         let jobs = vec![check("lint", lint), test];
         self.github()

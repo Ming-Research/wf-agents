@@ -3042,7 +3042,7 @@ fn the_logs_read_are_those_of_jobs_that_ended_with_no_verdict_after_a_runner_too
         assert_eq!(logs_to_read(cut, &jobs, vec![4]), [4, 1, 5, 6], "{cut:?}");
         assert_eq!(logs_to_read(cut, &jobs, vec![1]), [1, 5, 6], "{cut:?}");
     }
-    assert_eq!(logs_to_read(Cut::BesideFirst, &jobs, vec![4]), [4]);
+    assert_eq!(logs_to_read(Cut::CalledOff, &jobs, vec![4]), [4]);
 }
 
 // A measurement whose job failed is said so, with what its failed step printed, and what it measured all

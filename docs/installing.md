@@ -507,11 +507,21 @@ a commit that passes clears those before it: of the commits judged, the work sen
 after the last that passes, the last commit where none does. Halving judges only some of the commits, so a local
 repository may then send back an earlier work than GitHub would. Only that work is sent back.
 
+On GitHub the check does not wait for every full workflow to end before it judges the last commit. A full workflow has
+shown a failure once one of its jobs has failed, or its run has ended with a failed test or results that cannot be read.
+Once each that has shown one has ended, run again included, the engine judges the commit by what has ended, as above:
+failed tests run again, and main's head is read. Where the commit fails by that, the full runs that have shown no failure
+are cancelled, and so is the run started early that the check waits for, the verdict says which workflows came to no
+result, and the search starts. A commit found failed so stays failed: a workflow that has shown a
+failure since is still waited for and judged, and nothing it comes to passes the commit. Where the commit passes or is
+held by that first judging, nothing is cancelled. A reading of main's head, a step of the search that runs what failed alone, and the check of a waiting work before its turn run to their end.
+
 The works before it in the list land without being checked again where the whole check passes the last of their
 commits. On GitHub the engine asks for that check only where full workflows failed the lot's last commit, so that the
 search ran them on that commit, and each other full workflow took less on the lot's last commit than the longest of
 those that failed took on that commit: it runs the first checks and the other full workflows, reading the search's runs, and runs none of them again for the time
-its tests took. A local repository ran its whole command on the commit already. The failing work hands in once their
+its tests took. Where a full workflow was cancelled with no result on the lot's last commit, there is no time of it to
+compare, so the works before are checked again. A local repository ran its whole command on the commit already. The failing work hands in once their
 merge is on main, and the works after it, or all the others where nothing lands, are checked again in a new list,
 written once no merge of the old one is under way. A work whose branch merges into main but not onto the works before it leaves the
 lot and waits for a list of its own. The works of a lot are checked together: where one work's check is to run again

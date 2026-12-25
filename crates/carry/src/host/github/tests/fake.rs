@@ -717,6 +717,15 @@ impl Fake {
         }
     }
 
+    /// Has each run by hand of this workflow that is under way list the jobs its commit is given, as GitHub lists the
+    /// jobs of a run that goes on, some of them ended.
+    pub(crate) fn shows_jobs(&self, workflow: &str) {
+        for asked in (self.kept().runs.iter_mut()).filter(|d| d.workflow == workflow && !d.run.completed) {
+            asked.run.started = true;
+            asked.taken = true;
+        }
+    }
+
     /// Has the runs by hand that are not complete, and every one asked for from now on, queued again after a job of
     /// each has run, as GitHub says a run is once a job has ended and the next waits for a runner: each is not started
     /// by its status, and its jobs are what its commit is given.
@@ -880,6 +889,11 @@ impl Fake {
     /// Refuses the list of every open pull request, with these words.
     pub(crate) fn refuse_runs_after_dispatch(&self, workflow: &str, why: &str) {
         self.kept().refuses_runs_next = Some((workflow.to_string(), why.to_string()));
+    }
+
+    /// Refuses the next read of the workflow's runs, with these words.
+    pub(crate) fn refuse_runs_once(&self, workflow: &str, why: &str) {
+        self.kept().refuses_runs_once = Some((workflow.to_string(), why.to_string()));
     }
 
     pub(crate) fn refuse_listing(&self, why: &str) {

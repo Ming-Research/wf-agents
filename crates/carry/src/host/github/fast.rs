@@ -186,6 +186,120 @@ type FirstRed = tokio::sync::watch::Sender<Vec<String>>;
 /// What a full workflow's run reads of [`FirstRed`].
 type FirstRedSeen = tokio::sync::watch::Receiver<Vec<String>>;
 
+/// What the runs of a check's full workflows have come to so far, by each workflow's place among them, which the early
+/// judging of a commit reads as they are waited for ([`GitHub::judge_early`]), and what that judging says back to them.
+#[derive(Default)]
+pub(super) struct Reds {
+    /// The workflows that have shown red: a look at the run's jobs showed one failed, or the run ended with a test
+    /// failed, a job that did not pass or results that cannot be read.
+    shown: BTreeSet<usize>,
+    /// What each workflow whose wait ended came to by its rule.
+    settled: BTreeMap<usize, Settled>,
+    /// The workflows whose wait has ended, however it ended.
+    finished: BTreeSet<usize>,
+    /// The red workflows the early judging last judged the commit by and did not fail it.
+    unsure: BTreeSet<usize>,
+    /// The workflows whose runs are called off, the commit having failed by others.
+    pub(super) called_off: BTreeSet<usize>,
+    /// The early judging has come to its end, and calls off nothing more.
+    judged: bool,
+    /// The early judging ended on a fault, which the round says: no run called off before is asked for again.
+    broken: bool,
+}
+
+impl Reds {
+    /// Notes that the workflow at this place has shown red: it is waited for and judged, so it is not called off, even
+    /// where the commit was found failed by others just before. Whether that is news.
+    pub(super) fn shows(&mut self, part: usize) -> bool {
+        let new = self.shown.insert(part);
+        self.called_off.remove(&part) || new
+    }
+
+    /// The settled workflows that are red, where every one that has shown red is settled, they are not those judged
+    /// last, and there are some: what there is to judge early.
+    fn due(&self) -> bool {
+        let red: BTreeSet<usize> = (self.settled.iter())
+            .filter(|(_, one)| one.adopted().red())
+            .map(|(part, _)| *part)
+            .collect();
+        !red.is_empty() && red != self.unsure && self.shown.iter().all(|part| self.settled.contains_key(part))
+    }
+
+    /// Whether a workflow none of whose runs stands but cancelled ones may be asked for anew, the runs of the workflows
+    /// `ended` having ended before this round: not before those are read, nor while one that has shown red is still to
+    /// be judged.
+    fn may_ask(&self, part: usize, ended: &BTreeSet<usize>) -> bool {
+        let read = ended
+            .iter()
+            .all(|k| self.shown.contains(k) || self.finished.contains(k));
+        read && (self.called_off.contains(&part)
+            || self.judged
+            || self.shown.is_empty()
+            || self.shown.iter().all(|k| self.finished.contains(k)) && !self.due())
+    }
+}
+
+type Early = tokio::sync::watch::Sender<Reds>;
+
+/// The part of the check that failed a commit by both: the tests and checks of both where each names them, the workflows
+/// of both where each names workflows, and the whole check otherwise.
+fn both_parts(one: Option<Part>, other: Option<Part>) -> Option<Part> {
+    let join = |mut into: Vec<String>, more: Vec<String>| {
+        for name in more {
+            if !into.contains(&name) {
+                into.push(name);
+            }
+        }
+        into
+    };
+    Some(match (one, other) {
+        (
+            Some(Part::Named {
+                tests,
+                checks,
+                mut new_tests,
+            }),
+            Some(Part::Named {
+                tests: more_tests,
+                checks: more_checks,
+                new_tests: more_new,
+            }),
+        ) => {
+            new_tests.extend(more_new);
+            Part::Named {
+                tests: join(tests, more_tests),
+                checks: join(checks, more_checks),
+                new_tests,
+            }
+        }
+        (Some(Part::Workflows(workflows)), Some(Part::Workflows(more))) => Part::Workflows(join(workflows, more)),
+        _ => Part::Whole,
+    })
+}
+
+/// Notes that the workflow at this place has shown red.
+fn show(early: &Early, part: usize) {
+    early.send_if_modified(|reds| reds.shows(part));
+}
+
+/// Ends once the run of the workflow at this place is called off; never where it is not, or where nothing judges early.
+async fn called_off(early: Option<(&mut tokio::sync::watch::Receiver<Reds>, usize)>) {
+    if let Some((seen, part)) = early
+        && seen.wait_for(|reds| reds.called_off.contains(&part)).await.is_ok()
+    {
+        return;
+    }
+    std::future::pending::<()>().await;
+}
+
+/// What the run of the full workflows of a check came to ([`GitHub::run_checks`]).
+enum Came {
+    /// The commit failed before every workflow ended: the verdict, the others' runs cancelled.
+    Sure(Box<Judgment>),
+    /// Every workflow's wait ended, and what each came to is to be judged.
+    Ran(Vec<Option<Settled>>),
+}
+
 /// What the run of the checks the project runs first notes as it is waited for: the checks, and where it notes each of
 /// them that has failed.
 #[derive(Clone, Copy)]
@@ -288,6 +402,10 @@ struct Plan<'a> {
     /// For a full workflow's run beside the checks the project runs first, what it reads of them: once one has failed,
     /// the run is cancelled, and waited for until GitHub ends it; none for any other run.
     beside_first: Option<&'a FirstRedSeen>,
+    /// For a full workflow's run of a check that is judged early, where it says it has shown red and reads whether it is
+    /// called off, at its place `part`: once it is, the run is cancelled, and waited for as one cancelled beside a check
+    /// the project runs first is; none for any other run.
+    early: Option<&'a Early>,
     /// A job of the run, asked to run again in its own run in place of the run being asked for anew: the wait asks for
     /// that, where the run does not show the attempt after it already, and waits for the run to end as that attempt.
     rerun: Option<Rerun>,
@@ -563,6 +681,7 @@ impl Waiting {
 
 /// What a run of a workflow came to: its jobs, its results as the reader of what it uploaded read them, and what the
 /// log of each job that failed with nothing in the results to say why says of it ([`Reader::unexplained`]).
+#[derive(Clone)]
 struct Ran<T = results::Run> {
     /// The machine the run was placed on, and why.
     machine: String,
@@ -595,10 +714,10 @@ pub(super) enum Cut {
     OverLimit,
     /// It cancelled the run for taking longer than it may, and GitHub had not ended it a time the run may take after.
     Unended,
-    /// It cancelled the run beside a check the project runs first that failed, which judges the commit in its place,
-    /// and the run ended cancelled or GitHub had not ended it a time the run may take after. The run is read as it
-    /// ended.
-    BesideFirst,
+    /// It cancelled the run as the commit failed beside it, by a check the project runs first or by other full
+    /// workflows, and the run ended cancelled or GitHub had not ended it a time the run may take after. The run is read
+    /// as it ended.
+    CalledOff,
 }
 
 /// How what a run uploaded in its artifact is read.
@@ -677,6 +796,7 @@ impl Reader for Metrics<'_> {
 
 /// What the log of a job says of the step that failed it: what the step printed, whole ([`log::failed_step`]), or why
 /// the log could not be read.
+#[derive(Clone)]
 pub(super) struct StepEnd {
     pub(super) job: u64,
     pub(super) said: Result<String, String>,
@@ -720,6 +840,18 @@ struct Wait<'a> {
     named: &'a [String],
     /// What the run reads of the checks the project runs first beside it; none where none run beside it.
     beside_first: Option<&'a FirstRedSeen>,
+    /// Where the check is judged early, what its runs say and read of that ([`Reds`]).
+    early: Option<&'a Early>,
+}
+
+impl Wait<'_> {
+    /// Whether no run is to be asked for: a check the project runs first failed beside it, or it is called off.
+    fn off(&self) -> bool {
+        self.beside_first.is_some_and(|red| !red.borrow().is_empty())
+            || self
+                .early
+                .is_some_and(|early| early.borrow().called_off.contains(&self.part))
+    }
 }
 
 /// What the full workflows came to: the run of each, in the order they are declared, that the check judges, which is
@@ -734,8 +866,9 @@ struct Full {
 
 /// What one full workflow came to: the run first asked for, and where it ended with a job red that nothing explains, the
 /// run again that stands in its place; and the jobs of its file that sum up the others, where the file was read.
-/// `whole` says whether it came to that by its rule alone: not where a check the project runs first failed beside it
-/// and its run, or its run again, was cancelled, or its run again was not asked for.
+/// `whole` says whether it came to that by its rule alone: not where a check the project runs first failed beside it,
+/// or the early judging called it off, and its run, or its run again, was cancelled, or its run again was not asked for.
+#[derive(Clone)]
 struct Settled {
     first: Ran,
     again: Option<(Ran, Reran)>,
@@ -757,6 +890,12 @@ fn run_attempt(run: &Run) -> RunAttempt {
 }
 
 impl Settled {
+    /// The run the check judges: the run again where the workflow was run again.
+    fn adopted(&self) -> &Ran {
+        // default: a workflow not run again is judged by its first run.
+        self.again.as_ref().map_or(&self.first, |(second, _)| second)
+    }
+
     /// The runs it read, each in its attempt.
     fn runs(&self) -> impl Iterator<Item = RunAttempt> + '_ {
         std::iter::once(run_attempt(&self.first.run))
@@ -766,7 +905,8 @@ impl Settled {
 
 impl Full {
     /// What the full workflows came to, from what each of `workflows` came to, in the order they are declared; a
-    /// workflow none of whose runs stood beside a check the project runs first that failed has none.
+    /// workflow none of whose runs stood beside a check the project runs first that failed has none, nor has one not
+    /// given, its wait not ended as the commit is judged early.
     fn of(workflows: &[String], settled: Vec<Option<Settled>>) -> Full {
         let mut full = Full {
             workflows: Vec::new(),
@@ -876,6 +1016,7 @@ struct ForTime {
 
 /// A full workflow run again on the commit, once its run had ended with a job red that nothing explains ([`to_run_again`]):
 /// the links of both runs, and what became of each such job.
+#[derive(Clone)]
 struct Reran {
     workflow: String,
     /// The link of the run first asked for, which the jobs did not pass in.
@@ -888,6 +1029,7 @@ struct Reran {
 }
 
 /// A job of a full workflow's run that did not pass with nothing to explain it, as the run again found it.
+#[derive(Clone)]
 struct RanAgain {
     name: String,
     /// The step of the job GitHub lists as the first that failed; none where it lists none.
@@ -1265,8 +1407,9 @@ fn recurs_in(ran: &[Ran], job: &str) -> bool {
 }
 
 /// The jobs of the run of a full workflow whose workflow is run again: [`unexplained_red`], none where the engine cut the
-/// run short ([`Cut`]): one cut for taking longer than it may judged nothing and is not asked for twice, and one cut
-/// beside a check the project runs first that failed is asked for anew where that check proves flaky.
+/// run short ([`Cut`]): one cut for taking longer than it may judged nothing and is not asked for twice, one cut
+/// beside a check the project runs first that failed is asked for anew where that check proves flaky, and one called off
+/// by the early judging is not asked for again.
 fn to_run_again<'a>(one: &'a Ran, named: &[String], summing: &[String]) -> Vec<&'a Check> {
     if one.cut != Cut::Never || recurs(one) {
         return Vec::new();
@@ -2749,6 +2892,7 @@ impl<A: Api> GitHub<A> {
             part: None,
             notes: None,
             beside_first: None,
+            early: None,
             rerun: None,
             names_no_test: false,
         };
@@ -3209,6 +3353,7 @@ impl<A: Api> GitHub<A> {
             part,
             notes,
             beside_first: None,
+            early: None,
             rerun: None,
             names_no_test: named.tests.is_empty(),
         };
@@ -3253,12 +3398,14 @@ impl<A: Api> GitHub<A> {
     /// for where all of them did; a run that ended by itself stands and is run again where its rule asks it; a run cut
     /// short beside the check, or a workflow none of whose runs stood, is asked for anew by the request. A run read
     /// before is not kept in the records again.
+    #[allow(clippy::too_many_arguments)]
     async fn execute_full(
         &self,
         full: &CiFull,
         request: Request<'_>,
         main: &str,
         beside_first: Option<&FirstRedSeen>,
+        early: Option<&Early>,
         mut from: Vec<Option<Settled>>,
         stop: &Stop,
     ) -> Result<Option<Vec<Option<Settled>>>, Failed> {
@@ -3277,10 +3424,42 @@ impl<A: Api> GitHub<A> {
             .map(String::as_str)
             .zip(calls.iter().map(String::as_str))
             .collect();
-        let Some(Pick { placed, earlier }) = self.place_run(&full.runners, &runs, Some(0), stop).await? else {
+        let place = (!matches!(request.runs, Runs::Main)).then_some(0);
+        let Some(Pick { placed, mut earlier }) = self.place_run(&full.runners, &runs, place, stop).await? else {
             return Ok(None);
         };
-        let (placed, earlier) = (&placed, &earlier);
+        // A round tried again after runs were called off must not ask for them anew before it has judged the runs that
+        // showed the commit failed: which runs had ended, and which workflows stand only cancelled, is read first.
+        let (mut ended, mut cancelled) = (BTreeSet::new(), BTreeSet::new());
+        if early.is_some() {
+            for (part, ((workflow, call), listed)) in runs.iter().zip(&mut earlier).enumerate() {
+                if listed.is_none() {
+                    let found = self.runs_for(workflow, call, Duration::ZERO, Seeking::Earlier, stop);
+                    let Some((found, _, _)) = found.await? else {
+                        return Ok(None);
+                    };
+                    *listed = Some(found);
+                }
+                let listed = listed.iter().flatten();
+                if listed.clone().any(|run| run.completed && !run.cancelled()) {
+                    ended.insert(part);
+                } else if listed.clone().next().is_some() {
+                    if listed.clone().all(Run::cancelled) {
+                        cancelled.insert(part);
+                    }
+                } else if let Some(early) = stop.follows(workflow) {
+                    // A run started early and cancelled for a failure found before stands as the workflow's own would.
+                    let found = self.runs_for(workflow, &early.call, Duration::ZERO, Seeking::Earlier, stop);
+                    let Some((found, _, _)) = found.await? else {
+                        return Ok(None);
+                    };
+                    if !found.is_empty() && found.iter().all(Run::cancelled) {
+                        cancelled.insert(part);
+                    }
+                }
+            }
+        }
+        let (placed, earlier, ended, cancelled) = (&placed, &earlier, &ended, &cancelled);
         let named = Self::fast_checks(request.given);
         let named = &named;
         let waits = (full.workflows.iter())
@@ -3295,8 +3474,39 @@ impl<A: Api> GitHub<A> {
                     limit,
                     named,
                     beside_first,
+                    early,
                 };
-                self.settle(on, request, main, earlier.get(part).cloned().flatten(), from, stop)
+                let earlier = earlier.get(part).cloned().flatten();
+                async move {
+                    if let Some(early) = early
+                        && !ended.is_empty()
+                        && cancelled.contains(&part)
+                    {
+                        let mut seen = early.subscribe();
+                        tokio::select! {
+                            // default: the sender outlives the waits, and a closed one leaves nothing to wait for.
+                            _ = seen.wait_for(|reds| reds.broken || reds.may_ask(part, ended)) => {}
+                            () = stop.told() => return Ok(None),
+                        }
+                    }
+                    if early.is_some_and(|early| early.borrow().broken) && cancelled.contains(&part) {
+                        return Ok(Some(None));
+                    }
+                    let waited = self.settle(on, request, main, earlier, from, stop).await;
+                    if let Some(early) = early {
+                        early.send_modify(|reds| {
+                            // default: a wait stopped or failed settled nothing, and is handled below.
+                            if let Ok(Some(Some(settled))) = &waited {
+                                if settled.adopted().red() {
+                                    reds.shown.insert(part);
+                                }
+                                reds.settled.insert(part, settled.clone());
+                            }
+                            reds.finished.insert(part);
+                        });
+                    }
+                    waited
+                }
             });
         // Every wait goes on to its end, so that no run is left unread and each that ended says its time.
         let waited = futures_util::future::join_all(waits).await;
@@ -3348,8 +3558,8 @@ impl<A: Api> GitHub<A> {
     /// One full workflow's run, asked for and waited for, and, where it ended with a job red that nothing explains
     /// ([`to_run_again`]), the run again of the workflow that follows at once; gone on from what the workflow came to
     /// beside a check the project runs first that failed (`from`), as [`GitHub::execute_full`] says. None where it was
-    /// told to stop; within it, none where a check the project runs first had failed beside it and no run of it stood
-    /// ([`GitHub::run_full`]).
+    /// told to stop; within it, none where a check the project runs first had failed beside it, or it was called off, and
+    /// no run of it stood ([`GitHub::run_full`]).
     async fn settle(
         &self,
         on: Wait<'_>,
@@ -3363,7 +3573,7 @@ impl<A: Api> GitHub<A> {
         // What came to its end by its rule stands; a run that ended by itself is gone on from.
         let (first, summing) = match from {
             Some(settled) if settled.whole => return Ok(Some(Some(settled))),
-            Some(Settled { first, summing, .. }) if first.cut != Cut::BesideFirst => (first, summing),
+            Some(Settled { first, summing, .. }) if first.cut != Cut::CalledOff => (first, summing),
             _ => {
                 let earlier = self.after_early(&on, request, earlier, stop).await?;
                 let Some(first) = self.run_full(&on, request, earlier, None, stop).await? else {
@@ -3375,12 +3585,17 @@ impl<A: Api> GitHub<A> {
                 (first, None)
             }
         };
+        if let Some(early) = on.early
+            && first.red()
+        {
+            show(early, on.part);
+        }
         // Only a run with a red job needs the file of its workflow, which says which job sums up the others. A run cut
-        // short beside a check the project runs first that failed is judged by that check, and is not run again; beside
-        // such a check, the run again is asked for as [`GitHub::run_full`] says, which cancels one the round before
+        // short beside a check the project runs first that failed, or as called off, is judged by what cut it, and is not
+        // run again; there, the run again is asked for as [`GitHub::run_full`] says, which cancels one the round before
         // asked for that goes on, and asks for none.
-        if !first.jobs.iter().any(red_job) || first.cut == Cut::BesideFirst {
-            let whole = first.cut != Cut::BesideFirst;
+        if !first.jobs.iter().any(red_job) || first.cut == Cut::CalledOff {
+            let whole = first.cut != Cut::CalledOff;
             return Ok(Some(Some(Settled {
                 first,
                 again: None,
@@ -3445,8 +3660,8 @@ impl<A: Api> GitHub<A> {
         let Some(second) = self.run_full(&on, asking, None, rerun, stop).await? else {
             return Ok(None);
         };
-        // A check the project runs first failed beside the run again before it was asked for: the first run is what the
-        // workflow came to, short of its rule.
+        // A check the project runs first failed beside the run again, or the workflow was called off, before it was asked
+        // for: the first run is what the workflow came to, short of its rule.
         let Some(second) = second else {
             return Ok(Some(Some(Settled {
                 first,
@@ -3476,7 +3691,7 @@ impl<A: Api> GitHub<A> {
                 .collect(),
             still: !unexplained_red(&second, named, &summing).is_empty(),
         };
-        let whole = second.cut != Cut::BesideFirst;
+        let whole = second.cut != Cut::CalledOff;
         Ok(Some(Some(Settled {
             first,
             again: Some((second, reran)),
@@ -3488,7 +3703,7 @@ impl<A: Api> GitHub<A> {
 
     /// Waits, before the check's own run of the workflow is asked for, for the run of it started early on what the
     /// check judges ([`GitHub::follow_early`]); not where the check's run stands already, or a check the project runs
-    /// first fails beside the wait. Gives the runs of the check's own call as listed, for the wait that follows.
+    /// first fails beside the wait. Where the workflow is called off meanwhile, the early run is cancelled. Gives the runs of the check's own call as listed, for the wait that follows.
     async fn after_early(
         &self,
         on: &Wait<'_>,
@@ -3514,10 +3729,18 @@ impl<A: Api> GitHub<A> {
         };
         if listed.iter().all(|run| run.cancelled()) {
             let mut red = on.beside_first.cloned();
+            let mut seen = on.early.map(Early::subscribe);
             tokio::select! {
                 () = self.follow_early(&early, on.limit, on.part, stop) => stop.followed(on.workflow),
                 // The check may ask for the workflow anew, and waits for the early run then.
                 () = first_fails(red.as_mut()) => {}
+                // The commit failed by other workflows: what the early run would leave behind is of no use.
+                () = called_off(seen.as_mut().map(|seen| (seen, on.part))) => {
+                    if let Err(why) = self.cancel_early(std::slice::from_ref(&early), false, stop).await {
+                        engine_log::say!("the early run of {} was not cancelled: {why}", on.workflow);
+                    }
+                    stop.followed(on.workflow);
+                }
             }
         } else {
             stop.followed(on.workflow);
@@ -3773,11 +3996,12 @@ impl<A: Api> GitHub<A> {
 
     /// Asks for one full workflow's run on the request's commit, by the call the request names it by, and waits for it
     /// to end ([`GitHub::execute`]). None where it was told to stop; within it, none where a check the project runs first
-    /// has failed beside it and no run of the call that was not cancelled stands: none is asked for.
+    /// has failed beside it, or the workflow is called off, and no run of the call that was not cancelled stands: none is
+    /// asked for.
     ///
     /// Where `rerun` names a job of a run of the call, the run is not asked for: that job is asked to run again in its
     /// run, and the wait is for the run's next attempt to end; none is asked for where a check the project runs first
-    /// has failed beside it already.
+    /// has failed beside it already, or the workflow is called off.
     async fn run_full(
         &self,
         on: &Wait<'_>,
@@ -3796,11 +4020,11 @@ impl<A: Api> GitHub<A> {
             ..
         } = *on;
         let call = self.call(request, workflow);
-        if rerun.is_some() && beside_first.is_some_and(|red| !red.borrow().is_empty()) {
+        if rerun.is_some() && on.off() {
             return Ok(Some(None));
         }
-        // A run asked for in the moment before a first check is seen to fail is cancelled at its first look.
-        let earlier = match beside_first.is_some_and(|red| !red.borrow().is_empty()) {
+        // A run asked for in the moment before the commit is seen to fail is cancelled at its first look.
+        let earlier = match on.off() {
             false => earlier,
             true => {
                 let listed = match earlier {
@@ -3847,9 +4071,11 @@ impl<A: Api> GitHub<A> {
             measures: false,
             beside: None,
             earlier,
-            part: Some(part),
+            // A reading of main's head may go on beside the check's own runs, whose places these are.
+            part: (!matches!(request.runs, Runs::Main)).then_some(part),
             notes: None,
             beside_first,
+            early: on.early,
             rerun,
             names_no_test: false,
         };
@@ -3900,13 +4126,20 @@ impl<A: Api> GitHub<A> {
                 Err(refused) => not_run = Some(fill(&check.first_checks_not_run, &[("why", refused.why())])),
             }
         }
-        let Some(ran) = self.execute_full(full, request, main, None, Vec::new(), stop).await? else {
-            return Ok(None);
-        };
-        let Some(mut judged) = self
-            .judge_ran(full, request, main, Full::of(&full.workflows, ran), None, stop)
+        let Some(came) = self
+            .run_checks(full, full, request, main, None, Vec::new(), None, stop)
             .await?
         else {
+            return Ok(None);
+        };
+        let judged = match came {
+            Came::Sure(judged) => Some(*judged),
+            Came::Ran(ran) => {
+                let ran = Full::of(&full.workflows, ran);
+                self.judge_ran(full, request, main, ran, None, stop).await?
+            }
+        };
+        let Some(mut judged) = judged else {
             return Ok(None);
         };
         judged.verdict.notes.extend(not_run);
@@ -3974,7 +4207,7 @@ impl<A: Api> GitHub<A> {
         };
         let (first_ran, full_ran) = tokio::join!(
             self.execute_fast(fast, first, named, None, Some(beside), stop),
-            self.execute_full(full, request, main, Some(&seen), Vec::new(), stop),
+            self.run_checks(full, full, request, main, Some(&seen), Vec::new(), None, stop),
         );
         // The full workflows' failure is said before the first checks', as their parts come first.
         let full_ran = full_ran?;
@@ -3986,6 +4219,18 @@ impl<A: Api> GitHub<A> {
                 .map(|name| fill(&check.check_named, &[("check", name)]))
                 .collect();
             named.join(&check.tests_between)
+        };
+        // Where the commit failed by full workflows, that verdict stands, beside what a check run first may add to it: one
+        // may have failed while the commit was judged.
+        let (full_ran, sure) = match full_ran {
+            Came::Sure(mut judged) => {
+                if red.borrow().is_empty() {
+                    judged.verdict.notes.extend(step_machine_notes(words, &first_ran));
+                    return Ok(Some(*judged));
+                }
+                (Vec::new(), Some(*judged))
+            }
+            Came::Ran(ran) => (ran, None),
         };
         let urls: Vec<&str> = first_ran.iter().map(|one| one.run.url.as_str()).collect();
         let urls = urls.join(", ");
@@ -4037,6 +4282,21 @@ impl<A: Api> GitHub<A> {
         let Some(again) = self.again(request, main, failing, &slow, words, stop).await? else {
             return Ok(None);
         };
+        if let Some(mut judged) = sure {
+            if again.failed.is_some() {
+                judged.verdict.part = both_parts(judged.verdict.part.take(), again.part);
+            }
+            for said in again.failed.into_iter().chain(again.held) {
+                let of_full = judged.verdict.failed.get_or_insert_default();
+                of_full.push_str("\n\n");
+                of_full.push_str(&said);
+            }
+            judged.verdict.notes.extend(again.flaky.iter().cloned());
+            judged.verdict.notes.extend(again.notes);
+            judged.verdict.observations.extend(again.flaky);
+            judged.verdict.notes.extend(step_machine_notes(words, &first_ran));
+            return Ok(Some(judged));
+        }
         let mut judged = match (again.failed, again.held) {
             (None, None) => {
                 // The round's runs have `again` and, where run again, one more: a run asked for anew has a call of its
@@ -4045,13 +4305,20 @@ impl<A: Api> GitHub<A> {
                     again: request.again + 2,
                     ..request
                 };
-                let Some(ran) = self.execute_full(full, anew, main, None, full_ran, stop).await? else {
-                    return Ok(None);
-                };
-                let Some(judged) = self
-                    .judge_ran(full, anew, main, Full::of(&full.workflows, ran), None, stop)
+                let Some(came) = self
+                    .run_checks(full, full, anew, main, None, full_ran, None, stop)
                     .await?
                 else {
+                    return Ok(None);
+                };
+                let judged = match came {
+                    Came::Sure(judged) => Some(*judged),
+                    Came::Ran(ran) => {
+                        let ran = Full::of(&full.workflows, ran);
+                        self.judge_ran(full, anew, main, ran, None, stop).await?
+                    }
+                };
+                let Some(judged) = judged else {
                     return Ok(None);
                 };
                 judged
@@ -4067,6 +4334,164 @@ impl<A: Api> GitHub<A> {
         judged.verdict.notes.extend(again.notes);
         judged.verdict.observations.extend(again.flaky);
         Ok(Some(judged))
+    }
+
+    /// Runs the full workflows of a check on the commit, as `run` declares them, and judges it early by those that have
+    /// ended ([`GitHub::judge_early`]), `full` being the workflows the verdict is judged by. Where the commit fails by
+    /// them, the runs that have shown no red are cancelled and the verdict is that judging's, a note naming the
+    /// workflows with no result; a workflow that showed red while the commit was judged is waited for, and the commit
+    /// judged once more, so that the verdict holds its failure too. Where that judging does not fail the commit, the
+    /// first verdict stands. None where it was told to stop.
+    #[allow(clippy::too_many_arguments)]
+    async fn run_checks(
+        &self,
+        run: &CiFull,
+        full: &CiFull,
+        request: Request<'_>,
+        main: &str,
+        beside_first: Option<&FirstRedSeen>,
+        from: Vec<Option<Settled>>,
+        again_for_time: Option<&ForTime>,
+        stop: &Stop,
+    ) -> Result<Option<Came>, Failed> {
+        let early = Early::default();
+        let count = run.workflows.len();
+        let running = self.execute_full(run, request, main, beside_first, Some(&early), from, stop);
+        let judging = async {
+            let judged = self
+                .judge_early(full, request, main, beside_first, again_for_time, (&early, count), stop)
+                .await;
+            early.send_modify(|reds| match &judged {
+                Ok(_) => reds.judged = true,
+                // default: the fault is what the round says, once the runs not held back have ended.
+                Err(_) => reds.broken = true,
+            });
+            judged
+        };
+        let running = async {
+            let ran = running.await;
+            // Every wait has ended, those never begun included.
+            early.send_modify(|reds| reds.finished.extend(0..count));
+            ran
+        };
+        let (ran, judged) = tokio::join!(running, judging);
+        let Some(mut ran) = ran? else {
+            return Ok(None);
+        };
+        let Some((mut judged, red)) = judged? else {
+            return Ok(Some(Came::Ran(ran)));
+        };
+        let mut unjudged = Vec::new();
+        for (part, one) in ran.iter_mut().enumerate() {
+            // Cancelled for this verdict, or by a check run first that failed meanwhile: either way it has no result.
+            if one.as_ref().is_none_or(|one| one.adopted().cut == Cut::CalledOff) {
+                *one = None;
+                unjudged.push(run.workflows[part].as_str());
+            }
+        }
+        let now: BTreeSet<usize> = (ran.iter().enumerate())
+            .filter(|(_, one)| one.as_ref().is_some_and(|one| one.adopted().red()))
+            .map(|(part, _)| part)
+            .collect();
+        if now != red {
+            let ran = Full::of(&full.workflows, ran);
+            let Some(again) = self.judge_ran(full, request, main, ran, again_for_time, stop).await? else {
+                return Ok(None);
+            };
+            // A commit found failed stays failed: a test that passes on a later run again is flaky, and a workflow
+            // cancelled for that failure came to no result, so no later judging passes or holds the commit.
+            if again.verdict.failed.is_some() {
+                judged = again;
+            } else {
+                self.add_new(&mut judged.verdict, again.verdict)?;
+            }
+        }
+        if !unjudged.is_empty() {
+            let check = (self.config.check.as_ref())
+                .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
+            let named: Vec<String> = (unjudged.iter())
+                .map(|workflow| fill(&check.check_named, &[("check", workflow)]))
+                .collect();
+            let slots = [
+                ("commit", request.commit),
+                ("workflows", &named.join(&check.tests_between)),
+            ];
+            judged.verdict.notes.push(fill(&check.called_off, &slots));
+        }
+        Ok(Some(Came::Sure(Box::new(judged))))
+    }
+
+    /// Adds to `verdict` what a later judging of the same runs and more says and it does not yet: each note and
+    /// observation once, the later list of the other jobs, which holds the earlier's, in that one's place.
+    fn add_new(&self, verdict: &mut Verdict, later: Verdict) -> Result<(), Failed> {
+        let words = &(self.tool()?.result.as_ref()).ok_or("the words of run_tests have no [result]")?;
+        let opening = words.verdict_jobs.split_once("{jobs}").map(|(opening, _)| opening);
+        let lists_jobs = |note: &String| opening.is_some_and(|opening| note.starts_with(opening));
+        if later.notes.iter().any(lists_jobs) {
+            verdict.notes.retain(|note| !lists_jobs(note));
+        }
+        for note in later.notes {
+            if !verdict.notes.contains(&note) {
+                verdict.notes.push(note);
+            }
+        }
+        for said in later.observations {
+            if !verdict.observations.contains(&said) {
+                verdict.observations.push(said);
+            }
+        }
+        Ok(())
+    }
+
+    /// Judges the commit while full workflows of it still run: each time every workflow that has shown red has ended, by
+    /// all that have ended, as [`GitHub::judge_ran`] judges. Where the commit fails, the runs of the workflows that have
+    /// shown no red are called off, and that verdict is given with the places of the red workflows it was judged by. None
+    /// where every wait ended first, a check the project runs first failed, which judges the commit its own way, or it
+    /// was told to stop.
+    #[allow(clippy::too_many_arguments)]
+    async fn judge_early(
+        &self,
+        full: &CiFull,
+        request: Request<'_>,
+        main: &str,
+        beside_first: Option<&FirstRedSeen>,
+        again_for_time: Option<&ForTime>,
+        (early, count): (&Early, usize),
+        stop: &Stop,
+    ) -> Result<Option<(Judgment, BTreeSet<usize>)>, Failed> {
+        let mut seen = early.subscribe();
+        loop {
+            let settled: Vec<Option<Settled>> = {
+                // default: a closed channel means the waits are over, with nothing left to judge early.
+                let Ok(reds) = seen.wait_for(|reds| reds.finished.len() == count || reds.due()).await else {
+                    return Ok(None);
+                };
+                if reds.finished.len() == count {
+                    return Ok(None);
+                }
+                (0..count).map(|part| reds.settled.get(&part).cloned()).collect()
+            };
+            if beside_first.is_some_and(|red| !red.borrow().is_empty()) {
+                return Ok(None);
+            }
+            let red: BTreeSet<usize> = (settled.iter().enumerate())
+                .filter(|(_, one)| one.as_ref().is_some_and(|one| one.adopted().red()))
+                .map(|(part, _)| part)
+                .collect();
+            let ran = Full::of(&full.workflows, settled);
+            let Some(judged) = self.judge_ran(full, request, main, ran, again_for_time, stop).await? else {
+                return Ok(None);
+            };
+            if judged.verdict.failed.is_some() {
+                early.send_modify(|reds| {
+                    reds.called_off = (0..count)
+                        .filter(|part| !reds.shown.contains(part) && !reds.finished.contains(part))
+                        .collect();
+                });
+                return Ok(Some((judged, red)));
+            }
+            early.send_modify(|reds| reds.unsure = red);
+        }
     }
 
     /// The verdict of the check before a merge on what the full workflows came to, as [`GitHub::judge_full`] says it;
@@ -4296,13 +4721,19 @@ impl<A: Api> GitHub<A> {
             again: request.again + TIME_AGAIN,
             ..request
         };
-        let Some(ran) = self.execute_full(&pinned, again, main, None, Vec::new(), stop).await? else {
+        // The run again is judged by the function that asked for it, which a future cannot hold inside itself unboxed.
+        let running = Box::pin(self.run_checks(&pinned, full, again, main, None, Vec::new(), Some(&first), stop));
+        let Some(came) = running.await? else {
             return Ok(None);
         };
-        // The run again is judged by the function that asked for it, which a future cannot hold inside itself unboxed.
-        let ran = Full::of(&full.workflows, ran);
-        let judging = Box::pin(self.judge_ran(full, again, main, ran, Some(&first), stop));
-        let Some(mut judged) = judging.await? else {
+        let judged = match came {
+            Came::Sure(judged) => Some(*judged),
+            Came::Ran(ran) => {
+                let ran = Full::of(&full.workflows, ran);
+                Box::pin(self.judge_ran(full, again, main, ran, Some(&first), stop)).await?
+            }
+        };
+        let Some(mut judged) = judged else {
             return Ok(None);
         };
         // What the first run's jobs said stands, before what the run again says.
@@ -5000,7 +5431,10 @@ impl<A: Api> GitHub<A> {
             lot_input: None,
             reads: None,
         };
-        let Some(settled) = self.execute_full(&view, at_main, main, None, Vec::new(), stop).await? else {
+        let Some(settled) = self
+            .execute_full(&view, at_main, main, None, None, Vec::new(), stop)
+            .await?
+        else {
             return Ok(None);
         };
         let ran_main = Full::of(&view.workflows, settled);
@@ -5082,7 +5516,10 @@ impl<A: Api> GitHub<A> {
             runs: Runs::Precheck,
             ..request
         };
-        let judged = match self.execute_full(&view, request, main, None, Vec::new(), stop).await? {
+        let judged = match self
+            .execute_full(&view, request, main, None, None, Vec::new(), stop)
+            .await?
+        {
             Some(ran) => {
                 self.judge_ran(&view, request, main, Full::of(&view.workflows, ran), None, stop)
                     .await?
@@ -5248,7 +5685,10 @@ impl<A: Api> GitHub<A> {
             runs: Runs::Search,
             ..request
         };
-        let Some(settled) = self.execute_full(&view, search, main, None, Vec::new(), stop).await? else {
+        let Some(settled) = self
+            .execute_full(&view, search, main, None, None, Vec::new(), stop)
+            .await?
+        else {
             return Ok(None);
         };
         let Full {
@@ -5454,12 +5894,14 @@ impl<A: Api> GitHub<A> {
         // run may take after.
         let mut cancelled_at: Option<tokio::time::Instant> = None;
         let mut unended = false;
-        // Whether the engine cancelled the run as a check the project runs first failed beside it: it is then read as it
-        // ended, not as one cut for its time.
-        let mut for_first = false;
+        // Whether the engine cancelled the run as the commit failed beside it: it is then read as it ended, not as one cut
+        // for its time.
+        let mut called = false;
         // The measurement was cancelled, and the run with it.
         let mut dropped_run = false;
         let mut first_red = plan.beside_first.cloned();
+        // default: a run with no place is no run of the check's own, and nothing judges it early.
+        let (mut seen_early, part) = (plan.early.map(Early::subscribe), plan.part.unwrap_or_default());
         // From when the run is near the time it is expected to end; none until it is found, or where its workflow has
         // no usual time.
         let mut near: Option<tokio::time::Instant> = None;
@@ -5515,6 +5957,11 @@ impl<A: Api> GitHub<A> {
             if let Some(notes) = plan.notes {
                 note_red(notes.red, notes.checks, &jobs);
             }
+            if let Some(early) = plan.early
+                && jobs.iter().any(|job| matches!(job.outcome, Outcome::Failed(_)))
+            {
+                show(early, part);
+            }
             if engine_only_measurement {
                 if let Some(listing) = &listing {
                     measurement_jobs.note_runners(listing);
@@ -5522,7 +5969,8 @@ impl<A: Api> GitHub<A> {
                 measurement_jobs.note_jobs(&jobs);
             }
             resolve_runner_assignments(&mut unresolved_runners, &jobs);
-            let first_failed = first_red.as_ref().is_some_and(|red| !red.borrow().is_empty());
+            let off = first_red.as_ref().is_some_and(|red| !red.borrow().is_empty())
+                || (seen_early.as_ref()).is_some_and(|seen| seen.borrow().called_off.contains(&part));
             let now = tokio::time::Instant::now();
             let machine_seen = if let (Some(beside), Some(listing)) = (plan.beside, listing.as_ref()) {
                 let runners = match listing.beside(plan.runner, &jobs, &jobs_before, &measurement_jobs) {
@@ -5588,12 +6036,11 @@ impl<A: Api> GitHub<A> {
                 {
                     break run;
                 }
-                // A check the project runs first failed beside the run: it is cancelled once, and waited for as one
-                // cancelled for its time is.
-                Some(run) if cancelled_at.is_none() && first_failed => {
+                // The commit failed beside the run: it is cancelled once, and waited for as one cancelled for its time is.
+                Some(run) if cancelled_at.is_none() && off => {
                     self.api.cancel(run.id).await?.require()?;
                     cancelled_at = Some(now);
-                    for_first = true;
+                    called = true;
                 }
                 // The measurement was cancelled: its run is cancelled once, and waited for as one cancelled for its time.
                 Some(run) if cancelled_at.is_none() && plan.measures && stop.measure_dropped().is_some() => {
@@ -5698,15 +6145,18 @@ impl<A: Api> GitHub<A> {
             };
             tokio::select! {
                 () = tokio::time::sleep_until(next) => {}
-                // A check the project runs first that fails beside a run found and not cancelled yet is acted on at once.
+                // A commit seen to fail beside a run found and not cancelled yet is acted on at once.
                 () = first_fails(first_red.as_mut().filter(|_| found.is_some() && cancelled_at.is_none())) => {}
+                () = called_off(
+                    seen_early.as_mut().filter(|_| found.is_some() && cancelled_at.is_none()).map(|seen| (seen, part)),
+                ) => {}
                 () = stop.until_dropped(), if plan.measures && found.is_some() && cancelled_at.is_none() => {}
                 () = stop.told() => return Ok(None),
             }
         };
         // A run cancelled with its measurement judged nothing, and is read as one cancelled.
         let cut_short = !dropped_run && cancelled_at.is_some() && (unended || run.cancelled());
-        let cut_for_time = cut_short && !for_first;
+        let cut_for_time = cut_short && !called;
         // Once GitHub ends the run, its files and final jobs can be read together. Act on a red job as soon as
         // the jobs settle. Keep a download that finishes first, but never judge it before the jobs.
         let download = self.api.artifact(run.id, plan.results);
@@ -5740,7 +6190,7 @@ impl<A: Api> GitHub<A> {
             .ok_or("the words of run_tests have no [result]")?;
         let artifact = |text: &str, why: &str| fill(text, &[("name", plan.results), ("why", why)]);
         // A run that ended cancelled by the engine for its time, or that GitHub had not ended then, found nothing: no
-        // result is known. One the engine cancelled beside a check the project runs first that failed is read as it ended.
+        // result is known. One the engine cancelled beside a check the project runs first that failed, or as called off, is read as it ended.
         let mut steps = results::Steps::default();
         let results = if cut_for_time {
             let unended = if unended { words.over_limit_unended.as_str() } else { "" };
@@ -5804,9 +6254,9 @@ impl<A: Api> GitHub<A> {
                 Err(why) => Err(artifact(&said.artifact_not_fetched, &why.to_string())),
             }
         };
-        let cut = match (cut_short, for_first, unended) {
+        let cut = match (cut_short, called, unended) {
             (false, _, _) => Cut::Never,
-            (true, true, _) => Cut::BesideFirst,
+            (true, true, _) => Cut::CalledOff,
             (true, false, true) => Cut::Unended,
             (true, false, false) => Cut::OverLimit,
         };
@@ -6447,7 +6897,7 @@ fn how_ended(ran: &Ran<Table>) -> RunEnd {
     match (ran.cut, ran.run.cancelled()) {
         (Cut::Unended, _) => RunEnd::Unended,
         (Cut::OverLimit, _) => RunEnd::OverLimit,
-        (Cut::BesideFirst, _) | (Cut::Never, true) => RunEnd::Cancelled,
+        (Cut::CalledOff, _) | (Cut::Never, true) => RunEnd::Cancelled,
         (Cut::Never, false) if ran.jobs.iter().any(red_job) => RunEnd::JobFailed,
         (Cut::Never, false) => RunEnd::Finished,
     }
@@ -6987,16 +7437,24 @@ fn workflow_failed_there(seen: &Seen, known: Option<&Known>, name: &str) -> Opti
     seen.workflows.get(name).copied().or_else(|| said.map(|passed| !passed))
 }
 
+impl Ran {
+    /// Whether the run is one the check does not pass as it stands: a test failed, a job did not pass, or its results
+    /// could not be read. A run cancelled as called off is none: it judged nothing.
+    fn red(&self) -> bool {
+        self.cut != Cut::CalledOff && (self.results.is_err() || failed_case(self) || self.jobs.iter().any(red_job))
+    }
+}
+
 /// Whether a run's results hold a test that failed; none where they could not be read.
 fn failed_case(one: &Ran) -> bool {
     (one.results.as_ref()).is_ok_and(|run| run.cases.iter().any(|c| c.outcome == results::Outcome::Failed))
 }
 
 /// The ids of the jobs whose logs are read: those the reader found red with nothing to say why (`unexplained`), and the
-/// jobs a runner took that ended with no verdict ([`unjudged`]), whose log says which step they were in. A run cut beside a
-/// check that failed has none of the second, as every job of it was cancelled for a reason known.
+/// jobs a runner took that ended with no verdict ([`unjudged`]), whose log says which step they were in. A run called off,
+/// by a check that failed beside it or by the early judging, has none of the second, as every job of it was cancelled for a reason known.
 pub(super) fn logs_to_read(cut: Cut, jobs: &[Check], mut unexplained: Vec<u64>) -> Vec<u64> {
-    if cut != Cut::BesideFirst {
+    if cut != Cut::CalledOff {
         let others: Vec<u64> = (jobs.iter())
             .filter(|job| unjudged(job) && !unexplained.contains(&job.id))
             .map(|job| job.id)
@@ -7736,6 +8194,7 @@ mod deadline {
             part: None,
             notes: None,
             beside_first: None,
+            early: None,
             rerun: None,
             names_no_test: false,
         }
@@ -7938,7 +8397,7 @@ mod budgets {
             let beside = budgets_of(check, &[whole(), ran(job(outcome.clone()), Vec::new(), Vec::new())]);
             assert_eq!(beside.unmatched, Vec::<String>::new(), "{outcome:?}");
         }
-        for cut in [Cut::OverLimit, Cut::Unended, Cut::BesideFirst] {
+        for cut in [Cut::OverLimit, Cut::Unended, Cut::CalledOff] {
             let mut run = whole();
             run.cut = cut;
             assert_eq!(budgets_of(check, &[run]).unmatched, Vec::<String>::new(), "{cut:?}");

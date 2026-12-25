@@ -91,6 +91,11 @@ tests_between = ", "
 # opens what the check says of it, and a check that passed when run again is said as `first_checks_flaky`, among the
 # notes and as an observation, and the full workflows judge the commit, each run cancelled asked for anew. Where the
 # first checks came to no verdict, or could not be run, the full workflows alone judged the commit, and a note says so.
+# The full workflows are judged while others of them still run: where those that have shown a failure have ended and the
+# commit fails by them, the runs that have shown none are cancelled, the run started early of one of them too, and the
+# verdict says so in `called_off`: `{workflows}` each as `check_named` says it, and `{commit}`. Runs on main's head and
+# the steps of a lot's search that run what failed alone are never cancelled so.
+called_off = "The commit {commit} had failed already, so these full workflows were cancelled and came to no result on it: {workflows}."
 first_checks_red = "The checks the project runs first, {checks}, did not pass on the commit {commit}, and the full workflows still running beside them were cancelled:\n\n{run}"
 first_checks_flaky = "The check `{check}` failed on the commit {commit} when the checks the project runs first were run ({failed}), and passed when the fast workflow ran it again on that commit ({again}): it may be flaky."
 first_checks_not_judged = "The checks the project runs first, {checks}, came to no verdict on the commit {commit} ({url}), so the full workflows ran to their end and judged it alone."

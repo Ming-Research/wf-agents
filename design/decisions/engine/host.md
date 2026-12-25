@@ -60,12 +60,14 @@ Where a project declares it, a passing lot, or passing works before its red one,
 - rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-A lot's last commit runs full workflows together (one after its early run) and first checks; slow tests or a red job rerun once (no workflow marked recurring); red cancels; search: failures, guards.
+A lot's last commit runs full workflows together (one after its early run), first checks; slow tests, red jobs rerun once (none recurring); red first check or sure fail cancels; search: fails, guards.
 - replaced: Running the whole check on each commit a search judges was on main; the owner changed it, because a step of only what failed took 341 s and 29.8 job-minutes against 457 s and 78.9 whole at Whitefoot, 1.09 times the works an hour (data: `research/lot-search-steps-measured.md`).
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
 - replaced: Running the full workflows alone was on main; the owner changed it, because 21 of Whitefoot's 242 merge checks were red in static or proof, which a run of those two finds in a median of 111 s against the full set's 448 s (data: `research/premerge-first-checks-measured.md`).
 - rejected: the owner proposed running the first checks before the full workflows, and these only once they pass; the owner rejected it, because each check that passes would wait about 111 s more, 448 s becoming about 559 s (data: `research/premerge-first-checks-measured.md`).
+- replaced: Waiting for every full workflow to end before judging the commit was on main; the overseer changed it for the owner, because a lot that had failed already held the merge turn until its slowest check ended (data: `research/certain-red-lot-waits.md`).
+- rejected: an agent proposed letting the other workflows end while the search begins, their results used too; the overseer rejected it for the owner, because the turn would still be held until the proof check ends (data: `research/certain-red-lot-waits.md`).
 
 ### decision the-next-lots-slowest-checks-start-early
 A lot taking the turn starts the ahead workflows of the next, never merged, unless all its works are in a check before their turn; its check waits for a run of what it checks, then judges by its own.
@@ -84,7 +86,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
-A retry reads earlier runs by work, check run, workflow, commit, retry kind, selection and manifest, asking for a missing one unless a first check failed or a cancelled one has no runner online.
+A retry reads earlier runs by work, check run, workflow, commit, retry kind, selection, manifest; asks for missing ones unless first check or sure failure stops it, or cancelled with no runner online.
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round

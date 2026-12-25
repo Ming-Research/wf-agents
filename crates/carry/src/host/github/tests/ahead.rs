@@ -9,7 +9,7 @@ use super::*;
 use crate::host::{Asking, EarlyRun};
 
 /// The project runs `slow.yml` ahead, beside `ci.yml`, and a run is listed within a moment or not at all.
-fn slow_ahead(config: &mut Config) {
+pub(super) fn slow_ahead(config: &mut Config) {
     two_full(config);
     let ci = config.ci.as_mut().expect("a declaration");
     ci.full.ahead = vec!["slow.yml".to_string()];
