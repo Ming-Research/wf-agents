@@ -159,39 +159,40 @@ and those of its look.
     side from 1200 pixels, with an edge between them to drag, and one above the other, under a line, below it.
 
 24. The Accounts section is a table over the full width. At the left of each row is its button: the account in use says
-    In use, and pressing it checks that account at once with a short request, so that the rounds waiting for it start if
-    it can run again, however far off the reset the wait was told; any other says Use, which takes it at once, with no
-    question, since taking an account is undone by taking another. An account at its usage limit can be taken too, since
-    a service may reset early or be given more, and taking the account is how the owner finds out: its Use says on
-    pointing "At its limit until" the time, and that taking it checks now whether it runs again. Whether an account is
-    at its limit is one answer of the engine, which the page does not work out again: a window the service refuses, the
-    service refusing the whole account, or a limit the engine's rounds met that the service has not contradicted since;
-    a window the service only warns of is no limit. Then the row's name, its program, how much of its week is used (a
-    bar and the share, in red at the limit, with a line across the bar at the weekly ceiling where one is set, which the
-    bar says on pointing), its usage ceilings (below), when the week resets (a bar of how much of it is left, in the
-    accent, how long, and when), whether the account is open to moves, and Remove, which the account in use has none of
-    and which asks in its own row, "Remove?" with Remove and Cancel. Open to moves is a switch, On or Off, that acts as
-    it is pressed: On says the engine may take the account at a usage limit, as it may every account added; Off says the
-    engine takes it at none, though the owner may still take it and the items pinned to it still run under it. While
-    Move on at the limit is Off, each choice says on pointing that it takes effect once that is On. After the share, in
-    small muted words, is when the engine took the reading, as the System view says when All time was read ("as of
-    14:32", with the day too where it is not today, and in full on pointing): the owner reads the share by how old it
-    is. It is the time the engine took the reading, not the time the service said it. A Codex account's usage is read
-    again after each call under it, at most once in five minutes, and each read that finds the usage moves the time,
-    though it finds what the last did. What Claude's stream says again of the same usage moves it too, and tells the
-    page at most once in five minutes, so the time shown is at most five minutes older than the engine's latest reading.
-    Claude's stream names one window in an event, so the engine keeps the latest reading of each window by its name, each
-    with its own time, and drops a window once its cycle has ended: an event that names the five-hour window leaves the
-    week as it was last said. On pointing, a window heard before the one the share is dated by says when it was read.
-    A row with no reading has no time, and neither has one the service refused naming no window. A read that failed
-    leaves the earlier share and its time, and says why in words on the row, as a look at it that failed does. A Codex
-    account of an API key has no usage windows, and its row says it reports none; one of a login has them, and is said
-    not seen until they are read. The engine looks under every account as it starts, since it keeps what it heard of
-    their usage in memory only, and the view asks for a look as it opens, under each account not heard of in the last
-    five minutes: a view left open while the engine starts again shows each account's usage once its look ends. Each
-    row that says its usage was not seen, with no failure to say why, has a line of its own under the table that says
-    why: the reading of it names no week, the latest look under it heard nothing of its usage, or no look under it has
-    ended since the engine started and no call under it has said its usage.
+    In use, greyed, and cannot be pressed; any other says Use, which takes it at once, with no question, since taking an
+    account is undone by taking another. An account at its usage limit can be taken too, since a service may reset early
+    or be given more, and taking the account is how the owner finds out: its Use says on pointing "At its limit until"
+    the time, and that taking it checks now whether it runs again. Whether an account is at its limit is one answer of
+    the engine, which the page does not work out again: a window the service refuses, the service refusing the whole
+    account, or a limit the engine's rounds met that the service has not contradicted since; a window the service only
+    warns of is no limit. Then the row's name, with a turning arrow after it on the account in use, which checks that
+    account at once with a short request, so that the rounds waiting for it start if it can run again, however far off
+    the reset the wait was told; its program, how much of its week is used (a bar and the share, in red at the limit,
+    with a line across the bar at the weekly ceiling where one is set, which the bar says on pointing), its usage
+    ceilings (below), when the week resets (a bar of how much of it is left, in the accent, how long, and when), whether
+    the account is open to moves, and Remove, which the account in use has none of and which asks in its own row,
+    "Remove?" with Remove and Cancel. Open to moves is a switch, On or Off, that acts as it is pressed: On says the
+    engine may take the account at a usage limit, as it may every account added; Off says the engine takes it at none,
+    though the owner may still take it and the items pinned to it still run under it. While Move on at the limit is Off,
+    each choice says on pointing that it takes effect once that is On. After the share, in small muted words, is when
+    the engine took the reading, as the System view says when All time was read ("as of 14:32", with the day too where
+    it is not today, and in full on pointing): the owner reads the share by how old it is. It is the time the engine
+    took the reading, not the time the service said it. A Codex account's usage is read again after each call under it,
+    at most once in five minutes, and each read that finds the usage moves the time, though it finds what the last did.
+    What Claude's stream says again of the same usage moves it too, and tells the page at most once in five minutes, so
+    the time shown is at most five minutes older than the engine's latest reading. Claude's stream names one window in
+    an event, so the engine keeps the latest reading of each window by its name, each with its own time, and drops a
+    window once its cycle has ended: an event that names the five-hour window leaves the week as it was last said. On
+    pointing, a window heard before the one the share is dated by says when it was read. A row with no reading has no
+    time, and neither has one the service refused naming no window. A read that failed leaves the earlier share and its
+    time, and says why in words on the row, as a look at it that failed does. A Codex account of an API key has no usage
+    windows, and its row says it reports none; one of a login has them, and is said not seen until they are read. The
+    engine looks under every account as it starts, since it keeps what it heard of their usage in memory only, and the
+    view asks for a look as it opens, under each account not heard of in the last five minutes: a view left open while
+    the engine starts again shows each account's usage once its look ends. Each row that says its usage was not seen,
+    with no failure to say why, has a line of its own under the table that says why: the reading of it names no week,
+    the latest look under it heard nothing of its usage, or no look under it has ended since the engine started and no
+    call under it has said its usage.
 
     The Ceiling column shows a box for each reported window except the extra weekly reading
     (`seven_day_overage_included`), which stays in the usage details. A saved or edited ceiling always has a box.

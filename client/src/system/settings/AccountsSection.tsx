@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react';
 
-import { AsOf, Button, Coded, Meter, Switch } from '../../parts';
+import { AGAIN, AsOf, Button, Coded, Meter, Switch } from '../../parts';
 import { useNow } from '../../works/marks';
 import { clock, duration, fullTime, SETTINGS_ACCOUNT_WORDS as WORDS, usageWindowName } from '../../works/words';
 import {
@@ -17,7 +17,7 @@ import {
   useSystemSource,
 } from '../api';
 import { ViewTable } from '../parts';
-import { FormInput } from './controls';
+import { FormInput, Stroke } from './controls';
 import { Problems } from './KeyTable';
 import { ceilingKey, ceilingPercent, ceilingWindows, type Draft, message, savedCeiling } from './model';
 
@@ -96,10 +96,9 @@ function unknownWhy(a: Account, reported: boolean): string | null {
 }
 
 /// The accounts the agents run under, as the engine holds them, of every program, in a table: the button at its left
-/// (the one in use says so and is checked at once as it is pressed; another is taken at once, with no question, even at its
-/// limit), its
-/// name, its program, how much of its week is used, its usage ceilings, each a box typed in and saved with the page,
-/// when its week resets, whether the engine may take it at a usage limit (a switch, On or Off, that acts as it is
+/// (the one in use says so, greyed, and cannot be pressed; another is taken at once, with no question, even at its
+/// limit), its name, with a turning arrow on the one in use that checks it at once, its program, how much of its week is
+/// used, its usage ceilings, each a box typed in and saved with the page, when its week resets, whether the engine may take it at a usage limit (a switch, On or Off, that acts as it is
 /// pressed), and Remove, asked once beside it. Under the table, what is wrong with a ceiling typed, and Add account,
 /// which opens a row of its own in it: the account is added for the program the owner picks, by its name and its token,
 /// which the engine checks with that program before it keeps it; how to get a token is said in the words of the picked
@@ -488,8 +487,9 @@ function MoveRow({ move: m }: { move: AccountMove }) {
   );
 }
 
-/// An account's row: the button, which says In use on the account in use and checks it at once as it is pressed, and takes
-/// another at once, even one at its limit; each says on pointing what pressing it does; its name, with when it was added and
+/// An account's row: the button, which says In use, greyed, on the account in use and cannot be pressed,
+/// and takes another at once, even one at its limit, which the button says on pointing with what taking it does; its
+/// name, with a turning arrow after it on the account in use, which checks it at once, and with when it was added and
 /// until when its token lasts on pointing, and in the look of a warning from a month before the token ends, that it
 /// does; its program; how much of its week is used; its usage ceilings; when its week resets; whether it is open to
 /// moves, a switch that acts as it is pressed, and says on pointing, while the engine is to move to no account, that it
@@ -523,9 +523,9 @@ function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen
   const takeTitle = a.limited === null ? WORDS.takeTitle(a.name) : WORDS.takeAtLimit(limitHint);
   // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
   const useHint = busyWhy ?? page.closed ?? takeTitle;
-  const checkHint =
-    // default: as above; of the account in use, what it is and what pressing it does.
-    busyWhy ?? page.closed ?? WORDS.checkTitle(a.limited === null ? WORDS.runsUnder(a.name) : limitHint);
+  const is = a.limited === null ? WORDS.runsUnder(a.name) : limitHint;
+  // default: as above, of the mark that checks the account in use.
+  const checkHint = busyWhy ?? page.closed ?? WORDS.checkTitle(a.name);
   // A ceiling's reading the engine says holds no longer is no reading: its window's share and reset are not known.
   const windows = a.usage.windows.map((window) => {
     const until = a.ceilings?.find((ceiling) => ceiling.window === window.name)?.readingValidUntil;
@@ -537,9 +537,15 @@ function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen
   return (
     <tr>
       <td className={unsaved ? 'unsaved-row' : undefined}>
-        <Button disabled={busy || page.closed !== null} title={mine ? checkHint : useHint} onClick={onUse}>
-          {mine ? WORDS.inUse : WORDS.use}
-        </Button>
+        {mine ? (
+          <Button disabled title={is}>
+            {WORDS.inUse}
+          </Button>
+        ) : (
+          <Button disabled={busy || page.closed !== null} title={useHint} onClick={onUse}>
+            {WORDS.use}
+          </Button>
+        )}
       </td>
       <td
         title={
@@ -551,6 +557,18 @@ function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen
         }
       >
         <span className="mono">{a.name}</span>
+        {mine && (
+          <button
+            type="button"
+            className="account-check"
+            aria-label={WORDS.check(a.name)}
+            disabled={busy || page.closed !== null}
+            title={checkHint}
+            onClick={onUse}
+          >
+            <Stroke d={AGAIN} />
+          </button>
+        )}
         {a.login && <span className="muted">{WORDS.loginTag}</span>}
         {ending && left !== null && (
           <span className="warn-text">{left > 0 ? WORDS.tokenEnds(duration(left)) : WORDS.tokenEnded}</span>

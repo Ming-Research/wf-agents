@@ -938,3 +938,6 @@ export const CROSS = 'M7 7 L17 17 M17 7 L7 17';
 /// font (principle marks-are-drawn-not-typed).
 export const MINUS = 'M7 12 L17 12';
 export const PLUS = 'M7 12 L17 12 M12 7 L12 17';
+
+/// An arrow turning round, on the same box: what it stands on is checked or read again as it is pressed.
+export const AGAIN = 'M18 12 A6 6 0 1 1 16 7.5 M16 3.5 L16 7.5 L12 7.5';
