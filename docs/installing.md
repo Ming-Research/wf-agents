@@ -507,11 +507,13 @@ failed are run on main's head, and so is a full workflow that failed twice on th
 its own to explain it. Otherwise the commits before the last are judged until the first that fails is found, each
 running what failed on the last commit: the tests and checks the fast workflow runs by name (with the guards of defaults
 it runs beside a test it names), or the full workflows that failed, and the whole check only where that cannot tell, as
-for a test skipped there. On GitHub all of them are judged at the same time, so that the search takes as long as one of
-them; a local repository judges one at a time, halving. Where the answers contradict one another, as a flaky test's may,
-a commit that passes clears those before it: of the commits judged, the work sent back is that of the first that fails
-after the last that passes, the last commit where none does. Halving judges only some of the commits, so a local
-repository may then send back an earlier work than GitHub would. Only that work is sent back.
+for a test skipped there. On GitHub all of them are judged at the same time, and the search ends as soon as the answers
+in settle which work is sent back: every commit it may still be is judged. The runs of the other steps are then
+cancelled and their branches deleted. A local repository judges one at a time, halving. Where the answers contradict one
+another, as a flaky test's may, a commit that passes clears those before it: of the commits judged, the work sent back is
+that of the first that fails after the last that passes, the last commit where none does. A pass that would come only
+after the search has ended clears nothing, and halving judges only some of the commits, so where the answers contradict
+one another GitHub and a local repository may send back different works. Only that work is sent back.
 
 On GitHub the check does not wait for every full workflow to end before it judges the last commit. A full workflow has
 shown a failure once one of its jobs has failed, or its run has ended with a failed test or results that cannot be read.
@@ -520,7 +522,8 @@ failed tests run again, and main's head is read. Where the commit fails by that,
 are cancelled, and so is the run started early that the check waits for, the verdict says which workflows came to no
 result, and the search starts. A commit found failed so stays failed: a workflow that has shown a
 failure since is still waited for and judged, and nothing it comes to passes the commit. Where the commit passes or is
-held by that first judging, nothing is cancelled. A reading of main's head, a step of the search that runs what failed alone, and the check of a waiting work before its turn run to their end.
+held by that first judging, nothing is cancelled. A reading of main's head and the check of a waiting work before its
+turn run to their end, and so does a step of the search that runs what failed alone, unless the search ends without it.
 
 The works before it in the list land without being checked again where the whole check passes the last of their
 commits. On GitHub the engine asks for that check only where full workflows failed the lot's last commit, so that the

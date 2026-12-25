@@ -126,6 +126,10 @@ struct Kept {
     going: bool,
     /// How many runs by hand are asked for before those that go on as `going` says, where only later ones do.
     going_after: Option<usize>,
+    /// Commits whose runs by hand go on until a branch whose name ends so is deleted ([`Fake::goes_on_until_deleted`]).
+    until_deleted: Vec<(String, String)>,
+    /// Runs by hand that go on: of the workflow on the commit, from the one asked for after this many of them.
+    going_from: Vec<(String, String, usize)>,
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
@@ -848,6 +852,35 @@ impl Fake {
         }
     }
 
+    /// Completes every run by hand on this commit that is under way, as [`Fake::finish_runs`] does for every commit.
+    pub(crate) fn finish_commit(&self, commit: &str) {
+        for asked in (self.kept().runs.iter_mut()).filter(|d| d.commit == commit) {
+            asked.run.started = true;
+            asked.run.completed = true;
+            asked.taken = true;
+        }
+    }
+
+    /// Has the runs by hand on this commit go on until a branch whose name ends in `suffix` is deleted, so that a lot's
+    /// search has the verdict of the step on that branch before it has this commit's.
+    pub(crate) fn goes_on_until_deleted(&self, commit: &str, suffix: &str) {
+        (self.kept().until_deleted).push((commit.to_string(), suffix.to_string()));
+    }
+
+    /// Has the runs by hand of the workflow on the commit go on until they are finished or cancelled, from the one asked
+    /// for after `after` of them, whatever else is asked for before them.
+    pub(crate) fn goes_on_from(&self, workflow: &str, commit: &str, after: usize) {
+        (self.kept().going_from).push((workflow.to_string(), commit.to_string(), after));
+    }
+
+    /// The numbers of the runs by hand on this commit that have not completed.
+    pub(crate) fn going_on(&self, commit: &str) -> Vec<u64> {
+        (self.kept().runs.iter())
+            .filter(|d| d.commit == commit && !d.run.completed)
+            .map(|d| d.run.id)
+            .collect()
+    }
+
     /// Completes every run by hand of this workflow that is under way, as [`Fake::finish_runs`] does for every workflow.
     pub(crate) fn finish_workflow(&self, workflow: &str) {
         for asked in (self.kept().runs.iter_mut()).filter(|d| d.workflow == workflow) {
@@ -861,6 +894,14 @@ impl Fake {
     /// its jobs cancelled.
     pub(crate) fn cancel_runs(&self) {
         for asked in (self.kept().runs.iter_mut()).filter(|d| !d.run.completed) {
+            asked.run.completed = true;
+            asked.run.conclusion = Some("cancelled".to_string());
+        }
+    }
+
+    /// Ends every run by hand on this commit that is under way as cancelled, as a person's cancel on GitHub does.
+    pub(crate) fn cancel_commit(&self, commit: &str) {
+        for asked in (self.kept().runs.iter_mut()).filter(|d| d.commit == commit && !d.run.completed) {
             asked.run.completed = true;
             asked.run.conclusion = Some("cancelled".to_string());
         }
@@ -894,6 +935,16 @@ impl Fake {
     /// Refuses the next read of the workflow's runs, with these words.
     pub(crate) fn refuse_runs_once(&self, workflow: &str, why: &str) {
         self.kept().refuses_runs_once = Some((workflow.to_string(), why.to_string()));
+    }
+
+    /// Whether no read of the runs has been refused yet for [`Fake::refuse_runs_once`].
+    pub(crate) fn refusal_pending(&self) -> bool {
+        self.kept().refuses_runs_once.is_some()
+    }
+
+    /// How many runs by hand there are.
+    pub(crate) fn runs_made(&self) -> usize {
+        self.kept().runs.len()
     }
 
     pub(crate) fn refuse_listing(&self, why: &str) {
@@ -1382,6 +1433,15 @@ impl Api for Fake {
             .arg(&self.bare)
             .args(["update-ref", "-d", &reference])
             .output();
+        let mut kept = self.kept();
+        let (let_go, held): (Vec<_>, Vec<_>) = std::mem::take(&mut kept.until_deleted)
+            .into_iter()
+            .partition(|(_, suffix)| branch.ends_with(suffix.as_str()));
+        kept.until_deleted = held;
+        drop(kept);
+        for (commit, _) in let_go {
+            self.finish_commit(&commit);
+        }
         dropped
             .map(|_| ())
             .map_err(|why| Failed::refused(format!("git did not run: {why}")))
@@ -1677,12 +1737,16 @@ impl Api for Fake {
             made.push(("another".to_string(), true));
         }
         let after = kept.going_after.is_some_and(|runs| kept.runs.len() >= runs);
-        let (ran, going, requeued) = (!kept.queued && !kept.requeued, kept.going || after, kept.requeued);
+        let held = kept.until_deleted.iter().any(|(held, _)| *held == commit);
+        let going = kept.going || after || held;
+        let (ran, requeued) = (!kept.queued && !kept.requeued, kept.requeued);
         for (call, another) in made {
             let id = 1000 + kept.runs.len() as u64;
             let nth = (kept.runs.iter())
                 .filter(|d| !d.another && d.workflow == workflow && d.commit == commit)
                 .count();
+            let going = going
+                || (kept.going_from.iter()).any(|(of, on, after)| of == workflow && *on == commit && nth >= *after);
             let attempt = kept
                 .attempts
                 .get(&(workflow.to_string(), nth))

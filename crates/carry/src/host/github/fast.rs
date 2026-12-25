@@ -5846,7 +5846,7 @@ impl<A: Api> GitHub<A> {
                 let asked = self.api.dispatch(workflow, main, &inputs).await;
                 // default: a dispatch with no failure was taken, and one that got no answer may have been.
                 if asked.as_ref().map_or_else(may_have_been_taken, |()| true) {
-                    stop.note_run(workflow, &plan.call);
+                    stop.note_asked(workflow, &plan.call);
                 }
                 asked.map_err(|failed| {
                     failed.said(|why| {
@@ -5922,6 +5922,7 @@ impl<A: Api> GitHub<A> {
                 .min_by_key(|r| r.id);
             if let Some(run) = &mine {
                 *found = Some(run.id);
+                stop.note_listed(workflow, &plan.call);
             }
             under_way |= mine.as_ref().is_some_and(|run| run.started);
             // A job of the run that has taken a runner is no longer counted among the machine's runners left idle.

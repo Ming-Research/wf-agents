@@ -47,7 +47,7 @@ mod ahead;
 #[cfg(test)]
 #[path = "acts/tests/ahead.rs"]
 mod ahead_tests;
-mod answering;
+pub(crate) mod answering;
 mod completion;
 #[cfg(test)]
 #[path = "acts/tests/ends.rs"]
@@ -3436,6 +3436,10 @@ pub(crate) mod tests {
             stop: &mut Stop,
         ) -> Result<crate::host::Landing, Failed> {
             self.fake.landing(branch, main, head, stop).await
+        }
+
+        async fn let_go(&self, branch: &Branch<'_>, place: usize, asking: Asking, stop: &Stop) {
+            self.fake.let_go(branch, place, asking, stop).await;
         }
 
         async fn judge(

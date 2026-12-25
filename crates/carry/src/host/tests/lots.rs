@@ -351,12 +351,195 @@ async fn only_a_held_commit_between_the_passes_and_the_first_failure_holds_the_l
     }
 }
 
-// A failure of the host on one commit's judgment fails the round only once the other judgments have ended. Fails where
-// the round ends while judgments are still asked for, which would leave their runs unread.
+/// A step that does not end while a test runs.
+const NEVER: u64 = 86_400_000;
+
+// The first commit fails while the steps of the two after it go on: it is named at once, and both are told to stop.
+// Fails where the search waits for a step whose verdict it has no need of.
+#[tokio::test(start_paused = true)]
+async fn a_first_commit_that_fails_is_named_without_waiting_for_the_later_steps() {
+    let host = judging([failing("the first fails"), passing(), passing()])
+        .taking("c2", NEVER)
+        .taking("c3", NEVER);
+    let found = found_on(&host).await.expect("judged").expect("not stopped");
+    assert_eq!(found.red, Some((0, failing("the first fails"))));
+    assert_eq!((found.steps, found.before), (1, None));
+    assert_eq!(host.stopped(), ["c2", "c3"]);
+}
+
+// A later step that fails first waits for the steps before it, and the commit named is the first that fails after the
+// last that passed: the second, whose earlier commit passes after it failed, without waiting for the third. Where a pass
+// comes after the failure of an earlier commit and before the search is settled, it clears that failure. Fails where
+// the search names a commit before those before it are judged, or keeps a failure a later pass cleared.
+#[tokio::test(start_paused = true)]
+async fn a_later_failure_waits_for_the_commits_before_it() {
+    let host = judging([passing(), failing("the second fails"), passing()])
+        .taking("c1", 20)
+        .taking("c3", NEVER);
+    let found = found_on(&host).await.expect("judged").expect("not stopped");
+    assert_eq!(found.red, Some((1, failing("the second fails"))));
+    assert_eq!(found.before, Some(passing()));
+    assert_eq!(host.stopped(), ["c3"]);
+
+    let host = judging([passing(), failing("the second fails"), passing()])
+        .taking("c1", NEVER)
+        .taking("c3", 20);
+    let found = found_on(&host).await.expect("judged").expect("not stopped");
+    assert_eq!(found.red.map(|(at, _)| at), Some(3));
+    assert_eq!(host.stopped(), ["c1"]);
+}
+
+// A commit held whose earlier commits all passed holds the lot without waiting for the commit after it. Fails where the
+// search waits for that step.
+#[tokio::test(start_paused = true)]
+async fn a_held_commit_after_passes_holds_the_lot_without_waiting_for_later_steps() {
+    let host = judging([passing(), held(), passing()]).taking("c3", NEVER);
+    let found = found_on(&host).await.expect("judged").expect("not stopped");
+    assert_eq!((found.last, found.red), (held(), None));
+    assert_eq!(host.stopped(), ["c3"]);
+}
+
+// A failure of the host on a step the search turns out not to need does not fail the round; on a step it needs, it does.
+// Fails where any failed step fails the round, or a commit not judged is passed over.
+#[tokio::test(start_paused = true)]
+async fn a_host_failure_fails_the_round_only_where_the_search_needs_that_step() {
+    let failure = || Err("GitHub did not answer".into());
+    let host = judging([failing("the first fails"), passing(), passing()])
+        .judges_commit("c2", failure())
+        .taking("c1", 20)
+        .taking("c3", NEVER);
+    let found = found_on(&host).await.expect("judged").expect("not stopped");
+    assert_eq!(found.red.map(|(at, _)| at), Some(0));
+
+    let host = judging([passing(), passing(), failing("the third fails")])
+        .judges_commit("c2", failure())
+        .taking("c1", 20);
+    let failed = found_on(&host).await.expect_err("the second commit is needed");
+    assert_eq!(failed.why, "GitHub did not answer");
+}
+
+/// What the lot of four comes to, given what each commit before the last comes to (`p` passes, `f` fails, `h` is held,
+/// `e` is a failure of the host) and after how many milliseconds: worked out from what is asked of the search, not from
+/// its code. After each moment at which answers arrive, the commits after the last known to pass are read in order: the
+/// first that fails is sent back and the first held holds the lot, once every one before it is known; where one is not
+/// known, the search goes on. Gives the outcome, none where the search never has one, and the moment it has it.
+fn answered(before: [char; 3], after: [u64; 3]) -> (Option<(char, usize)>, u64) {
+    let mut moments = after.to_vec();
+    moments.sort_unstable();
+    for now in moments {
+        let known = |at: usize| (after[at] <= now && before[at] != 'e').then(|| before[at]);
+        let from = (0..3).rev().find(|&at| known(at) == Some('p')).map_or(0, |at| at + 1);
+        let read = (from..3).find_map(|at| match known(at) {
+            None => Some(None),
+            Some('p') => None,
+            Some(came) => Some(Some((came, at))),
+        });
+        // default: every commit after the last pass is read and none fails: the last, which failed, is sent back.
+        let read = read.unwrap_or(Some(('f', 3)));
+        if read.is_some() {
+            return (read, now);
+        }
+    }
+    (None, u64::MAX)
+}
+
+// Every mix of passing, failing, held and unjudgeable commits before a failing last, in every order of their answers,
+// those that arrive together included: the search ends at the first moment the answers settle it, with the outcome they
+// settle, tells exactly the steps still under way to stop, counts the answers it had, and fails the round only where it
+// never has an outcome. Fails where the search ends early or late, keeps a failure a pass cleared, or fails or passes
+// over a failure of the host against the rule (`answered`).
+#[tokio::test(start_paused = true)]
+async fn the_search_ends_when_the_answers_in_settle_it_in_every_order_of_their_arrival() {
+    let kinds = ['p', 'f', 'h', 'e'];
+    let verdict = |came: char, at: usize| match came {
+        'p' => Ok(Some(passing())),
+        'f' => Ok(Some(failing(&format!("f{at}")))),
+        'h' => Ok(Some(Verdict {
+            held: Some(format!("h{at}")),
+            ..Verdict::default()
+        })),
+        _ => Err(format!("e{at}").into()),
+    };
+    for mix in 0..64 {
+        let before = [kinds[mix / 16], kinds[mix / 4 % 4], kinds[mix % 4]];
+        for order in 0..27 {
+            let ranks: [u64; 3] = [order / 9, order / 3 % 3, order % 3];
+            // Ranks that leave one out give an order of arrival that lower ranks give already.
+            if ranks.iter().any(|&rank| (0..rank).any(|lower| !ranks.contains(&lower))) {
+                continue;
+            }
+            let after = ranks.map(|rank| 10 * (rank + 1));
+            let said = format!("{before:?} after {after:?}");
+            let mut host = Fake::new("m").together().judges_commit("c4", Ok(Some(failing("f3"))));
+            for at in 0..3 {
+                let commit = format!("c{}", at + 1);
+                host = host
+                    .judges_commit(&commit, verdict(before[at], at))
+                    .taking(&commit, after[at]);
+            }
+            let found = found_on(&host).await;
+            let (outcome, when) = answered(before, after);
+            let Some((came, at)) = outcome else {
+                let first = before.iter().position(|&came| came == 'e').expect("an unjudged commit");
+                assert_eq!(found.expect_err(&said).why, format!("e{first}"), "{said}");
+                continue;
+            };
+            let found = found.expect(&said).expect("not stopped");
+            if came == 'h' {
+                assert_eq!((found.last.held, found.red), (Some(format!("h{at}")), None), "{said}");
+            } else {
+                let red = found.red.map(|(at, verdict)| (at, verdict.failed));
+                assert_eq!(red, Some((at, Some(format!("f{at}")))), "{said}");
+                assert_eq!(found.before, (at > 0).then(passing), "{said}");
+            }
+            let had = (0..3).filter(|&at| after[at] <= when && before[at] != 'e').count();
+            assert_eq!(found.steps as usize, had, "{said}");
+            let stopped: Vec<String> = (0..3)
+                .filter(|&at| after[at] > when)
+                .map(|at| format!("c{}", at + 1))
+                .collect();
+            assert_eq!(host.stopped(), stopped, "{said}");
+        }
+    }
+}
+
+// A round told to stop before its search is settled settles none after, whatever verdicts still arrive: no step is told
+// that the search has no need of it, which would have it cancel runs the round given again reads. The verdicts that
+// arrive are then all read together, the last commit's passes clearing the first's failure. Fails where a verdict that
+// arrives after the round was told settles the search.
+#[tokio::test(start_paused = true)]
+async fn a_round_told_to_stop_settles_no_search_after() {
+    let until = Arc::new(Notify::new());
+    let host = judging([failing("the first fails"), passing(), passing()]).holding_of(&["c2", "c3"], until.clone());
+    let entries = entries();
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let repository = Mutex::new(());
+    let branch = last(&place);
+    let (_tell, told) = tokio::sync::watch::channel(true);
+    let mut stop = Stop::told_by(told);
+    let asking = (Asking::Round(RunId(9), 1), &repository);
+    let search = lot_verdict(&host, &branch, &entries, "m", asking, &mut stop);
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        until.notify_waiters();
+    };
+    let (found, ()) = tokio::join!(search, release);
+    assert_eq!(
+        found.expect("judged").and_then(|found| found.red).map(|(at, _)| at),
+        Some(3)
+    );
+    assert_eq!(host.settled_without(), Vec::<String>::new());
+}
+
+// A failure of the host on a commit the search needs fails the round only once the other judgments have ended. Fails
+// where the round ends while judgments are still asked for, which would leave their runs unread.
 #[tokio::test]
 async fn a_host_failure_waits_for_the_other_judgments_to_end() {
     let until = Arc::new(Notify::new());
-    let host = judging([passing(), passing(), passing()])
+    let host = judging([passing(), failing("the second fails"), failing("the third fails")])
         .judges_commit("c1", Err("GitHub did not answer".into()))
         .holding_of(&["c2", "c3"], until.clone());
     let found = found_on(&host);

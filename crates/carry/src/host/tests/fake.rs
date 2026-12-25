@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use driver::red_main::{Known, RedCheck, RedTest};
 use service::OpenPull;
@@ -39,6 +40,12 @@ pub(crate) struct Fake {
     meeting: Option<(String, Arc<Barrier>)>,
     /// The commits whose verdicts wait until they are let go.
     held_of: Option<(Vec<String>, Arc<Notify>)>,
+    /// How long the verdict on each of these commits takes, unless it is told to stop before.
+    taking: BTreeMap<String, Duration>,
+    /// The commits whose verdict was told to stop while it was being taken, by [`Fake::taking`].
+    stopped: Mutex<Vec<String>>,
+    /// The commits whose step the search had stopped, its answer found without it, as the verdict was given.
+    let_be: Mutex<Vec<String>>,
     manifests: Mutex<Vec<(String, Vec<LotEntry>)>>,
     squashes: bool,
     /// The base and works of each early run it was asked to start.
@@ -177,6 +184,9 @@ impl Fake {
             together: false,
             meeting: None,
             held_of: None,
+            taking: BTreeMap::new(),
+            stopped: Mutex::default(),
+            let_be: Mutex::default(),
             squashes: false,
             aheads: Mutex::new(Vec::new()),
             cancelled_ahead: Mutex::new(Vec::new()),
@@ -359,6 +369,24 @@ impl Fake {
         self
     }
 
+    /// Gives the verdict on this commit after `millis`, or none where it is told to stop before.
+    pub(crate) fn taking(mut self, commit: &str, millis: u64) -> Fake {
+        self.taking.insert(commit.to_string(), Duration::from_millis(millis));
+        self
+    }
+
+    /// The commits whose verdict was told to stop while it was being taken, by name.
+    pub(crate) fn stopped(&self) -> Vec<String> {
+        let mut stopped = lock(&self.stopped).clone();
+        stopped.sort();
+        stopped
+    }
+
+    /// The commits whose step the search had stopped as its verdict was given, by name.
+    pub(crate) fn settled_without(&self) -> Vec<String> {
+        lock(&self.let_be).clone()
+    }
+
     /// Holds each verdict it is asked for until `until` lets it go, as a host whose checks run long.
     pub(crate) fn holding(mut self, until: Arc<Notify>) -> Fake {
         self.holding = Some(until);
@@ -478,6 +506,8 @@ impl Host for Fake {
         })
     }
 
+    async fn let_go(&self, _: &Branch<'_>, _: usize, _: Asking, _: &Stop) {}
+
     async fn judge(
         &self,
         branch: &Branch<'_>,
@@ -511,6 +541,18 @@ impl Host for Fake {
             && commits.iter().any(|held| held == commit)
         {
             until.notified().await;
+        }
+        if let Some(takes) = self.taking.get(commit) {
+            tokio::select! {
+                () = tokio::time::sleep(*takes) => {}
+                () = stop.told() => {
+                    lock(&self.stopped).push(commit.to_string());
+                    return Ok(None);
+                }
+            }
+        }
+        if stop.search_settled() {
+            lock(&self.let_be).push(commit.to_string());
         }
         let given = lock(&self.of_commit).get(commit).cloned();
         let next = given.or_else(|| lock(&self.verdicts).pop_front());

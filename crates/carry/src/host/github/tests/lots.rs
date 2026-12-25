@@ -11,6 +11,7 @@ use super::super::lot::LotInput;
 use super::red::runs;
 use super::slow::{Case, SLOW, fast_in_turn, full};
 use super::*;
+use crate::acts::answering::Answering;
 use crate::host::{Completion, Found, LotEntry, LotVerdict, Manifest, NewTest, Part, Verdict};
 
 /// The second work of a lot, beside the hub's own.
@@ -58,6 +59,12 @@ async fn four(hub: &Hub) -> [String; 4] {
         commit(&place.dir, "three.txt", "Three.\n"),
         commit(&place.dir, "four.txt", "Four.\n"),
     ]
+}
+
+/// Has the search judge the first commit of the lot before the second: a later commit that passes clears those before
+/// it, so a search that has the second's verdict first may stop the first's step before it asks for its run.
+fn first_judged_first(hub: &Hub, commits: &[String]) {
+    hub.github().goes_on_until_deleted(&commits[1], "-0");
 }
 
 /// The verdict on the lot's commits, as the round `asking` of the lot's last work, the hub's, asks for it.
@@ -361,6 +368,7 @@ async fn a_red_lot_whose_named_check_failed_is_searched_by_fast_runs_of_that_che
     let main = hub.main_on_github();
     let on_main = vec![passed("lint"), passed("test")];
     (hub.github()).of_workflow("fast.yml", &main, on_main, Some(("test-results", b_passed())));
+    first_judged_first(&hub, &commits);
     let held = branches_at_dispatch(&hub);
     let asking = hub.round();
     let judged = lot_judged(&hub, &commits, asking).await;
@@ -543,6 +551,7 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_searched_by_that_workflo
     let main = hub.main_on_github();
     hub.github()
         .of_workflow("slow.yml", &main, vec![passed("proof")], green());
+    first_judged_first(&hub, &commits);
     let judged = lot_judged(&hub, &commits, hub.round()).await;
     let slow = Part::Workflows(vec!["slow.yml".to_string()]);
     assert_eq!(judged.last.part.as_ref(), Some(&slow), "{judged:?}");
@@ -625,6 +634,7 @@ async fn a_failing_test_a_commit_does_not_have_does_not_fail_it() {
         vec![passed("lint"), passed("test")],
         Some(("test-results", b_passed())),
     );
+    first_judged_first(&hub, &commits);
     let judged = lot_judged(&hub, &commits, hub.round()).await;
     let b = Part::Named {
         tests: vec!["tools::tests::b".to_string()],
@@ -833,6 +843,7 @@ async fn a_too_slow_new_test_is_found_at_the_first_commit_it_runs_on() {
     fast_in_turn(&hub, &commits[0], &[&[a]]);
     fast_in_turn(&hub, &commits[1], &[&[a]]);
     fast_in_turn(&hub, &commits[2], &[&[("carry", SLOW, true, 50)]]);
+    first_judged_first(&hub, &commits);
     let judged = lot_judged(&hub, &commits, hub.round()).await;
     let new_test = NewTest {
         unit: "carry".to_string(),
@@ -932,12 +943,21 @@ async fn a_search_tried_again_dispatches_nothing_new() {
     fails(&hub, &commits[2]);
     let passes = vec![passed("lint"), passed("test")];
     (hub.github()).of_workflow("fast.yml", &commits[0], passes, Some(("test-results", b_passed())));
-    // The second commit's run of the search has no job of the lint, so the full workflows judge it, and pass it.
-    hub.github()
-        .of_workflow_in_turn("fast.yml", &commits[1], vec![(vec![passed("test")], None)]);
-    let green = Some(("test-results", fast::junit_green()));
-    hub.github()
-        .of_workflow("ci.yml", &commits[1], vec![passed("lint"), passed("test")], green);
+    // The second commit's run of the search has no job of the lint, so the full workflows judge it, and fail it, the
+    // lint failing again. As it fails, the search needs the step on the first whichever of the two ends first.
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &commits[1],
+        vec![
+            (vec![passed("test")], None),
+            (
+                vec![check("lint", red()), passed("test")],
+                Some(("test-results", b_passed())),
+            ),
+        ],
+    );
+    let full = vec![check("lint", red()), check("test", red())];
+    (hub.github()).of_workflow("ci.yml", &commits[1], full, Some(("test-results", fast::junit())));
     let main = hub.main_on_github();
     let on_main = vec![passed("lint"), passed("test")];
     (hub.github()).of_workflow("fast.yml", &main, on_main, Some(("test-results", b_passed())));
@@ -946,7 +966,7 @@ async fn a_search_tried_again_dispatches_nothing_new() {
     let asked = hub.dispatched().len();
     assert_eq!(
         (first.red.as_ref().map(|(at, _)| *at), first.steps),
-        (Some(2), 2),
+        (Some(1), 2),
         "{first:?}"
     );
     let on_second: Vec<String> = (calls(&hub).into_iter())
@@ -955,8 +975,8 @@ async fn a_search_tried_again_dispatches_nothing_new() {
         .collect();
     assert_eq!(
         on_second,
-        ["fast.yml", "ci.yml"],
-        "the search's run, then the whole check"
+        ["fast.yml", "ci.yml", "fast.yml"],
+        "the search's run, then the whole check, which runs what failed again"
     );
     // A process that began again has read nothing of main's head.
     hub.host.flights.lock().unwrap().clear();
@@ -989,6 +1009,7 @@ async fn a_search_of_the_same_prefix_uses_the_tests_that_failed_the_new_tail() {
     fast_in_turn(&hub, &first, &[&[a], &[b]]);
     fast_in_turn(&hub, &main, &[&[a], &[b]]);
 
+    hub.github().goes_on_until_deleted(&second, "-0");
     let run = RunId(1);
     let old = [first.clone(), second.clone(), old_tail];
     let new = [first, second.clone(), new_tail];
@@ -1269,6 +1290,11 @@ async fn a_search_stopped_with_its_steps_under_way_asks_for_nothing_again_when_t
         .await
         .expect("both steps are asked for, and the stop ends the round");
     assert!(matches!(found, Ok(None)), "{found:?}");
+    assert_eq!(
+        cancelled(&hub),
+        Vec::<u64>::new(),
+        "the round tried again reads the runs"
+    );
     let checking = check_branch(&branch, Asking::Round(run, 1));
     let left = [format!("{checking}-0"), format!("{checking}-1")];
     assert_eq!(hub.checks(), left);
@@ -1279,6 +1305,215 @@ async fn a_search_stopped_with_its_steps_under_way_asks_for_nothing_again_when_t
     assert_eq!(again.red.map(|(at, _)| at), Some(1));
     assert_eq!(hub.dispatched().len(), 5, "nothing is asked for twice");
     assert_eq!(hub.checks(), Vec::<String>::new());
+}
+
+// The first commit's step fails while the second's goes on: the first is named without waiting for it, its run is
+// cancelled and no other, and its branch is deleted. The round given again, which finds that run cancelled, names the
+// same commit without waiting for the step, and leaves no run of it going on. Fails where the search waits for the step,
+// a run it needs or one that ended is cancelled, or the round tried again waits for a run no step needs.
+#[tokio::test]
+async fn a_search_settled_early_cancels_the_runs_of_the_steps_it_has_no_need_of() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    (hub.github()).of_workflow("fast.yml", &commits[0], vec![check("lint", red())], None);
+    let passes = vec![passed("lint"), passed("test")];
+    (hub.github()).of_workflow("fast.yml", &commits[1], passes, Some(("test-results", b_passed())));
+    // The last commit's two runs and main's end as they are asked for; the steps' go on.
+    hub.github().runs_go_on_after(3);
+    let run = RunId(1);
+    let search = lot_judged(&hub, &commits, Asking::Round(run, 1));
+    let end_first = async {
+        dispatches(&hub, 5).await;
+        let second = hub.github().going_on(&commits[1]);
+        hub.github().finish_commit(&commits[0]);
+        second
+    };
+    let both = async { tokio::join!(search, end_first) };
+    let (found, second) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the search does not wait for the second commit's step");
+    assert_eq!(found.red.map(|(at, _)| at), Some(0));
+    assert_eq!(second.len(), 1);
+    assert_eq!(cancelled(&hub), second);
+    assert_eq!(hub.checks(), Vec::<String>::new());
+
+    let again = lot_judged(&hub, &commits, Asking::Round(run, 2));
+    let again = tokio::time::timeout(Duration::from_secs(5), again)
+        .await
+        .expect("the round tried again waits for no run of the second commit");
+    assert_eq!(again.red.map(|(at, _)| at), Some(0));
+    assert_eq!(hub.github().going_on(&commits[1]), Vec::<u64>::new());
+    assert_eq!(hub.checks(), Vec::<String>::new());
+}
+
+/// Waits until GitHub has made `runs` runs: a run asked for is listed only once the request for it is answered.
+async fn dispatches(hub: &Hub, runs: usize) {
+    while hub.github().runs_made() < runs {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+/// Waits until a run is under way on each of these commits.
+async fn under_way(hub: &Hub, commits: &[&str]) {
+    while (commits.iter()).any(|commit| hub.github().going_on(commit).is_empty()) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+/// Gives the second commit of [`three_failing`] a run of the search with no job of the lint, so that the full workflows
+/// judge it, and has the first commit fail by its lint.
+fn second_needs_the_full_workflows(hub: &Hub, commits: &[String]) {
+    (hub.github()).of_workflow("fast.yml", &commits[0], vec![check("lint", red())], None);
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &commits[1],
+        vec![
+            (vec![passed("test")], None),
+            (
+                vec![check("lint", red()), check("test", red())],
+                Some(("test-results", fast::junit())),
+            ),
+        ],
+    );
+    let full = vec![check("lint", red()), check("test", red())];
+    (hub.github()).of_workflow("ci.yml", &commits[1], full, Some(("test-results", fast::junit())));
+}
+
+// The step the search has no need of is reading main's head for a test it found failing when the first commit fails:
+// that reading is cancelled too, and nothing of it is left going on, after the round given again either. Fails where the
+// runs a stopped step asked for on main's head are left to run (docs/installing.md: the runs of the other steps are
+// cancelled).
+#[tokio::test]
+async fn a_search_settled_early_cancels_a_stopped_steps_reading_of_mains_head() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    second_needs_the_full_workflows(&hub, &commits);
+    let main = hub.main_on_github();
+    hub.github().goes_on_from("fast.yml", &commits[0], 0);
+    // The second run of the fast workflow on main's head is the second step's reading of it, the first the last commit's.
+    hub.github().goes_on_from("fast.yml", &main, 1);
+    let run = RunId(1);
+    let search = lot_judged(&hub, &commits, Asking::Round(run, 1));
+    let end_first = async {
+        under_way(&hub, &[&commits[0], &main]).await;
+        let reading = hub.github().going_on(&main);
+        hub.github().finish_commit(&commits[0]);
+        reading
+    };
+    let both = async { tokio::join!(search, end_first) };
+    let (found, reading) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the search does not wait for the reading of main");
+    assert_eq!(found.red.map(|(at, _)| at), Some(0));
+    assert_eq!(reading.len(), 1);
+    assert_eq!(cancelled(&hub), reading);
+    assert_eq!(hub.checks(), Vec::<String>::new());
+
+    let again = lot_judged(&hub, &commits, Asking::Round(run, 2));
+    let again = tokio::time::timeout(Duration::from_secs(5), again)
+        .await
+        .expect("the round tried again waits for no reading of main");
+    assert_eq!(again.red.map(|(at, _)| at), Some(0));
+    assert_eq!(hub.github().going_on(&main), Vec::<u64>::new());
+}
+
+// A run of the step the search has no need of was cancelled on GitHub before the search was settled, and the step went
+// on to the full workflows. The verdict follows at once: there is nothing to wait for of a run that is already listed as
+// cancelled. Fails where the cancel of the step's runs waits out the time a run takes to be listed for it.
+#[tokio::test]
+async fn a_search_settled_early_does_not_wait_for_a_run_that_was_cancelled_before() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    second_needs_the_full_workflows(&hub, &commits);
+    hub.github().runs_go_on_after(3);
+    let run = RunId(1);
+    let search = lot_judged(&hub, &commits, Asking::Round(run, 1));
+    let end_first = async {
+        dispatches(&hub, 5).await;
+        hub.github().cancel_commit(&commits[1]);
+        dispatches(&hub, 6).await;
+        hub.github().finish_commit(&commits[0]);
+    };
+    let both = async { tokio::join!(search, end_first) };
+    let (found, ()) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the search does not wait for a run that is already cancelled");
+    assert_eq!(found.red.map(|(at, _)| at), Some(0));
+    assert_eq!(hub.github().going_on(&commits[1]), Vec::<u64>::new());
+}
+
+// A look at the run of a step fails, which ends that step, and the search is then settled without it: its run, which
+// nothing reads, is cancelled with the runs of the other steps the search has no need of, and its branch deleted
+// (docs/installing.md: the runs of the other steps are then cancelled and their branches deleted). Fails where the run
+// of the failed step is left to run.
+#[tokio::test]
+async fn a_search_settled_without_a_step_a_fault_ended_cancels_that_steps_run() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    second_needs_the_full_workflows(&hub, &commits);
+    hub.github().goes_on_from("fast.yml", &commits[0], 0);
+    // The second step's run of the full workflow goes on.
+    hub.github().goes_on_from("ci.yml", &commits[1], 0);
+    // Through the wrappers an act reaches the host by, each of which has to pass on what the search asks of the host.
+    let (to, _said) = tokio::sync::mpsc::unbounded_channel();
+    let host = Answering::new(hub.host.clone(), service::RoundReply::new(WORK, RunId(1), to).teller());
+    let (entries, place, main) = (entries_for(&commits), hub.place(), hub.main_on_github());
+    let (branch, repository, mut stop) = (branch(&place), Mutex::new(()), Stop::never());
+    let asking = (hub.round(), &repository);
+    let search = crate::host::lot_verdict(&host, &branch, &entries, &main, asking, &mut stop);
+    let end_first = async {
+        under_way(&hub, &[&commits[0], &commits[1]]).await;
+        let full = hub.github().going_on(&commits[1]);
+        hub.github().refuse_runs_once("ci.yml", "GitHub did not answer");
+        // The next look at the full workflow is the second step's, which the refusal ends.
+        while hub.github().refusal_pending() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        hub.github().finish_commit(&commits[0]);
+        full
+    };
+    let both = async { tokio::join!(search, end_first) };
+    let (found, full) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the search does not wait for the second commit's step");
+    let found = found.expect("judged").expect("not stopped");
+    assert_eq!(found.red.map(|(at, _)| at), Some(0));
+    assert_eq!(full.len(), 1);
+    assert_eq!(cancelled(&hub), full);
+    assert_eq!(hub.checks(), Vec::<String>::new());
+}
+
+// The step the search has no need of has just asked for a run GitHub does not list yet when the first commit fails: the
+// cancel waits for the run to be listed and cancels it. Fails where a run not listed yet is left to run.
+#[tokio::test]
+async fn a_search_settled_early_cancels_a_run_github_does_not_list_yet() {
+    let hub = Hub::new();
+    let commits = three_failing(&hub).await;
+    second_needs_the_full_workflows(&hub, &commits);
+    hub.github().goes_on_from("fast.yml", &commits[0], 0);
+    hub.github().goes_on_from("fast.yml", &commits[1], 0);
+    hub.github().goes_on_from("ci.yml", &commits[1], 0);
+    let search = lot_judged(&hub, &commits, hub.round());
+    let end_first = async {
+        under_way(&hub, &[&commits[0], &commits[1]]).await;
+        hub.github().hide_later_runs();
+        hub.github().finish_commit(&commits[1]);
+        under_way(&hub, &[&commits[1]]).await;
+        let full = hub.github().going_on(&commits[1]);
+        hub.github().finish_commit(&commits[0]);
+        // Long against the millisecond between two looks, so that the cancel has looked before the run is listed.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hub.github().lists_runs();
+        full
+    };
+    let both = async { tokio::join!(search, end_first) };
+    let (found, full) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the search waits only until the run is listed");
+    assert_eq!(found.red.map(|(at, _)| at), Some(0));
+    assert_eq!(full.len(), 1);
+    assert_eq!(cancelled(&hub), full);
+    assert_eq!(hub.github().going_on(&commits[1]), Vec::<u64>::new());
 }
 
 // One step's run is refused while the other step ends: the round fails with that refusal, and the round given again

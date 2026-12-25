@@ -192,6 +192,9 @@ impl Host for Local {
         })
     }
 
+    // It judges one commit of a search at a time and leaves nothing to let go.
+    async fn let_go(&self, _: &Branch<'_>, _: usize, _: Asking, _: &Stop) {}
+
     /// The command runs on a checkout of the commit alone, which the verdict is on and which is what a merge would
     /// land: what the work's worktree holds besides it, a file left there and not committed or an ignored cache, is no
     /// part of what is judged. The checkout is taken away when the command ends, or is stopped. The checkout is made

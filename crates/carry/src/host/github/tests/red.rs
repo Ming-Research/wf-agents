@@ -802,6 +802,9 @@ async fn a_changed_named_check_gets_a_new_comparison_on_main_and_the_same_prefix
         &first,
         vec![(vec![passed("lint")], None), (vec![passed(workspace)], None)],
     );
+    // In the first round the second commit passes, which clears the first: the search may then stop the first's step
+    // before it asks for its run, unless that step ends before the second's.
+    hub.github().goes_on_until_deleted(&second, "-0");
     for (round, tail) in [(1, old_tail), (2, new_tail.clone()), (3, new_tail)] {
         let lot = [first.clone(), second.clone(), tail];
         let judged = super::lots::lot_judged(&hub, &lot, Asking::Round(RunId(1), round)).await;

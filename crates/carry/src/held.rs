@@ -55,6 +55,9 @@ pub(crate) enum Failing<R> {
 pub(crate) struct Stop {
     /// Where it is told: true once it was. Never told where the way to tell it was dropped.
     told: watch::Receiver<bool>,
+    /// Where this is a step of a lot's search: true once the search is settled, which tells the step to stop as it has
+    /// no need of its verdict ([`Stop::probe`]).
+    settled: Option<watch::Receiver<bool>>,
     /// The measurements of the call that are cancelled, and the place of the one carried out now.
     dropping: Arc<Dropping>,
     measuring: Mutex<Option<usize>>,
@@ -90,9 +93,12 @@ pub(crate) struct Stop {
     /// The runs started early that are of what this round's verdict judges, which the check waits for before it asks
     /// for its own run of the same workflow.
     follows: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
-    /// Every run of the project's CI this round asked for or found again, which a round told to stop cancels where
-    /// nothing else would read them.
+    /// Every run of the project's CI this round, or this step of a lot's search, asked for or found again, which a
+    /// round told to stop, or a step the search has no need of, cancels where nothing else would read them.
     ran: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
+    /// Those of `ran` that were asked for and no look has listed yet: a cancel of one waits for it to be listed, and a
+    /// cancel of any other finds it listed already, or never will.
+    awaited: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
@@ -234,6 +240,7 @@ impl Stop {
     fn new(told: watch::Receiver<bool>) -> Stop {
         Stop {
             told,
+            settled: None,
             dropping: Arc::default(),
             measuring: Mutex::default(),
             saying: None,
@@ -250,6 +257,7 @@ impl Stop {
             early: None,
             follows: Arc::default(),
             ran: Arc::default(),
+            awaited: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
@@ -265,11 +273,14 @@ impl Stop {
     }
 
     /// The stop of one of several judgments of a lot's search that go on together, the one for the commit at `place`:
-    /// told as this one is, and saying to the same listeners, with where it stands and the notes of what it read its
-    /// own, so that one that ends leaves the others' places said and no verdict takes another's notes.
-    pub(crate) fn probe(&self, place: usize) -> Stop {
+    /// told as this one is, and also once `settled` says the search has its answer ([`Stop::search_settled`]); saying
+    /// to the same listeners, with where it stands, the notes of what it read and the runs it asked for its own, so that
+    /// one that ends leaves the others' places said, no verdict takes another's notes, and a step the search stops
+    /// cancels only its own runs.
+    pub(crate) fn probe(&self, place: usize, settled: watch::Receiver<bool>) -> Stop {
         Stop {
             told: self.told.clone(),
+            settled: Some(settled),
             dropping: self.dropping.clone(),
             measuring: Mutex::default(),
             saying: self.saying.clone(),
@@ -285,7 +296,8 @@ impl Stop {
             known_tests: self.known_tests.clone(),
             early: self.early.clone(),
             follows: self.follows.clone(),
-            ran: self.ran.clone(),
+            ran: Arc::default(),
+            awaited: Arc::default(),
             red_on_main: self.red_on_main.clone(),
             red_checks_on_main: self.red_checks_on_main.clone(),
             known_on_main: self.known_on_main.clone(),
@@ -489,6 +501,34 @@ impl Stop {
         if !ran.contains(&run) {
             ran.push(run);
         }
+    }
+
+    /// Notes a run just asked for ([`Stop::note_run`]), which no look has listed yet.
+    pub(crate) fn note_asked(&self, workflow: &str, call: &str) {
+        self.note_run(workflow, call);
+        let run = crate::host::EarlyRun {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+        };
+        // default: as in [`Stop::note_run`].
+        let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
+        if !awaited.contains(&run) {
+            awaited.push(run);
+        }
+    }
+
+    /// A look has listed a run of the workflow by the value of its call.
+    pub(crate) fn note_listed(&self, workflow: &str, call: &str) {
+        // default: as in [`Stop::note_run`].
+        let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
+        awaited.retain(|run| run.workflow != workflow || run.call != call);
+    }
+
+    /// Whether the run was asked for and no look has listed it yet ([`Stop::note_asked`]).
+    pub(crate) fn awaits_listing(&self, run: &crate::host::EarlyRun) -> bool {
+        // default: as in [`Stop::note_run`].
+        let awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
+        awaited.contains(run)
     }
 
     /// The runs noted ([`Stop::note_run`]).
@@ -835,6 +875,18 @@ impl Stop {
         self.say_current(&mut says);
     }
 
+    /// Clears every place of this stop, main and numbered, showing that of another where one has one: of a step of a
+    /// lot's search that the search stopped, which stands nowhere.
+    pub(crate) fn say_no_more(&self) {
+        let mut says = self.says();
+        let speaker = says.speaker(self.speaker);
+        speaker.main = None;
+        speaker.parts.clear();
+        if says.current().is_some() {
+            self.say_current(&mut says);
+        }
+    }
+
     /// The given part has ended, or the main part where none is given. Show another part's place if it has one.
     /// Otherwise keep the last place on display until the call or round gives another or ends.
     pub(crate) fn part_ended(&self, part: Option<usize>) {
@@ -871,19 +923,41 @@ impl Stop {
         }
     }
 
-    /// Whether the round or call has already been told to stop.
-    pub(crate) fn was_told(&self) -> bool {
-        *self.told.borrow()
+    /// Where the round or call is told to stop, apart from a lot's search telling one of its steps.
+    pub(crate) fn round_told(&self) -> watch::Receiver<bool> {
+        self.told.clone()
     }
 
-    /// Comes once the round or the call is to stop, and at once each time after; never, where it is not.
+    /// Whether the round or call has already been told to stop, or this step of a lot's search has.
+    pub(crate) fn was_told(&self) -> bool {
+        *self.told.borrow() || self.search_settled()
+    }
+
+    /// Whether this is a step of a lot's search that the search told to stop, having its answer without it. The runs
+    /// such a step asked for are read by nothing, unlike those of a round that was told to stop, which the round given
+    /// again reads.
+    pub(crate) fn search_settled(&self) -> bool {
+        (self.settled.as_ref()).is_some_and(|settled| *settled.borrow())
+    }
+
+    /// Comes once the round or the call, or this step of a lot's search, is to stop, and at once each time after; never,
+    /// where it is not.
     pub(crate) async fn told(&self) {
         // Each wait looks at its own copy of where it is told, so that waits that go on together do not share a place in
         // it; a way to tell it that was dropped without telling it never tells it.
-        if self.told.clone().wait_for(|told| *told).await.is_ok() {
-            return;
+        async fn heard(mut told: watch::Receiver<bool>) {
+            if told.wait_for(|told| *told).await.is_err() {
+                std::future::pending::<()>().await;
+            }
         }
-        std::future::pending::<()>().await;
+        match &self.settled {
+            None => heard(self.told.clone()).await,
+            Some(settled) => tokio::select! {
+                // default: both say one thing, to stop, so which is heard first does not matter.
+                () = heard(self.told.clone()) => {}
+                () = heard(settled.clone()) => {}
+            },
+        }
     }
 }
 
@@ -1253,7 +1327,9 @@ mod tests {
                 })
                 .collect()
         };
-        let (first, second, third) = (stop.probe(0), stop.probe(1), stop.probe(2));
+        let (_, settled) = tokio::sync::watch::channel(false);
+        let probe = |place| stop.probe(place, settled.clone());
+        let (first, second, third) = (probe(0), probe(1), probe(2));
         first.say(Some(at(1)));
         second.say(Some(at(2)));
         third.say_part(0, at(3));

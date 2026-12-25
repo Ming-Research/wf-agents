@@ -34,10 +34,11 @@ use std::sync::Arc;
 
 use decide::run::Failure;
 use decide::{HaltId, Hindrance, Obstacle, Retry, RunId};
-use futures_util::future::join_all;
+use futures_util::stream::FuturesUnordered;
+use futures_util::{FutureExt, StreamExt};
 use service::{OpenPull, PullMerged};
 use store::{Continues, ItemNumber, WorkNumber};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 use crate::commit_lines::Whose;
 use crate::git::Place;
@@ -540,9 +541,25 @@ impl Search {
         first(Came::Held).filter(|held| *held < self.to)
     }
 
+    /// Whether the judgments of a round that have arrived, `came`, each given with its place, in order, settle what the
+    /// round is for: the commits the first that fails may still be among are all judged, or, where one of them is held,
+    /// those before it are.
+    pub(crate) fn settled(&self, came: &[(usize, Came)]) -> bool {
+        let mut search = *self;
+        let held = search.judged(came);
+        // default: with no commit held, those the first that fails may be among run to the last it may be.
+        let end = held.unwrap_or(search.to);
+        (search.from..end).all(|at| came.iter().any(|&(judged, _)| judged == at))
+    }
+
     /// The place of the first commit that fails, as the search stands.
     pub(crate) fn found(&self) -> usize {
         self.to
+    }
+
+    /// More commits were judged, after the search was settled without them.
+    pub(crate) fn judged_late(&mut self, more: u32) {
+        self.steps = (self.steps).saturating_add(more);
     }
 
     /// How many commits were judged.
@@ -554,7 +571,10 @@ impl Search {
 /// The verdict on the commits of a lot, in its order, each made on the one before it, the first on the head of main
 /// `main`: the host's verdict on the last, the one a merge of the lot lands, judged whole; and, where it fails by the
 /// lot's own change, the host's verdict on the commits before it until the first that fails is found ([`Search`]): all of
-/// them at the same time where the host judges so ([`Host::judges_together`]), and else one at a time, by halving. Each
+/// them at the same time where the host judges so ([`Host::judges_together`]), and else one at a time, by halving. Of
+/// judgments that go on together, the search goes on as soon as those that have arrived settle it ([`Search::settled`]),
+/// telling the others to stop and waiting for them to end; a failure of the host fails the round only where the search
+/// cannot be settled without the judgment that failed. Each
 /// commit before the last is judged on the part of the check that failed the last ([`Verdict::part`]): only what failed
 /// there is run again, the host judging the whole check where that part cannot be judged on the commit. Each is judged as
 /// the work whose branch is `branch` asks, the lot's last, by the same `asking`, so that every run a search asks for is
@@ -600,9 +620,11 @@ pub(crate) async fn lot_verdict(
         let prefixes = (places.iter())
             .map(|&at| Ok((at, Manifest::new(main, &works[..=at])?)))
             .collect::<Result<Vec<_>, Failed>>()?;
+        let round = stop.round_told();
         // Judgments that go on together each have a stop of their own ([`Stop::probe`]); one alone is judged by this one.
+        let (settle, settled) = watch::channel(false);
         let mut probes: Vec<Stop> = if places.len() > 1 {
-            places.iter().map(|&at| stop.probe(at)).collect()
+            places.iter().map(|&at| stop.probe(at, settled.clone())).collect()
         } else {
             Vec::new()
         };
@@ -612,32 +634,95 @@ pub(crate) async fn lot_verdict(
             probes.iter_mut().collect()
         };
         let (part, settings) = (&part, &settings);
-        let judgments = prefixes.into_iter().zip(stops).map(|((at, prefix), stop)| {
-            let judged = host.judge(branch, prefix, settings, part, asking, repository, stop);
-            async move { (at, judged.await) }
-        });
-        // Every judgment is waited for, a failed one of the host's too, so that none is left with its runs unread.
-        let mut verdicts = Vec::new();
-        for (at, judged) in join_all(judgments).await {
-            verdicts.push((at, judged?));
+        let mut judgments: FuturesUnordered<_> = (prefixes.into_iter().zip(stops))
+            .map(|((at, prefix), stop)| async move {
+                let judged = host
+                    .judge(branch, prefix, settings, part, asking, repository, stop)
+                    .await;
+                if stop.search_settled() {
+                    stop.say_no_more();
+                }
+                (at, judged)
+            })
+            .collect();
+        // The places of the steps that ended with a failure of the host, which may have left runs going on.
+        let mut failed_at = Vec::new();
+        // The verdicts that arrived before the search was settled, by place, each with what it came to.
+        let mut arrived = std::collections::BTreeMap::new();
+        let mut failures = std::collections::BTreeMap::new();
+        let (mut stopped, mut late) = (false, 0);
+        // Every judgment is waited for, one the search has no need of too, so that what it leaves behind is let go.
+        while let Some(one) = judgments.next().await {
+            // Every judgment that has arrived is read before it is asked whether they settle the search.
+            let more = std::iter::from_fn(|| judgments.next().now_or_never().flatten());
+            let batch: Vec<_> = std::iter::once(one).chain(more).collect();
+            if *settle.borrow() {
+                for (at, judged) in batch {
+                    match judged {
+                        // default: no more commits are judged than a lot holds, far fewer than 32 bits count.
+                        Ok(Some(_)) => late += 1,
+                        Ok(None) => {}
+                        Err(why) => {
+                            failed_at.push(at);
+                            engine_log::say!("a step of a lot's search that it had no need of failed: {why}");
+                        }
+                    }
+                }
+                continue;
+            }
+            for (at, judged) in batch {
+                match judged {
+                    Ok(Some(judged)) => {
+                        let came = if judged.failed.is_some() {
+                            Came::Failed
+                        } else if judged.held.is_some() {
+                            Came::Held
+                        } else {
+                            Came::Passed
+                        };
+                        arrived.insert(at, (came, judged));
+                    }
+                    Ok(None) => stopped = true,
+                    Err(why) => {
+                        failed_at.push(at);
+                        failures.insert(at, why);
+                    }
+                }
+            }
+            let so_far: Vec<(usize, Came)> = arrived.iter().map(|(&at, &(came, _))| (at, came)).collect();
+            // A round told to stop settles no search, so that no step is told it is not needed: what the steps asked for
+            // is left for the round given again to read.
+            if !stopped && !*round.borrow() && search.settled(&so_far) {
+                settle.send_replace(true);
+            }
+        }
+        drop(judgments);
+        if *settle.borrow() {
+            // What a step that ended with a failure left is read by nothing, as what a step told to stop left.
+            for (&at, probe) in places.iter().zip(&probes) {
+                if failed_at.contains(&at) {
+                    host.let_go(branch, at, asking, probe).await;
+                }
+            }
+            for why in failures.into_values() {
+                engine_log::say!("a step of a lot's search that it had no need of failed: {why}");
+            }
+        } else if let Some((_, why)) = failures.pop_first() {
+            return Err(why);
+        } else if stopped {
+            return Ok(None);
         }
         let mut came = Vec::new();
         let mut held = std::collections::BTreeMap::new();
-        for (at, judged) in verdicts {
-            let Some(judged) = judged else {
-                return Ok(None);
+        for (at, (came_to, judged)) in arrived {
+            came.push((at, came_to));
+            match came_to {
+                Came::Failed => failing.insert(at, judged),
+                Came::Held => held.insert(at, judged),
+                Came::Passed => passing.insert(at, judged),
             };
-            if judged.failed.is_some() {
-                came.push((at, Came::Failed));
-                failing.insert(at, judged);
-            } else if judged.held.is_some() {
-                came.push((at, Came::Held));
-                held.insert(at, judged);
-            } else {
-                came.push((at, Came::Passed));
-                passing.insert(at, judged);
-            }
         }
+        search.judged_late(late);
         if let Some(judged) = search.judged(&came).and_then(|at| held.remove(&at)) {
             return Ok(Some(LotVerdict {
                 last: judged,
@@ -705,6 +790,12 @@ pub trait Host: Send + Sync + 'static {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send;
+
+    /// Lets go of what the step of a lot's search on the commit at `place` left behind, the search having its answer
+    /// without it and the step having ended with a failure: the runs it asked for, told by its `stop`, and what holds its
+    /// commit. A step the search stops lets go of its own. Nothing to do for a host that leaves nothing behind.
+    fn let_go(&self, branch: &Branch<'_>, place: usize, asking: Asking, stop: &Stop)
+    -> impl Future<Output = ()> + Send;
 
     /// The whole check's verdict on the last commit of `manifest`, the works of a failed lot before the first that
     /// fails, which `branch`, the last of them, asks for by `asking`: where it passes, they land without being checked
@@ -1147,6 +1238,10 @@ impl<H: Host> Host for Arc<H> {
 
     fn judges_together(&self) -> bool {
         (**self).judges_together()
+    }
+
+    async fn let_go(&self, branch: &Branch<'_>, place: usize, asking: Asking, stop: &Stop) {
+        (**self).let_go(branch, place, asking, stop).await;
     }
 
     async fn complete(

@@ -52,7 +52,7 @@ On GitHub each commit judged is forced to `wf-check/<branch>/run/<run>` of the a
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision a-lots-search-judges-every-earlier-commit-at-once
-On GitHub a red lot's commits before the last are all judged at once on what failed, a local host halving; the work sent back is the first judged failing after the last judged passing.
+GitHub judges a red lot's earlier commits at once (a local host halves), sends back the first judged failing after the last judged passing, and cancels the rest once that is settled.
 - replaced: Judging one commit at a time by halving was on main; the architect changed it for the owner, because each step held the project's turn while no other lot could be checked (data: `research/lot-search-at-once.md`).
 
 ### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit

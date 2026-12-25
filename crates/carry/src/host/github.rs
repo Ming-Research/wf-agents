@@ -9,7 +9,8 @@
 //! log, where only tests failed the fast workflow running them again, on the commit and on main's head, and where a
 //! workflow failed again with nothing of its own to explain it that workflow running on main's head; a step of the
 //! search for the first commit of a lot that fails runs on its commit what failed the lot's last, by the fast workflow
-//! (with the guards of defaults it runs beside a test it names) or by those full workflows; and the merge pushes that
+//! (with the guards of defaults it runs beside a test it names) or by those full workflows, and is stopped, its runs
+//! cancelled, where the search has its answer without it; and the merge pushes that
 //! very commit to main itself (`merging`). A work that has ended has, where it did not merge, its pull request closed.
 //!
 //! What it does is found again on GitHub, never by what the engine kept: the pull request by the work's branch, and a
@@ -829,9 +830,7 @@ impl<A: Api> GitHub<A> {
             .transpose()?;
         let mut checking = check_branch(branch, asking);
         if !tail {
-            // The steps of a search go on together, each with a commit of its own: a branch for each, by its place in
-            // the lot, beside the run's, as git keeps no branch under another.
-            checking = format!("{checking}-{}", manifest.works.len().saturating_sub(1));
+            checking = step_branch(branch, asking, manifest.works.len().saturating_sub(1));
         }
         self.push_to(commit, &format!("refs/heads/{checking}"), Push::Replace)
             .await?;
@@ -845,8 +844,13 @@ impl<A: Api> GitHub<A> {
             lot_input: lot_input.as_ref(),
             reads,
         };
-        let Some(fast::Judgment { mut verdict, runs }) = self.judge_part(request, manifest.base, part, stop).await?
-        else {
+        let judgment = self.judge_part(request, manifest.base, part, stop).await;
+        // A step the search stopped, having its answer without it. One that failed, the search lets go
+        // ([`Host::let_go`]).
+        if stop.search_settled() && matches!(judgment, Ok(None)) {
+            self.let_go_step(branch, &checking, stop).await;
+        }
+        let Some(fast::Judgment { mut verdict, runs }) = judgment? else {
             return Ok(None);
         };
         verdict.notes.extend(stop.take_read_notes());
@@ -864,6 +868,23 @@ impl<A: Api> GitHub<A> {
         // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
         let _ = self.api.delete(&checking).await;
         Ok(Some(verdict))
+    }
+
+    /// Lets go of what a step of a lot's search left that the search has its answer without: nothing reads the runs it
+    /// asked for, those it ran again and those on main's head included, or its branch `checking`. A run asked for and
+    /// not listed yet is waited for, to cancel it.
+    async fn let_go_step(&self, branch: &Branch<'_>, checking: &str, stop: &Stop) {
+        for run in stop.ran() {
+            let awaited = stop.awaits_listing(&run);
+            if let Err(why) = self
+                .cancel_early(std::slice::from_ref(&run), awaited, &Stop::never())
+                .await
+            {
+                engine_log::say!("a run of a step of {}'s search was not cancelled: {why}", branch.work);
+            }
+        }
+        // default: a check branch that could not be deleted is deleted as the work ends.
+        let _ = self.api.delete(checking).await;
     }
 }
 
@@ -1017,6 +1038,11 @@ impl<A: Api> Host for GitHub<A> {
             false => format!("{title}\n\n{message}"),
         };
         Ok(Landing { message, merges })
+    }
+
+    async fn let_go(&self, branch: &Branch<'_>, place: usize, asking: Asking, stop: &Stop) {
+        self.let_go_step(branch, &step_branch(branch, asking, place), stop)
+            .await;
     }
 
     /// The commit is pushed, forced, to a branch of the engine's own for the run of the check
@@ -1323,6 +1349,12 @@ fn check_pattern(branch: &Branch<'_>) -> String {
 /// a search of a lot push beside it ([`GitHub::judged`]).
 fn check_branch(branch: &Branch<'_>, asking: Asking) -> String {
     format!("wf-check/{}/{}", branch.place.branch, asking.call_name())
+}
+
+/// The branch of the step of a lot's search on the commit at `place`: beside the run's, one for each place, as the
+/// steps go on together and git keeps no branch under another.
+fn step_branch(branch: &Branch<'_>, asking: Asking, place: usize) -> String {
+    format!("{}-{place}", check_branch(branch, asking))
 }
 
 /// Whether what git said of a push GitHub refused is GitHub failing on its own, which passes: the push is asked again
