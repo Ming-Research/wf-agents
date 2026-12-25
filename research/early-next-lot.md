@@ -66,3 +66,8 @@ merge by a run made on a commit that never lands, so the check keeps its own run
 
 The replay assumes that a hit leaves `proof.yml` at about the gate's time, that runners are free for the extra job, and
 that lots arrive as they did. None of these was measured. The saving is compared after the change from the same records.
+
+Two things above read low or high. `ready` is the last run that finished before the check, which also counts the
+engine's own look at whether the work merges, made again as main moves; a work that had long waited then reads as come
+late. And an early run does not take as long as the real run did: it also builds the lot before's changes again.
+`research/early-run-after-build.md` replays later records without either.
