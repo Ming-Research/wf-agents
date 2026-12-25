@@ -1,13 +1,10 @@
-title = "Check before the merge"
+title = "Check a waiting work before its turn"
 kind = "engine"
-act = "check"
+act = "precheck"
 when = { work_result = "merge" }
-requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
-# `ahead_run`: the runs started before the work's turn, which the check waits for where they are of what it checks.
-# `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.
-watches = ["head", "main", "asked", "not_landed", "lot", "ahead_run", "work_result", "expected_files", "protected_reasons"]
-outputs = ["checked", "check"]
-describes = ["code"]
-# The works of a project check and merge a lot at a time, the works `lot` lists: this cell and the merge take the
-# project's turn, and a new list begins this cell again.
-takes_turn = true
+# The driver writes `precheck` into a work that waits for the turn, to have the workflows the project declares for it run
+# on the works checked now with this work on them, or to send it back on what such a run found; and an empty version
+# where neither holds any longer, at which the cell cancels its run.
+# No `requires`, as for the early run: the driver writes only into works that wait for the turn.
+watches = ["precheck"]
+outputs = ["precheck_run", "check"]

@@ -30,6 +30,7 @@ fn engineer() -> Compiled {
             "expected_files",
             "protected_reasons",
             "ahead",
+            "precheck",
             "lot",
             "merge_first",
             "fork_runs",
@@ -42,6 +43,7 @@ fn engineer() -> Compiled {
             "check",
             "mergeable",
             "ahead",
+            "precheck",
             "landable",
             "merge",
             "deliver",
@@ -95,7 +97,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
         ids,
         [
             "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "I3", "T1", "T2", "T3", "T4", "D3",
-            "T5", "M1", "M2", "M3", "M4", "M5", "M6"
+            "T5", "M1", "M2", "M3", "M4", "M5", "M6", "M7"
         ]
     );
     let cell = |id: &str| outline.cell(&CellId::from(id)).expect("the cell is outlined");
@@ -106,7 +108,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     // The look at whether the work merges is an act of the engine's after the implementation, which it tells what it
     // found, and takes no turn of the project, so that it runs while the check waits for its own.
     let spec_of = |id: &str| flow.cells.iter().find(|s| s.id.as_str() == id).expect("the cell");
-    let (look, implementation, check) = (spec_of("I2"), spec_of("I1"), spec_of("M4"));
+    let (look, implementation, check) = (spec_of("I2"), spec_of("I1"), spec_of("M5"));
     assert_eq!(look.act.as_deref(), Some("mergeable"));
     assert!(!look.takes_turn && check.takes_turn, "only the check takes the turn");
     assert_eq!(
@@ -119,7 +121,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     );
     // The look at whether the commit the check passed lands is an act of the engine's between the check and the merge,
     // which sends the work back to the check by a block the check watches, and takes no turn: it continues the check's.
-    let (landing, merge) = (spec_of("M5"), spec_of("M6"));
+    let (landing, merge) = (spec_of("M6"), spec_of("M7"));
     assert_eq!(landing.act.as_deref(), Some("landable"));
     assert_eq!(merge.act.as_deref(), Some("merge"));
     assert!(
@@ -262,18 +264,19 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
         [
             renumbering(&[("M2", "M3")], &[]),
             renumbering(&[("M1", "M3"), ("M2", "M4"), ("M3", "M5")], &[]),
-            renumbering(&[("M3", "M4"), ("M4", "M5"), ("M5", "M6")], &[])
+            renumbering(&[("M3", "M4"), ("M4", "M5"), ("M5", "M6")], &[]),
+            renumbering(&[("M4", "M5"), ("M5", "M6"), ("M6", "M7")], &[])
         ]
     );
     assert_eq!(outline.own, ["{cell}_handed_in", "{cell}_questions"]);
     // The merge and the completion without changes alone end a work, as their acts' files say, and every other cell
     // says that it does not; of the two, only the completion names the output its proof is written to. The engineer's
     // items stand under others, at no root.
-    assert_eq!(outline.ending(), [CellId::from("M2"), CellId::from("M6")]);
+    assert_eq!(outline.ending(), [CellId::from("M2"), CellId::from("M7")]);
     assert_eq!(outline.completing(), [CellId::from("M2")]);
     assert_eq!(cell("M2").completion_proof, Some(BlockId::from("completion_proof")));
-    assert_eq!(cell("M6").completion_proof, None);
-    for not_ending in ["M1", "M4", "M5"] {
+    assert_eq!(cell("M7").completion_proof, None);
+    for not_ending in ["M1", "M4", "M5", "M6"] {
         assert_eq!(cell(not_ending).ends, Some(false), "{not_ending}");
     }
     assert!(!outline.root);

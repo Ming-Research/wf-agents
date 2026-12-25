@@ -146,7 +146,8 @@ impl Selection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Runs {
     /// The runs a call asks for on its commit, or a round of the check on the commit it judges and, of what failed
-    /// again, on main's head: kept as [`Source::Fast`] and [`Source::Full`].
+    /// again, on main's head, where a round of the act `precheck` asks for them too: kept as [`Source::Fast`] and
+    /// [`Source::Full`].
     Own,
     /// The run of the checks the project runs first, which a round of the check asks for beside the full workflows
     /// ([`CiFull::first_checks`]): kept as [`Source::First`], so that it is no run again of the same checks on the
@@ -156,9 +157,11 @@ pub(super) enum Runs {
     /// what failed the last: kept as [`Source::Search`], so that no whole check of the same commit takes them for its own
     /// and no reading of main counts them.
     Search,
-    /// A full workflow run on main's head by a round of the check, to tell whether main fails it as the commit does:
-    /// kept as [`Source::MainFull`], so that the head is not taken for a commit the check judged.
+    /// A full workflow run on main's head by a round of the check or of the act `precheck`, to tell whether main fails
+    /// it as the commit does: kept as [`Source::MainFull`], so that the head is not taken for a commit the check judged.
     Main,
+    /// The runs on a waiting work before its turn: kept as [`Source::Precheck`].
+    Precheck,
 }
 
 impl Runs {
@@ -169,6 +172,7 @@ impl Runs {
             (Runs::Own | Runs::Main, false) => Source::Fast,
             (Runs::First, false) => Source::First,
             (Runs::Search, _) => Source::Search,
+            (Runs::Precheck, _) => Source::Precheck,
             (Runs::Main, true) => Source::MainFull,
         }
     }
@@ -2029,8 +2033,8 @@ impl<A: Api> GitHub<A> {
     }
 
     /// The budget of what asked, in whole seconds: for a call of `run_tests`, the project's `ci.fast.budget`, or else
-    /// the one the tool's file gives every project; none for a round of the check before a merge, whose runs again of
-    /// what failed run whole, as the full workflows did.
+    /// the one the tool's file gives every project; none for a round of the check before a merge or of the act
+    /// `precheck`, whose runs again of what failed run whole, as the full workflows did.
     pub(super) fn budget(&self, given: &Given, asking: Asking) -> Result<Option<u64>, String> {
         if matches!(asking, Asking::Round(..)) {
             return Ok(None);
@@ -3102,6 +3106,7 @@ impl<A: Api> GitHub<A> {
             Runs::First => name.push_str("/first"),
             Runs::Search => name.push_str("/search"),
             Runs::Main => name.push_str("/main"),
+            Runs::Precheck => name.push_str("/precheck"),
         }
         if let Some(lot) = request.lot_input {
             name.push_str(&format!("/lot/{}/{}/{}", lot.name.len(), lot.name, lot.sha256));
@@ -5034,6 +5039,7 @@ impl<A: Api> GitHub<A> {
                 new_tests,
             } => self.search_named(request, tests, checks, new_tests, stop).await?,
             Part::Workflows(workflows) => self.search_workflows(request, main, workflows, stop).await?,
+            Part::BeforeTurn => return self.judge_before_turn(request, main, stop).await,
         };
         match searched {
             None => Ok(None),
@@ -5052,6 +5058,45 @@ impl<A: Api> GitHub<A> {
                 Ok(Some(judged))
             }
         }
+    }
+
+    /// The verdict on a waiting work's commit by the full workflows of `ci.full.precheck` alone, as the whole check judges them
+    /// ([`GitHub::judge_ran`]). A round told to stop cancels the runs it asked for, which nothing else would read.
+    async fn judge_before_turn(
+        &self,
+        request: Request<'_>,
+        main: &str,
+        stop: &Stop,
+    ) -> Result<Option<Judgment>, Failed> {
+        let given = request.given;
+        let full = match self.full_role(given.ci.as_ref())? {
+            Ok(full) => full,
+            Err(refused) => return Err(self.check_refused(refused, given)?),
+        };
+        let view = CiFull {
+            workflows: full.precheck.clone(),
+            first_checks: Vec::new(),
+            ..full.clone()
+        };
+        let request = Request {
+            runs: Runs::Precheck,
+            ..request
+        };
+        let judged = match self.execute_full(&view, request, main, None, Vec::new(), stop).await? {
+            Some(ran) => {
+                self.judge_ran(&view, request, main, Full::of(&view.workflows, ran), None, stop)
+                    .await?
+            }
+            None => None,
+        };
+        if judged.is_none() && stop.was_told() {
+            // Every run the judgment asked for, those it ran again and those on main's head included. One asked for just
+            // now may not be listed yet.
+            if let Err(why) = self.cancel_early(&stop.ran(), true, &Stop::never()).await {
+                engine_log::say!("the runs of {} before its turn were not cancelled: {why}", request.work);
+            }
+        }
+        Ok(judged)
     }
 
     /// A step of the search on the tests and the checks the fast workflow runs by name that failed the lot's last
@@ -5358,7 +5403,12 @@ impl<A: Api> GitHub<A> {
                 }
                 // The inputs are made last, so that the time they may hold is that of the dispatch itself.
                 let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;
-                (self.api.dispatch(workflow, main, &inputs).await).map_err(|failed| {
+                let asked = self.api.dispatch(workflow, main, &inputs).await;
+                // default: a dispatch with no failure was taken, and one that got no answer may have been.
+                if asked.as_ref().map_or_else(may_have_been_taken, |()| true) {
+                    stop.note_run(workflow, &plan.call);
+                }
+                asked.map_err(|failed| {
                     failed.said(|why| {
                         fill(
                             &said.dispatch_refused,
@@ -5378,6 +5428,7 @@ impl<A: Api> GitHub<A> {
                     .filter(|r| !cancelled.contains(&r.id))
                     .map(|r| r.id)
                     .min();
+                stop.note_run(workflow, &plan.call);
             }
             cancelled
         };

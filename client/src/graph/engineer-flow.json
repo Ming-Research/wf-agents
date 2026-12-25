@@ -101,7 +101,7 @@
         "name": "ahead_run",
         "readBy": {
           "cells": [
-            "M4"
+            "M5"
           ],
           "conditions": [],
           "shown": true,
@@ -125,12 +125,12 @@
           "cells": [
             "M1",
             "M2",
-            "M4"
+            "M5"
           ],
           "conditions": [
             "M1",
             "M2",
-            "M4"
+            "M5"
           ],
           "shown": true,
           "tests": []
@@ -259,13 +259,14 @@
           "tests": []
         },
         "values": null,
-        "what": "What the check before the merge says to the cell it judges.",
+        "what": "What the engine's check of the work before its merge says to the cell it judges.",
         "writes": [],
         "writtenBy": {
           "cells": [
             "I3",
             "M1",
-            "M4"
+            "M4",
+            "M5"
           ],
           "outside": null,
           "people": false
@@ -276,12 +277,12 @@
         "name": "checked",
         "readBy": {
           "cells": [
-            "M5",
-            "M6"
+            "M6",
+            "M7"
           ],
           "conditions": [
-            "M5",
-            "M6"
+            "M6",
+            "M7"
           ],
           "shown": true,
           "tests": []
@@ -294,7 +295,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M4"
+            "M5"
           ],
           "outside": null,
           "people": false
@@ -1291,7 +1292,7 @@
           "conditions": [
             "M1",
             "M2",
-            "M4"
+            "M5"
           ],
           "shown": true,
           "tests": [
@@ -1598,7 +1599,7 @@
         "readBy": {
           "cells": [
             "T2",
-            "M4"
+            "M5"
           ],
           "conditions": [],
           "shown": false,
@@ -1746,7 +1747,7 @@
             "T3",
             "M1",
             "M2",
-            "M4"
+            "M5"
           ],
           "conditions": [],
           "shown": false,
@@ -2045,7 +2046,7 @@
         "name": "lot",
         "readBy": {
           "cells": [
-            "M4"
+            "M5"
           ],
           "conditions": [],
           "shown": true,
@@ -2097,8 +2098,8 @@
             "I3",
             "M1",
             "M2",
-            "M4",
-            "M5"
+            "M5",
+            "M6"
           ],
           "conditions": [],
           "shown": false,
@@ -2233,7 +2234,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M6"
+            "M7"
           ],
           "outside": null,
           "people": false
@@ -2272,7 +2273,7 @@
         "name": "not_landed",
         "readBy": {
           "cells": [
-            "M4"
+            "M5"
           ],
           "conditions": [],
           "shown": false,
@@ -2283,7 +2284,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M5"
+            "M6"
           ],
           "outside": null,
           "people": false
@@ -2613,11 +2614,141 @@
       },
       {
         "default": null,
+        "name": "precheck",
+        "readBy": {
+          "cells": [
+            "M4"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "That this waiting work is to be checked on top of the works checked now, or sent back on what that found; empty where neither holds.",
+        "writes": [
+          [
+            "run",
+            [
+              {
+                "piece": "text",
+                "text": "Check "
+              },
+              {
+                "name": "head",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " before its turn, on top of "
+              },
+              {
+                "name": "base",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "."
+              }
+            ]
+          ],
+          [
+            "deliver",
+            [
+              {
+                "piece": "text",
+                "text": "Send back "
+              },
+              {
+                "name": "head",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " on what its check found before its turn, on top of "
+              },
+              {
+                "name": "base",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "."
+              }
+            ]
+          ],
+          [
+            "one",
+            [
+              {
+                "name": "work",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " at "
+              },
+              {
+                "name": "head",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "alone",
+            [
+              {
+                "piece": "text",
+                "text": "main alone"
+              }
+            ]
+          ],
+          [
+            "between",
+            [
+              {
+                "piece": "text",
+                "text": ", "
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "precheck",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "precheck_run",
+        "readBy": {
+          "cells": [],
+          "conditions": [],
+          "shown": true,
+          "tests": []
+        },
+        "values": [
+          "green",
+          "red",
+          "none"
+        ],
+        "what": "Whether the checks the project runs on a waiting work passed with the work on top of what was being checked: green, red with what failed, or none where no verdict was reached, with why.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "M4"
+          ],
+          "outside": null,
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "protected_reasons",
         "readBy": {
           "cells": [
             "T1",
-            "M4"
+            "M5"
           ],
           "conditions": [],
           "shown": false,
@@ -3593,7 +3724,7 @@
           "conditions": [
             "M1",
             "M2",
-            "M4"
+            "M5"
           ],
           "shown": true,
           "tests": [
@@ -3717,7 +3848,7 @@
           "conditions": [
             "M1",
             "M2",
-            "M4"
+            "M5"
           ],
           "shown": true,
           "tests": [
@@ -4225,7 +4356,7 @@
             "T1",
             "T2",
             "T3",
-            "M6"
+            "M7"
           ],
           "conditions": [],
           "shown": false,
@@ -4387,7 +4518,7 @@
             "T3",
             "M1",
             "M2",
-            "M4"
+            "M5"
           ],
           "conditions": [
             "I3",
@@ -4396,7 +4527,8 @@
             "M3",
             "M4",
             "M5",
-            "M6"
+            "M6",
+            "M7"
           ],
           "shown": false,
           "tests": []
@@ -8090,9 +8222,51 @@
         ]
       },
       {
-        "act": "check",
+        "act": "precheck",
         "given": [],
         "id": "M4",
+        "kind": "engine",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": null,
+        "mustWrite": [],
+        "outputs": [
+          "precheck_run",
+          "check"
+        ],
+        "reads": [],
+        "requires": [],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": null,
+        "taskFile": null,
+        "title": "Check a waiting work before its turn",
+        "tools": [],
+        "watches": [
+          {
+            "blocks": [
+              "precheck"
+            ],
+            "do": null,
+            "name": "precheck"
+          }
+        ],
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "merge"
+          }
+        ]
+      },
+      {
+        "act": "check",
+        "given": [],
+        "id": "M5",
         "kind": "engine",
         "limits": {
           "calls": 40,
@@ -8229,7 +8403,7 @@
       {
         "act": "landable",
         "given": [],
-        "id": "M5",
+        "id": "M6",
         "kind": "engine",
         "limits": {
           "calls": 40,
@@ -8284,7 +8458,7 @@
         "act": "merge",
         "endsWork": true,
         "given": [],
-        "id": "M6",
+        "id": "M7",
         "kind": "engine",
         "limits": {
           "calls": 40,

@@ -192,7 +192,7 @@ hands_in = [
 
 # The check before the merge: fails once with the latest main taken in, then passes on the fix.
 [[flows.engineer.rounds]]
-cell = "M4"
+cell = "M5"
 took = { ms = 8000 }
 hands_in = [
     { block = "checked", value = "no" },
@@ -200,11 +200,11 @@ hands_in = [
 ]
 
 [[flows.engineer.rounds]]
-cell = "M4"
+cell = "M5"
 run = 2
 took = { ms = 8000 }
 hands_in = [{ block = "checked", value = "yes" }]
 
 [[flows.engineer.rounds]]
-cell = "M6"
+cell = "M7"
 took = { ms = 1000 }

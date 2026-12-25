@@ -68,6 +68,7 @@ mod nightly_lists;
 mod nightly_starts;
 mod nightly_steps;
 mod picks;
+mod precheck;
 mod pushed;
 mod pushed_runs;
 mod queued;
@@ -220,6 +221,8 @@ fn ci() -> flow::agents::Ci {
             first_checks: Vec::new(),
             publish_runs: false,
             ahead: Vec::new(),
+            precheck: Vec::new(),
+            precheck_most: None,
         },
         measure: std::collections::BTreeMap::new(),
         lot_input: None,

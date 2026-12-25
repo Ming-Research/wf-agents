@@ -90,6 +90,7 @@ fn engineer() -> flow::Compiled {
                 "handed_in",
                 "main",
                 "ahead",
+                "precheck",
                 "lot",
                 "merge_first",
                 "start",
@@ -108,6 +109,7 @@ fn engineer() -> flow::Compiled {
                 "check",
                 "mergeable",
                 "ahead",
+                "precheck",
                 "landable",
                 "merge",
                 "prepare_completion",
@@ -168,9 +170,9 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
         },
     );
     assert_eq!(ending(&deliver), ["V1"]);
-    assert_eq!(ending(&engineer), ["M2", "M6"]);
+    assert_eq!(ending(&engineer), ["M2", "M7"]);
     assert_eq!(engineer.flow.completing(), [CellId::from("M2")]);
-    for (flow, end) in [(&engineer, "M6"), (&study, "C1"), (&deliver, "V1")] {
+    for (flow, end) in [(&engineer, "M7"), (&study, "C1"), (&deliver, "V1")] {
         let last = flow.flow.cells().last().expect("a cell");
         assert_eq!(last.id.as_str(), end, "{} ends at its last cell", flow.name);
         assert!(!flow.root, "{} stands at no root", flow.name);

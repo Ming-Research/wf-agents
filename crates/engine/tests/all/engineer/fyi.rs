@@ -36,7 +36,7 @@ fn asks(from: Who, to: &str) -> Event {
 /// The work with the reviews' yes on its change: the check before the merge is under way.
 fn checking() -> W {
     let w = W::reviewed();
-    assert_eq!(w.round().1, "M4");
+    assert_eq!(w.round().1, "M5");
     w
 }
 
@@ -50,12 +50,12 @@ fn holds_the_turn(w: &W) -> bool {
 fn a_message_that_asks_for_nothing_leaves_a_checked_work_to_its_merge() {
     let mut w = checking();
     w.on(fyi(Who::Architect, line("engineer")));
-    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
     assert!(holds_the_turn(&w), "{:?}", w.decision());
-    assert_eq!(w.round().1, "M5");
-    w.hands_in("M5", &[], Vec::new());
     assert_eq!(w.round().1, "M6");
-    w.hands_in("M6", &[("merged", None)], Vec::new());
+    w.hands_in("M6", &[], Vec::new());
+    assert_eq!(w.round().1, "M7");
+    w.hands_in("M7", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -63,7 +63,7 @@ fn a_message_that_asks_for_nothing_leaves_a_checked_work_to_its_merge() {
 fn a_message_not_marked_is_still_taken_before_the_merge() {
     let mut w = checking();
     w.on(asks(Who::Architect, "engineer"));
-    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
     assert_eq!(w.round().1, "I1", "{:?}", w.decision());
 }
 
@@ -213,9 +213,9 @@ fn every_cell_that_takes_agents_messages_reads_and_does_not_watch_those_that_ask
 #[test]
 fn a_work_that_has_ended_takes_no_message_that_asks_for_nothing() {
     let mut w = checking();
-    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M5", &[], Vec::new());
-    w.hands_in("M6", &[("merged", None)], Vec::new());
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M6", &[], Vec::new());
+    w.hands_in("M7", &[("merged", None)], Vec::new());
     assert_eq!(
         refused(&mut w, fyi(Who::Architect, line("engineer"))),
         Refused::NoOneSpokenTo(NoOne::Ended)

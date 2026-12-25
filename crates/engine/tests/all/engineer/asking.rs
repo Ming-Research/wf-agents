@@ -94,7 +94,7 @@ fn the_merge_waits_for_a_question_of_the_plan_s_choices_and_the_plan_s_own_optio
     let Decision::Wait { at, on } = w.decision() else {
         panic!("the work does not wait: {:?}", w.decision());
     };
-    assert_eq!(at.as_str(), "M4");
+    assert_eq!(at.as_str(), "M5");
     let unanswered = decide::Condition::Is {
         block: "asked".into(),
         value: "answered".into(),
@@ -102,7 +102,7 @@ fn the_merge_waits_for_a_question_of_the_plan_s_choices_and_the_plan_s_own_optio
     let waits_for_the_answer = |w: &Waited| matches!(w, Waited::Precondition { on, .. } if *on == unanswered);
     assert!(on.iter().any(waits_for_the_answer), "{on:?}");
     answers(&mut w, "naming", 1);
-    assert_eq!(w.round().1, "M4", "the answer runs the check");
+    assert_eq!(w.round().1, "M5", "the answer runs the check");
     for cell in ["R1", "P1", "P2", "Q1", "I1", "T1", "T2", "T3"] {
         assert_eq!(runs(&w, cell), 1, "{cell}");
     }
@@ -128,7 +128,7 @@ fn another_option_has_the_cell_that_asked_bring_the_plan_to_it_and_its_reviews_j
     assert_eq!((cell.as_str(), told), ("I1", vec!["plan".to_string()]));
     w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
-    assert_eq!(w.round().1, "M4");
+    assert_eq!(w.round().1, "M5");
     assert_eq!((runs(&w, "R1"), runs(&w, "Q1")), (1, 2));
 }
 
@@ -287,11 +287,11 @@ fn a_work_past_its_plans_reviews_as_the_flow_is_installed_is_asked_about_once_an
         Vec::new(),
     );
     w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
-    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M5", &[], Vec::new());
-    w.hands_in("M6", &[("merged", None)], Vec::new());
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M6", &[], Vec::new());
+    w.hands_in("M7", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(decide::End::Merged));
-    for cell in ["R1", "R2", "P1", "P2", "Q1", "I1", "T1", "T2", "T3", "M4"] {
+    for cell in ["R1", "R2", "P1", "P2", "Q1", "I1", "T1", "T2", "T3", "M5"] {
         assert_eq!(runs(&w, cell), 1, "{cell}");
     }
 }

@@ -47,6 +47,7 @@ mod outage;
 mod outside;
 mod outside_step;
 mod pinning;
+mod precheck;
 mod red_main_readings;
 mod refusals;
 mod requests;

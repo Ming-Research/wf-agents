@@ -2,7 +2,7 @@ title = "Run the next lot's slowest check early"
 kind = "engine"
 act = "ahead"
 when = { work_result = "merge" }
-# The driver writes `ahead` into the first work of the lot after the one that has the turn, and withdraws it where that
+# The driver writes `ahead` into a work of the lot after the one that has the turn, and withdraws it where that
 # early run is no longer of what is checked next: the cell starts the runs, or cancels the ones it started.
 # No `requires`: the driver writes only into works that wait for the turn, and a cell that requires would be where every
 # work is said to wait for the check's preconditions, asked for an early run or not.

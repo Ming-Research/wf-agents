@@ -1,0 +1,15 @@
+# What the engine asks of a work that waits for its turn, where the project's declaration names workflows to run on waiting
+# works: the driver writes it, and an empty version where what it asked no longer holds. A new version stops the act that
+# reads it. The engine reads it back from what it wrote, so `run` and `deliver` each hold `{head}` and `{base}` once.
+what = "That this waiting work is to be checked on top of the works checked now, or sent back on what that found; empty where neither holds."
+from = "precheck"
+stops_acts = true
+
+# Filled in a run: `{head}` the head of the work's branch, `{base}` the works it is checked on, each as `one` says it,
+# `{work}` as W and the number and `{head}` the head of its branch, joined by `between`, or `alone` where on main itself.
+[writes]
+run = "Check {head} before its turn, on top of {base}."
+deliver = "Send back {head} on what its check found before its turn, on top of {base}."
+one = "{work} at {head}"
+alone = "main alone"
+between = ", "

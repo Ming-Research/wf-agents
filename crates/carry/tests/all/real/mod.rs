@@ -865,6 +865,7 @@ fn compiled(on: On) -> Compiled {
             "check",
             "mergeable",
             "ahead",
+            "precheck",
             "landable",
             "merge",
             "deliver",

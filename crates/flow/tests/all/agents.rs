@@ -1637,6 +1637,36 @@ fn a_declaration_may_name_full_workflows_run_ahead_once_each() {
     }
 }
 
+// A project may name full workflows run on each waiting work, with how many works at once: none where it says nothing. A
+// name that is no full workflow or is given twice, and names with no number of works, or zero, are refused with their key.
+// Fails where such a declaration is read. Well under a millisecond alone; no other test holds these keys.
+#[test]
+fn a_declaration_may_name_workflows_run_on_waiting_works_with_how_many_at_once() {
+    let text = declaration_text();
+    let ci = |precheck: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\", \"proof.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{precheck}"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert!(none.full.precheck.is_empty() && none.full.precheck_most.is_none());
+    let some = declared(&ci("precheck = [\"proof.yml\"]\nprecheck_most = 8\n")).unwrap();
+    let some = some.ci.expect("it declares both");
+    assert_eq!(some.full.precheck, ["proof.yml"]);
+    assert_eq!(some.full.precheck_most, Some(8));
+    let refused = declared(&ci("precheck = [\"lint.yml\", \"proof.yml\", \"proof.yml\"]\n")).unwrap_err();
+    for fault in [
+        "ci.full.precheck: \"lint.yml\" is none of ci.full.workflows",
+        "ci.full.precheck: names proof.yml twice",
+        "ci.full.precheck_most: at least 1",
+    ] {
+        assert!(refused.contains(fault), "{fault} is not in {refused}");
+    }
+    let refused = declared(&ci("precheck = [\"proof.yml\"]\nprecheck_most = 0\n")).unwrap_err();
+    assert!(refused.contains("ci.full.precheck_most: at least 1"), "{refused}");
+}
+
 // A workflow names the machines it may run on in the order of preference, as a list; the engine picks one for each run, so
 // a measurement must give its workflow the machine picked by an input that holds `{runner}`. An empty list, an empty or a
 // repeated name, a measurement that gives no `{runner}`, and the key of the single machine of an earlier engine are

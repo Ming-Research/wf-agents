@@ -2,17 +2,20 @@
 //! full workflow, worked out from the works' records whenever it is read and stored nowhere (principle
 //! `state-from-records`).
 //!
-//! The check before a merge runs the tests and the named checks that failed the full workflows, or the checks the project
-//! runs first, again, on the commit and, where they still fail there, on the head of main; and a full workflow that failed
-//! only by jobs nothing of its own explains, on the head of main. Its runs are kept as readings of the work (module
-//! [`work::timed`]), all under the one asking of the round of the check: the full workflows and the run of the checks run
-//! first on the commit checked, the fast workflow on that commit, the fast workflow on the head of main, and a full
-//! workflow on the head of main ([`Source::MainFull`]). So a reading is a run on the head of main where its asking is a
-//! round of the check (`run/...`), its source is the fast workflow or a full workflow on main, and its commit is not one
-//! the full workflows or the checks run first of the same asking ran on. A call of `run_tests` (`call/...`), the check's
-//! own runs on the commit checked, and the runs of a step of a lot's search ([`Source::Search`]), on a commit of the
-//! lot, are not. A full workflow's run says whether the workflow passed, by its jobs: it failed where one of them failed; and, of the
-//! tests its results name, which passed and which failed.
+//! The check before a merge runs the tests and the named checks that failed the full workflows, or the checks the
+//! project runs first, again, on the commit and, where they still fail there, on the head of main; and a full workflow
+//! that failed only by jobs nothing of its own explains, on the head of main. A round of the act `precheck` does the
+//! same, its runs on the commit it judges kept as [`Source::Precheck`]; none of its runs is a reading of main, those on
+//! main's head included, since it has no run of the full workflows or of the checks run first to tell the commit it
+//! judged by. The check's runs are kept as readings of the work (module [`work::timed`]), all under the one asking of
+//! the round of the check: the full workflows and the run of the checks run first on the commit checked, the fast
+//! workflow on that commit, the fast workflow on the head of main, and a full workflow on the head of main
+//! ([`Source::MainFull`]). So a reading is a run on the head of main where its asking is a round of the check
+//! (`run/...`), its source is the fast workflow or a full workflow on main, and its commit is not one the full
+//! workflows or the checks run first of the same asking ran on. A call of `run_tests` (`call/...`), the check's own
+//! runs on the commit checked, and the runs of a step of a lot's search ([`Source::Search`]), on a commit of the lot,
+//! are not. A full workflow's run says whether the workflow passed, by its jobs: it failed where one of them failed;
+//! and, of the tests its results name, which passed and which failed.
 //!
 //! A merge is a reading of the head it lands as well, of what the work's full workflows and checks run first found of the
 //! commit that was checked ([`work::Merged`]): the merge landed a commit of the same tree, and a merge is made only of a
@@ -1709,6 +1712,31 @@ mod tests {
         assert_eq!(known[0].tests, tests);
         assert!(known[0].checks.is_empty(), "{known:?}");
         assert_eq!(known[0].workflows, BTreeMap::from([("gate.yml".to_string(), true)]));
+    }
+
+    // A round of the act `precheck` asks as a round of the check does, and runs main's head too, yet has no run of the full
+    // workflows or of the checks run first: none of its runs is a reading of main. Fails where the commit of its own runs
+    // counts as one the round checked, so that its runs on main's head make main red.
+    #[test]
+    fn a_precheck_round_is_no_reading_of_main() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(20);
+        says(&mut work, 1, "main at A");
+        push(
+            &mut work,
+            5,
+            reading("run/1/round/1", Source::Precheck, "C", &[("t", false)]),
+        );
+        push(
+            &mut work,
+            6,
+            reading("run/1/round/1", Source::Fast, "A", &[("t", false)]),
+        );
+        main_full(&mut work, 7, "1", ("gate.yml", "A"), Some(false));
+        let members = [member(1, &work, &block, false)];
+        assert_eq!(red_of(&members), None);
+        let known = known_of_project(&members, Some(LIMIT));
+        assert!(known.is_empty(), "{known:?}");
     }
 
     // A test that failed in a full workflow's run on main's head is known to fail there and makes main red, so that a

@@ -5265,6 +5265,7 @@ mod tests {
                 "expected_files",
                 "protected_reasons",
                 "ahead",
+                "precheck",
                 "lot",
                 "merge_first",
                 "fork_runs",
@@ -5278,6 +5279,7 @@ mod tests {
                 "check",
                 "mergeable",
                 "ahead",
+                "precheck",
                 "landable",
                 "merge",
                 "deliver",
@@ -5790,7 +5792,7 @@ mod tests {
                 ..Default::default()
             },
         };
-        let check = decide::CellId::from("M4");
+        let check = decide::CellId::from("M5");
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading(), None);
         looking.read(&place).await.unwrap();
         assert!(

@@ -1,0 +1,3 @@
+what = "Whether the checks the project runs on a waiting work passed with the work on top of what was being checked: green, red with what failed, or none where no verdict was reached, with why."
+values = ["green", "red", "none"]
+shown = true

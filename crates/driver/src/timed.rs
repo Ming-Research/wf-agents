@@ -1643,7 +1643,7 @@ pub enum Facts {
 /// The facts of the datum for a work's records: the tests its fast runs reported, those no merged check has where the
 /// history of the project's merged checks is long enough to tell which they are. A fast run runs only the tests asked
 /// for, so its readings are longer than a run of the whole suite gives and are set against no time of the merged checks;
-/// a run of the full workflows, which only the check before the merge asks for, is not read here.
+/// a run of the full workflows, which the check before the merge and the act `precheck` ask for, is not read here.
 pub fn facts(work: &Work, history: &History) -> Facts {
     let mut readings: BTreeMap<NamedTest, Vec<u64>> = BTreeMap::new();
     let runs = each_run_once(work.timed.iter().map(|t| &t.reading));

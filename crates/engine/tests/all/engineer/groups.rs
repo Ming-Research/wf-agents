@@ -61,9 +61,9 @@ fn planned() -> W {
 
 /// From the reviews' yes, the check passes and the work merges.
 fn merges(w: &mut W) {
-    w.hands_in("M4", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M5", &[], Vec::new());
-    w.hands_in("M6", &[("merged", None)], Vec::new());
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M6", &[], Vec::new());
+    w.hands_in("M7", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -111,7 +111,7 @@ fn the_review_run_by_the_change_s_group_deals_with_it_by_its_name_once() {
         Vec::new(),
     );
     w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
-    assert_eq!(w.round().1, "M4");
+    assert_eq!(w.round().1, "M5");
     merges(&mut w);
     assert_eq!(runs(&w, "T1"), [run]);
 }

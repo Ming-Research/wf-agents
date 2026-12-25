@@ -36,9 +36,13 @@ pub enum Source {
     /// before its last, of only what failed the last: the fast workflow's run of the tests and checks it names, or a
     /// full workflow's run, as its workflow says. It is no reading of main, and no run of the commit the check judged.
     Search,
-    /// A full workflow's run on main's head that a round of the check asked for, the commit it judged having failed that
-    /// workflow only by jobs nothing of its own explains: it is a reading of main, of that workflow.
+    /// A full workflow's run on main's head that a round of the check or of the act `precheck` asked for, the commit it
+    /// judged having failed that workflow only by jobs nothing of its own explains. The check's is a reading of main, of
+    /// that workflow; one a round of `precheck` asked for is none.
     MainFull,
+    /// A run of the workflows the project runs on a waiting work (`ci.full.precheck`), on a commit of the work on top of
+    /// the works being checked, or on main alone. It is no reading of main, and no run of a commit the check judged.
+    Precheck,
 }
 
 impl Source {
@@ -53,6 +57,7 @@ impl Source {
             Source::Measure => "measure",
             Source::Search => "search",
             Source::MainFull => "main_full",
+            Source::Precheck => "precheck",
         }
     }
 
@@ -62,7 +67,7 @@ impl Source {
     }
 
     /// Every source, each once.
-    pub const ALL: [Source; 8] = [
+    pub const ALL: [Source; 9] = [
         Source::Fast,
         Source::First,
         Source::Full,
@@ -71,6 +76,7 @@ impl Source {
         Source::Measure,
         Source::Search,
         Source::MainFull,
+        Source::Precheck,
     ];
 
     /// Whether it is a run of the fast workflow, read as such: its jobs, its steps and the machine it was placed on are

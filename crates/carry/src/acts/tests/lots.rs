@@ -52,7 +52,7 @@ async fn started(repo: &Repo, works: &[(u64, &str, &str)]) -> (Vec<WorkNumber>, 
 }
 
 /// Checks the work at this place in the lot the list makes, as its round of the check does, its run being its number.
-async fn checked(
+pub(super) async fn checked(
     repo: &Repo,
     host: &impl Host,
     place: &git::Place,

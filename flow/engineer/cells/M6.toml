@@ -1,10 +1,12 @@
-title = "Merge"
+# Why this cell exists: so that a commit the check passed, which cannot land as it is (the first commit of its lot, its
+# own where it was checked alone, is not made on main's head, and main does not hold it), sends the work back to the
+# check at once, to make it again on main's head, instead of the merge trying it again after a wait for a main that may
+# never move. A finishing merge ends the work, so this cell sends it back before it tries to merge.
+title = "Look at whether the commit lands"
 kind = "engine"
-act = "merge"
-requires = { checked = "yes", work_result = "merge" }
-watches = ["checked"]
-outputs = ["merged"]
-named_by = "title"
-# The works of a project check and merge a lot at a time, the works `lot` lists: the check and this cell take the
-# project's turn, and the works a passing verdict names, a lot or those before its first failing work, land by one push.
-takes_turn = true
+act = "landable"
+when = { work_result = "merge" }
+requires = { checked = "yes" }
+# `main` is watched so that the look is made again once main has moved, beside the new commit the check makes.
+watches = ["checked", "main"]
+outputs = ["not_landed"]

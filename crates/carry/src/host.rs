@@ -367,6 +367,10 @@ pub enum Part {
     /// Full workflows that failed a commit by its own change: each that failed it, but one that failed only by a job
     /// nothing of its own explains and fails on main's head as well.
     Workflows(Vec<String>),
+    /// The workflows the project runs on a waiting work (`ci.full.precheck`), judged as the whole check of a lot of one judges them: run
+    /// again where their rules say, and compared with main's head; with no checks run first. Their runs are kept as the
+    /// runs of no check, so that they read neither as main nor as what the check before the merge judged.
+    BeforeTurn,
 }
 
 /// A test new to the project that took longer than the project's limit for one test on a lot's last commit: its unit and

@@ -94,7 +94,7 @@ impl Readings {
             // runs of the steps of a lot's search, and the full workflows it runs on main's head.
             if matches!(
                 reading.source,
-                Source::Full | Source::First | Source::Search | Source::MainFull
+                Source::Full | Source::First | Source::Search | Source::MainFull | Source::Precheck
             ) {
                 for job in &reading.jobs {
                     if let (Some(machine), Some(created), Some(millis)) = (&job.machine, job.created_at, job.millis) {

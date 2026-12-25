@@ -66,6 +66,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "expected_files",
             "protected_reasons",
             "ahead",
+            "precheck",
             "lot",
             "merge_first",
             "fork_runs",
@@ -78,6 +79,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "check",
             "mergeable",
             "ahead",
+            "precheck",
             "landable",
             "merge",
             "prepare_completion",
@@ -94,5 +96,5 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
         .filter(|c| c.takes_turn)
         .map(|c| c.id.as_str())
         .collect();
-    assert_eq!(taking, ["M4", "M6"]);
+    assert_eq!(taking, ["M5", "M7"]);
 }

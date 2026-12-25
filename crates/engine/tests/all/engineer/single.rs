@@ -790,9 +790,9 @@ fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
         ("T1", &[("review_ok", Some("yes"))]),
         ("T2", &[("test_ok", Some("yes")), ("needs_testing", Some("no"))]),
         ("T3", &[("design_ok", Some("yes"))]),
-        ("M4", &[("checked", Some("yes"))]),
-        ("M5", &[]),
-        ("M6", &[("merged", None)]),
+        ("M5", &[("checked", Some("yes"))]),
+        ("M6", &[]),
+        ("M7", &[("merged", None)]),
     ];
     let mut rounds = Vec::new();
     for (cell, blocks) in steps {
@@ -1061,7 +1061,7 @@ fn a_code_review_s_point_runs_the_implementation_before_the_test_review_which_th
         Vec::new(),
     );
     w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
-    assert_eq!(w.round().1, "M4");
+    assert_eq!(w.round().1, "M5");
 }
 
 // The better-way cell runs once a work: the engine writes that it handed in as its first run that dealt with something

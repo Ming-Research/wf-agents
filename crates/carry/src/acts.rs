@@ -5,7 +5,7 @@
 //! merges the commit the check passed, `deliver` says that a deliverable item, made of the items it depends on, is
 //! delivered, `conclude` says that a study is concluded, and `adopt` writes the version of the block its cell watches
 //! that the owner answered the work is to follow as its cell's output. An act hands in the cell's outputs with what it
-//! did, and only the check writes a choice ([`faults`] says what a flow needs for them, [`main_faults`] what the watch
+//! did, and only the check and `precheck` write a choice ([`faults`] says what a flow needs for them, [`main_faults`] what the watch
 //! of main needs, [`word_faults`] what the merge needs of the check's words); where git or the host fails, or the act
 //! cannot be done, the round fails and hands in nothing; `mergeable` hands in nothing too where it finds nothing. A
 //! stopped act ends its round with nothing handed in. An act takes no cost and no tokens. The first of an act's
@@ -58,6 +58,10 @@ pub(crate) mod lot;
 #[cfg(test)]
 #[path = "acts/tests/lots.rs"]
 mod lots;
+mod precheck;
+#[cfg(test)]
+#[path = "acts/tests/precheck.rs"]
+mod precheck_tests;
 
 pub use line::{Line, LineWatch, RECENT};
 
@@ -756,6 +760,7 @@ impl<H: Host> Inner<H> {
                 }
             }
             "ahead" => self.run_ahead(round, &host, &branch, &outputs, stop).await,
+            "precheck" => self.run_precheck(round, &host, &branch, &outputs, stop).await,
             "start" => {
                 let started = start(project, &host, &branch, &self.repository, stop).await?;
                 looking().tell(&started.place, teller, false).await?;
@@ -2108,7 +2113,7 @@ pub fn main_faults(flow: &Compiled) -> Vec<String> {
 }
 
 /// What is wrong with the flow for the acts, each in words with the cell: the cell of `check` has one choice among its
-/// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver`,
+/// outputs, and it offers the values the check writes; so does the cell of `precheck`, with its own values; the cells of `start`, `mergeable`, `merge`, `deliver`,
 /// `conclude`, `complete` and `adopt` have no choice among their outputs, since they have no outcome to choose; and
 /// the cell of `adopt` watches one block, writes one, and has as its condition one test of an answer that reads the block it
 /// watches (module `adopt`); and a flow whose work follows main has what the directory that follows main needs, and
@@ -2141,6 +2146,13 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
                 _ => faults.push(format!(
                     "{at}: it must have one choice among its outputs, offering {passed} and {failed}, and has {}",
                     choices.len()
+                )),
+            },
+            "precheck" => match choices.as_slice() {
+                [(_, values)] if precheck::VALUES.iter().all(|value| values.iter().any(|v| v == value)) => {}
+                _ => faults.push(format!(
+                    "{at}: it must have one choice among its outputs, offering {}",
+                    precheck::VALUES.join(", ")
                 )),
             },
             _ if !choices.is_empty() => {

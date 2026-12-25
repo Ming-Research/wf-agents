@@ -68,9 +68,14 @@ A lot's last commit runs full workflows together (one after its early run) and f
 - rejected: the owner proposed running the first checks before the full workflows, and these only once they pass; the owner rejected it, because each check that passes would wait about 111 s more, 448 s becoming about 559 s (data: `research/premerge-first-checks-measured.md`).
 
 ### decision the-next-lots-slowest-checks-start-early
-As a lot takes the turn, the workflows a project names to run ahead start for the next lot on commits never merged; its check waits for such a run of what it checks, then judges by its own runs.
+A lot taking the turn starts the ahead workflows of the next, never merged, unless all its works are in a check before their turn; its check waits for a run of what it checks, then judges by its own.
 - replaced: No check of a lot before its turn was on main; the architect changed it for the owner, because one early workflow adds one main job a lot, not what put running lots ahead past GitHub's limit, and saves an estimated 9% of check time (data: `research/early-next-lot.md`).
 - rejected: an agent proposed holding and retrying a failed early start or look, as other steps are; the architect rejected it for the owner, because the run only saves time, and waiting for it would delay the next lot's check by more than it saves.
+
+### decision a-waiting-work-is-checked-on-top-of-the-lot-being-checked
+While a lot is checked, each waiting work runs the workflows its project names on top of it, as many at once as declared; a failure sends it back once that lot lands.
+- rejected: an agent proposed checking each waiting work on current main alone; the architect rejected it for the owner, because the next lot is chosen as main moves, so its works are seldom checked in time (data: `research/queued-works-against-new-main.md`).
+- rejected: an agent proposed only having the next lot's early run find and send back the failing work; the architect rejected it for the owner, because it covers only the next lot, not the other waiting works.
 
 ### decision a-run-is-found-by-the-time-its-call-began
 The engine finds the run it dispatched among the latest runs of the workflow, else among those made since its call began, follows it by its number, and fails and says so where the list cannot show it.

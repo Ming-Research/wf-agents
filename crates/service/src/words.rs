@@ -571,6 +571,15 @@ fn driver_fault(fault: &driver::Fault) -> String {
             "more than one block of the flow {flow} is written by the source {}",
             driver::ahead::AHEAD
         ),
+        F::NotPrecheck { flow, block } => format!(
+            "the block {block} of the flow {flow} is written by the source {}, but is a choice, is written by a cell, or \
+             its texts do not hold the head and the works beneath as they are read back",
+            driver::precheck::PRECHECK,
+        ),
+        F::PrecheckTwice { flow } => format!(
+            "more than one block of the flow {flow} is written by the source {}",
+            driver::precheck::PRECHECK
+        ),
         F::LotTwice { flow } => format!(
             "more than one block of the flow {flow} is written by the source {}",
             driver::lot::LOT

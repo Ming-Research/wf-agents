@@ -90,6 +90,9 @@ pub(crate) struct Stop {
     /// The runs started early that are of what this round's verdict judges, which the check waits for before it asks
     /// for its own run of the same workflow.
     follows: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
+    /// Every run of the project's CI this round asked for or found again, which a round told to stop cancels where
+    /// nothing else would read them.
+    ran: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
@@ -246,6 +249,7 @@ impl Stop {
             known_tests: Arc::default(),
             early: None,
             follows: Arc::default(),
+            ran: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
@@ -281,6 +285,7 @@ impl Stop {
             known_tests: self.known_tests.clone(),
             early: self.early.clone(),
             follows: self.follows.clone(),
+            ran: self.ran.clone(),
             red_on_main: self.red_on_main.clone(),
             red_checks_on_main: self.red_checks_on_main.clone(),
             known_on_main: self.known_on_main.clone(),
@@ -471,6 +476,25 @@ impl Stop {
         // default: a poisoned lock is taken as it is, since each change to the list is one assignment or `retain`.
         let mut follows = self.follows.lock().unwrap_or_else(PoisonError::into_inner);
         follows.retain(|run| run.workflow != workflow);
+    }
+
+    /// Notes a run of the workflow the round asked for, or found again, by the value of its call.
+    pub(crate) fn note_run(&self, workflow: &str, call: &str) {
+        let run = crate::host::EarlyRun {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+        };
+        // default: a poisoned lock is taken as it is, since each change to the list is one push.
+        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
+        if !ran.contains(&run) {
+            ran.push(run);
+        }
+    }
+
+    /// The runs noted ([`Stop::note_run`]).
+    pub(crate) fn ran(&self) -> Vec<crate::host::EarlyRun> {
+        // default: as in [`Stop::note_run`].
+        self.ran.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The stop, which gives the host the tests the project's merged checks have.

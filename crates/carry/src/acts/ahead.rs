@@ -129,12 +129,15 @@ pub(super) async fn follow(
 }
 
 /// What every commit of an early run is made with.
-struct Making<'a> {
-    round: &'a Round,
-    words: &'a AheadWords,
-    main: String,
-    merges: bool,
-    at: work::Time,
+pub(super) struct Making<'a> {
+    pub(super) round: &'a Round,
+    /// What it says of a work whose commit is not to be run, `{work}` the work's number, and the commits' message.
+    pub(super) not_merging: &'a str,
+    pub(super) protected: &'a str,
+    pub(super) message: &'a str,
+    pub(super) main: String,
+    pub(super) merges: bool,
+    pub(super) at: work::Time,
 }
 
 impl<H: Host> Inner<H> {
@@ -200,7 +203,9 @@ impl<H: Host> Inner<H> {
             .ok_or("the work's records hold no time for what asks for the early run")?;
         let making = Making {
             round,
-            words,
+            not_merging: &words.not_merging,
+            protected: &words.protected,
+            message: &words.message,
             main: host.main().await?,
             merges: host.merges_head()?,
             at,
@@ -251,7 +256,7 @@ impl<H: Host> Inner<H> {
 
     /// The commit of one work on `before`, as its check would make it, in words of its own; the inner error says why
     /// this work's commit is not to be run: it does not merge, or changes a protected file the owner has not let merge.
-    async fn commit_ahead(
+    pub(super) async fn commit_ahead(
         &self,
         making: &Making<'_>,
         number: WorkNumber,
@@ -269,13 +274,13 @@ impl<H: Host> Inner<H> {
         let left = |why: &str| Ok(Err(Failed::from(fill(why, &[(WORK, &named)]))));
         // default: the inner error is a conflict with main, said as not merging
         let Ok(on_main) = merged_tree(project, &making.main, &head, &self.words.check).await? else {
-            return left(&making.words.not_merging);
+            return left(making.not_merging);
         };
         let tree = match before == making.main {
             true => on_main.clone(),
             false => match git::merge_of(project, before, &head).await? {
                 Merged::Clean(tree) => tree,
-                Merged::Conflict(_) => return left(&making.words.not_merging),
+                Merged::Conflict(_) => return left(making.not_merging),
             },
         };
         let protecting = self.protecting.get();
@@ -284,11 +289,11 @@ impl<H: Host> Inner<H> {
             protected::carry(&place, work, ask, &mut change).await?;
             let temporary = (change.files.iter()).any(|file| protected::never_merges(&protecting.temporary, file));
             if temporary || !protected::held(work, ask, &change).is_empty() {
-                return left(&making.words.protected);
+                return left(making.protected);
             }
         }
         let landing = Landing {
-            message: fill(&making.words.message, &[(WORK, &named)]),
+            message: fill(making.message, &[(WORK, &named)]),
             merges: making.merges,
         };
         let commit = git::commit_tree(project, (before, &head, &tree), &landing, making.at).await?;

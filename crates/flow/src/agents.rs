@@ -1573,6 +1573,14 @@ impl Declaration {
         declaration.is_some_and(|declaration| declaration.ci.is_some_and(|ci| !ci.full.ahead.is_empty()))
     }
 
+    /// How many waiting works the text of a declaration the engine could use has checked before their turn at once: none
+    /// where it names no workflow to run on them.
+    pub fn precheck_most(text: &str) -> Option<usize> {
+        // default: a text that does not fit is no declaration the engine goes on with, and nothing is checked.
+        let ci = crate::strict::text::<Declaration>(text).value?.ci?;
+        (ci.full.precheck_most).filter(|_| !ci.full.precheck.is_empty())
+    }
+
     /// The longest one test may take before a merge that the text of a declaration the engine could use writes, in
     /// milliseconds ([`Ci::test_limit_millis`]); none where it writes none, or the text does not fit the shape, which no
     /// declaration the engine uses does.
@@ -1666,6 +1674,7 @@ impl Declaration {
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
             faults.extend(ci.full.first_checks_faults(&ci.fast));
             faults.extend(ci.full.ahead_faults());
+            faults.extend(ci.full.precheck_faults());
             faults.extend(ci.lot_input_faults());
             for (name, measurement) in &ci.measure {
                 faults.extend(measurement.faults(name));
@@ -2658,6 +2667,15 @@ pub struct CiFull {
     /// None, as where it is left out, starts nothing early.
     #[serde(default)]
     pub ahead: Vec<String>,
+    /// The full workflows, each one of `workflows`, that the engine runs for each work waiting for the turn, on the work
+    /// made on what the lot that has the turn would leave on main, such as a proof check: a red one that the work made
+    /// sends it back before it enters a lot. None, as where it is left out, checks no waiting work.
+    #[serde(default)]
+    pub precheck: Vec<String>,
+    /// How many waiting works of the project are checked so at once, at least one; given where `precheck` names a
+    /// workflow.
+    #[serde(default)]
+    pub precheck_most: Option<usize>,
     /// Whether, once a lot's last commit passes the check, the engine publishes on that commit the runs of the full
     /// workflows it was judged by (the app's check run of `docs/installing.md`); false, as where it is left out, none.
     /// It names the lot manifest those runs were given, so it needs `ci.lot_input`.
@@ -2690,6 +2708,23 @@ impl CiFull {
             } else if self.ahead[..n].contains(name) {
                 faults.push(format!("ci.full.ahead: names {name} twice"));
             }
+        }
+        faults
+    }
+
+    /// What is wrong with the workflows run on waiting works, each in words with its key: a name that is none of the full
+    /// workflows, a name written twice, and no number, or none above zero, of works checked at once.
+    fn precheck_faults(&self) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (n, name) in self.precheck.iter().enumerate() {
+            if !self.workflows.contains(name) {
+                faults.push(format!("ci.full.precheck: {name:?} is none of ci.full.workflows"));
+            } else if self.precheck[..n].contains(name) {
+                faults.push(format!("ci.full.precheck: names {name} twice"));
+            }
+        }
+        if !self.precheck.is_empty() && self.precheck_most.is_none_or(|most| most == 0) {
+            faults.push("ci.full.precheck_most: at least 1 where ci.full.precheck names a workflow".to_string());
         }
         faults
     }
@@ -4392,6 +4427,8 @@ pub struct Acts {
     pub landable: Landable,
     /// None in a flow kept from before it, which runs nothing ahead.
     pub ahead: Option<Ahead>,
+    /// None in a flow kept from before it, which checks no waiting work.
+    pub precheck: Option<Precheck>,
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
@@ -4421,6 +4458,21 @@ pub struct Ahead {
     pub failed: String,
     pub not_merging: String,
     pub protected: String,
+    pub message: String,
+}
+
+/// `agents/acts/precheck.toml`: what the act `precheck` writes, as the file says of each.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Precheck {
+    pub green: String,
+    /// The text of the run's block where the work fails, which the check's block says as well where the work is sent
+    /// back on it.
+    pub red: String,
+    pub none: String,
+    pub not_merging: String,
+    pub protected: String,
+    pub held_on_main: String,
+    pub moved: String,
     pub message: String,
 }
 
@@ -5425,6 +5477,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
     let at = from.root.join(AGENTS_DIR).join(ACTS_DIR);
     let completion = at.join("complete_unchanged.toml");
     let ahead = at.join("ahead.toml");
+    let precheck = at.join("precheck.toml");
     Ok(Acts {
         start: from.file(&at.join("start.toml"), unknown)?,
         check: from.file(&at.join("check.toml"), unknown)?,
@@ -5433,6 +5486,11 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
             .held
             .contains_key(&from.held_name(&ahead)?)
             .then(|| from.file(&ahead, unknown))
+            .transpose()?,
+        precheck: from
+            .held
+            .contains_key(&from.held_name(&precheck)?)
+            .then(|| from.file(&precheck, unknown))
             .transpose()?,
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,

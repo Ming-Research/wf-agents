@@ -2127,6 +2127,7 @@ fn acts_flow_with_lists() -> Compiled {
             "head",
             "running",
             "ahead",
+            "precheck",
             "lot",
             "expected_files",
             "protected_reasons",

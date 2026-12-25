@@ -591,6 +591,25 @@ run, at most the time a run takes to be listed. A work that comes to wait for th
 turn after a lot was given it is in no early run. The workflow receives the same inputs as a run of the check, and the
 commit is pushed to `wf-check/<branch>/ahead`.
 
+### Checking waiting works before their turn
+
+A project whose waiting works often fail on a main that moved may name, in `precheck` of `[ci.full]`, full workflows to
+run on each work that waits, with `precheck_most`, how many works at once:
+
+```toml
+[ci.full]
+precheck = ["proof.yml"]
+precheck_most = 8
+```
+
+Each name must also be in `ci.full.workflows`, and `precheck_most` is required and at least 1. While a lot is checked,
+the engine makes throw-away commits of the lot's works and of one waiting work on top, and runs the named workflows on
+the last, judged as the check of a lot of one work is. A work that fails is sent back with what failed, once the works
+beneath it have landed. Where they do not land, it is run again on main alone, and sent back only if it fails there too.
+A failure main has as well sends nothing back. A work whose turn comes while its run goes on is checked as usual and the
+run is cancelled. A pass lets no work skip its check. Each lot checked costs at most one run of each named workflow for
+each waiting work, more where a failed job is run again.
+
 ### The runs a lot's check was judged by
 
 A project whose own check on main is to skip what the engine's check ran already can have the engine record, for each

@@ -1,15 +1,17 @@
 //! The early run of the lot that follows the one that has the turn: where a project's declaration names workflows to
-//! run ahead (`ci.full.ahead`), the driver writes, as it gives the turn to a new lot, into the first work of the lot
-//! that would follow, the works of both (decision the-next-lots-slowest-checks-start-early). The engine's cell that
-//! watches the block starts the runs, and the check of that lot waits for one of what it checks. Where what is checked
-//! next is no longer what was written, the driver writes an empty version, at which the cell cancels its runs.
+//! run ahead (`ci.full.ahead`), the driver writes, as it gives the turn to a new lot, the works of both into the first
+//! work of the lot that would follow whose check before its turn is not running, and asks nothing where each one's is
+//! (decision the-next-lots-slowest-checks-start-early). The engine's cell that watches the block starts the runs, and
+//! the check of that lot waits for one of what it checks. Where what is checked next is no longer what was written, the
+//! driver writes an empty version, at which the cell cancels its runs; it waits to write it while that work's check
+//! before its turn runs.
 
 use store::WorkNumber;
 use work::{Unreadable, Work};
 
 use flow::Compiled;
 
-/// The source of the block the driver writes into the first work of the next lot.
+/// The source of the block the driver writes into a work of the next lot.
 pub const AHEAD: &str = "ahead";
 
 /// The place in the block's text that the works of the lot that has the turn fill.

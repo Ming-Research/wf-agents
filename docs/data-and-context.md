@@ -608,9 +608,10 @@ new session lacks it.
     | M1 Verify the no-change submission | no-change submission, reviews passed and questions answered | submission, review verdicts, Git data and completion authorization | | the verified commits and versions, or a finding |
     | M2 Complete without changes | the no-change check passed and the submission is still authorized | the verification and its inputs | | `completed` and the final `completion_proof` |
     | M3 Run the next lot's slowest check early | merge path, and the driver wrote `ahead` | `ahead` | | `ahead_run`: the runs it started, or why none; nothing where the request is withdrawn |
-    | M4 Check before the merge | merge path, no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot`, `ahead_run`, `expected_files`, `protected_reasons` | `code` | `checked`, `check` |
-    | M5 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
-    | M6 Merge | `checked` is yes | `checked` | `title` | `merged` |
+    | M4 Check a waiting work before its turn | merge path, and the driver wrote `precheck` | `precheck` | | `precheck_run`: green, red or none, with why; `check` too where the work is sent back |
+    | M5 Check before the merge | merge path, no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot`, `ahead_run`, `expected_files`, `protected_reasons` | `code` | `checked`, `check` |
+    | M6 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
+    | M7 Merge | `checked` is yes | `checked` | `title` | `merged` |
 
     The no-change check takes no merge turn. The completing act reads Git again, including the host's main, and the
     engine accepts its result only while its recorded inputs and permission still stand. A changed raw tip with the

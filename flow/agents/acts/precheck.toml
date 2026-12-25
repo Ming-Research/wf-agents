@@ -1,0 +1,12 @@
+# What the engine's act `precheck` writes. `red` is the whole text of `precheck_run` for a work that fails, and the same
+# text is what `check` says where the work is sent back on it. `{commit}` the commit checked, `{main}` main's head it was
+# made on, `{base}` the works beneath it as the driver asked, `{failed}` what the host found.
+green = "Passed on {commit}, made on main at {main} with {base} beneath."
+red = "The check run before the work's turn failed on {commit}, made on main at {main} with {base} beneath.\n\n{failed}"
+none = "No verdict before the work's turn: {why}"
+not_merging = "{work} does not merge onto the works before it."
+protected = "{work} changes protected files that the owner has not let merge."
+moved = "The head of {work} has moved since this was asked."
+held_on_main = "What failed fails on main's head as well, so it is not this work's:\n\n{failed}"
+# The message of each commit the run is of, which is on no branch and never merged: `{work}` the work's number.
+message = "Check of {work} before its turn; never merged"

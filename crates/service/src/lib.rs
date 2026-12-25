@@ -460,6 +460,7 @@ fn source_name(source: work::Source) -> &'static str {
         work::Source::Measure => "Measure",
         work::Source::Search => "Search",
         work::Source::MainFull => "MainFull",
+        work::Source::Precheck => "Precheck",
     }
 }
 
