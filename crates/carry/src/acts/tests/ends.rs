@@ -1740,10 +1740,11 @@ async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read
     assert!(refused.why.contains("merge.x.driver"), "{refused:?}");
 }
 
-// The line a round's act is stopped at is the cell's own, and the check is stopped by none: it waits for the project's
-// CI, whose tests have a line of their own, and a check stopped would have its run dispatched again.
+// The line a round's act is stopped at is the cell's own, and the check and the check before a work's turn are stopped by
+// none: they wait for the project's CI, whose tests have a line of their own, and a check stopped would have its run
+// dispatched again.
 #[test]
-fn the_line_an_act_is_stopped_at_is_the_line_of_its_cell_and_the_check_has_none() {
+fn the_line_an_act_is_stopped_at_is_the_line_of_its_cell_and_what_waits_for_ci_has_none() {
     let mut merge = merging("abc");
     assert_eq!(act_limit(&merge), None, "a cell with too short a history has no line");
     merge.lines.act_time = Some(1_500.2);
@@ -1758,6 +1759,8 @@ fn the_line_an_act_is_stopped_at_is_the_line_of_its_cell_and_the_check_has_none(
     let mut after = after_failures(check, 3);
     after.lines.act_time = Some(1_500.0);
     assert_eq!(act_limit(&after), None, "the check has no limit on any try");
+    after.cell.act = Some("precheck".to_owned());
+    assert_eq!(act_limit(&after), None, "the check before the turn waits for CI too");
 }
 
 // A try of an act is let run one more line than the try before it, so that an act whose cell got slower is not stopped

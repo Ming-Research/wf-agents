@@ -499,11 +499,11 @@ fn limit_of(line_ms: f64, before: u32) -> Duration {
 
 /// How long the round's act may run before it is stopped ([`limit_of`]), with how many rounds of its run failed in
 /// passing in a row before it, as the engine counts them to wait and to pause ([`engine::passing_before`]). None where
-/// the cell has too short a history for a line ([`driver::history::Lines::act_time`]), and for the check, which waits
-/// for the project's CI: the tests of a run have a line of their own, and stopping the check would have the run
-/// dispatched again.
+/// the cell has too short a history for a line ([`driver::history::Lines::act_time`]), and for the check and `precheck`,
+/// which wait for the project's CI: the tests of a run have a line of their own, and stopping the check would have the
+/// run dispatched again.
 fn act_limit(round: &Round) -> Option<(Duration, u32)> {
-    if round.cell.act.as_deref() == Some("check") {
+    if matches!(round.cell.act.as_deref(), Some("check" | "precheck")) {
         return None;
     }
     let line = round.lines.act_time.filter(|ms| ms.is_finite() && *ms > 0.0)?;
