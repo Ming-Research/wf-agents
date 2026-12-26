@@ -4115,42 +4115,61 @@ fn an_exchange_between_two_works_stops_despite_new_tool_results_and_new_messages
     assert_eq!(entries(&h, ours, "talks").len(), 3);
 }
 
-/// What a returned round of a work goes over where its project's architect watches the rounds past their lines: the works
-/// gone over and the values of the histories read. Three works of one kind are added in one history. The first runs and
-/// ends with no work ended before it. The third runs its first round, then the second runs whole and ends, and only then
-/// does the third go on to its returned round: two works have ended, one of them between the third's rounds. The counts
-/// are those of the first and of the third.
+/// What a returned round of an agent goes over where its project's architect watches the rounds past their lines: the
+/// works gone over and the values of the histories read. Three works of one kind are added in one history. The first
+/// runs and ends with no work ended before it. The third begins its first round, then the second runs whole and ends,
+/// and only then does the third end that round and go on to its returned round: two works have ended, one of them
+/// between the third's rounds. The counts are those of the first and of the third.
 fn returned_before_and_after_two_end() -> [(u64, usize); 2] {
     let mut h = H::with_policy(vec![keeper(), plain(), asking()], SLOTS, Some(super::judged::policy));
     h.checking = false;
     let (top, _, _) = architect(&mut h);
     let wrote = || support::hands_in(&[("text", None)]);
+    let merged = || support::hands_in(&[("merged", None)]);
     let begun = |h: &mut H, title: &str| {
         let (_, target) = h.add(under(top, title, "plain"));
         h.let_on(target);
-        super::judged::ends(h, target, 3_000, 10, wrote());
         target
     };
     let counted = |h: &mut H, target: WorkNumber, title: &str| {
-        // One more round comes first, so that every reader of the changed works has taken in what ended, and what the
-        // returned round goes over is what a step costs, not what was added since a reader last looked.
-        super::judged::ends(h, target, 3_000, 10, wrote());
+        // A round sent back comes first, so that every reader of the changed works has taken in what ended, and what
+        // the returned round goes over is what a step costs, not what was added since a reader last looked. The round
+        // measured is the next one, which begins after it.
+        super::judged::ends(h, target, 3_000, 10, merged());
         // The rounds are read before the counts: the harness finds them by going over every work.
-        let (run, ..) = h.round(target);
+        let (run, cell, number, _) = h.round(target);
+        // The architect is told of agents' rounds alone, so only the return of one judges a round.
+        assert_eq!((cell.as_str(), number), ("write", 2), "the {title} work");
         let spent = h.spent();
         // Main's index is read only where the architect's look or a reader asks for it, so it takes in what changed
         // since it was last asked: it is asked here, as a reader would.
         h.d().known_of(PROJECT);
-        let came = support::hands_in(&[("merged", None)]);
         let (visited, values) = (h.d().works_visited(), h.d().history_values_read());
-        assert!(values > 0, "the rounds past their lines are judged");
-        let todos = h.on(target, Event::Returned { run, came, spent });
+        assert!(values > 0, "the rounds before it have been taken into the history");
+        h.on(
+            target,
+            Event::Returned {
+                run,
+                came: wrote(),
+                spent,
+            },
+        );
         let gone_over = (h.d().works_visited() - visited, h.d().history_values_read() - values);
         assert!(
             gone_over.0 > 0,
             "the returned round of the {title} work goes over works"
         );
-        // Let go of what the merged work held, so that nothing more happens to it: it has ended and settled.
+        // The merge ends the work. Let go of what it held, so that nothing more happens to it.
+        let (run, ..) = h.round(target);
+        let spent = h.spent();
+        let todos = h.on(
+            target,
+            Event::Returned {
+                run,
+                came: merged(),
+                spent,
+            },
+        );
         h.released(todos);
         gone_over
     };
@@ -4165,10 +4184,8 @@ fn returned_before_and_after_two_end() -> [(u64, usize); 2] {
 #[test]
 fn a_returned_round_judged_against_its_flow_reads_no_value_of_the_works_ended_between_its_rounds() {
     let [none, two] = returned_before_and_after_two_end();
-    // The third's return takes in one change the first's does not, of the architect's own work, which three readers of
-    // the changed works each go over once. Nothing else is gone over for the works that ended, and no value more is read.
-    let (gone_over, values) = none;
-    assert_eq!(two, (gone_over + 3, values));
+    // Nothing is gone over for the works that ended, and no value more is read.
+    assert_eq!(two, none);
 }
 
 /// The least architect that is told of waits: a root flow of one cell that watches them and what is said to it, so that

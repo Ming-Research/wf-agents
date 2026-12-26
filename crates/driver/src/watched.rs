@@ -109,11 +109,10 @@ use work::remark::Awaits;
 ///   `split`: the same, of the question in which the cell asks how its work is to be split.
 /// - `observed`: the cell `{cell}` of the item's work reported an observation, whose first words are `{words}`.
 /// - `engine_observed`: the engine added the observation `{observation}` of the project, saying `{said}`.
-/// - `past_lines`: the round `{number}` of the run `{run}` of the cell `{cell}` of the item's work went past the line
-///   drawn from past rounds, in
-///   `{what}`: `past_cost`, `past_time` or `past_both`; `{took}` is `past_took`, its calls to the model over its tries and
-///   its cost, or nothing for a round of an act of the engine's own,
-///   which is `past_unpriced` where some of the cost is not known.
+/// - `past_lines`: the round `{number}` of the run `{run}` of the cell `{cell}` of the item's work, an agent's, went
+///   past the line drawn from past rounds, in `{what}`: `past_cost`, `past_time` or `past_both`; `{took}` is
+///   `past_took`, its calls to the model over its tries and its cost, which is `past_unpriced` where some of the cost
+///   is not known.
 /// - `cancelled_elsewhere`: the item `{other}` of the project `{project}`, which the item depends on, was cancelled by
 ///   `{who}`.
 /// - `holds`: the items of the project on hold, `{holds}`: for each item put on hold itself, in the project's order,
@@ -231,10 +230,10 @@ pub struct Watched {
     pub observed: BTreeMap<ItemNumber, usize>,
     /// Each observation of the project the engine added since the driver opened, by its number.
     pub engine_observed: BTreeSet<u64>,
-    /// Each round of an item's work that ended past a line drawn from the rounds before it, by the item, the run and
-    /// the round's number in the run, with whether it went past the line of its cost and the line of its time, of the
-    /// works the set is worked out of: a work kept apart as an end told is none of them, but in a call it comes back
-    /// in.
+    /// Each agent's round of an item's work that ended past a line drawn from the rounds before it, by the item, the
+    /// run and the round's number in the run, with whether it went past the line of its cost and the line of its time,
+    /// of the works the set is worked out of: a work kept apart as an end told is none of them, but in a call it comes
+    /// back in.
     pub past_lines: BTreeMap<(ItemNumber, RunId, usize), (bool, bool)>,
     /// Each item of the project with an item of another project that it depends on and that was cancelled.
     pub cancelled_elsewhere: BTreeSet<(ItemNumber, ItemNumber)>,
@@ -377,8 +376,8 @@ pub enum Happened {
     Observed { item: ItemNumber, nth: usize },
     /// The engine added the observation of this number to the project.
     EngineObserved { number: u64 },
-    /// The round of the item's work, of the run and of this number in it, ended past the line drawn from the rounds
-    /// before it of its cost, of its time, or of both.
+    /// The agent's round of the item's work, of the run and of this number in it, ended past the line drawn from the
+    /// rounds before it of its cost, of its time, or of both.
     PastLines {
         item: ItemNumber,
         run: RunId,
@@ -491,8 +490,8 @@ pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
 /// went.
 pub(crate) type MainKey = (usize, usize, Option<Seq>, bool);
 
-/// A round of a work that ended past a line drawn from the rounds before it: its run, its number in the run, and
-/// whether it went past the line of its cost and the line of its time.
+/// An agent's round of a work that ended past a line drawn from the rounds before it: its run, its number in the run,
+/// and whether it went past the line of its cost and the line of its time.
 type Past = (RunId, usize, bool, bool);
 
 /// What whether main of the project is red is read from, of the work as it is held now.
@@ -550,7 +549,7 @@ pub(crate) struct OfWork {
     /// How many rounds of the work ended, as its records say: where more did than before, those that ended since are
     /// judged against their lines.
     rounds_ended: usize,
-    /// Each round of the work that ended past a line drawn from the rounds before it ([`Driver::past_lines`]).
+    /// Each agent's round of the work that ended past a line drawn from the rounds before it ([`Driver::past_lines`]).
     past: Vec<Past>,
 }
 
@@ -2016,10 +2015,10 @@ impl Driver {
         of_project.cloned().unwrap_or_default()
     }
 
-    /// Each round of these works that ended past a line drawn from the rounds before it ([`judged`]), by the work.
-    /// None without a policy, which says how many rounds a line is drawn from, as no round is judged without one. What
-    /// was judged is kept ([`judged::kept`]), and the works that changed since are taken into the history of their flow
-    /// first, so that a round that ended is judged once.
+    /// Each agent's round of these works that ended past a line drawn from the rounds before it ([`judged`]), by the
+    /// work. None without a policy, which says how many rounds a line is drawn from, as no round is judged without one.
+    /// What was judged is kept ([`judged::kept`]), and the works that changed since are taken into the history of their
+    /// flow first, so that a round that ended is judged once.
     fn past_lines(&self, works: &BTreeSet<WorkNumber>, now: Time) -> BTreeMap<WorkNumber, Vec<Past>> {
         let mut past: BTreeMap<WorkNumber, Vec<Past>> = BTreeMap::new();
         let Some(policy) = &self.policy else {
@@ -2293,12 +2292,6 @@ impl Driver {
                     (false, _) => words("past_time"),
                 };
                 let of = self.held_of(*item);
-                // A round of an act of the engine's own makes no call to the model, so its entry says none.
-                let act = of.is_some_and(|of| {
-                    let cell = (of.work.records.started.iter()).find(|started| started.run == *run);
-                    let spec = cell.and_then(|started| of.flow.cells.iter().find(|spec| spec.id == started.cell));
-                    spec.is_some_and(|spec| spec.act.is_some())
-                });
                 let calls = of.and_then(|of| {
                     let tries = (of.work.measured.iter()).filter(|m| m.run == *run && m.round == *number);
                     // Each try's calls are its own, and the round's cost is of them all.
@@ -2314,13 +2307,10 @@ impl Driver {
                         false => dollars,
                     }
                 });
-                let took = match act {
-                    true => String::new(),
-                    false => fill(
-                        words("past_took"),
-                        &[("calls", &or_not_found(calls)), ("cost", &or_not_found(cost))],
-                    ),
-                };
+                let took = fill(
+                    words("past_took"),
+                    &[("calls", &or_not_found(calls)), ("cost", &or_not_found(cost))],
+                );
                 let found = [
                     ("item", self.named(*item)),
                     ("cell", or_not_found(cell)),

@@ -75,3 +75,7 @@ An engine act's round waiting for no CI run is stopped, failing, at its cell's l
 A fork one work asks of another's round counts in the asking work's spend and budget, not the forked work's; a fork no work asked for counts in the forked work's.
 - replaced: Counting every fork on the work forked was on main; the architect changed it for the owner, because study works showed less than they spent and another work could pass its budget by their forks.
 - rejected: an agent proposed leaving the count on the forked work and only listing on the asking work's page what it asked for; the architect rejected it for the owner, because the forked work could still be paused for another work's forks.
+
+### decision the-architect-is-told-only-of-agents-rounds-past-their-lines
+The architect is told of an agent's round past its line, not of a round of an engine act, which the page and `look` still mark.
+- replaced: Telling the architect of engine acts' rounds past their lines too was on main; the architect changed it for the owner, because they mostly wait for CI, which says nothing of an item's scope.

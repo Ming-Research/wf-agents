@@ -994,7 +994,7 @@ pub struct Driver {
     taken: u64,
     /// The lines of the settled works and the items at a root, as last brought up to the works.
     settled_lines: RefCell<attention::Settled>,
-    /// Which ended rounds went past their lines, as last brought up to the works.
+    /// Which ended rounds of agents went past their lines, as last brought up to the works.
     judgments: RefCell<judged::kept::Judgments>,
     /// What the readings on main of each project say, as last brought up to date.
     red_book: RefCell<red_main::Book>,

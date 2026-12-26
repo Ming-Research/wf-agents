@@ -1044,7 +1044,7 @@ fn two_rounds_past_their_lines_are_each_told_with_its_run_and_round() {
             ..work::Measures::default()
         },
     });
-    // A second try of the round made more calls, and the merge's run is a round of an act of the engine's own.
+    // A second try of the round made more calls.
     ran.measured.push(work::Measured {
         at: Seq(5),
         run: RunId(1),
@@ -1054,13 +1054,6 @@ fn two_rounds_past_their_lines_are_each_told_with_its_run_and_round() {
             model_calls: 2,
             ..work::Measures::default()
         },
-    });
-    ran.records.push_started(decide::Started {
-        run: RunId(2),
-        cell: "merge".into(),
-        at: Seq(6),
-        because: Vec::new(),
-        basis: Default::default(),
     });
     let works = vec![
         held(&keeping, 1, Vec::new(), Work::default(), None),
@@ -1094,21 +1087,6 @@ fn two_rounds_past_their_lines_are_each_told_with_its_run_and_round() {
             ),
             wanted(2, unknown)
         ]
-    );
-    let merged = Happened::PastLines {
-        item: item(2),
-        run: RunId(2),
-        number: 1,
-        cost: false,
-        time: true,
-    };
-    assert_eq!(
-        driver.entry(WorkNumber(1), &merged).expect("an entry is written").1,
-        format!(
-            "Round 1 of run 2 of merge of {} \"Item 2\" went past the line the engine draws from past rounds, in how long \
-             it took.",
-            item(2)
-        )
     );
 }
 

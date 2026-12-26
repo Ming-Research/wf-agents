@@ -1,6 +1,8 @@
-//! Which ended rounds went past their lines, kept as the works grow: each flow's history in order, taken in a changed
-//! work at a time, and each ended round judged once, against the values that had ended as it began, as [`super::judged`]
-//! judges it. A judgment of an ended round reads only what had ended by then, so it stands.
+//! Which ended rounds of agents went past their lines, kept as the works grow, for what the architect is told: each
+//! flow's history in order, taken in a changed work at a time, and each ended round judged once, against the values
+//! that had ended as it began, as [`super::judged`] judges it. A judgment of an ended round reads only what had ended
+//! by then, so it stands. A round of an act of the engine's own is not judged here (decision
+//! the-architect-is-told-only-of-agents-rounds-past-their-lines).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +20,6 @@ enum List {
     TimeOf(CellId),
     CostOf(CellId, String),
     Cost(String),
-    Act(CellId),
 }
 
 /// The values a value of the history counts in.
@@ -39,9 +40,8 @@ fn counts(kind: &Kind) -> Vec<(List, f64)> {
             }
             counted
         }
-        Kind::Act(cell, ms) => vec![(List::Act(cell.clone()), *ms)],
-        // Only rounds are judged here, and no round is judged by a call.
-        Kind::Tool(..) => Vec::new(),
+        // Only agents' rounds are judged here, and none is judged by a round of an act or by a call.
+        Kind::Act(..) | Kind::Tool(..) => Vec::new(),
     }
 }
 
@@ -97,7 +97,7 @@ pub(crate) struct Judgments {
     /// How many values of the histories have been taken in or set aside to judge a round, which the test of what a
     /// returned round costs reads.
     pub(crate) read: usize,
-    /// Each ended round judged: whether its cost, and whether its time, went past its line.
+    /// Each ended round of an agent judged: whether its cost, and whether its time, went past its line.
     done: BTreeMap<(WorkNumber, RunId, usize), (bool, bool)>,
 }
 
@@ -129,12 +129,21 @@ impl Judgments {
         self.works.insert(number, (flow.to_string(), ended));
     }
 
-    /// Judges the rounds of these works all at once, from everything the works of their flows add.
+    /// Judges the agents' rounds of these works all at once, from everything the works of their flows add.
     pub(crate) fn seed(&mut self, of: &[Of<'_>], picked: &BTreeSet<WorkNumber>, now: Time) {
         let judged = super::judged(of, |number| picked.contains(&number), self.of.0, now);
         for work in of.iter().filter(|work| picked.contains(&work.number)) {
             for one in &work.part.judging {
-                if let (What::Round { run, number, .. }, Some(_)) = (&one.what, one.ended) {
+                if let (
+                    What::Round {
+                        run,
+                        number,
+                        act: false,
+                        ..
+                    },
+                    Some(_),
+                ) = (&one.what, one.ended)
+                {
                     let past = judged.rounds.get(&(work.number, *run, *number)).map(|round| {
                         (
                             round.cost.is_some_and(|cost| cost.past()),
@@ -148,7 +157,7 @@ impl Judgments {
         }
     }
 
-    /// Judges the rounds of the work that ended and were not judged yet.
+    /// Judges the agents' rounds of the work that ended and were not judged yet.
     pub(crate) fn judge(&mut self, number: WorkNumber, flow: &str, part: &Part, now: Time) {
         let least = self.of.0;
         let history = self.flows.entry(flow.to_string()).or_default();
@@ -157,7 +166,7 @@ impl Judgments {
                 run,
                 number: round,
                 cell,
-                act,
+                act: false,
                 model,
                 cost,
             } = &one.what
@@ -178,15 +187,12 @@ impl Judgments {
                 history.leave(counted);
             }
             let time = one.time(now);
-            let costs = model.as_ref().filter(|_| !act).map(|model| {
+            let costs = model.as_ref().map(|model| {
                 let own = history.list(&List::CostOf(cell.clone(), model.clone()));
                 (own, history.list(&List::Cost(model.clone())))
             });
-            let (own, every) = match act {
-                true => (history.list(&List::Act(cell.clone())), &[][..]),
-                false => (history.list(&List::TimeOf(cell.clone())), history.list(&List::Time)),
-            };
-            let (cost_line, time_line) = super::round_lines(*act, costs, own, every, least);
+            let (own, every) = (history.list(&List::TimeOf(cell.clone())), history.list(&List::Time));
+            let (cost_line, time_line) = super::round_lines(false, costs, own, every, least);
             let past = |value: f64, line: Option<crate::history::Line>| {
                 line.is_some_and(|line| Against { value, line }.past())
             };
@@ -262,7 +268,7 @@ mod tests {
         });
     }
 
-    /// The rounds past a line that judging every round of the parts at once finds, by the work.
+    /// The rounds of agents past a line that judging every round of the parts at once finds, by the work.
     fn afresh(parts: &[Part], least: usize, now: u64) -> BTreeSet<(WorkNumber, u64, bool, bool)> {
         let of: Vec<Of<'_>> = (parts.iter().enumerate())
             .map(|(n, part)| Of {
@@ -271,7 +277,15 @@ mod tests {
                 part,
             })
             .collect();
+        let acts: BTreeSet<(WorkNumber, RunId)> = (of.iter())
+            .flat_map(|of| of.part.judging.iter().map(|one| (of.number, &one.what)))
+            .filter_map(|(work, what)| match what {
+                What::Round { run, act: true, .. } => Some((work, *run)),
+                _ => None,
+            })
+            .collect();
         (judged(&of, |_| true, least, Time(now)).rounds.into_iter())
+            .filter(|((work, run, _), _)| !acts.contains(&(*work, *run)))
             .map(|((work, run, _), round)| {
                 let cost = round.cost.is_some_and(|cost| cost.past());
                 (work, run.0, cost, round.time.is_some_and(|time| time.past()))
@@ -280,9 +294,84 @@ mod tests {
             .collect()
     }
 
-    // The rounds past their lines, judged one at a time as works grow, are those every round judged at once finds, with
-    // rounds of one work and of others under way beside the one judged and ending at one moment. Fails where a value
-    // that had not ended as a round began counts in its line, or one that had is left out.
+    /// Adds to the part a round of the run, of an act or of an agent's cell, that began then and took so long.
+    fn took(part: &mut Part, work: WorkNumber, run: u64, act: bool, began: u64, ms: u64) {
+        let cell = CellId::from(if act { "merge" } else { "code" });
+        let kind = match act {
+            true => Kind::Act(cell.clone(), ms as f64),
+            false => Kind::Agent {
+                cell: Some(cell.clone()),
+                ms: Some(ms as f64),
+                cost: None,
+            },
+        };
+        part.values.push(Value {
+            ended: began + ms,
+            work,
+            at: Seq(2 * run + 1),
+            kind,
+        });
+        part.judging.push(Judging {
+            began,
+            work,
+            at: Seq(2 * run),
+            ended: Some(began + ms),
+            held: Vec::new(),
+            waited: 0,
+            what: What::Round {
+                run: RunId(run),
+                number: 1,
+                cell,
+                act,
+                model: None,
+                cost: None,
+            },
+        });
+    }
+
+    // The kept judgments are what the architect is told of, so they hold agents' rounds alone: a round of an act, which
+    // mostly waits for CI, is past no line there, however long it took, while an agent's round as long is. Fails where
+    // the judging of all of a work's rounds at first, or of a round as its work grows, judges a round of an act.
+    #[test]
+    fn a_round_of_an_act_is_found_past_no_line_while_an_agents_as_long_is() {
+        let work = WorkNumber(1);
+        // Three short rounds of each cell draw its line, then one long round of each.
+        let mut part = Part::default();
+        for run in 0..6 {
+            took(&mut part, work, run, run % 2 == 0, 100 * run, 10);
+        }
+        let short = part.clone();
+        took(&mut part, work, 6, true, 1_000, 1_000);
+        took(&mut part, work, 7, false, 3_000, 1_000);
+        fn of(part: &Part) -> [Of<'_>; 1] {
+            [Of {
+                number: WorkNumber(1),
+                flow: "f",
+                part,
+            }]
+        }
+        let new = || Judgments {
+            of: (3, None),
+            ..Judgments::default()
+        };
+        let past = |kept: &Judgments| kept.past(work).map(|(run, ..)| run.0).collect::<Vec<_>>();
+
+        let mut at_first = new();
+        at_first.put(work, "f", &part);
+        at_first.seed(&of(&part), &BTreeSet::from([work]), Time(5_000));
+        assert_eq!(past(&at_first), [7], "judged all at once");
+
+        let mut growing = new();
+        growing.put(work, "f", &short);
+        growing.seed(&of(&short), &BTreeSet::from([work]), Time(700));
+        growing.put(work, "f", &part);
+        growing.judge(work, "f", &part, Time(5_000));
+        assert_eq!(past(&growing), [7], "judged as the work grew");
+    }
+
+    // The agents' rounds past their lines, judged one at a time as works grow, are those every round judged at once
+    // finds, with rounds of one work and of others under way beside the one judged and ending at one moment. Fails
+    // where a value that had not ended as a round began counts in its line, or one that had is left out.
     #[test]
     fn a_round_judged_as_its_work_grows_is_judged_as_all_judged_at_once() {
         let mut seed = 17;

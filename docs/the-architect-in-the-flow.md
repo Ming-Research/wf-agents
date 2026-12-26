@@ -320,7 +320,7 @@ policy and none is forgotten.
 | Anyone added an observation | Sorts it by the rules' section 7: a repeat goes with the first, the work's own state is deleted, and the rest joins its topic's work item |
 | Main went red; a nightly workflow failed, or did not run as usual | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
-| A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is of the wrong scope |
+| An agent's rounds of a work went past the lines the engine draws from its cell's past rounds | Sees whether the item is of the wrong scope |
 | Someone else put an item on hold | Reads the reason, keeps the hold, and answers in the item's talk where it is asked |
 | Items of the project are on hold | Looks at each hold again against the policy, and takes off a hold the policy no longer asks for and no person set |
 
