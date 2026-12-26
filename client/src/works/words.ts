@@ -1227,6 +1227,7 @@ export const TALK_WORDS = {
   unreadable: (why: string): string => `The page could not read the talk: ${why}`,
   questionMissing: 'The talk did not return this question.',
   withdrawn: 'Withdrawn by the architect',
+  cellWithdrawn: 'Withdrawn',
   latest: 'Show latest messages',
   recommendation: 'Reason for the recommendation',
   box: 'Item message',

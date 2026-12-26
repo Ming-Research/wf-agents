@@ -33,6 +33,8 @@ export type Part =
       /// What the architect's remark says it awaits, as the engine gives it.
       awaits?: string;
       answer?: NonNullable<Question['answer']>;
+      /// Why it was withdrawn, after which it can no longer be answered; none while it stands.
+      withdrawn?: string;
     };
 
 export type Choice = Extract<Part, { kind: 'choice' }>;

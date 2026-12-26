@@ -48,7 +48,7 @@ A question says whether its cell waits; where its flow allows, a return may name
 - replaced: Another agent's message to a line waiting until the question was answered was on main; the architect changed it for the owner, because a message asking to make the question not waited for then reached no round.
 
 ### decision a-question-is-written-under-its-name
-A cell names each question it asks: written again under that name, it is asked again; given by its name with a reason, it is withdrawn unless it is answered; one it does not write stands.
+A cell names each question it asks, and writes it anew under that name; a cell of its line withdraws it by name with a reason, unless answered; one not written stands.
 - replaced: A cell withdrawing a question the owner had answered, by its name and a reason, was on main; the owner changed it, because what the owner settled by answering must not be erased by a cell in one line.
 - rejected: an agent proposed handing in all of a cell's questions again each time, with an unchanged one kept by its number; the owner rejected it, because a question left out was then withdrawn, and a rewritten one lost its answer.
 - rejected: an agent proposed that the engine number each question and tell the cell the number in its next message; the owner rejected it, because nothing in the return that asks could then point to the question.

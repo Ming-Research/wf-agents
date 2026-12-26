@@ -1183,6 +1183,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         .with_defaults(defaults)
         .with_line_inputs(parsed.own.lines.keys().map(|name| BlockId(name.clone())))
         .with_messages_only(message_tasks.into_values())
+        .with_lines((specs.iter()).filter_map(|spec| Some((spec.id.clone(), spec.line.clone()?))))
         .with_completing(completing);
     let reminders = def.reminders(&specs);
     Ok(Compiled {

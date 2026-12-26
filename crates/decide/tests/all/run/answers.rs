@@ -113,6 +113,7 @@ fn a_question_of_the_cell_that_still_stands_answers_the_check_and_one_withdrawn_
         "not_this_change".to_string(),
         Asked {
             own: true,
+            of_line: true,
             stands: true,
             unanswered: true,
         },
@@ -132,6 +133,7 @@ fn a_question_answered_that_still_stands_does_not_answer_the_check() {
         let mut s = answering(true);
         let answered = Asked {
             own,
+            of_line: own,
             stands: true,
             unanswered: false,
         };
@@ -163,6 +165,7 @@ fn a_question_of_another_cell_that_stands_unanswered_answers_the_check() {
     let mut s = answering(true);
     let unanswered = Asked {
         own: false,
+        of_line: false,
         stands: true,
         unanswered: true,
     };

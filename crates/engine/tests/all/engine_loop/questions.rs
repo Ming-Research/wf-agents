@@ -84,11 +84,17 @@ fn asking_with(asks_in: &str) -> Compiled {
 /// The flow of [`asking_with`], whose research, where `skippable` holds, runs only while the owner's choice `deep`,
 /// which stands at yes before it is written, is yes.
 fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
-    asking_hearing(asks_in, skippable, false)
+    asking_hearing(asks_in, skippable, false, "main")
 }
 
-/// The flow of [`asking_of`], whose research, where `hears` holds, also takes the messages of other agents to its line.
-fn asking_hearing(asks_in: &str, skippable: bool, hears: bool) -> Compiled {
+/// The flow of [`asking`], its implementation on a line of its own.
+fn asking_apart() -> Compiled {
+    asking_hearing(r#"engine_asks_in = "implement""#, false, false, "build")
+}
+
+/// The flow of [`asking_of`], whose research, where `hears` holds, also takes the messages of other agents to its line,
+/// and whose implementation is on the line `builds`.
+fn asking_hearing(asks_in: &str, skippable: bool, hears: bool, builds: &str) -> Compiled {
     let flow = format!(
         r#"
         name = "asking"
@@ -134,7 +140,13 @@ fn asking_hearing(asks_in: &str, skippable: bool, hears: bool) -> Compiled {
             .replacen("watches = [", "watches = [\"main_agent_messages\", ", 1)
             .replacen("[kinds]\n", "[kinds]\nmain_agent_messages = { new_entries = 3 }\n", 1);
     }
-    let implement = asking_cell("Implement", "Build the plan.", &["plan"], &["code"], "implement");
+    let mut implement = asking_cell("Implement", "Build the plan.", &["plan"], &["code"], "implement");
+    if builds != "main" {
+        files.insert(format!("lines/{builds}.toml"), String::new());
+        implement = implement
+            .replace("line = \"main\"", &format!("line = \"{builds}\""))
+            .replace("main_owner_messages", &format!("{builds}_owner_messages"));
+    }
     let merge = r#"
         title = "Merge"
         kind = "engine"
@@ -652,15 +664,56 @@ fn a_cell_may_withdraw_a_question_it_asked_anew_that_the_owner_answered_only_bef
     assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
 }
 
+// A question is withdrawn by a cell of the line that asked it, which is the same session: the implementation withdraws
+// what the research asked, the question stays the research's, and the merge begins.
 #[test]
-fn a_cell_may_withdraw_only_its_own_question_that_stands() {
+fn a_cell_withdraws_a_question_a_cell_of_its_line_asked_and_the_merge_begins() {
     let (mut w, effects) = researched(vec![asked("which", false)]);
     let (implementing, ..) = round(&effects);
     let mut came = hands_in(&[("code", None)]);
-    came.said.questions = vec![Question::Withdrawn {
-        name: "which".to_string(),
-        why: "Not mine.".to_string(),
-    }];
+    came.said.questions = vec![withdrawn("which")];
+    let effects = w.returns(implementing, came);
+    let (_, cell, ..) = round(&effects);
+    assert_eq!(cell, "merge");
+    assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
+    let latest = w.work.records.questions.last().expect("the withdrawal is kept");
+    assert_eq!(
+        (latest.cell.as_str(), latest.run, latest.withdrawn),
+        ("research", implementing, true)
+    );
+    let text = w
+        .entries("research_questions")
+        .pop()
+        .expect("a version of the research's questions");
+    assert!(text.contains("withdrawn. Why: No longer needed."), "{text:?}");
+    assert_eq!(w.entries("implement_questions"), Vec::<String>::new());
+}
+
+#[test]
+fn a_cell_that_withdraws_a_line_mates_answered_question_is_sent_back() {
+    let (mut w, effects) = researched(vec![asked("which", false)]);
+    let (implementing, ..) = round(&effects);
+    let version = w.version("which");
+    w.answers("which", version, 1);
+    let mut came = hands_in(&[("code", None)]);
+    came.said.questions = vec![withdrawn("which")];
+    let effects = w.returns(implementing, came);
+    let (_, _, _, given) = round(&effects);
+    assert_eq!(
+        given,
+        Given::SentBack(vec![Unmet::QuestionAnswered {
+            name: "which".to_string()
+        }])
+    );
+}
+
+// Only the asking cell writes a question anew: its answer is for that cell.
+#[test]
+fn a_cell_that_asks_under_the_name_of_a_line_mates_question_is_sent_back() {
+    let (mut w, effects) = researched(vec![asked("which", false)]);
+    let (implementing, ..) = round(&effects);
+    let mut came = hands_in(&[("code", None)]);
+    came.said.questions = vec![asked("which", false)];
     let effects = w.returns(implementing, came);
     let (_, _, _, given) = round(&effects);
     assert_eq!(
@@ -669,6 +722,60 @@ fn a_cell_may_withdraw_only_its_own_question_that_stands() {
             name: "which".to_string()
         }])
     );
+}
+
+#[test]
+fn a_cell_of_another_line_does_not_withdraw_a_question() {
+    let mut w = W {
+        flow: asking_apart(),
+        work: Work::default(),
+        clock: START,
+    };
+    let (effects, _) = w.person_writes("request");
+    let (research, ..) = round(&effects);
+    let effects = w.returns(research, plans(vec![asked("which", false)]));
+    let (implementing, ..) = round(&effects);
+    let mut came = hands_in(&[("code", None)]);
+    came.said.questions = vec![withdrawn("which")];
+    let effects = w.returns(implementing, came);
+    let (_, _, _, given) = round(&effects);
+    assert_eq!(
+        given,
+        Given::SentBack(vec![Unmet::QuestionTaken {
+            name: "which".to_string()
+        }])
+    );
+}
+
+// The engine's question stands in the questions of a cell on the line, and is still no agent's to withdraw.
+#[test]
+fn a_cell_does_not_withdraw_a_question_the_engine_asked_of_its_line() {
+    let (mut w, effects) = researched(Vec::new());
+    let (implementing, ..) = round(&effects);
+    let mut came = hands_in(&[("code", None)]);
+    came.engine = vec![asked("protected_files", false)];
+    w.returns(implementing, came);
+    let (effects, _) = w.person_writes("request");
+    let (research, cell, ..) = round(&effects);
+    assert_eq!(cell, "research");
+    let mut came = Came::works(vec!["request".into()], Vec::new());
+    came.said.questions = vec![withdrawn("protected_files")];
+    let effects = w.returns(research, came);
+    let (_, _, _, given) = round(&effects);
+    assert_eq!(
+        given,
+        Given::SentBack(vec![Unmet::QuestionTaken {
+            name: "protected_files".to_string()
+        }])
+    );
+}
+
+/// A question withdrawn, as a return writes it.
+fn withdrawn(name: &str) -> Question {
+    Question::Withdrawn {
+        name: name.to_string(),
+        why: "No longer needed.".to_string(),
+    }
 }
 
 #[test]
@@ -1483,7 +1590,7 @@ fn what_is_new_to_a_skipped_check_does_not_answer_what_it_found() {
 /// entered for the architect's message: the work and that run.
 fn entered_by_a_message_before_the_plan() -> (W, RunId) {
     let mut w = W {
-        flow: asking_hearing(r#"engine_asks_in = "implement""#, false, true),
+        flow: asking_hearing(r#"engine_asks_in = "implement""#, false, true, "main"),
         work: Work::default(),
         clock: START,
     };

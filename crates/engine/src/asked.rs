@@ -154,7 +154,8 @@ pub(crate) fn own<'f>(flow: &'f Compiled, cell: &CellId, source: &str) -> Option
 /// brought by the run's return, or asked by the engine (`engine`) with the run's round or as the run finished: each at
 /// a place of its own, in the order given, and each also written, as changing nothing, as a version of that cell's
 /// questions in the words of their file. Which cell it is asked in is the caller's: an agent's questions are its
-/// cell's, and the engine asks where the flow says. A late completion question belongs only in the round's return.
+/// cell's, one an agent withdraws stays the asking cell's, which is another cell of its line where that asked it, and the
+/// engine asks where the flow says. A late completion question belongs only in the round's return.
 pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: bool, asked: &[Question]) {
     for question in asked {
         if engine
@@ -167,7 +168,11 @@ pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId
         {
             continue;
         }
-        version(flow, work, run, cell, engine, question);
+        let asking = (!engine && matches!(question, Question::Withdrawn { .. }))
+            .then(|| work.records.latest_asked(question.name()).map(|q| q.cell.clone()))
+            .flatten();
+        // default: every other version is of the cell the caller names.
+        version(flow, work, run, asking.as_ref().unwrap_or(cell), engine, question);
     }
 }
 

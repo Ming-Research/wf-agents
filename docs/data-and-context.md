@@ -362,8 +362,10 @@ new session lacks it.
     first run, with another cell's round, stands on no input of the cell's) do not enter it. While the cell is skipped
     it does not run to take the answer, so its question holds nothing: it stays, can be answered ahead, and says why its
     cell does not run; once the cell applies again it holds the work again. A cell asks or revises a question under `name`.
-    To withdraw one of its own unanswered questions it gives the name in `withdraw` and the reason in `why`. The engine
-    sends back a withdrawal of a question that does not stand or that the owner has already answered.
+    To withdraw an unanswered question that it or another cell of its line asked, it gives the name in `withdraw` and the
+    reason in `why`; the withdrawal is a version of the asking cell's questions. The engine sends back a withdrawal of a
+    question that no cell of the line asked, that does not stand or that the owner has already answered. The item's
+    window keeps a withdrawn question where it stood, with the reason, and nothing of it can be picked.
 
     A return of a flow that says `named_waits` may also name, in `waits_for_questions`, unanswered questions its cell
     cannot go on without, whoever asked them: each holds the work at that cell as above. The engine keeps the names with

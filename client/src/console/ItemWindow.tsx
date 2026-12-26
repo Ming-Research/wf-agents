@@ -189,16 +189,18 @@ const answerKey = (question: string) => `answer-${question}`;
 const architectAnswered = (actor: Actor | null | undefined): actor is Extract<Actor, { Architect: unknown }> =>
   typeof actor === 'object' && actor !== null && 'Architect' in actor;
 
-/// The questions put to the owner that stand, as the work's page gives them, each as a choice: what it asks, its
-/// options, the one it recommends, and the answer to its latest version, which confirms it. One the engine's
-/// list names holds the work, at its cell or at the merge.
-function questionsStanding(questions: Question[] | undefined, s: Summary): Choice[] {
-  // default: an item read with no questions has none to stand.
+/// The questions put to the owner, those that stand and those withdrawn, as the work's page gives them, each as a
+/// choice: what it asks, its options, the one it recommends, and the answer to its latest version, which confirms it,
+/// or why it was withdrawn, after which nothing of it can be picked. One the engine's list names holds the work, at its
+/// cell or at the merge.
+function questionsShown(questions: Question[] | undefined, s: Summary): Choice[] {
+  // default: an item read with no questions has none to show.
   return (questions ?? []).flatMap((q): Choice[] => {
     // A question no version of its cell's questions names cannot be answered by one.
-    if (q.withdrawn !== null || q.ask === null || q.version === null) return [];
+    if (q.ask === null || q.version === null) return [];
+    const withdrawn = q.withdrawn !== null;
     const answered = q.answer !== null;
-    const held = answered ? { holds: false } : holding(s, answerKey(q.name));
+    const held = answered || withdrawn ? { holds: false } : holding(s, answerKey(q.name));
     return [
       {
         kind: 'choice',
@@ -208,16 +210,21 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
         chosen: q.answer === null ? null : q.answer.option - 1,
         confirmed: answered,
         asks: { cell: q.cell, question: q.name, version: q.version },
-        ...(q.skipped ? { skipped: q.skipped } : {}),
-        ...(q.remark ? { remark: q.remark } : {}),
-        ...(q.reservation ? { reservation: q.reservation } : {}),
-        ...(q.awaits ? { awaits: q.awaits } : {}),
+        // One withdrawn says why, and nothing of what stood in the way of its answer.
+        ...(q.withdrawn !== null ? { withdrawn: q.withdrawn } : {}),
+        ...(!withdrawn && q.skipped ? { skipped: q.skipped } : {}),
+        ...(!withdrawn && q.remark ? { remark: q.remark } : {}),
+        ...(!withdrawn && q.reservation ? { reservation: q.reservation } : {}),
+        ...(!withdrawn && q.awaits ? { awaits: q.awaits } : {}),
         ...(q.answer !== null ? { answer: q.answer } : {}),
         ...held,
       },
     ];
   });
 }
+
+/// Whether nothing of a question can be picked any more: the owner answered it, or it was withdrawn.
+const settled = (c: Choice): boolean => c.confirmed === true || c.withdrawn !== undefined;
 
 /// Where a text that may hold a question stands, as `heldAt` names it: a passage of a section, by the section's title
 /// and its place there, or a message, by its key (`messageKeys`).
@@ -1322,22 +1329,22 @@ function ItemView({
   const shownSections = sections.filter((s) => data.find((d) => d.block === s.title)?.stands ?? true);
   // What a section with nothing in it says.
   const nothingYet = bodyRead ? ITEM_WINDOW_WORDS.nothingWritten : READ_WORDS.reading;
-  // The questions put to the owner that stand, once the texts that may point to them are read, or could not be; each
-  // not yet answered with the option picked, by the version it answers.
+  // The questions put to the owner, those withdrawn too, once the texts that may point to them are read, or could not
+  // be; each still to be answered with the option picked, by the version it answers.
   const [answers, setAnswers] = useState<Record<string, number | null>>({});
   const placed = (c: Choice) => mocksShown() || (c.asks !== undefined && readWith.has(c.asks.question));
-  const questions = questionsStanding(read?.questions, work)
+  const questions = questionsShown(read?.questions, work)
     .filter(placed)
     // default: a question with no pick yet has none chosen.
-    .map((c) => (c.confirmed === true ? c : { ...c, chosen: answers[pickKey(c)] ?? null }));
+    .map((c) => (settled(c) ? c : { ...c, chosen: answers[pickKey(c)] ?? null }));
   // Those still to answer.
-  const toAnswer = questions.filter((q) => q.confirmed !== true);
+  const toAnswer = questions.filter((q) => !settled(q));
   // Whether a question has its answer: an option picked.
   const answered = (q: Choice) => q.chosen !== null;
   // Whether the card names the questions of the cell that asked a question: it then stands there and nowhere else, and
-  // only while it waits for an answer.
+  // only while it waits for an answer: answered or withdrawn, it leaves the card.
   const onCard = (q: Choice) => data.some((d) => d.kind === 'questions' && d.cell === q.asks?.cell);
-  const shownQuestions = questions.filter((q) => q.confirmed !== true || !onCard(q));
+  const shownQuestions = questions.filter((q) => !settled(q) || !onCard(q));
   // The questions of the work's own the window draws, by their names, which a pointer names; and where each a text
   // points to is drawn, of those the card does not place: at the first pointer to it in the passages of the card's
   // sections and then in the messages an agent wrote, in the order the window draws them.
@@ -1378,7 +1385,7 @@ function ItemView({
     <ChoiceBox
       p={q}
       by={askedBy(q)}
-      pick={q.confirmed === true ? undefined : (o) => pickQuestion(q, o)}
+      pick={settled(q) ? undefined : (o) => pickQuestion(q, o)}
       discuss={() => discuss(q)}
       discussTitle={discussInto()}
       messages={about(q)}
@@ -2547,7 +2554,7 @@ function Section({
                 p={p}
                 by={askedBy?.(p)}
                 links={links}
-                pick={choose === undefined || p.confirmed === true ? undefined : (o) => choose(i, o)}
+                pick={choose === undefined || settled(p) ? undefined : (o) => choose(i, o)}
                 discuss={discuss === undefined ? undefined : () => discuss(p)}
                 discussTitle={discussInto === undefined ? undefined : discussInto(p)}
                 // default: a part nothing is said about has no messages.
@@ -2685,7 +2692,8 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
   /// carries its own.
   ownerWait?: string;
   reason?: string;
-  /// Why the architect withdrew its question, which then can no longer be answered; none where it stands.
+  /// Why the architect withdrew its question, which then can no longer be answered; none where it stands. A cell's
+  /// question carries its own reason.
   withdrawn?: string;
 }) {
   // A question the owner has answered opens folded, down to the first lines of what it asks; every other card, a stop
@@ -2698,6 +2706,8 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
   const lit = useChosen(stopKey);
   // Its last row, while it is open: how many messages are about it, then Next, Send and Discuss.
   const foot = open && (messages.length > 0 || discuss !== undefined);
+  // default: the architect's question is given its reason by the prop, a cell's question carries its own.
+  const why = withdrawn ?? p.withdrawn;
   // The card's height before the press, which the turn is drawn from.
   const was = useRef<number | null>(null);
   const turn = () => {
@@ -2761,12 +2771,14 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
       {open && p.answer !== undefined && (p.answer.why !== null || architectAnswered(p.answer.actor)) ? (
         <AnswerReason answer={p.answer} />
       ) : null}
-      {open && withdrawn !== undefined ? (
+      {open && why !== undefined ? (
         <div className="cw-remark">
           <div className="status-line">
-            <span className="status-word">{TALK_WORDS.withdrawn}</span>
+            <span className="status-word">
+              {withdrawn === undefined ? TALK_WORDS.cellWithdrawn : TALK_WORDS.withdrawn}
+            </span>
           </div>
-          <Markdown text={withdrawn} />
+          <Markdown text={why} />
         </div>
       ) : null}
       {open && p.reservation !== undefined ? <Remark remark={p.reservation} asks={p.asks} /> : null}

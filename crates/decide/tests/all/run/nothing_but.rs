@@ -58,6 +58,7 @@ fn a_return_with_the_value_and_a_question_is_sent_back_naming_the_value_and_the_
         "which".to_string(),
         Asked {
             own: true,
+            of_line: true,
             stands: true,
             unanswered: true,
         },

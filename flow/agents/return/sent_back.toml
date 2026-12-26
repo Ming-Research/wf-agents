@@ -56,7 +56,8 @@ too_many_requests = "The return asks `{name}` {count} times; one return asks it 
 # A text longer than its block's file lets a version be: `{lines}` its lines, `{most}` the most, `{over}` how many past.
 too_many_lines = "`{block}` holds {lines} lines, {over} more than the {most} it may hold. Hand it in again in at most {most} lines."
 unchanged_not_written = "`{block}` is named in `meaning_unchanged`, but this return does not write it."
-# A question the return writes that is not its cell's own: another cell's, or one the engine asked.
+# A question the return writes that is not its cell's own, another cell's or one the engine asked, but for the withdrawal
+# of one a cell of its line asked.
 question_taken = "`{name}` is the name of a question this cell did not ask: give a question of yours a name of its own."
 no_such_question = "No standing question `{name}` to withdraw. To ask, give `name`, `ask`, `options`, `recommends` and `waits`. Otherwise omit this entry."
 question_answered = "`{name}` is withdrawn, but it is answered: an answered question stays."

@@ -32,6 +32,7 @@ fn with_question(own: bool, stands: bool, unanswered: bool) -> Spec {
         "which".to_string(),
         Asked {
             own,
+            of_line: own,
             stands,
             unanswered,
         },

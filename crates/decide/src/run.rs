@@ -264,11 +264,13 @@ pub struct Asking {
 }
 
 /// A question of the work as a round of a cell is told of it: whether it is the cell's own, which the cell's agent
-/// asked, and so may write anew or withdraw; whether it stands; and whether it stands with no answer to its latest
-/// version, an answer being still to come.
+/// asked, and so may write anew or withdraw; whether an agent of a cell on the cell's line asked it, which lets the cell
+/// withdraw it; whether it stands; and whether it stands with no answer to its latest version, an answer being still to
+/// come.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Asked {
     pub own: bool,
+    pub of_line: bool,
     pub stands: bool,
     pub unanswered: bool,
 }
@@ -582,12 +584,12 @@ pub enum Unmet {
     /// The return says its cell waits for a question and leaves nothing that ran the round new to the cell: no answer
     /// would run it again.
     NothingLeftToWait,
-    /// The return writes a question of this name that is not its cell's own: another cell's, or one the engine asks,
-    /// whether or not it has asked it yet.
+    /// The return writes a question of this name that is not its cell's own, another cell's or one the engine asks,
+    /// whether or not it has asked it yet; but for the withdrawal of one a cell of its line asked.
     QuestionTaken { name: String },
-    /// The return withdraws a question of this name that is none of its cell's that stands.
+    /// The return withdraws a question of this name that is none that stands.
     NoSuchQuestion { name: String },
-    /// The return withdraws a question of its cell's that stands and that the owner has answered at its latest version:
+    /// The return withdraws a question of its line's that stands and that the owner has answered at its latest version:
     /// what the owner settled by answering is not for the cell to take back.
     QuestionAnswered { name: String },
     /// The return writes a question of this name twice.
@@ -1699,7 +1701,8 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             unmet.push(Unmet::NothingLeftToWait);
         }
     }
-    // A question is one cell's: its agent alone writes it anew or withdraws it, under a name no other question has.
+    // A question is one cell's: its agent alone writes it anew, under a name no other question has. The cells of its line,
+    // which share the session that asked it, withdraw it too.
     for (i, q) in questions.iter().enumerate() {
         let name = || q.name.clone();
         let taken = Unmet::QuestionTaken { name: name() };
@@ -1711,7 +1714,7 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
         let asked = (told.questions.get(&q.name).copied()).or_else(|| requires.asked.and_then(|of| (of.0)(&q.name)));
         if questions[..i].iter().any(|before| before.name == q.name) {
             unmet.push(Unmet::QuestionTwice { name: name() });
-        } else if asked.is_some_and(|a| !a.own) {
+        } else if asked.is_some_and(|a| !a.own && !(q.withdrawn && a.of_line)) {
             unmet.push(taken);
         } else if q.withdrawn && !asked.is_some_and(|a| a.stands) {
             unmet.push(Unmet::NoSuchQuestion { name: name() });

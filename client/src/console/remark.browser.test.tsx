@@ -14,7 +14,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ItemTitlesProvider } from '../itemNumbers';
 import { outlineOf } from '../testing';
 import { FIXTURES, SourceContext } from '../works/source';
-import type { Item, Question, WorkPage } from '../works-api';
+import { TALK_WORDS } from '../works/words';
+import type { Item, Question, TalkMessage, WorkPage } from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
@@ -48,12 +49,13 @@ const question = (name: string, o: Partial<Question> = {}): Question => ({
 
 /// The window of an item whose work waits for the answer to the question `holds`, drawn as the console draws it, its
 /// work having these questions.
-function draw(questions: Question[]): HTMLElement {
+function draw(questions: Question[], said: Omit<TalkMessage, 'answered'>[] = []): HTMLElement {
   const i = fixtureItems().items.find((x) => x.number === 12) as Item;
   const item: Item = {
     ...i,
     work: {
       ...i.work,
+      talked: said.length,
       now: { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'holds' }] },
       waits: [{ key: 'answer-holds', why: 'What of holds?', ends: { kind: 'answer', question: 'holds', version: 2 } }],
     },
@@ -85,7 +87,7 @@ function draw(questions: Question[]): HTMLElement {
             item={item}
             page={{ page }}
             act={async () => null}
-            loadTalk={async (n) => talkOf(n, '', null, [])}
+            loadTalk={async (n) => talkOf(n, '', null, said)}
             sayInTalk={async () => null}
             onTitle={() => undefined}
           />
@@ -184,5 +186,26 @@ describe("the architect's remark on a question's card", () => {
     const muted = getComputedStyle(probe).color;
     expect(await inkOf('ahead')).toBe(muted);
     expect(await inkOf('holds')).not.toBe(muted);
+  });
+});
+
+describe("a cell's question that was withdrawn", () => {
+  // Fails where the window drops the card, lets an option be picked, leaves out why, or counts it among what is sent.
+  it('stays at the text that points to it, unpickable, with the reason, and Send does not count it', async () => {
+    const reason = 'The work no longer needs it.';
+    const host = draw(
+      [question('holds', { waits: true }), question('gone', { withdrawn: reason, remark: undefined })],
+      [{ n: 1, at: Date.now(), from: 'engineer', to: 'owner', after: 0, text: 'Before.\n\n{{gone}}\n\nAfter.' }],
+    );
+    const gone = await cardOf(host, 'gone');
+    expect(gone.closest('[data-talk="1"]')).not.toBeNull();
+    expect(gone.textContent).toContain('What of gone?');
+    expect(gone.querySelector('.cw-remark')?.textContent).toBe(`${TALK_WORDS.cellWithdrawn}${reason}`);
+    const options = [...gone.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(options.map((o) => o.disabled)).toEqual([true, true]);
+    const holds = await cardOf(host, 'holds');
+    flushSync(() => holds.querySelector<HTMLButtonElement>('.cw-option')?.click());
+    const send = [...holds.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Send ('));
+    expect(send?.textContent).toBe('Send (1/1)');
   });
 });

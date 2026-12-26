@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::flow::Answer;
+use crate::flow::{Answer, CellId, Flow};
 use crate::records::{Answered, Questioned, Records, RunId, Seq};
 use crate::shared::SharedVec;
 
@@ -266,18 +266,26 @@ pub fn engine_asked_and_answered(records: &Records, at: Seq, before: Option<Seq>
         .any(|a| a.version == at && before.is_none_or(|before| a.at < before))
 }
 
-/// How the run's cell stands to the question of this name, as the records stand, as a return of the run is checked
-/// ([`crate::run::Asked`]): whether it is the cell's own, which the cell's agent asked, whether it stands, and whether
-/// it stands unanswered; read through the index kept of the records. None where no question has the name, or the run
-/// never started.
-pub fn asked_of_run(records: &Records, run: RunId, name: &str) -> Option<crate::run::Asked> {
-    let cell = &records.started_of(run)?.cell;
-    let standing = records.standing_of(name)?;
-    Some(crate::run::Asked {
-        own: &standing.latest.cell == cell && !standing.latest.engine,
+/// How the cell stands to a question as it stands: whether it is the cell's own, which the cell's agent asked, or one an
+/// agent of a cell on its line asked ([`crate::run::Asked`]), whether it stands, and whether it stands unanswered. A
+/// question the engine asked is no agent's.
+pub(crate) fn asked_of(flow: &Flow, cell: &CellId, standing: Standing<'_>) -> crate::run::Asked {
+    let asked_by = &standing.latest.cell;
+    let by_agent = !standing.latest.engine;
+    crate::run::Asked {
+        own: by_agent && asked_by == cell,
+        of_line: by_agent && flow.same_line(asked_by, cell),
         stands: standing.stands(),
         unanswered: standing.unanswered(),
-    })
+    }
+}
+
+/// How the run's cell stands to the question of this name, as the records stand, as a return of the run is checked
+/// ([`asked_of`]); read through the index kept of the records. None where no question has the name, or the run never
+/// started.
+pub fn asked_of_run(flow: &Flow, records: &Records, run: RunId, name: &str) -> Option<crate::run::Asked> {
+    let cell = &records.started_of(run)?.cell;
+    Some(asked_of(flow, cell, records.standing_of(name)?))
 }
 
 /// The question a test of an answer looks for an answer to ([`crate::flow::TestKind::Answered`]), as it stands, where

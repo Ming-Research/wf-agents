@@ -82,7 +82,7 @@ fn with_run<R>(
     let stuck = |dealt_with: &[BlockId], writes: &[Write], asks: &[run::Asking]| {
         stuck_blocks(flow, work, &choices, run, dealt_with, writes, asks)
     };
-    let asked = |name: &str| decide::questions::asked_of_run(records, run, name);
+    let asked = |name: &str| decide::questions::asked_of_run(&flow.flow, records, run, name);
     let requires = requires(
         flow,
         &choices,

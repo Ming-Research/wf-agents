@@ -70,6 +70,8 @@ pub struct Flow {
     receivers: BTreeMap<BlockId, Vec<CellId>>,
     /// These cells can finish a delivery but never open a line for new sends.
     messages_only: Vec<CellId>,
+    /// The line of each cell that is on one, by its name.
+    lines: BTreeMap<CellId, String>,
 }
 
 /// Who writes a block without running a cell: the cells that write it are those with it among their outputs.
@@ -234,6 +236,7 @@ impl Flow {
             defaults: BTreeMap::new(),
             receivers: BTreeMap::new(),
             messages_only: Vec::new(),
+            lines: BTreeMap::new(),
             ending,
             completing: Vec::new(),
         };
@@ -265,6 +268,17 @@ impl Flow {
     pub fn with_messages_only(mut self, cells: impl IntoIterator<Item = CellId>) -> Self {
         self.messages_only.extend(cells);
         self
+    }
+
+    /// The lines the cells are on, as each cell's definition names its own.
+    pub fn with_lines(mut self, lines: impl IntoIterator<Item = (CellId, String)>) -> Self {
+        self.lines.extend(lines);
+        self
+    }
+
+    /// Whether the two cells are on one line, and so are run in one session; false where either is on none.
+    pub fn same_line(&self, a: &CellId, b: &CellId) -> bool {
+        (self.lines.get(a)).is_some_and(|line| self.lines.get(b) == Some(line))
     }
 
     pub fn messages_only(&self, cell: &CellId) -> bool {

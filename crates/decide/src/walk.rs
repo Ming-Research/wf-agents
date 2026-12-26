@@ -63,7 +63,7 @@ use crate::records::{
     Who, Write, cancelled_of, merge_landed_of, merged_outside_of,
 };
 use crate::room::{Room, Stay, TurnWait, stays_before};
-use crate::run::{Asked, Asking, Hold, Standing, Told};
+use crate::run::{Asking, Hold, Standing, Told};
 use crate::shared::Part;
 
 /// What a work does next, with the reason as data (principle decide-purely).
@@ -1135,14 +1135,7 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
     // The questions that stand unanswered, which a return may leave to be answered: a question a return names is
     // looked up by its name as it is checked ([`crate::run::Requires::asked`]).
     let questions = (ix.unanswered_questions().into_iter())
-        .map(|(name, q)| {
-            let asked = Asked {
-                own: q.latest.cell == r.started.cell && !q.latest.engine,
-                stands: q.stands(),
-                unanswered: q.unanswered(),
-            };
-            (name.to_string(), asked)
-        })
+        .map(|(name, q)| (name.to_string(), crate::questions::asked_of(flow, &r.started.cell, q)))
         .collect();
     let unanswered_as_began = (began.ix().unanswered_questions().into_iter())
         .map(|(name, _)| name.to_string())

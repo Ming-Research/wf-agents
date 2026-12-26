@@ -1369,7 +1369,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
     expect(el.querySelector('.cw-remark')?.previousElementSibling?.className).toBe('cw-options');
   });
 
-  it('shows a question answered with its answer and asks nothing of it, and a question withdrawn not at all', async () => {
+  it('shows a question answered with its answer and asks nothing of it, and one withdrawn with no ask kept not at all', async () => {
     const el = drawQuestions(
       { kind: 'next', cell: 'implement' },
       [
