@@ -260,8 +260,6 @@ got in the way and what would have helped.
   write in `policy_change` what should change and why.
 - Work to be done each time something happens is written in the deliver item it belongs to, and an item is made each
   time it happens.
-- Two works that cannot run side by side, as two whose changes would touch the same code, are not joined for it: the
-  later one depends on the earlier, and its background says why.
 - Apart from a class that waits for now, an item not to start yet is put on hold, its reason and its background saying
   what it waits for, something whose coming can be seen: the owner's word or the overseer's answer. Where it waits for
   items to merge, it depends on them and needs no hold. Where it waits for the owner's word, ask the owner in its talk
