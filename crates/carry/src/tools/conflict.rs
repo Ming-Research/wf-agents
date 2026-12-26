@@ -1,6 +1,6 @@
-//! What the agents' tool `run_tests` answers at once, pushing nothing and waiting for no verdict, where the last commit of
-//! the work's branch does not merge into main's head as the host last gave it: the work could not merge anyway, and the
-//! agent is told what is in conflict before it spends a run on it.
+//! What the agents' tool `run_tests` answers at once, pushing nothing and waiting for no verdict, where a request names
+//! no commit and the last commit of the work's branch does not merge into main's head as the host last gave it: the work
+//! could not merge anyway, and the agent is told what is in conflict before it spends a run on it.
 
 use crate::git::{self, Place};
 use crate::settings::Project;
@@ -27,8 +27,8 @@ pub(super) async fn found(project: &Project, place: &Place, main: &str) -> Resul
     };
     let name = &project.main;
     Ok(Some(format!(
-        "The work's branch does not merge into {name} at {main} without a conflict, so nothing was checked: a pull \
-         request in conflict gets no CI, and the work could not merge. The files in conflict:\n{files}\nTake {name} in \
+        "The work's branch does not merge into {name} at {main} without a conflict, so nothing was checked: the work \
+         could not merge. The files in conflict:\n{files}\nTake {name} in \
          with `git merge {main}`, resolve the conflicts, commit the merge, and ask for the check again."
     )))
 }
@@ -141,6 +141,36 @@ mod tests {
             "{said}"
         );
         assert!(asked.is_empty(), "no run of the named tests was asked: {asked:?}");
+    }
+
+    /// What the host is asked for a request that names the check `lint` on this commit.
+    fn lint_on(commit: &str) -> Asked {
+        Asked::RunTests(Named {
+            checks: vec!["lint".to_string()],
+            commit: Some(commit.to_string()),
+            ..Named::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_named_commit_that_holds_main_is_checked_while_the_branch_is_in_conflict() {
+        let (repo, main) = moved("greeting.txt").await;
+        // A commit on no branch that merges main into the work's last commit, the conflict taken main's way.
+        let tree = format!("{main}^{{tree}}");
+        let resolved = run(
+            &repo.place(WORK).dir,
+            &["commit-tree", &tree, "-p", "HEAD", "-p", &main, "-m", "Resolved"],
+        );
+        let input = format!(r#"{{"checks": ["lint"], "commit": "{resolved}"}}"#);
+        let (_, asked) = checked_with(&repo, &input).await;
+        assert_eq!(asked, [lint_on(&resolved)]);
+    }
+
+    #[tokio::test]
+    async fn a_named_commit_in_conflict_with_main_is_checked_by_the_host() {
+        let (repo, _) = moved("greeting.txt").await;
+        let (_, asked) = checked_with(&repo, r#"{"checks": ["lint"], "commit": "HEAD"}"#).await;
+        assert_eq!(asked, [lint_on("HEAD")]);
     }
 
     #[tokio::test]

@@ -8,12 +8,12 @@
 //! said in its result, once: it is not tried again here, and the agent may ask again. What only keeps the host from
 //! running it for now, GitHub's limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is
 //! no result: the call is said to be held, the engine waits, and the same call is given again. Withdrawn, what runs it
-//! is stopped. A `run_tests` of a branch that does not merge into main's head is answered at once with the files in
-//! conflict (the module `conflict`). The result is held whole by the work, which keeps it in the records unless the
-//! tool's file says its results are not kept, as those of `query` and `version` (crate `work`, module `made_again`),
-//! and a result too long for a message is kept whole in a file of the temporary directory for the round it is given to
-//! ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words say ([`given`]), and
-//! of `version`, as [`given_versions`] says.
+//! is stopped. A `run_tests` that names no commit, of a branch that does not merge into main's head, is answered at once
+//! with the files in conflict (the module `conflict`). The result is held whole by the work, which keeps it in the
+//! records unless the tool's file says its results are not kept, as those of `query` and `version` (crate `work`, module
+//! `made_again`), and a result too long for a message is kept whole in a file of the temporary directory for the round
+//! it is given to ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the tool's words say
+//! ([`given`]), and of `version`, as [`given_versions`] says.
 
 mod conflict;
 pub(crate) mod lock;
@@ -761,9 +761,10 @@ async fn answer(
     }
 }
 
-/// Runs the tests and checks as the host does, unless the work's branch does not merge into main's head as the host
-/// last gave it, which is said at once; an `Err` says why it could not, and where the host only could not for now, that
-/// it holds the call ([`Failed::held`]).
+/// Runs the tests and checks as the host does, unless the request names no commit and the work's branch does not merge
+/// into main's head as the host last gave it, which is said at once. A named commit is run whatever it merges into: it
+/// has no pull request and never merges as it is. An `Err` says why it could not run, and where the host only could not
+/// for now, that it holds the call ([`Failed::held`]).
 async fn run_tests(
     host: &impl Host,
     project: &Project,
@@ -773,8 +774,10 @@ async fn run_tests(
     repository: &Mutex<()>,
     stop: &mut Stop,
 ) -> Result<Option<String>, Failed> {
-    let found = conflict::found(project, branch.place, &host.kept_main()).await;
-    if let Some(said) = found? {
+    // `commit`, not `revision()`: the commit a request for the lock files selects is the branch's head.
+    if named.commit.is_none()
+        && let Some(said) = conflict::found(project, branch.place, &host.kept_main()).await?
+    {
         return Ok(Some(said));
     }
     host.run_tests(branch, named, asking, repository, stop).await
