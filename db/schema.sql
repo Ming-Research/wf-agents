@@ -1604,6 +1604,16 @@ CREATE TABLE reported_unfinished_updates (
     PRIMARY KEY (checkout, candidate)
 );
 
+-- A checkout whose local main stayed behind through updates that kept failing, which the engine said in an observation:
+-- the checkout (`checkout`), the commit its local main stayed at (`head`) and the observation that said it. Kept once for
+-- each, so that what the engine said is not said again, though the observation was handled.
+CREATE TABLE reported_behind_checkouts (
+    checkout TEXT NOT NULL, -- Hidden from agents.
+    head TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (checkout, head)
+);
+
 -- Each time a slice of a measurement of a work asked for the turn on a machine that one slice at a time runs on, and what
 -- came of it, as the engine saw it: the work, what asked for it (`asking`, as in `timed`), the measurement's name and `again`
 -- (as in `timed`, which tell the entries of one call apart), the machine (the runner label the projects declare), when it
@@ -2019,7 +2029,8 @@ LEFT JOIN acted ON acted.work = answers.work AND acted.place = answers.at;
 -- for every other. One that says a step became slower, of a fast run or of a nightly run, is the engine's with a work or
 -- with none, as `reported_slow_steps` names it: a commit that names no work leaves `engine_work` null, and the
 -- observation is still the engine's. One that says a move of a checkout was left unfinished is shaped the same, with
--- no work, as `reported_unfinished_updates` names it. The tags it was added with are in `observation_tagged`, each
+-- no work, as `reported_unfinished_updates` names it, and so is one that says a checkout's local main stays behind, as
+-- `reported_behind_checkouts` names it. The tags it was added with are in `observation_tagged`, each
 -- change made to it since in `observation_changes`; the title it has now is the latest one given in them, or else its
 -- `title`: `SELECT json_extract(change, '$.Titled') FROM observation_changes WHERE observation = ? AND
 -- json_type(change, '$.Titled') = 'text' ORDER BY n DESC LIMIT 1`.

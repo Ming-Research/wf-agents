@@ -32,7 +32,8 @@ pub(super) use landing::Stopped;
 pub(super) use scratch::{clear as clear_scratch, owned as owned_scratch};
 
 /// The directory of the repository's own git directory that the scratch of the moves of main forward is made in, one
-/// for the repository: the moves of main are made one at a time, each holding the project's repository.
+/// for the repository: the moves of main are made one at a time, as each holds either the project's repository (a merge
+/// of the local host) or the GitHub host's turn at main (a follow of fetched main).
 const ADVANCING: &str = "wf-agents-advance";
 
 /// The record an update leaves in the directory it is prepared in while it is not known to be done, where one stands:

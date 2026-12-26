@@ -767,7 +767,8 @@ async fn a_stopped_update_of_the_checkout_keeps_what_it_holds_where_the_host_rea
 }
 
 // Where the repository's checkout holds a change not committed, the local main stays where it was, with the checkout,
-// and the read of main still gives the head GitHub holds.
+// and the read of main still gives the head GitHub holds. The host keeps what the read left for the watch to take, and
+// nothing once a read has moved main.
 #[tokio::test]
 async fn a_checkout_with_a_change_not_committed_keeps_its_main_where_the_host_reads_main() {
     let hub = Hub::new();
@@ -779,6 +780,37 @@ async fn a_checkout_with_a_change_not_committed_keeps_its_main_where_the_host_re
     assert_eq!(run(repo, &["rev-parse", "refs/remotes/origin/main"]), moved);
     assert_eq!(run(repo, &["rev-parse", "main"]), was);
     assert_eq!(std::fs::read_to_string(repo.join("greeting.txt")).unwrap(), "Mine.\n");
+    let Some(store::CheckoutLeft::Behind(left)) = hub.host.checkout_left() else {
+        panic!("the checkout is said as behind: {:?}", hub.host.checkout_left());
+    };
+    assert_eq!((left.head.as_str(), left.behind), (was.as_str(), Some(1)), "{left:?}");
+    assert!(left.why.contains("changes that are not committed"), "{left:?}");
+    run(repo, &["stash", "push", "-q"]);
+    assert_eq!(hub.host.main().await, Ok(moved.clone()));
+    assert_eq!(run(repo, &["rev-parse", "main"]), moved);
+    assert_eq!(hub.host.checkout_left(), None);
+}
+
+// Two reads of main at once on one host, as the watch and a caller that holds no lock of the repository make them, take
+// turns at the checkout: each moves the local main or finds it moved, and no lock of the index or directory of an update
+// is left. Without the turns they share one directory to prepare in and one reservation record, and fail.
+#[tokio::test]
+async fn two_reads_of_main_at_once_both_leave_the_checkout_updated() {
+    let hub = Hub::new();
+    let moved = moved_on_github(&hub);
+    let (one, other) = tokio::join!(hub.host.read_main(), hub.host.read_main());
+    for read in [one, other] {
+        let (head, followed) = read.expect("main is fetched");
+        assert_eq!(head, moved);
+        assert!(
+            matches!(followed, Ok(git::Followed::Moved | git::Followed::Same)),
+            "{followed:?}"
+        );
+    }
+    let repo = &hub.repo.project.repo;
+    assert_eq!(run(repo, &["rev-parse", "main"]), moved);
+    assert!(!repo.join(".git/index.lock").exists());
+    assert!(!repo.join(".git/wf-agents-advance").exists());
 }
 
 #[tokio::test]

@@ -748,6 +748,27 @@ pub struct UnfinishedUpdate {
     pub why: String,
 }
 
+/// A checkout whose local main a look at main could not move: the checkout, the main branch's name, the commit the local
+/// main stayed at, how many commits of the fetched main's first-parent line it is behind, none where that could not be
+/// counted, and why it was left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BehindCheckout {
+    pub checkout: String,
+    pub main: String,
+    pub head: String,
+    pub behind: Option<u64>,
+    pub why: String,
+}
+
+/// What a look at main found that it could not do to the checkout that holds the local main.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckoutLeft {
+    /// A move stopped where the engine cannot tell what it did.
+    Unfinished(UnfinishedUpdate),
+    /// The local main was left where it was.
+    Behind(BehindCheckout),
+}
+
 /// The store, as whatever drives the engine reaches it.
 pub trait Storage {
     /// Adds an item as it is to be added, at its level, of its project, depending on items which must all be in the
@@ -943,6 +964,15 @@ pub trait Storage {
         new: &NewObservation,
         at: Time,
         unfinished: &UnfinishedUpdate,
+    ) -> Result<Option<u64>, Fault>;
+
+    /// Adds an observation that says a checkout's local main stays behind, and keeps that it was said, in one
+    /// transaction, and gives its number; none, and nothing added, where one was said of this checkout and head.
+    fn add_behind_checkout_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        behind: &BehindCheckout,
     ) -> Result<Option<u64>, Fault>;
 
     /// Every step the engine said became slower, with the observation that said it.
@@ -2029,6 +2059,15 @@ impl Storage for Store {
         unfinished: &UnfinishedUpdate,
     ) -> Result<Option<u64>, Fault> {
         self.write(|db| Observations::insert_unfinished(db, new, at, unfinished))
+    }
+
+    fn add_behind_checkout_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        behind: &BehindCheckout,
+    ) -> Result<Option<u64>, Fault> {
+        self.write(|db| Observations::insert_behind(db, new, at, behind))
     }
 
     fn slow_steps_said(&self) -> Result<BTreeMap<SlowStep, SlowStepSaid>, Fault> {

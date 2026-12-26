@@ -47,10 +47,13 @@ async fn fetched_main_that_would_overwrite_an_ignored_file_leaves_main_and_the_f
     assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Mine.\n");
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
     assert_eq!(run(dir, &["status", "--porcelain", "--untracked-files=no"]), "");
-    let Ok(Followed::Left(why)) = result else {
+    let Ok(Followed::Left(left)) = result else {
         panic!("the checkout and main are left: {result:?}");
     };
-    assert!(why.contains("weather.txt") && why.contains("untracked"), "{why}");
+    assert!(
+        left.why.contains("weather.txt") && left.why.contains("untracked"),
+        "{left:?}"
+    );
 }
 
 #[tokio::test]
@@ -73,10 +76,10 @@ async fn a_checkout_with_a_change_not_committed_keeps_its_main_its_files_and_its
     let dir = &repo.project.repo;
     let was = run(dir, &["rev-parse", "refs/heads/main"]);
     std::fs::write(dir.join("greeting.txt"), "Mine.\n").unwrap();
-    let Ok(Followed::Left(why)) = follow_main(&repo.project, &head).await else {
+    let Ok(Followed::Left(left)) = follow_main(&repo.project, &head).await else {
         panic!("a checkout that holds a change is left");
     };
-    assert!(why.contains("changes that are not committed"), "{why}");
+    assert!(left.why.contains("changes that are not committed"), "{left:?}");
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
     assert_eq!(std::fs::read_to_string(dir.join("greeting.txt")).unwrap(), "Mine.\n");
     assert!(!dir.join("weather.txt").exists());
@@ -89,11 +92,11 @@ async fn a_change_not_committed_in_another_directory_that_holds_main_leaves_it_a
     run(dir, &["switch", "-q", "fetched"]);
     run(dir, &["worktree", "add", "-q", &other.display().to_string(), "main"]);
     std::fs::write(other.join("greeting.txt"), "Mine.\n").unwrap();
-    let Ok(Followed::Left(why)) = follow_main(&repo.project, &head).await else {
+    let Ok(Followed::Left(left)) = follow_main(&repo.project, &head).await else {
         panic!("a directory that holds a change is left");
     };
-    assert!(why.contains("changes that are not committed"), "{why}");
-    assert!(why.contains("other"), "it says which directory: {why}");
+    assert!(left.why.contains("changes that are not committed"), "{left:?}");
+    assert!(left.why.contains("other"), "it says which directory: {left:?}");
 }
 
 #[tokio::test]
@@ -101,10 +104,10 @@ async fn a_main_that_holds_a_commit_the_fetched_head_does_not_is_left() {
     let (repo, head) = behind();
     let dir = &repo.project.repo;
     let own = commit(dir, "own.txt", "Mine.\n");
-    let Ok(Followed::Left(why)) = follow_main(&repo.project, &head).await else {
+    let Ok(Followed::Left(left)) = follow_main(&repo.project, &head).await else {
         panic!("a main that diverged is left");
     };
-    assert!(why.contains("not behind"), "{why}");
+    assert!(left.why.contains("not behind"), "{left:?}");
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), own);
 }
 
@@ -135,10 +138,10 @@ async fn a_merge_under_way_in_a_clean_checkout_keeps_its_main_and_its_files() {
     // A merge under way leaves the commit it merges in `MERGE_HEAD`, and no change that status lists.
     std::fs::write(dir.join(".git/MERGE_HEAD"), format!("{head}\n")).unwrap();
     assert_eq!(run(dir, &["status", "--porcelain", "--untracked-files=no"]), "");
-    let Ok(Followed::Left(why)) = follow_main(&repo.project, &head).await else {
+    let Ok(Followed::Left(left)) = follow_main(&repo.project, &head).await else {
         panic!("a checkout with a merge under way is left");
     };
-    assert!(why.contains("a merge is under way"), "{why}");
+    assert!(left.why.contains("a merge is under way"), "{left:?}");
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
     assert!(!dir.join("weather.txt").exists());
 }
@@ -227,10 +230,10 @@ async fn follow_keeps_an_ignored_file_under(key: &str, value: &str) {
     );
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was, "{key}={value}");
     assert_eq!(run(dir, &["rev-parse", "HEAD"]), was, "{key}={value}");
-    let Ok(Followed::Left(why)) = result else {
+    let Ok(Followed::Left(left)) = result else {
         panic!("the checkout and main are left: {result:?}");
     };
-    assert!(why.contains("weather.txt"), "{why}");
+    assert!(left.why.contains("weather.txt"), "{left:?}");
     assert!(!dir.join(".git/index.lock").exists());
 }
 
@@ -276,12 +279,12 @@ async fn a_staged_submodule_record_stops_the_follow() {
 
     let result = follow_main(&repo.project, &head).await;
 
-    let Ok(Followed::Left(why)) = result else {
+    let Ok(Followed::Left(left)) = result else {
         panic!("a staged change is left: {result:?}");
     };
     assert!(
-        why.contains("changes that are not committed") && why.contains("lib"),
-        "{why}"
+        left.why.contains("changes that are not committed") && left.why.contains("lib"),
+        "{left:?}"
     );
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
     assert!(!dir.join("weather.txt").exists());
@@ -362,10 +365,10 @@ async fn an_index_reservation_that_is_there_is_named_and_left_as_it_is() {
 
     let result = follow_main(&repo.project, &head).await;
 
-    let Ok(Followed::Left(why)) = result else {
+    let Ok(Followed::Left(left)) = result else {
         panic!("a held index is left: {result:?}");
     };
-    assert!(why.contains(&lock.display().to_string()), "{why}");
+    assert!(left.why.contains(&lock.display().to_string()), "{left:?}");
     assert_eq!(
         std::fs::read_to_string(&lock).unwrap(),
         "Held by another git command.\n"
@@ -388,10 +391,10 @@ async fn a_directory_the_engine_did_not_make_where_a_move_is_prepared_is_left_an
 
     let result = follow_main(&repo.project, &head).await;
 
-    let Ok(Followed::Left(why)) = result else {
+    let Ok(Followed::Left(left)) = result else {
         panic!("a directory that is not the engine's is left: {result:?}");
     };
-    assert!(why.contains("wf-agents-advance"), "{why}");
+    assert!(left.why.contains("wf-agents-advance"), "{left:?}");
     assert_eq!(std::fs::read_to_string(theirs.join("mine")).unwrap(), "The owner's.\n");
     assert_eq!(checkout_state(dir), was);
 }
@@ -439,4 +442,94 @@ async fn a_follow_goes_on_once_the_owner_has_put_right_what_a_stopped_follow_lef
             "the update left {name}"
         );
     }
+}
+
+/// [`behind`] with two more commits on the fetched main, three in all; gives the repository and its head.
+fn three_behind() -> (Repo, String) {
+    let (repo, _) = behind();
+    let dir = &repo.project.repo;
+    run(dir, &["switch", "-q", "fetched"]);
+    commit(dir, "second.txt", "Two.\n");
+    let head = commit(dir, "third.txt", "Three.\n");
+    run(dir, &["switch", "-q", "main"]);
+    (repo, head)
+}
+
+// A lock of the index the engine did not make stops the follow, which says how far behind main is; the lock is left as
+// it was, empty.
+#[tokio::test]
+async fn a_foreign_lock_of_the_index_is_left_and_the_follow_says_how_far_behind_main_is() {
+    let (repo, head) = three_behind();
+    let dir = &repo.project.repo;
+    let lock = dir.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    let result = follow_main(&repo.project, &head).await;
+    let Ok(Followed::Left(left)) = result else {
+        panic!("a held index is left: {result:?}");
+    };
+    assert_eq!((left.behind, left.main.as_str()), (Some(3), "main"), "{left:?}");
+    assert!(left.why.contains(&lock.display().to_string()), "{left:?}");
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), "");
+}
+
+// Where no directory holds main, a lock of its reference the engine did not make stops the move, which is said as left
+// like any other, with the lock left as it was.
+#[tokio::test]
+async fn a_foreign_lock_of_mains_reference_is_left_and_the_follow_is_said_as_left() {
+    let (repo, head) = three_behind();
+    let dir = &repo.project.repo;
+    run(dir, &["switch", "-q", "fetched"]);
+    // Git tries a held reference again for a tenth of a second before it gives up, which the test need not wait for.
+    run(dir, &["config", "core.filesRefLockTimeout", "0"]);
+    let was = run(dir, &["rev-parse", "refs/heads/main"]);
+    let lock = dir.join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let result = follow_main(&repo.project, &head).await;
+    let Ok(Followed::Left(left)) = result else {
+        panic!("a held reference is left: {result:?}");
+    };
+    assert_eq!((left.head.as_str(), left.behind), (was.as_str(), Some(3)), "{left:?}");
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), "");
+}
+
+// The observation's remedy for changes that are not committed: stashed, the next follow moves main.
+#[tokio::test]
+async fn stashing_the_change_that_held_main_lets_the_next_follow_move_it() {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+    std::fs::write(dir.join("greeting.txt"), "Mine.\n").unwrap();
+    assert!(matches!(follow_main(&repo.project, &head).await, Ok(Followed::Left(_))));
+    run(dir, &["stash", "push", "-q"]);
+    assert_eq!(follow_main(&repo.project, &head).await, Ok(Followed::Moved));
+}
+
+// The observation's remedy for a local main with a commit of its own: kept on another branch and main put back on the
+// remote's main, the next follow finds it up to date.
+#[tokio::test]
+async fn moving_the_commit_of_a_diverged_main_to_another_branch_lets_the_next_follow_go_on() {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+    let own = commit(dir, "own.txt", "Mine.\n");
+    assert!(matches!(follow_main(&repo.project, &head).await, Ok(Followed::Left(_))));
+    run(dir, &["branch", "-q", "kept", "main"]);
+    run(dir, &["reset", "-q", "--keep", &head]);
+    assert_eq!(follow_main(&repo.project, &head).await, Ok(Followed::Same));
+    assert_eq!(run(dir, &["rev-parse", "kept"]), own);
+}
+
+// Where git cannot tell whether main is behind, here for a commit the repository does not hold, main is left and said as
+// left like any other, with git's words and how far behind it is unknown, never none.
+#[tokio::test]
+async fn a_follow_to_a_commit_that_is_not_there_is_said_as_left_with_the_count_unknown() {
+    let (repo, _) = behind();
+    let dir = &repo.project.repo;
+    let was = run(dir, &["rev-parse", "refs/heads/main"]);
+    let absent = "0123456789012345678901234567890123456789";
+    let result = follow_main(&repo.project, absent).await;
+    let Ok(Followed::Left(left)) = result else {
+        panic!("main is said as left: {result:?}");
+    };
+    assert_eq!((left.head.as_str(), left.behind), (was.as_str(), None), "{left:?}");
+    assert!(left.why.contains("merge-base") && left.why.contains(absent), "{left:?}");
+    assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
 }

@@ -26,6 +26,8 @@ type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 
 /// The host's answers, and what it was asked.
 pub(crate) struct Fake {
+    /// What each look at main says it left of the checkout.
+    left: Mutex<Option<store::CheckoutLeft>>,
     main: Mutex<String>,
     verdicts: Mutex<VecDeque<Result<Option<Verdict>, Failed>>>,
     /// The verdicts it gives, in order, on the last commit of the works before a lot's first failing one; with none, it
@@ -190,6 +192,7 @@ impl Fake {
     /// A host whose main is at this commit, with no verdict to give.
     pub(crate) fn new(main: &str) -> Fake {
         Fake {
+            left: Mutex::new(None),
             main: Mutex::new(main.to_string()),
             verdicts: Mutex::new(VecDeque::new()),
             completions: Mutex::new(VecDeque::new()),
@@ -343,6 +346,10 @@ impl Fake {
     }
 
     /// Fails to give the head of main, with these words, until it is told otherwise.
+    pub(crate) fn leaving(&self, left: Option<store::CheckoutLeft>) {
+        *lock(&self.left) = left;
+    }
+
     pub(crate) fn unreadable(&self, why: Option<&str>) {
         *lock(&self.unreadable) = why.map(str::to_string);
     }
@@ -774,8 +781,8 @@ impl Host for Fake {
         Ok(())
     }
 
-    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
-        None
+    fn checkout_left(&self) -> Option<store::CheckoutLeft> {
+        lock(&self.left).clone()
     }
 
     fn pull_at(&self, number: u64) -> Option<String> {

@@ -33,7 +33,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use work::Time;
 
-use crate::{Fault, ItemNumber, UnfinishedUpdate, WorkNumber, tag_is_bad};
+use crate::{BehindCheckout, Fault, ItemNumber, UnfinishedUpdate, WorkNumber, tag_is_bad};
 
 /// A step of a fast run that became slower on a machine from a commit of main, as the engine said it in an observation:
 /// kept once, so that what was said is not said again.
@@ -368,13 +368,15 @@ fn sqlite_number(number: u64) -> i64 {
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
 /// `number`: it was added for a work, it says that a step became slower, it says that a CI machine's load went past
 /// the line of its own history, it says that a step of a job failed on a machine for several works, it says that a
-/// declaration of main cannot be used, it says that lists of a machine's runners could not be read, or it says that a
-/// move of a checkout was left unfinished (the last six name no work).
+/// declaration of main cannot be used, it says that lists of a machine's runners could not be read, it says that a
+/// move of a checkout was left unfinished, or it says that a checkout's local main stays behind (the last seven name no
+/// work).
 const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
      OR number IN (SELECT observation FROM reported_loads) \
      OR number IN (SELECT observation FROM reported_machine_faults) \
      OR number IN (SELECT observation FROM reported_runner_layers) \
      OR number IN (SELECT observation FROM reported_unfinished_updates) \
+     OR number IN (SELECT observation FROM reported_behind_checkouts) \
      OR number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))";
 
 /// Adds the observation with its tags, unless `latest`, the latest observation said of the same thing, is not handled yet:
@@ -825,6 +827,36 @@ impl Observations {
             db.execute(
                 "INSERT INTO reported_unfinished_updates (checkout, candidate, observation) VALUES (?1, ?2, ?3)",
                 params![unfinished.checkout, candidate, number],
+            )?;
+        }
+        Ok(number)
+    }
+
+    /// Adds an observation that says a checkout's local main stays behind, and, in the same transaction of the
+    /// caller's, that it was said, unless an observation was kept for this checkout and head already, handled or not.
+    /// Gives the observation's number, or none where one was said.
+    pub(crate) fn insert_behind(
+        db: &Connection,
+        new: &NewObservation,
+        at: Time,
+        behind: &BehindCheckout,
+    ) -> Result<Option<u64>, Fault> {
+        let said = db
+            .query_row(
+                "SELECT 1 FROM reported_behind_checkouts WHERE checkout = ?1 AND head = ?2",
+                params![behind.checkout, behind.head],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if said.is_some() {
+            return Ok(None);
+        }
+        // default: no observation stands of this checkout and head, as none was said of them.
+        let number = insert_unless_standing(db, new, at, None)?;
+        if let Some(number) = number {
+            db.execute(
+                "INSERT INTO reported_behind_checkouts (checkout, head, observation) VALUES (?1, ?2, ?3)",
+                params![behind.checkout, behind.head, number],
             )?;
         }
         Ok(number)

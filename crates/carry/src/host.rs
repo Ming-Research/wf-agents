@@ -1107,9 +1107,9 @@ pub trait Host: Send + Sync + 'static {
     /// has no pull requests, as the local repository.
     fn pull_at(&self, number: u64) -> Option<String>;
 
-    /// The update of the local main's checkout the last look at main left unfinished, where it did one; a host that
-    /// follows none does none.
-    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate>;
+    /// What the last look at main could not do to the checkout of the local main, where it could not do something; a
+    /// host that follows none does none.
+    fn checkout_left(&self) -> Option<store::CheckoutLeft>;
 
     /// The pull requests open on the host, whatever their branch; none where the host has no pull requests, as the
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
@@ -1484,8 +1484,8 @@ impl<H: Host> Host for Arc<H> {
         (**self).pull_at(number)
     }
 
-    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
-        (**self).unfinished_update()
+    fn checkout_left(&self) -> Option<store::CheckoutLeft> {
+        (**self).checkout_left()
     }
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {

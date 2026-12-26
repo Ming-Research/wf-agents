@@ -232,8 +232,8 @@ impl<H: Host> Host for Answering<H> {
         reopened
     }
 
-    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
-        self.host.unfinished_update()
+    fn checkout_left(&self) -> Option<store::CheckoutLeft> {
+        self.host.checkout_left()
     }
 
     fn pull_at(&self, number: u64) -> Option<String> {

@@ -675,3 +675,43 @@ fn an_update_left_unfinished_is_said_once_for_each_commit() {
 
     assert_eq!(note(&mut h, "bbbb2222"), Ok(1));
 }
+
+// A checkout whose local main stays behind is said once, in an engine observation, which `wait` reads, that names the
+// checkout, how far behind it is, why and how to clear it: not again for the same checkout and head, after it was
+// handled or after a restart; a local main stuck at another head is another one. Fails where it is said again, or not at
+// all.
+#[test]
+fn a_checkout_that_stays_behind_is_said_once_for_each_head() {
+    let (mut h, _, _) = two_works();
+    let behind = |head: &str| store::BehindCheckout {
+        checkout: "/checkouts/main".to_string(),
+        main: "main".to_string(),
+        head: head.to_string(),
+        behind: Some(7),
+        why: "the index is locked".to_string(),
+    };
+    let note = |h: &mut H, head: &str| {
+        let now = h.now();
+        h.dm().note_behind_checkout(now, ENGINE, PROJECT, &behind(head))
+    };
+
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(1));
+    let told = said(&h);
+    let [(title, text)] = told.as_slice() else {
+        panic!("one observation, found {told:?}");
+    };
+    assert!(title.contains("/checkouts/main"), "{title}");
+    for part in ["7 commits behind", "the index is locked", "stash", "remove a lock file"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(0));
+
+    let number = h.reader.engine_observations().expect("read")[0].number;
+    handle(&mut h, number);
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(0));
+    h.restart();
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(0));
+    assert_eq!(said(&h), []);
+
+    assert_eq!(note(&mut h, "bbbb2222"), Ok(1));
+}

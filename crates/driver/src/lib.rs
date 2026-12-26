@@ -603,6 +603,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.fault_failure", &waits.observed.fault_failure),
         ("observed.left_update_title", &waits.observed.left_update_title),
         ("observed.left_update_text", &waits.observed.left_update_text),
+        ("observed.behind_title", &waits.observed.behind_title),
+        ("observed.behind_text", &waits.observed.behind_text),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
         ("observed.looped_title", &waits.observed.looped_title),
@@ -7484,6 +7486,54 @@ impl Driver {
             engine_work: None,
         };
         match self.store.add_unfinished_update_observation(&new, now, update) {
+            Ok(Some(number)) => {
+                self.engine_observed(&new, number);
+                Ok(1)
+            }
+            Ok(None) => Ok(0),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Says, in one observation of the engine's own project, that the local main of a checkout of `project` stays behind,
+    /// and gives how many it said: once for each checkout and head, though the observation was handled
+    /// ([`store::Storage::add_behind_checkout_observation`]). None where the engine holds no work of the project, whose
+    /// flow gives the words. Where the store fails, the driver stops.
+    pub fn note_behind_checkout(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        project: &str,
+        behind: &store::BehindCheckout,
+    ) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(words) = self.observed_words(Some(Some(project))) else {
+            return Ok(0);
+        };
+        // default: a count that could not be made is said as unknown, and never as none.
+        let count = behind.behind.map_or_else(|| "?".to_string(), |count| count.to_string());
+        let slots = [
+            ("project", project),
+            ("checkout", behind.checkout.as_str()),
+            ("main", behind.main.as_str()),
+            ("behind", count.as_str()),
+            ("why", behind.why.as_str()),
+        ];
+        let new = NewObservation {
+            text: fill(&words.behind_text, &slots),
+            title: Some(fill(&words.behind_title, &slots)),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by: project.to_string(),
+            engine_work: None,
+        };
+        match self.store.add_behind_checkout_observation(&new, now, behind) {
             Ok(Some(number)) => {
                 self.engine_observed(&new, number);
                 Ok(1)

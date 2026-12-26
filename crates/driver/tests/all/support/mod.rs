@@ -965,6 +965,15 @@ impl Storage for Failing {
         self.store.add_unfinished_update_observation(new, at, update)
     }
 
+    fn add_behind_checkout_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: Time,
+        behind: &store::BehindCheckout,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_behind_checkout_observation(new, at, behind)
+    }
+
     fn add_slow_step_observation(
         &mut self,
         new: &store::NewObservation,

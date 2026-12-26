@@ -1785,8 +1785,8 @@ pub(crate) enum Followed {
     Same,
     /// The local main branch was moved forward to the fetched head, and its checkout with it where one holds it.
     Moved,
-    /// The local main branch was left as it is, for this reason.
-    Left(String),
+    /// The local main branch was left as it is: where, how far behind the fetched head and why.
+    Left(store::BehindCheckout),
     /// An update of the checkout that holds the local main branch stopped where the engine cannot tell what it did, at
     /// this look or an earlier one: what it holds, the reservation of the checkout's index among it, is left for the
     /// owner.
@@ -1818,26 +1818,59 @@ pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Foll
     if local == fetched {
         return Ok(Followed::Same);
     }
-    let behind = said(Git::Read, repo, &["merge-base", "--is-ancestor", local, fetched]).await?;
-    match behind.code {
+    // Every failure from here on leaves the local main where it was: it is said as one result, with how far behind.
+    let left = |why: String| async move {
+        let range = format!("{local}..{fetched}");
+        let behind = match git(Git::Read, repo, &["rev-list", "--first-parent", "--count", &range]).await {
+            // default: a count that is no number is said as unknown, and never as none.
+            Ok(count) => count.trim().parse().ok(),
+            Err(failed) => {
+                engine_log::say!(
+                    "how far the local {} is behind {fetched} could not be counted: {failed}",
+                    project.main
+                );
+                None
+            }
+        };
+        let checkout = match held.is_empty() {
+            true => repo.display().to_string(),
+            false => held.to_string(),
+        };
+        Ok(Followed::Left(store::BehindCheckout {
+            checkout,
+            main: project.main.clone(),
+            head: local.to_string(),
+            behind,
+            why,
+        }))
+    };
+    let ancestor = match said(Git::Read, repo, &["merge-base", "--is-ancestor", local, fetched]).await {
+        Ok(said) => said,
+        Err(why) => return left(why).await,
+    };
+    match ancestor.code {
         Some(0) => {}
         Some(1) => {
-            return Ok(Followed::Left(format!(
+            return left(format!(
                 "the local {} at {local} is not behind {fetched}: it holds a commit the fetched main does not",
                 project.main
-            )));
+            ))
+            .await;
         }
         _ => {
-            return Err(format!(
+            return left(format!(
                 "git merge-base --is-ancestor failed in {}: {}",
                 repo.display(),
-                behind.err
-            ));
+                ancestor.err
+            ))
+            .await;
         }
     }
     if held.is_empty() {
-        git(Git::Change, repo, &["update-ref", &reference, fetched, local]).await?;
-        return Ok(Followed::Moved);
+        return match git(Git::Change, repo, &["update-ref", &reference, fetched, local]).await {
+            Ok(_) => Ok(Followed::Moved),
+            Err(why) => left(why).await,
+        };
     }
     let checkout = PathBuf::from(held);
     let mut prepared_in = None;
@@ -1851,7 +1884,7 @@ pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Foll
     let commit = match prepared_in.as_deref().and_then(local_merge::left_record) {
         Some(commit) => commit,
         None if uncertain => Some(fetched.to_string()),
-        None => return Ok(Followed::Left(why)),
+        None => return left(why).await,
     };
     Ok(Followed::Unfinished(store::UnfinishedUpdate {
         checkout: held.to_string(),

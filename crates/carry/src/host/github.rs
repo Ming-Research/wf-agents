@@ -294,8 +294,54 @@ pub struct GitHub<A> {
     /// What this process read on each head of main of the tests and checks that failed a check, which the checks that
     /// wait on the same head share, so that the head is read once.
     flights: fast::Flights,
-    /// What the last follow of the local main found left unfinished ([`Host::unfinished_update`]).
-    unfinished: std::sync::Mutex<Option<store::UnfinishedUpdate>>,
+    /// Held over a read of main, its fetch and the follow of the local main, so that reads take turns at the one
+    /// checkout: every caller of [`Host::main`] comes through it, and not all of them hold the project's repository
+    /// lock. The fetch is under it too, or an older fetch that follows after a newer one would read the local main as
+    /// holding a commit the fetched main does not. Nothing under it takes the repository lock.
+    following: tokio::sync::Mutex<()>,
+    /// What the last follow of the local main could not do ([`Host::checkout_left`]).
+    left: std::sync::Mutex<Option<store::CheckoutLeft>>,
+}
+
+impl<A: Api> GitHub<A> {
+    /// Fetches main from GitHub and moves the local main on to it ([`git::follow_main`]), keeping what that could not do
+    /// for [`Host::checkout_left`]; gives main's head and what the move came to. Why where main could not be fetched.
+    async fn read_main(&self) -> Result<(String, Result<git::Followed, String>), String> {
+        let _turn = self.following.lock().await;
+        let main = &self.project.main;
+        let tracking = self.kept_main();
+        let spec = format!("+refs/heads/{main}:{tracking}");
+        let args = [
+            "fetch",
+            // `--verbose`: the line of a reference already up to date is printed only with it.
+            "--porcelain",
+            "--verbose",
+            "--no-tags",
+            "--no-recurse-submodules",
+            &self.config.url,
+            &spec,
+        ];
+        let fetched = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
+        if !fetched.ok {
+            return Err(format!(
+                "{main} could not be fetched from GitHub: {}",
+                fetch_failed(fetched)
+            ));
+        }
+        let head = fetched_into(&fetched.out, &tracking)?;
+        // What a work's worktree reads by the name `main` is the local main branch, which the fetch above does not move.
+        // Where it cannot be moved the main the host fetched is still the answer, and the log says why it stays.
+        let followed = git::follow_main(&self.project, &head).await;
+        let left = match &followed {
+            Ok(git::Followed::Unfinished(update)) => Some(store::CheckoutLeft::Unfinished(update.clone())),
+            Ok(git::Followed::Left(behind)) => Some(store::CheckoutLeft::Behind(behind.clone())),
+            // default: the other outcomes leave nothing to be said but in the log.
+            _ => None,
+        };
+        // default: a poisoned lock over one value is taken over.
+        *(self.left.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = left;
+        Ok((head, followed))
+    }
 }
 
 /// The variable of a git command's environment that holds the token for its credential helper.
@@ -404,7 +450,8 @@ impl<A: Api> GitHub<A> {
             tuned,
             looks: looks::Looks::default(),
             flights: fast::Flights::default(),
-            unfinished: Default::default(),
+            following: Default::default(),
+            left: Default::default(),
         }
     }
 
@@ -1061,39 +1108,13 @@ impl<A: Api> Host for GitHub<A> {
     }
 
     async fn main(&self) -> Result<String, String> {
+        let (head, followed) = self.read_main().await?;
         let main = &self.project.main;
-        let tracking = self.kept_main();
-        let spec = format!("+refs/heads/{main}:{tracking}");
-        let args = [
-            "fetch",
-            // `--verbose`: the line of a reference already up to date is printed only with it.
-            "--porcelain",
-            "--verbose",
-            "--no-tags",
-            "--no-recurse-submodules",
-            &self.config.url,
-            &spec,
-        ];
-        let fetched = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
-        if !fetched.ok {
-            return Err(format!(
-                "{main} could not be fetched from GitHub: {}",
-                fetch_failed(fetched)
-            ));
-        }
-        let head = fetched_into(&fetched.out, &tracking)?;
-        // What a work's worktree reads by the name `main` is the local main branch, which the fetch above does not move.
-        // Where it cannot be moved the main the host fetched is still the answer, and the log says why it stays.
-        let followed = git::follow_main(&self.project, &head).await;
-        let unfinished = match &followed {
-            Ok(git::Followed::Unfinished(update)) => Some(update.clone()),
-            // default: only an unfinished update is kept to be said; the log below says every other outcome.
-            _ => None,
-        };
-        // default: a poisoned lock over one value is taken over.
-        *(self.unfinished.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = unfinished;
         match followed {
-            Ok(git::Followed::Left(why)) | Err(why) => {
+            Ok(git::Followed::Left(left)) => {
+                engine_log::say!("the local {main} was not moved to {head}, GitHub's: {}", left.why);
+            }
+            Err(why) => {
                 engine_log::say!("the local {main} was not moved to {head}, GitHub's: {why}");
             }
             Ok(git::Followed::Unfinished(update)) => {
@@ -1292,8 +1313,8 @@ impl<A: Api> Host for GitHub<A> {
         }
     }
 
-    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
-        (self.unfinished.lock())
+    fn checkout_left(&self) -> Option<store::CheckoutLeft> {
+        (self.left.lock())
             // default: a poisoned lock over one value is taken over.
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()

@@ -150,7 +150,7 @@ pub fn watching(
     let (stuck, of) = (to.clone(), project.clone());
     tokio::spawn(watch.run(
         move |read| main_read((&project, &main, main_says.as_deref()), &heads, to.as_ref(), read),
-        move |update| stuck.update_unfinished(&of, update),
+        move |left| stuck.checkout_left(&of, left),
     ))
     .abort_handle()
 }
@@ -1080,7 +1080,7 @@ mod tests {
             let _ = self.0.send(Told::Unreadable(project.to_string(), why.to_string()));
         }
 
-        fn update_unfinished(&self, _: &str, _: store::UnfinishedUpdate) {}
+        fn checkout_left(&self, _: &str, _: store::CheckoutLeft) {}
     }
 
     /// Takes what the loop is told into `seen`, up to and with the first that `last` holds of. Fails, saying what was

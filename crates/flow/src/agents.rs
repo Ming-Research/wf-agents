@@ -976,6 +976,12 @@ pub struct ObservedWords {
     pub left_update_title: String,
     /// Its text, with the same and `{why}`, what the update said it left and what to look at before taking it away.
     pub left_update_text: String,
+    /// The title of the one the engine adds where the local main of a checkout of a project stayed behind through failing
+    /// updates, with `{project}` and `{checkout}` the checkout's directory.
+    pub behind_title: String,
+    /// Its text, with the same, `{main}` the main branch's name, `{behind}` how many commits of main it is behind, `?`
+    /// where that could not be counted, and `{why}` why the last update failed.
+    pub behind_text: String,
     /// One failed job: `{work}` the work as `W<n>`, `{measure}`, `{commit}` the commit measured, and `{run}` GitHub's run.
     pub fault_failure: String,
     /// What the engine last heard of the machine's runners, where it listed them: `{busy}` of the `{online}` online ones

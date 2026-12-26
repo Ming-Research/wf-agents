@@ -380,7 +380,7 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
         Message::Machine { .. } => ("Machine", ""),
         Message::MeasurementsRecovered { .. } => ("MeasurementsRecovered", ""),
         Message::MeasurementRecoveryFailed { .. } => ("MeasurementRecoveryFailed", ""),
-        Message::UpdateUnfinished { .. } => ("UpdateUnfinished", ""),
+        Message::CheckoutLeft { .. } => ("CheckoutLeft", ""),
     }
 }
 
@@ -694,10 +694,10 @@ pub enum Message {
         project: String,
         why: String,
     },
-    /// An update of a checkout of the project was left unfinished.
-    UpdateUnfinished {
+    /// An update of a checkout of the project left something to be said.
+    CheckoutLeft {
         project: String,
-        update: store::UnfinishedUpdate,
+        left: store::CheckoutLeft,
     },
     /// The works are read, as the driver holds them now.
     Read(Reader),
@@ -1145,8 +1145,8 @@ pub trait ToTheLoop: Send + Sync + 'static {
     fn main_said(&self, project: &str, content: &str);
     /// The watch could not read the head of the project's main.
     fn main_unreadable(&self, project: &str, why: &str);
-    /// An update of a checkout of the project was left unfinished, which the loop says once in an observation.
-    fn update_unfinished(&self, project: &str, update: store::UnfinishedUpdate);
+    /// An update of a checkout of the project left something to be said, which the loop says once in an observation.
+    fn checkout_left(&self, project: &str, left: store::CheckoutLeft);
 }
 
 impl ToTheLoop for Handle {
@@ -1166,8 +1166,8 @@ impl ToTheLoop for Handle {
         Handle::main_unreadable(self, project, why);
     }
 
-    fn update_unfinished(&self, project: &str, update: store::UnfinishedUpdate) {
-        Handle::update_unfinished(self, project, update);
+    fn checkout_left(&self, project: &str, left: store::CheckoutLeft) {
+        Handle::checkout_left(self, project, left);
     }
 }
 
@@ -1716,11 +1716,18 @@ impl Service {
                     self.tell_nightly();
                 }
             }
-            Message::UpdateUnfinished { project, update } => {
+            Message::CheckoutLeft { project, left } => {
                 let now = self.now()?;
-                let said = (self.driver)
-                    .note_unfinished_update(now, &self.carriers.engine_project, &project, &update)
-                    .map_err(Fault::Driver)?;
+                let engine = &self.carriers.engine_project;
+                let said = match &left {
+                    store::CheckoutLeft::Unfinished(update) => {
+                        (self.driver).note_unfinished_update(now, engine, &project, update)
+                    }
+                    store::CheckoutLeft::Behind(behind) => {
+                        (self.driver).note_behind_checkout(now, engine, &project, behind)
+                    }
+                }
+                .map_err(Fault::Driver)?;
                 self.observed |= said > 0;
             }
             Message::MainReadings { run } => {
@@ -4723,12 +4730,12 @@ impl Handle {
         let _ = self.to.send(message);
     }
 
-    /// Says that an update of a checkout of the project of this name was left unfinished, for the loop to say in an
-    /// observation; nothing where the loop has ended.
-    pub fn update_unfinished(&self, project: &str, update: store::UnfinishedUpdate) {
+    /// Says what an update of a checkout of the project of this name left, for the loop to say in an observation;
+    /// nothing where the loop has ended.
+    pub fn checkout_left(&self, project: &str, left: store::CheckoutLeft) {
         let project = project.to_string();
         // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
-        let _ = self.to.send(Message::UpdateUnfinished { project, update });
+        let _ = self.to.send(Message::CheckoutLeft { project, left });
     }
 
     /// Says what the engine measured of its own load over a stretch, for the loop to keep with when it ended and how long

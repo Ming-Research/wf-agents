@@ -1381,13 +1381,13 @@ async fn a_held_wait_is_answered_as_the_engine_adds_an_observation() {
         );
     pass(1000).await;
     assert!(!held.is_finished(), "answered with nothing new standing");
-    handle.update_unfinished(
+    handle.checkout_left(
         "trial",
-        store::UnfinishedUpdate {
+        store::CheckoutLeft::Unfinished(store::UnfinishedUpdate {
             checkout: "the checkout".to_string(),
             commit: None,
             why: "it was not clean".to_string(),
-        },
+        }),
     );
     pass(1000).await;
     assert!(held.is_finished(), "the observation did not wake the held request");

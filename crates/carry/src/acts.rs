@@ -442,19 +442,49 @@ pub type Head = Result<String, String>;
 /// What the watch says what it found to.
 type Say = Box<dyn Fn(Head) + Send + Sync>;
 
-/// What the watch says an update of main's checkout that was left unfinished to.
-type Left = Box<dyn Fn(store::UnfinishedUpdate) + Send + Sync>;
+/// What the watch says what an update of main's checkout left to.
+type Left = Box<dyn Fn(store::CheckoutLeft) + Send + Sync>;
+
+/// How many watch intervals the looks of the watch fail at one head of the local main before the checkout is said as
+/// behind: a lock another command holds for a moment is gone by the next look.
+const STUCK_INTERVALS: u32 = 5;
+
+/// The checkout and head of the local main the looks of the watch have failed at, and when the first of them was.
+#[derive(Default)]
+struct Stuck(Option<(String, String, tokio::time::Instant)>);
+
+impl Stuck {
+    /// Takes what the look at `now` left, and gives what is to be said: an unfinished update at once, and a checkout
+    /// left behind once the looks have failed at its head for `after` with no look between that did not.
+    fn look(
+        &mut self,
+        left: Option<store::CheckoutLeft>,
+        now: tokio::time::Instant,
+        after: Duration,
+    ) -> Option<store::CheckoutLeft> {
+        let Some(store::CheckoutLeft::Behind(behind)) = left else {
+            self.0 = None;
+            return left;
+        };
+        let since = match &self.0 {
+            Some((checkout, head, since)) if *checkout == behind.checkout && *head == behind.head => *since,
+            _ => now,
+        };
+        self.0 = Some((behind.checkout.clone(), behind.head.clone(), since));
+        (now.duration_since(since) >= after).then_some(store::CheckoutLeft::Behind(behind))
+    }
+}
 
 /// The watch under way.
 type Watching = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Watch {
     /// Watches until the process ends, saying what each look found to `say`, and to `left` each update of main's
-    /// checkout a look found left unfinished.
+    /// checkout a look found left unfinished, and each checkout whose updates have failed for [`STUCK_INTERVALS`].
     pub async fn run(
         self,
         say: impl Fn(Head) + Send + Sync + 'static,
-        left: impl Fn(store::UnfinishedUpdate) + Send + Sync + 'static,
+        left: impl Fn(store::CheckoutLeft) + Send + Sync + 'static,
     ) {
         (self.0)(Box::new(say), Box::new(left)).await;
     }
@@ -1228,7 +1258,12 @@ impl<H: Host> Inner<H> {
     /// repository held: a check tells its round of the head it reads the same way, so that the two are said in the
     /// order they were read, and main's block never goes back to an older head. A look that cannot read the head says
     /// why: it is not taken for a head, nor left unsaid.
+    ///
+    /// A checkout whose local main an update left behind is said only once the looks have failed at that head for
+    /// [`STUCK_INTERVALS`] of the watch with no success between: a time and not a count of looks, as a merge wakes the
+    /// watch between its timed looks.
     async fn watch(&self, every: Duration, say: Say, left: Left) {
+        let mut stuck = Stuck::default();
         loop {
             {
                 let _held = self.repository.lock().await;
@@ -1236,9 +1271,17 @@ impl<H: Host> Inner<H> {
                     Ok(()) => self.host.main().await,
                     Err(why) => Err(why),
                 };
+                // A look that read no head says nothing of the checkout.
+                let read = head.is_ok();
                 say(head);
-                if let Some(update) = self.host.unfinished_update() {
-                    left(update);
+                if read
+                    && let Some(due) = stuck.look(
+                        self.host.checkout_left(),
+                        tokio::time::Instant::now(),
+                        every * STUCK_INTERVALS,
+                    )
+                {
+                    left(due);
                 }
             }
             tokio::select! {
@@ -3655,8 +3698,8 @@ pub(crate) mod tests {
             self.fake.reopen(branch).await
         }
 
-        fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
-            self.fake.unfinished_update()
+        fn checkout_left(&self) -> Option<store::CheckoutLeft> {
+            self.fake.checkout_left()
         }
 
         fn pull_at(&self, number: u64) -> Option<String> {
@@ -5427,6 +5470,90 @@ pub(crate) mod tests {
         acts.inner.merged.notify_one();
         let found = tokio::time::timeout(within, heard.recv()).await.expect("said after");
         assert_eq!(found, Some(Ok(main)));
+        watching.abort();
+    }
+
+    fn behind(head: &str, count: u64) -> store::CheckoutLeft {
+        store::CheckoutLeft::Behind(store::BehindCheckout {
+            checkout: "/checkouts/main".to_string(),
+            main: "main".to_string(),
+            head: head.to_string(),
+            behind: Some(count),
+            why: "it is not clean".to_string(),
+        })
+    }
+
+    // A checkout left behind is said once the looks have failed at its head for the time given, however few commits
+    // behind; not before, not after a look that succeeded or found the local main elsewhere until that time passes
+    // again. An unfinished update is said at once.
+    #[test]
+    fn a_checkout_behind_is_said_only_after_its_looks_have_failed_for_the_time() {
+        let start = tokio::time::Instant::now();
+        let after = Duration::from_secs(300);
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut stuck = Stuck::default();
+        assert_eq!(stuck.look(Some(behind("a", 1)), at(0), after), None);
+        assert_eq!(stuck.look(Some(behind("a", 1)), at(299), after), None);
+        assert_eq!(stuck.look(Some(behind("a", 1)), at(300), after), Some(behind("a", 1)));
+        // A look that succeeds starts the time again.
+        assert_eq!(stuck.look(None, at(360), after), None);
+        assert_eq!(stuck.look(Some(behind("a", 4)), at(420), after), None);
+        assert_eq!(stuck.look(Some(behind("a", 4)), at(719), after), None);
+        // As does another head of the local main.
+        assert_eq!(stuck.look(Some(behind("b", 4)), at(720), after), None);
+        assert_eq!(stuck.look(Some(behind("b", 4)), at(1020), after), Some(behind("b", 4)));
+        let unfinished = store::CheckoutLeft::Unfinished(store::UnfinishedUpdate {
+            checkout: "/checkouts/main".to_string(),
+            commit: None,
+            why: "it stopped".to_string(),
+        });
+        assert_eq!(stuck.look(Some(unfinished.clone()), at(1080), after), Some(unfinished));
+    }
+
+    // The watch hands on what its looks left once they have failed for five intervals, though merges wake it all the
+    // time: the first hand-over is no sooner than that, where a count of looks would be reached far sooner. Intervals of
+    // 20 ms make it a tenth of a second.
+    #[tokio::test]
+    async fn the_watch_hands_on_a_checkout_left_behind_no_sooner_than_five_intervals() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        host.leaving(Some(behind("a", 1)));
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let every = Duration::from_millis(20);
+        let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let began = tokio::time::Instant::now();
+        let watching = tokio::spawn(acts.watch(every).run(
+            |_| {},
+            move |left| {
+                let _ = said.send((left, tokio::time::Instant::now()));
+            },
+        ));
+        let woken = async {
+            loop {
+                acts.inner.merged.notify_one();
+                tokio::select! {
+                    heard = heard.recv() => break heard,
+                    () = tokio::time::sleep(Duration::from_millis(1)) => {}
+                }
+            }
+        };
+        let (left, when) = tokio::time::timeout(Duration::from_secs(10), woken)
+            .await
+            .expect("it is handed on")
+            .expect("the watch runs");
+        assert_eq!(left, behind("a", 1));
+        assert!(
+            when.duration_since(began) >= every * 5,
+            "{:?}",
+            when.duration_since(began)
+        );
         watching.abort();
     }
 

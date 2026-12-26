@@ -430,19 +430,21 @@ The engine lands a work's merge on main itself, and what lands is the commit the
 check makes it outside the work's branch: main's head is its parent, the work's head is its second parent where the
 project merges by `merge` or the repository is local, and its tree is the two merged.
 
-When the engine moves a checked-out local main forward to a fetched head, to a checked commit or to the last commit of
-a lot, it does so by the update described below, not by `git merge --ff-only`. Main becomes exactly that commit: no
-merge commit is made, whatever `branch.<main>.mergeOptions` or `pull.twohead` of the repository name (`-s subtree` and
-`-s ours` make Git merge where a fast-forward was asked), and the repository's merge settings are not read. The update
+When the engine moves a checked-out local main forward to a fetched head, to a checked commit or to the last commit of a
+lot, it does so by the update described below, not by `git merge --ff-only`. Main becomes exactly that commit: no merge
+commit is made, whatever `branch.<main>.mergeOptions` or `pull.twohead` of the repository name (`-s subtree` and `-s
+ours` make Git merge where a fast-forward was asked), and the repository's merge settings are not read. The update
 refuses an ignored file or directory in the way, a checkout that is not on the main branch at the commit the move was
 prepared at, a changed setting or rules file, and a cherry-pick under way, and leaves main, the index and the files as
-they were. After a GitHub fetch, the engine then uses the fetched head and logs the reason. In a local repository, the
-merge reports the reason for each checked work that was to land, and a lot lands whole or not at all. A submodule of
-your checkout is not part of what the engine asks to be committed: one that stands at another commit than the index
-records, or holds changes of its own, does not stop a move, and its files are left as they are; a record of a
-submodule that you staged against `HEAD` does stop it. Where a move stops with the engine unable to tell what it did,
-the reservation `index.lock` is left as described below, with a directory `wf-agents-advance` in the repository's git
-directory, and a GitHub project's follow of main only says so in the engine's log.
+they were. After a GitHub fetch, the engine then uses the fetched head and logs the reason; where its looks at your main
+then fail for five minutes, on the same checkout and head, it also leaves an observation of the engine that says how far
+behind your main is, why, and how to clear it. In a local repository, the merge reports the reason for each checked work
+that was to land, and a lot lands whole or not at all. A submodule of your checkout is not part of what the engine asks
+to be committed: one that stands at another commit than the index records, or holds changes of its own, does not stop a
+move, and its files are left as they are; a record of a submodule that you staged against `HEAD` does stop it. Where a
+move stops with the engine unable to tell what it did, the reservation `index.lock` is left as described below, with a
+directory `wf-agents-advance` in the repository's git directory, and a GitHub project's follow of main says so in the
+engine's log and at once in an observation of the engine.
 
 For a local project whose flow has no check, the engine makes the merge commit in a temporary Git repository of its
 own, beside the work's worktree, which reads the project's objects and nothing else of it. That repository is given

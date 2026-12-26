@@ -159,6 +159,9 @@ no_halt = "the work has no halt {halt}"
 # declaration of a project that the engine that is running cannot use, `{project}`, `{commit}` the commit of main it was read
 # at and `{why}` why it cannot; `left_update_title` and `left_update_text` where an update of a checkout was left
 # unfinished, `{project}`, `{checkout}` its directory and `{why}` what was said of the stop and what it left;
+# `behind_title` and `behind_text` where the local main of a checkout stayed behind through failing updates, `{project}`,
+# `{checkout}` its directory, `{main}` the main branch, `{behind}` how many commits of main it is behind and `{why}` why
+# the last update failed;
 # `slower_title` and `slower_text` where a step became
 # slower from a commit of main that a work this engine holds merged, `slower_text_unowned` where none did (`wait` lists
 # the observation all the same), `slower_again_title`, `slower_again_text` and `slower_again_text_unowned` the same where
@@ -244,6 +247,8 @@ fault_title = "A step failed on the machine {machine} for {works} works: {step}"
 fault_text = "On the machine {machine}, the job {job} of the workflow {workflow} failed at the step {step} for {works} different works, and no job of the workflow has passed there since for the measurements {measures}. The failed jobs: {failed}. The engine does not know why the step fails, and two commits that each fail to build there look the same as a fault of the machine, so read the commits. The measurements {measures} are not run on {machine} until this observation is taken in."
 left_update_title = "An update of a checkout of {project} was left unfinished: {checkout}"
 left_update_text = "The engine could not finish an update of the checkout {checkout} of {project}, and leaves it for a person. Why: {why}"
+behind_title = "A checkout of {project} is not being updated: {checkout}"
+behind_text = "The local {main} of the checkout {checkout} of {project} is {behind} commits behind, and every update for the last five minutes failed. Why: {why}\nTo clear it: stash or discard changes that are not committed, or commit them on another branch, so that the local {main} gains no commit; move commits the local {main} alone holds to another branch and put {main} back on the remote's {main}; remove a lock file only once no git command runs in the checkout; move away a file or directory named as in the way. The engine then updates it at its next look."
 fault_failure = "{work}'s {measure} at {commit}, run {run}"
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
