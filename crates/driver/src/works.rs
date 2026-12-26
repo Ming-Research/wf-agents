@@ -133,6 +133,8 @@ pub(crate) struct Works {
     pub(crate) limits: outage::Limits,
     /// What working out a wait every work shares reads of the works ([`Works::waiting_rounds`]).
     pub(crate) waits: outage::Waits,
+    /// The projects a work of which landed on main since these were last taken.
+    pub(crate) landed: BTreeSet<String>,
     /// Rounds that the service answered while under way, kept until the driver restarts.
     pub(crate) answered: BTreeSet<(WorkNumber, decide::RunId, usize)>,
     sums: Sums,
@@ -232,6 +234,9 @@ pub(crate) struct ChangedWork<'a> {
     growth: &'a mut Log,
     sums: &'a mut Sums,
     answered: &'a BTreeSet<(WorkNumber, decide::RunId, usize)>,
+    /// Whether it had landed as it was taken out to be changed.
+    had_landed: bool,
+    landed: &'a mut BTreeSet<String>,
 }
 
 impl Drop for ChangedWork<'_> {
@@ -243,6 +248,12 @@ impl Drop for ChangedWork<'_> {
         index(self.held, self.items);
         grow(self.held, self.moments, self.growth);
         self.sums.update(self.held);
+        if !self.had_landed
+            && self.held.standing == Standing::Ended(End::Merged)
+            && let Some(project) = &self.held.item.project
+        {
+            self.landed.insert(project.clone());
+        }
     }
 }
 
@@ -532,8 +543,11 @@ impl Works {
     /// The work of this number, to be changed, noted as changed.
     pub(crate) fn get_mut(&mut self, number: &WorkNumber) -> Option<ChangedWork<'_>> {
         self.note(*number);
+        let held = Works::whole_mut(&mut self.held, &mut self.whole, number)?;
         Some(ChangedWork {
-            held: Works::whole_mut(&mut self.held, &mut self.whole, number)?,
+            had_landed: held.standing == Standing::Ended(End::Merged),
+            held,
+            landed: &mut self.landed,
             unsettled: &mut self.unsettled,
             unreduced: &mut self.unreduced,
             receivers: &mut self.receivers,

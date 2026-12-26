@@ -317,6 +317,16 @@ pub const START: &str = "start";
 /// project's items that has not ended is told the head, and the check before its merge runs again on it.
 pub const MAIN: &str = "main";
 
+/// The head of main that the block of [`MAIN`] says in `content`, as the flow writes it; the whole text where the flow
+/// gives that block no words.
+fn main_head(flow: &Compiled, content: &str) -> Option<String> {
+    let (_, declared) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(MAIN))?;
+    match declared.writes.get(TEXT) {
+        Some(text) => flow::agents::filled_place(text, content, "head").map(str::to_string),
+        None => Some(content.trim().to_string()),
+    }
+}
+
 /// The source of the block the driver writes as the owner switches whether the architects answer the questions put to
 /// the owner: each work whose flow has such a block, the work of a project's root, is told how the switch stands, in
 /// the block's text `on` or `off`.
@@ -353,6 +363,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
             keys(&[
                 precheck::RUN,
                 precheck::DELIVER,
+                precheck::FOLLOW,
                 precheck::ONE,
                 precheck::ALONE,
                 BETWEEN,
@@ -924,6 +935,10 @@ pub struct Driver {
     /// Of each project whose declaration names workflows to run on waiting works, how many are checked at once. What the
     /// outside says, kept in memory as `lot_most` is.
     precheck_most: BTreeMap<String, usize>,
+    /// What this process last read of each project's main, where no work of the project has landed since
+    /// ([`Driver::forget_main`]). The commits of a check before a turn are made on that head and leave out the landed
+    /// works, so it is asked only where this is held; nothing is held at the start.
+    main_read: BTreeMap<String, String>,
     /// The longest one test of each project may take before a merge that its declaration last read usable writes, in
     /// milliseconds, by the project's name ([`flow::agents::Declaration::test_limit_millis_of`]): none where it writes
     /// none. What the outside says, kept in memory as `lot_most` is: a red of main that is only a test's time is said
@@ -2174,6 +2189,7 @@ impl Driver {
             merging_apart: BTreeSet::new(),
             runs_ahead: BTreeSet::new(),
             precheck_most: BTreeMap::new(),
+            main_read: BTreeMap::new(),
             test_limit: BTreeMap::new(),
             ticked: None,
             pinging: BTreeSet::new(),
@@ -6659,19 +6675,46 @@ impl Driver {
         }
         // A head said is a head read: what it could not be is over.
         let was_unreadable = source == MAIN && self.unreadable_main.remove(project).is_some();
+        let newly_read = source == MAIN && self.read_main(project, content);
         let mut todos = Vec::new();
         let said = |_: &flow::Block| content.to_string();
         let grown = self.works.growth();
         match self.write_outside(now, (project, source), Writing::Now, &said, BTreeMap::new(), &mut todos) {
             // The head of main is read again and again. One that says what is held, after it could be read, changes
             // nothing, so no work is asked whether it can begin a round.
-            Ok(_) if source == MAIN && !was_unreadable && todos.is_empty() && self.works.growth() == grown => Ok(todos),
+            Ok(_)
+                if source == MAIN
+                    && !was_unreadable
+                    && !newly_read
+                    && todos.is_empty()
+                    && self.works.growth() == grown =>
+            {
+                Ok(todos)
+            }
             Ok(_) => self.filled(now, todos),
             // What was written before the fault is kept; being said again, it is written nowhere twice.
             Err((fault, written)) => {
                 self.stop(fault.clone(), written);
                 Err(fault)
             }
+        }
+    }
+
+    /// Keeps what was read of the project's main; gives whether a check before a turn waited for it: none was held, as
+    /// at the start and after a work of the project landed, or the head is another.
+    fn read_main(&mut self, project: &str, content: &str) -> bool {
+        if !self.precheck_most.contains_key(project) {
+            return false;
+        }
+        self.forget_main();
+        let before = self.main_read.insert(project.to_string(), content.to_string());
+        before.as_deref() != Some(content)
+    }
+
+    /// Lets go of what was read of the main of each project a work of which landed since.
+    fn forget_main(&mut self) {
+        for project in std::mem::take(&mut self.works.landed) {
+            self.main_read.remove(&project);
         }
     }
 
@@ -8805,7 +8848,8 @@ impl Driver {
     }
 
     /// The works the early run or the check before its turn that the work asks for names, its own among them, each with its item and its records as kept:
-    /// what the engine's act that starts the runs reads of them. None where it asks for none.
+    /// what the engine's act that starts the runs reads of them. None where it asks for none. A work beneath may have
+    /// landed and settled by then, so its records are read again where they were let go.
     pub fn ahead_works(&self, work: WorkNumber) -> BTreeMap<WorkNumber, (ItemNumber, Arc<Work>)> {
         let Some(held) = self.works.get(&work) else {
             return BTreeMap::new();
@@ -8817,7 +8861,7 @@ impl Driver {
         early
             .chain(before)
             .filter_map(|number| {
-                let held = self.works.whole(number)?;
+                let held = self.whole(*number)?;
                 Some((*number, (held.item.number, Arc::new(held.work.clone()))))
             })
             .collect()
@@ -8834,7 +8878,7 @@ impl Driver {
     /// Whether the work is to be sent back on what a check before its turn found, or is being: its check failed on top
     /// of works that have all landed since.
     fn sent_back(&self, held: &Held) -> bool {
-        held.precheck.open.as_ref().is_some_and(|ask| ask.deliver)
+        (held.precheck.open.as_ref()).is_some_and(|ask| ask.kind == precheck::Kind::Deliver)
             || (held.precheck.open.is_none()
                 && (held.precheck.red.as_ref())
                     .is_some_and(|red| !red.base.is_empty() && red.base.iter().all(|beneath| self.has_landed(beneath))))
@@ -8849,18 +8893,58 @@ impl Driver {
             .filter(|held| !stopping || self.stop_queue.contains(&held.head.number))
             .filter_map(|held| {
                 let red = held.precheck.red.clone()?;
-                let ask = precheck::Ask { deliver: true, ..red };
+                let ask = precheck::Ask {
+                    kind: precheck::Kind::Deliver,
+                    main: String::new(),
+                    ..red
+                };
                 Some((held.head.number, precheck::write(&held.flow, Some(&ask))?))
             })
             .collect();
         self.write_prechecks(now, asks)
     }
 
-    /// Withdraws the check before its turn that is running of each of these works.
+    /// Stops the check before its turn that is running of each of these works, a lot that has the turn. Where every
+    /// work beneath has landed with the head checked, or there is none, and a run of the act has begun on the ask, the
+    /// work's check is asked to follow that run (decision
+    /// a-waiting-work-is-checked-on-top-of-the-lot-being-checked); otherwise the run is withdrawn.
     fn withdraw_prechecks(&mut self, now: Time, works: &[WorkNumber]) -> Result<Vec<Todo>, Fault> {
-        let asks: Vec<(WorkNumber, Event)> = (works.iter())
-            .filter_map(|number| self.works.get(number))
-            .filter(|held| held.standing == Standing::Going && held.precheck.running())
+        let mut asks = Vec::new();
+        for held in works.iter().filter_map(|number| self.works.whole(number)) {
+            let Some(open) = (held.precheck.open.as_ref()).filter(|_| held.standing == Standing::Going) else {
+                continue;
+            };
+            if open.kind != precheck::Kind::Run {
+                continue;
+            }
+            let follow = match open.base.iter().all(|beneath| self.has_landed(beneath)) {
+                // default: records that cannot be read name no run to follow, and the run is withdrawn.
+                true => precheck::follow_of(&held.flow, &held.work).ok().flatten(),
+                false => None,
+            };
+            if let Some(event) = precheck::write(&held.flow, follow.as_ref()) {
+                asks.push((held.head.number, event));
+            }
+        }
+        self.write_prechecks(now, asks)
+    }
+
+    /// Withdraws each run followed of a work that has left the lot that has the turn, or whose head has moved: nothing
+    /// reads what it finds. The check's round told to stop cancels the runs; where none is, they run to their end.
+    fn withdraw_follows(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
+        let turns = self.turns();
+        let asks: Vec<(WorkNumber, Event)> = (self.works.unsettled())
+            .filter(|held| held.standing == Standing::Going)
+            .filter(|held| {
+                let Some(open) =
+                    (held.precheck.open.as_ref()).filter(|open| matches!(open.kind, precheck::Kind::Follow { .. }))
+                else {
+                    return false;
+                };
+                let turn = turns.get(&held.item.project);
+                held.precheck.head.as_ref() != Some(&open.head)
+                    || !turn.is_some_and(|turn| turn.contains(&held.head.number))
+            })
             .filter_map(|held| Some((held.head.number, precheck::write(&held.flow, None)?)))
             .collect();
         self.write_prechecks(now, asks)
@@ -8885,6 +8969,7 @@ impl Driver {
         if self.stopping().is_some() || self.precheck_most.is_empty() {
             return Ok(Vec::new());
         }
+        self.forget_main();
         let mut asks = Vec::new();
         for (project, most) in &self.precheck_most {
             let Some(turn) = self.lot_in(Some(project)) else {
@@ -8899,6 +8984,8 @@ impl Driver {
             let Some(base) = base.filter(|base| !base.is_empty()) else {
                 continue;
             };
+            // The commits of a run leave out each landed work, so main has to have been read since the last landed.
+            let main = self.main_read.get(project);
             let of_project = || (self.works.unsettled()).filter(|held| held.item.project.as_ref() == Some(project));
             let stands: Vec<lot::Stands> = of_project()
                 .map(|held| held.stands(held.work.merge_may_have_landed()))
@@ -8912,7 +8999,9 @@ impl Driver {
             // those checked at once: it is withdrawn, and asked again once the work goes on.
             let mut running = 0;
             for held in of_project().filter(|held| held.standing == Standing::Going && held.precheck.running()) {
-                if goes_on(held) || held.work.records.any_round_unended() {
+                let followed = (held.precheck.open.as_ref())
+                    .is_some_and(|open| matches!(open.kind, precheck::Kind::Follow { .. }));
+                if followed || goes_on(held) || held.work.records.any_round_unended() {
                     running += 1;
                 } else if let Some(event) = precheck::write(&held.flow, None) {
                     asks.push((held.head.number, event));
@@ -8922,6 +9011,9 @@ impl Driver {
                 self.has_landed(beneath)
                     || (turn.contains(number)
                         && (self.works.get(number)).is_some_and(|held| held.precheck.head.as_ref() == Some(head)))
+            };
+            let Some(main) = main else {
+                continue;
             };
             for number in lot::following(&stands, &turn, usize::MAX) {
                 let Some(held) = self.works.going(&number) else {
@@ -8935,7 +9027,7 @@ impl Driver {
                 };
                 let stood = &held.precheck;
                 let replaces = match &stood.open {
-                    Some(open) if open.deliver || open.base.iter().all(can_land) => continue,
+                    Some(open) if open.kind != precheck::Kind::Run || open.base.iter().all(can_land) => continue,
                     Some(_) => true,
                     None => false,
                 };
@@ -8946,12 +9038,16 @@ impl Driver {
                     Some(_) => Vec::new(),
                     None => base.clone(),
                 };
+                let Some(main) = main_head(&held.flow, main) else {
+                    continue;
+                };
                 let ask = precheck::Ask {
-                    deliver: false,
+                    kind: precheck::Kind::Run,
                     head,
                     base: on,
+                    main,
                 };
-                if stood.asked.contains(&ask) || (!replaces && running >= *most) {
+                if stood.asked.iter().any(|asked| asked.same_commits(&ask)) || (!replaces && running >= *most) {
                     continue;
                 }
                 if let Some(event) = precheck::write(&held.flow, Some(&ask)) {
@@ -9113,6 +9209,7 @@ impl Driver {
             for lot in self.turns().into_values() {
                 todos.extend(self.withdraw_prechecks(now, &lot)?);
             }
+            todos.extend(self.withdraw_follows(now)?);
             let again = (self.turns().into_values()).find(|lot| !checked_again.contains(lot) && self.checks_again(lot));
             if let Some(lot) = again {
                 todos.extend(self.check_again(now, &lot, true)?);

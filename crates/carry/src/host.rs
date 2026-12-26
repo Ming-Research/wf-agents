@@ -598,6 +598,9 @@ pub(crate) async fn lot_verdict(
     };
     // What is judged after the lot's last commit, each step of the search, waits for no early run.
     stop.set_follows(Vec::new());
+    if last.failed.is_some() {
+        stop.note_failed_whole();
+    }
     if last.failed.is_none() {
         return Ok(Some(LotVerdict {
             last,
@@ -697,6 +700,12 @@ pub(crate) async fn lot_verdict(
             }
         }
         drop(judgments);
+        // What the steps asked for is the round's: one told to stop for a new list of its lot cancels them all.
+        if *round.borrow() {
+            for probe in &probes {
+                stop.take_ran(probe);
+            }
+        }
         if *settle.borrow() {
             // What a step that ended with a failure left is read by nothing, as what a step told to stop left.
             for (&at, probe) in places.iter().zip(&probes) {
@@ -845,6 +854,12 @@ pub trait Host: Send + Sync + 'static {
     /// Whether the host judges the commits of a lot's search at the same time ([`lot_verdict`]): where it does not, it
     /// is asked for one at a time.
     fn judges_together(&self) -> bool {
+        false
+    }
+
+    /// Whether a verdict asked for by the name of an earlier one reads the runs that one asked for, so that the check of
+    /// a work can follow its check before its turn: where it does not, following would run the whole of it again.
+    fn follows_runs(&self) -> bool {
         false
     }
 
@@ -1238,6 +1253,10 @@ impl<H: Host> Host for Arc<H> {
 
     fn judges_together(&self) -> bool {
         (**self).judges_together()
+    }
+
+    fn follows_runs(&self) -> bool {
+        (**self).follows_runs()
     }
 
     async fn let_go(&self, branch: &Branch<'_>, place: usize, asking: Asking, stop: &Stop) {

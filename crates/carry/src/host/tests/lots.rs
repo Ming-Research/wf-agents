@@ -168,6 +168,29 @@ async fn a_lot_whose_last_commit_fails_is_halved_to_the_first_that_fails_as_its_
     assert_eq!((found.last, found.red, found.steps), (held, None, 1));
 }
 
+// The whole check of a lot's last commit says it failed before the search for the work that fails it, which a check
+// that follows a run reads; one that passes says nothing. Fails where it is not said of a failure, or is of a pass.
+#[tokio::test]
+async fn a_failed_last_commit_of_a_lot_is_said_before_the_search() {
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    for (last_verdict, said) in [(failing("the last fails"), true), (Verdict::default(), false)] {
+        let host = Fake::new("m")
+            .judges(Ok(Some(last_verdict)))
+            .judges(Ok(Some(Verdict::default())))
+            .judges(Ok(Some(Verdict::default())));
+        let failed = Arc::<std::sync::atomic::AtomicBool>::default();
+        let mut stop = Stop::never();
+        stop.tells_failed(failed.clone());
+        let asking = (Asking::Round(RunId(9), 1), &Mutex::new(()));
+        let found = lot_verdict(&host, &last(&place), &entries(), "m", asking, &mut stop).await;
+        found.expect("the host judges").expect("not stopped");
+        assert_eq!(failed.load(std::sync::atomic::Ordering::SeqCst), said);
+    }
+}
+
 // Each commit before the last is judged on the part of the check that failed the last, as its verdict names it: tests
 // and checks run by name, or full workflows, are asked for as they were named, and the whole check where the last failed
 // by the whole. The commit found is given the verdict on it of that part. Fails where a step is judged whole though the
@@ -532,6 +555,37 @@ async fn a_round_told_to_stop_settles_no_search_after() {
         Some(3)
     );
     assert_eq!(host.settled_without(), Vec::<String>::new());
+}
+
+// The round is told to stop while the steps of its search run together, each with a stop of its own: the runs they asked
+// for are among the round's, which cancels them where its lot is listed anew. Fails where only the runs asked for
+// before the search are.
+#[tokio::test(start_paused = true)]
+async fn a_round_told_to_stop_holds_the_runs_each_step_of_its_search_asked_for() {
+    let host = judging([passing(), passing(), passing()])
+        .noting_runs()
+        .taking("c1", 60_000)
+        .taking("c2", 60_000)
+        .taking("c3", 60_000);
+    let entries = entries();
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let repository = Mutex::new(());
+    let branch = last(&place);
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(told);
+    let asking = (Asking::Round(RunId(9), 1), &repository);
+    let search = lot_verdict(&host, &branch, &entries, "m", asking, &mut stop);
+    let told_later = async {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        tell.send_replace(true);
+    };
+    let (found, ()) = tokio::join!(search, told_later);
+    assert!(found.expect("judged").is_none());
+    let ran: Vec<String> = stop.ran().into_iter().map(|run| run.call).collect();
+    assert_eq!(ran, ["c4", "c1", "c2", "c3"]);
 }
 
 // A failure of the host on a commit the search needs fails the round only once the other judgments have ended. Fails

@@ -4,7 +4,9 @@ act = "precheck"
 when = { work_result = "merge" }
 # The driver writes `precheck` into a work that waits for the turn, to have the workflows the project declares for it run
 # on the works checked now with this work on them, or to send it back on what such a run found; and an empty version
-# where neither holds any longer, at which the cell cancels its run.
-# No `requires`, as for the early run: the driver writes only into works that wait for the turn.
+# where neither holds any longer, at which the cell cancels its run. Where a work takes the turn while its run still goes
+# on and the works beneath have landed, the driver writes that the run be followed: this cell leaves the run to the work's
+# check, which reads it, and an empty version after that withdraws what the check follows.
+# No `requires`, as for the early run: the driver asks a run only of works that wait for the turn.
 watches = ["precheck"]
 outputs = ["precheck_run", "check"]

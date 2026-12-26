@@ -75,7 +75,9 @@ A lot taking the turn starts the ahead workflows of the next, never merged, unle
 - rejected: an agent proposed holding and retrying a failed early start or look, as other steps are; the architect rejected it for the owner, because the run only saves time, and waiting for it would delay the next lot's check by more than it saves.
 
 ### decision a-waiting-work-is-checked-on-top-of-the-lot-being-checked
-While a lot is checked, each waiting work runs the workflows its project names on top of it, as many at once as declared; a failure sends it back once that lot lands.
+Waiting works run the named workflows on the lot checked, as many as declared; a failure sends one back once that lot lands; its check follows a run still going if all beneath landed as checked.
+- replaced: Cancelling a run still going as its work takes the turn was on main; the architect changed it for the owner, because a faulty work then waits for its lot's check and search, an estimated 20 minutes more 2 to 3 times a day; following the run sends it back early, delaying no sound work.
+- rejected: an agent proposed that a work whose run is unfinished wait for it before it joins a lot; the architect rejected it for the owner, because it would delay the many works that have no fault.
 - rejected: an agent proposed checking each waiting work on current main alone; the architect rejected it for the owner, because the next lot is chosen as main moves, so its works are seldom checked in time (data: `research/queued-works-against-new-main.md`).
 - rejected: an agent proposed only having the next lot's early run find and send back the failing work; the architect rejected it for the owner, because it covers only the next lot, not the other waiting works.
 

@@ -292,11 +292,8 @@ impl<H: Host> Inner<H> {
                 return left(making.protected);
             }
         }
-        let landing = Landing {
-            message: fill(making.message, &[(WORK, &named)]),
-            merges: making.merges,
-        };
-        let commit = git::commit_tree(project, (before, &head, &tree), &landing, making.at).await?;
+        let made = (making.message, making.merges, making.at);
+        let commit = commit_on(project, made, number, (before, &head, &tree)).await?;
         Ok(Ok(LotEntry {
             work: number.0,
             item: item.0,
@@ -304,4 +301,19 @@ impl<H: Host> Inner<H> {
             commit,
         }))
     }
+}
+
+/// The throw-away commit of the work's `head` on `before` with the tree of merging it there, in the words of `message`:
+/// every commit made of a work ahead of its check is made here, so that one made again is the same commit.
+pub(super) async fn commit_on(
+    project: &Project,
+    (message, merges, at): (&str, bool, work::Time),
+    number: WorkNumber,
+    (before, head, tree): (&str, &str, &str),
+) -> Result<String, Failed> {
+    let landing = Landing {
+        message: fill(message, &[(WORK, &number.to_string())]),
+        merges,
+    };
+    Ok(git::commit_tree(project, (before, head, tree), &landing, at).await?)
 }

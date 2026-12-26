@@ -949,6 +949,11 @@ impl<A: Api> Host for GitHub<A> {
         true
     }
 
+    /// The runs of an earlier verdict are found on GitHub by what asked for them.
+    fn follows_runs(&self) -> bool {
+        true
+    }
+
     async fn continued(&self, what: &Continues) -> Result<String, Failed> {
         match what {
             Continues::Branch(name) => self.branch_head(name, None).await,

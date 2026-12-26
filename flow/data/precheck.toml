@@ -1,14 +1,18 @@
 # What the engine asks of a work that waits for its turn, where the project's declaration names workflows to run on waiting
 # works: the driver writes it, and an empty version where what it asked no longer holds. A new version stops the act that
-# reads it. The engine reads it back from what it wrote, so `run` and `deliver` each hold `{head}` and `{base}` once.
-what = "That this waiting work is to be checked on top of the works checked now, or sent back on what that found; empty where neither holds."
+# reads it. The engine reads it back from what it wrote, so `run`, `deliver` and `follow` each hold `{head}` and `{base}`
+# once.
+what = "That this waiting work is to be checked on top of the works checked now, sent back on what that found, or checked by following that run; empty where none holds."
 from = "precheck"
 stops_acts = true
 
-# Filled in a run: `{head}` the head of the work's branch, `{base}` the works it is checked on, each as `one` says it,
-# `{work}` as W and the number and `{head}` the head of its branch, joined by `between`, or `alone` where on main itself.
+# Filled in a run: `{head}` the head of the work's branch, `{main}` the head of main the commits are made on, `{run}` the
+# run of the act's cell that asked the host and `{at}` the version of this block it ran on, `{base}` the works it is
+# checked on, each as `one` says it, `{work}` as W and the number and `{head}` the head of its branch, joined by
+# `between`, or `alone` where on main itself.
 [writes]
-run = "Check {head} before its turn, on top of {base}."
+run = "Check {head} before its turn, on top of {base}, on main at {main}."
+follow = "Follow run {run}, asked at {at}, of the check of {head} on top of {base}, on main at {main}."
 deliver = "Send back {head} on what its check found before its turn, on top of {base}."
 one = "{work} at {head}"
 alone = "main alone"

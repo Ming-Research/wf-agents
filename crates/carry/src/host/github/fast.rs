@@ -414,6 +414,9 @@ struct Plan<'a> {
     /// False for a full workflow, whose tests job runs without names, so a missing JUnit file is a missing result there,
     /// and for a measurement, which has its own workflow and reads metrics, not JUnit.
     names_no_test: bool,
+    /// Whether only a run already asked for is waited for: the first run of a workflow before a work's turn, as the
+    /// work's check follows it.
+    found_only: bool,
 }
 
 /// A job of a run that is asked to run again in its run: the run's number and the job's.
@@ -2895,6 +2898,7 @@ impl<A: Api> GitHub<A> {
             early: None,
             rerun: None,
             names_no_test: false,
+            found_only: false,
         };
         // What each way out of this leaves of the turn asked for: the engine keeps it, as it ended ([`HoldRecord`]).
         let mut record = None;
@@ -3356,6 +3360,7 @@ impl<A: Api> GitHub<A> {
             early: None,
             rerun: None,
             names_no_test: named.tests.is_empty(),
+            found_only: false,
         };
         let source = request.runs.source(false);
         match self.execute(&plan, commit, stop, &Junit).await? {
@@ -4078,6 +4083,7 @@ impl<A: Api> GitHub<A> {
             early: on.early,
             rerun,
             names_no_test: false,
+            found_only: request.again == 0 && matches!(request.runs, Runs::Precheck) && stop.found_only(),
         };
         Ok(self.execute(&plan, request.commit, stop, &Junit).await?.map(Some))
     }
@@ -5495,7 +5501,9 @@ impl<A: Api> GitHub<A> {
     }
 
     /// The verdict on a waiting work's commit by the full workflows of `ci.full.precheck` alone, as the whole check judges them
-    /// ([`GitHub::judge_ran`]). A round told to stop cancels the runs it asked for, which nothing else would read.
+    /// ([`GitHub::judge_ran`]). A round told to stop cancels the runs it asked for, which nothing else would read, unless
+    /// the work's check follows them ([`Stop::cancels_runs`]). As it follows them, a first run that was not asked for is
+    /// not asked for, and there is no verdict.
     async fn judge_before_turn(
         &self,
         request: Request<'_>,
@@ -5526,7 +5534,7 @@ impl<A: Api> GitHub<A> {
             }
             None => None,
         };
-        if judged.is_none() && stop.was_told() {
+        if judged.is_none() && stop.cancels_runs() {
             // Every run the judgment asked for, those it ran again and those on main's head included. One asked for just
             // now may not be listed yet.
             if let Err(why) = self.cancel_early(&stop.ran(), true, &Stop::never()).await {
@@ -5814,6 +5822,9 @@ impl<A: Api> GitHub<A> {
             };
             // A run cancelled judged nothing, and is passed over: the request asks for another.
             let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled()).map(|r| r.id).collect();
+            if plan.found_only && asked.len() == cancelled.len() {
+                return Ok(None);
+            }
             if asked.len() == cancelled.len() {
                 // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
                 if stop.was_told() {
@@ -8198,6 +8209,7 @@ mod deadline {
             early: None,
             rerun: None,
             names_no_test: false,
+            found_only: false,
         }
     }
 

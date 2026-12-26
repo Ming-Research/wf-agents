@@ -35,6 +35,10 @@ pub(crate) struct Fake {
     of_commit: Mutex<BTreeMap<String, Result<Option<Verdict>, Failed>>>,
     /// Whether it judges the commits of a lot's search at the same time.
     pub(crate) together: bool,
+    /// Whether no verdict of it reads the runs of another, as the local host's.
+    pub(crate) follows_none: bool,
+    /// Whether each verdict notes a run of its commit in the stop it is given, as a host that asks for runs does.
+    noting_runs: bool,
     /// What each verdict on a commit before a lot's last waits at, until as many are asked as it holds: the commit of
     /// the lot's last, which does not wait, beside it.
     meeting: Option<(String, Arc<Barrier>)>,
@@ -42,6 +46,16 @@ pub(crate) struct Fake {
     held_of: Option<(Vec<String>, Arc<Notify>)>,
     /// How long the verdict on each of these commits takes, unless it is told to stop before.
     taking: BTreeMap<String, Duration>,
+    /// How long each verdict by the whole check takes, unless it is told to stop before.
+    taking_whole: Option<Duration>,
+    /// As `taking_whole`, of each verdict before a work's turn.
+    taking_before_turn: Option<Duration>,
+    /// The verdict it gives whenever it is asked for one before a work's turn.
+    before_turn: Option<Result<Option<Verdict>, Failed>>,
+    /// How long a verdict before a turn that is told to stop takes to say so, as one that cancels its runs does.
+    cancelling: Duration,
+    /// Whether each verdict told to stop before it was given cancels its runs, as its stop says then.
+    told_cancels: std::sync::Mutex<Vec<bool>>,
     /// The commits whose verdict was told to stop while it was being taken, by [`Fake::taking`].
     stopped: Mutex<Vec<String>>,
     /// The commits whose step the search had stopped, its answer found without it, as the verdict was given.
@@ -182,9 +196,16 @@ impl Fake {
             manifests: Mutex::new(Vec::new()),
             of_commit: Mutex::new(BTreeMap::new()),
             together: false,
+            follows_none: false,
+            noting_runs: false,
             meeting: None,
             held_of: None,
             taking: BTreeMap::new(),
+            taking_whole: None,
+            taking_before_turn: None,
+            before_turn: None,
+            cancelling: Duration::ZERO,
+            told_cancels: Default::default(),
             stopped: Mutex::default(),
             let_be: Mutex::default(),
             squashes: false,
@@ -357,6 +378,12 @@ impl Fake {
         self
     }
 
+    /// Notes a run of each commit judged.
+    pub(crate) fn noting_runs(mut self) -> Fake {
+        self.noting_runs = true;
+        self
+    }
+
     /// Answers no verdict on a commit other than `tail` until `steps` of them have been asked for.
     pub(crate) fn meeting(mut self, tail: &str, steps: usize) -> Fake {
         self.meeting = Some((tail.to_string(), Arc::new(Barrier::new(steps))));
@@ -372,6 +399,35 @@ impl Fake {
     /// Gives the verdict on this commit after `millis`, or none where it is told to stop before.
     pub(crate) fn taking(mut self, commit: &str, millis: u64) -> Fake {
         self.taking.insert(commit.to_string(), Duration::from_millis(millis));
+        self
+    }
+
+    /// Gives each verdict before a work's turn after `millis`, or none where it is told to stop before.
+    pub(crate) fn taking_before_turn(mut self, millis: u64) -> Fake {
+        self.taking_before_turn = Some(Duration::from_millis(millis));
+        self
+    }
+
+    /// Whether each verdict told to stop before it was given was to cancel its runs, in order.
+    pub(crate) fn told_cancels(&self) -> Vec<bool> {
+        lock(&self.told_cancels).clone()
+    }
+
+    /// Takes `millis` to stop a verdict before a turn that is told to.
+    pub(crate) fn cancelling(mut self, millis: u64) -> Fake {
+        self.cancelling = Duration::from_millis(millis);
+        self
+    }
+
+    /// Gives this verdict whenever it is asked for one before a work's turn.
+    pub(crate) fn judges_before_turn(mut self, verdict: Result<Option<Verdict>, Failed>) -> Fake {
+        self.before_turn = Some(verdict);
+        self
+    }
+
+    /// Gives each verdict by the whole check after `millis`, or none where it is told to stop before.
+    pub(crate) fn taking_whole(mut self, millis: u64) -> Fake {
+        self.taking_whole = Some(Duration::from_millis(millis));
         self
     }
 
@@ -520,6 +576,9 @@ impl Host for Fake {
     ) -> Result<Option<Verdict>, Failed> {
         self.given(branch);
         let commit = manifest.tail();
+        if self.noting_runs {
+            stop.note_run("proof.yml", commit);
+        }
         lock(&self.manifests).push((manifest.base.to_string(), manifest.works.to_vec()));
         lock(&self.told).push(Told::of(stop, stop.known_on(manifest.base)));
         lock(&self.followed).push(stop.follows("proof.yml").map(|run| run.call));
@@ -542,11 +601,20 @@ impl Host for Fake {
         {
             until.notified().await;
         }
-        if let Some(takes) = self.taking.get(commit) {
+        let of_part = match part {
+            Part::Whole => self.taking_whole,
+            Part::BeforeTurn => self.taking_before_turn,
+            _ => None,
+        };
+        if let Some(takes) = self.taking.get(commit).copied().or(of_part) {
             tokio::select! {
-                () = tokio::time::sleep(*takes) => {}
+                () = tokio::time::sleep(takes) => {}
                 () = stop.told() => {
+                    if *part == Part::BeforeTurn {
+                        tokio::time::sleep(self.cancelling).await;
+                    }
                     lock(&self.stopped).push(commit.to_string());
+                    lock(&self.told_cancels).push(stop.cancels_runs());
                     return Ok(None);
                 }
             }
@@ -554,13 +622,18 @@ impl Host for Fake {
         if stop.search_settled() {
             lock(&self.let_be).push(commit.to_string());
         }
-        let given = lock(&self.of_commit).get(commit).cloned();
+        let before_turn = self.before_turn.clone().filter(|_| *part == Part::BeforeTurn);
+        let given = before_turn.or_else(|| lock(&self.of_commit).get(commit).cloned());
         let next = given.or_else(|| lock(&self.verdicts).pop_front());
         next.unwrap_or_else(|| Err("the fake host has no verdict to give".into()))
     }
 
     fn judges_together(&self) -> bool {
         self.together
+    }
+
+    fn follows_runs(&self) -> bool {
+        !self.follows_none
     }
 
     async fn complete(

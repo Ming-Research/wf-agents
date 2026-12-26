@@ -29,6 +29,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use decide::{BlockId, CellId, End, Finished, RunId};
@@ -169,6 +170,36 @@ pub struct Checked {
     pub landed: bool,
 }
 
+impl Checked {
+    /// Whether the work's commit passed the whole check as one that lands.
+    fn passes(&self) -> bool {
+        self.made
+            && self.failed.is_none()
+            && self.held.is_none()
+            && (self.lot.as_ref()).is_none_or(|lot| lot.red.is_none() && lot.left.is_none())
+    }
+
+    /// What the check says where the run of the check before the work's turn that it followed failed, before the whole
+    /// check found a failure of its own: nothing it would have landed was judged.
+    fn followed_failed(ask: &driver::precheck::Ask, failed: String, lot: Option<Lotted>) -> Checked {
+        Checked {
+            commit: ask.head.clone(),
+            main: ask.main.clone(),
+            failed: Some(failed),
+            held: None,
+            by: None,
+            made: false,
+            notes: Vec::new(),
+            observations: Vec::new(),
+            asks: None,
+            reasons: Default::default(),
+            lot,
+            hold: None,
+            landed: false,
+        }
+    }
+}
+
 /// What a head of main just read says of the work's merge requests.
 #[derive(Debug, Default)]
 pub(crate) struct Answered {
@@ -295,10 +326,36 @@ struct Inner<H> {
     turns: Arc<crate::tools::Turns>,
     /// What the rounds of the lots under way share.
     lots: lot::Lots,
+    /// Each round of an engine's cell under way whose stop depends on what the work says as it is told ([`Watched`]).
+    watched: std::sync::Mutex<BTreeMap<(WorkNumber, RunId, usize), Watched>>,
     /// The look at the network to the host; none where no network reaches it.
     look: Option<Arc<dyn service::Network>>,
     /// What was worked out of what the works changed, by their heads.
     known: changed::Known,
+}
+
+/// What a round's stop looks at, as it is told, in what the work says then.
+struct Watched {
+    /// The list of the lot the work was in as the round began.
+    list: Option<Vec<WorkNumber>>,
+    /// The round's stop's word for whether the runs of a check before a turn are kept ([`Stop::keeper`]).
+    keeps: Arc<AtomicBool>,
+    /// Set where the list of the lot names other works as the round is told to stop.
+    relisted: Arc<AtomicBool>,
+}
+
+/// Whether the run of the check before the work's turn is to be followed by the work's check.
+fn follows(round: &Round) -> bool {
+    let open = driver::precheck::open_follow(&round.flow, &round.kept);
+    // default: records that cannot be read ask for nothing to be kept.
+    open.ok().flatten().is_some()
+}
+
+/// The list of the lot the work is in, as its records say it.
+fn lot_listed(round: &Round) -> Option<Vec<WorkNumber>> {
+    // default: a list that cannot be read is no list, as for a work that is in none.
+    let listed = lot::list_of(&round.flow, &round.kept).ok().flatten();
+    listed.map(|(_, list)| list)
 }
 
 /// What came of an act: what it hands in, with what the engine asks the owner beside it, what it observed beyond the
@@ -322,6 +379,7 @@ impl<H: Host> Acts<H> {
                 temp: std::env::temp_dir(),
                 repository: Arc::new(Mutex::new(())),
                 held: Held::new(),
+                watched: Default::default(),
                 merged: Notify::new(),
                 lined: Notify::new(),
                 line: line::Kept::default(),
@@ -528,6 +586,13 @@ impl<H: Host> Rounds for Acts<H> {
             .known_on_main(round.lines.on_main.clone())
             .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
+        let relisted = Arc::new(AtomicBool::new(false));
+        let watched = Watched {
+            list: lot_listed(&round),
+            keeps: stop.keeper(),
+            relisted: relisted.clone(),
+        };
+        self.inner.watched().insert(key, watched);
         let inner = self.inner.clone();
         // A cell with no act is an agent's and has no such line; the act goes with its limit, for the words of a stop.
         let limit = act_limit(&round).zip(round.cell.act.clone());
@@ -537,6 +602,7 @@ impl<H: Host> Rounds for Acts<H> {
                 Some((limit, act)) => within(inner.act(&round, &teller, &mut stop), &clock, limit, &act).await,
                 None => inner.act(&round, &teller, &mut stop).await,
             };
+            inner.watched().remove(&key);
             match done {
                 Ok(Done::HandsIn(mut came)) => {
                     // The time the round waited for the other works of its lot and for the repository is kept with its
@@ -597,6 +663,12 @@ impl<H: Host> Rounds for Acts<H> {
     fn stop(&self, round: Round, reply: RoundReply) {
         prune(&self.inner.held, &round);
         let key = (round.work, round.run, round.number);
+        if let Some(watched) = self.inner.watched().get(&key) {
+            watched.keeps.store(follows(&round), Ordering::SeqCst);
+            watched
+                .relisted
+                .store(lot_listed(&round) != watched.list, Ordering::SeqCst);
+        }
         if let Some(reply) = self.inner.held.stop(key, reply) {
             reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
         }
@@ -687,6 +759,28 @@ impl<H: Host> Rounds for Acts<H> {
 }
 
 impl<H: Host> Inner<H> {
+    fn watched(&self) -> std::sync::MutexGuard<'_, BTreeMap<(WorkNumber, RunId, usize), Watched>> {
+        // default: a lock poisoned by a panic still holds whole entries, as each change is one insert or remove.
+        self.watched.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Cancels the runs the round asked for of the whole check of its lot, those it follows not among them.
+    async fn cancel_whole(&self, host: &impl Host, round: &Round, stop: &Stop) {
+        if let Err(why) = host.cancel_ahead(&stop.ran(), true, &Stop::never()).await {
+            engine_log::say!(
+                "the runs of the lot {} was in were not cancelled: {}",
+                round.work,
+                why.why
+            );
+        }
+    }
+
+    /// Whether the round was told to stop for a list of its lot that names other works.
+    fn relisted(&self, round: &Round) -> bool {
+        let key = (round.work, round.run, round.number);
+        (self.watched().get(&key)).is_some_and(|watched| watched.relisted.load(Ordering::SeqCst))
+    }
+
     /// Does the cell's act, and gives what it hands in; or why it could not, with the kind of its cause where the act
     /// knows it.
     async fn act(&self, round: &Round, teller: &Teller, stop: &mut Stop) -> Result<Done, Failed> {
@@ -835,17 +929,38 @@ impl<H: Host> Inner<H> {
                 let listed = lot::list_of(&round.flow, &round.kept)?;
                 let list = listed.as_ref().map(|(_, list)| list.as_slice());
                 let in_lot = self.lots.place(lot::Act::Check, list, round.work);
-                let checked = check(
-                    project,
-                    &host,
-                    &branch,
-                    &self.repository,
-                    (asking, at, stop, &reads),
-                    &words.check,
-                    &mut gate,
-                    in_lot.as_ref(),
-                );
-                match checked.await {
+                let failed_whole = lot::failed_whole(in_lot.as_ref(), stop);
+                let checked = match precheck::followed(round)? {
+                    None => {
+                        check(
+                            project,
+                            &host,
+                            &branch,
+                            &self.repository,
+                            (asking, at, stop, &reads),
+                            &words.check,
+                            &mut gate,
+                            in_lot.as_ref(),
+                        )
+                        .await
+                    }
+                    Some(followed) => {
+                        self.check_following(
+                            (round, &followed, &failed_whole),
+                            &host,
+                            &branch,
+                            (asking, at, stop, &reads),
+                            &mut gate,
+                            in_lot.as_ref(),
+                        )
+                        .await
+                    }
+                };
+                if matches!(checked, Ok(None)) && self.relisted(round) {
+                    // The lot's list names other works, so that nothing reads the runs of its whole check.
+                    self.cancel_whole(&host, round, stop).await;
+                }
+                match checked {
                     Ok(Some(checked)) => {
                         // The read of the work's head works out merges, which runs the merge drivers the configuration
                         // names, and the host's verdict may have taken long: the configuration is refused again first.

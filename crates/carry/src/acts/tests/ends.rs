@@ -2636,3 +2636,45 @@ async fn a_conflict_on_heads_the_records_both_say_fails_the_check() {
     };
     assert!(came.writes.iter().any(|w| w.content.contains("farewell.txt")));
 }
+
+/// Gives the round of the check of the work, which waits in its lot for the work before it, and stops it, the list of
+/// its lot saying `then`: the runs the host was asked to cancel.
+async fn stopped_with_list(then: &str) -> Vec<Vec<String>> {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let acts = acts(&repo, Fake::new(&main));
+    let mut kept = Work::default();
+    write_outside(&mut kept, "lot", "Checked and merged together, in this order: W2, W1.");
+    let mut round = checking(item("Greet the user"), kept);
+    let flow = Arc::new(acts_flow_with_lists());
+    let check = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
+    round.cell = check.expect("the flow has a check").clone();
+    round.flow = flow.clone();
+    let mut later = round.clone();
+    write_outside(Arc::make_mut(&mut later.kept), "lot", then);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(4), to.clone()));
+    acts.stop(later, RoundReply::new(WORK, RunId(4), to));
+    loop {
+        let message = told.recv().await.expect("the round ends");
+        if let service::Message::Happened {
+            event: engine::Event::Returned { .. } | engine::Event::Failed { .. },
+            ..
+        } = message
+        {
+            break;
+        }
+    }
+    acts.inner.host.cancelled_ahead()
+}
+
+// A check told to stop for a list of its lot that names other works cancels the runs of the whole check it asked for;
+// told to stop on the same list, as by an engine that stops, it cancels none. Fails where either is the other way.
+#[tokio::test]
+async fn a_check_stopped_for_another_list_cancels_the_runs_of_its_whole_check() {
+    let relisted = stopped_with_list("Checked and merged together, in this order: W1.").await;
+    assert_eq!(relisted.len(), 1);
+    let same = stopped_with_list("Checked and merged together, in this order: W2, W1.").await;
+    assert_eq!(same, Vec::<Vec<String>>::new());
+}

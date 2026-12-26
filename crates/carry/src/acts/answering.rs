@@ -102,6 +102,10 @@ impl<H: Host> Host for Answering<H> {
         self.host.judges_together()
     }
 
+    fn follows_runs(&self) -> bool {
+        self.host.follows_runs()
+    }
+
     async fn let_go(&self, branch: &Branch<'_>, place: usize, asking: Asking, stop: &Stop) {
         self.host.let_go(branch, place, asking, stop).await;
     }

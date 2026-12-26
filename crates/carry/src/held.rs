@@ -12,6 +12,7 @@
 //! fails after it was told to stop has been stopped, and ends as a stop does.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use decide::HaltId;
@@ -58,6 +59,12 @@ pub(crate) struct Stop {
     /// Where this is a step of a lot's search: true once the search is settled, which tells the step to stop as it has
     /// no need of its verdict ([`Stop::probe`]).
     settled: Option<watch::Receiver<bool>>,
+    /// Whether the runs asked for are kept as the round is told to stop ([`Stop::keeper`]).
+    keeps: Arc<AtomicBool>,
+    /// Whether only runs already asked for are waited for ([`Stop::following`]).
+    found_only: bool,
+    /// Set where the whole check of a lot's last commit fails ([`Stop::tells_failed`]).
+    failed_whole: Arc<AtomicBool>,
     /// The measurements of the call that are cancelled, and the place of the one carried out now.
     dropping: Arc<Dropping>,
     measuring: Mutex<Option<usize>>,
@@ -241,6 +248,9 @@ impl Stop {
         Stop {
             told,
             settled: None,
+            keeps: Arc::default(),
+            found_only: false,
+            failed_whole: Arc::default(),
             dropping: Arc::default(),
             measuring: Mutex::default(),
             saying: None,
@@ -281,6 +291,9 @@ impl Stop {
         Stop {
             told: self.told.clone(),
             settled: Some(settled),
+            keeps: self.keeps.clone(),
+            found_only: self.found_only,
+            failed_whole: self.failed_whole.clone(),
             dropping: self.dropping.clone(),
             measuring: Mutex::default(),
             saying: self.saying.clone(),
@@ -310,6 +323,47 @@ impl Stop {
             clock: self.clock.clone(),
             read_notes: Mutex::default(),
         }
+    }
+
+    /// The stop of a check's round as it follows the run a check before the work's turn asked for: as [`Stop::probe`],
+    /// told also once `settled` says nothing reads the runs, saying nowhere, and waiting only for runs already asked
+    /// for. Whether it keeps them as the round is told to stop is what [`Stop::keeper`] says.
+    pub(crate) fn following(&self, settled: watch::Receiver<bool>) -> Stop {
+        let mut stop = self.probe(0, settled);
+        stop.saying = None;
+        stop.found_only = true;
+        stop
+    }
+
+    /// What says whether the runs asked for are kept as the round is told to stop, another reading them.
+    pub(crate) fn keeper(&self) -> Arc<AtomicBool> {
+        self.keeps.clone()
+    }
+
+    /// Whether the runs this stop asked for are cancelled where it ends without its verdict: it was told to stop and
+    /// nothing else reads them.
+    pub(crate) fn cancels_runs(&self) -> bool {
+        self.search_settled() || (*self.told.borrow() && !self.keeps.load(Ordering::SeqCst))
+    }
+
+    /// Whether only runs already asked for are waited for, none asked for anew.
+    pub(crate) fn found_only(&self) -> bool {
+        self.found_only
+    }
+
+    /// Has the stop also told once `settled` is set, the round's answer being had without what it waits for.
+    pub(crate) fn settled_by(&mut self, settled: watch::Receiver<bool>) {
+        self.settled = Some(settled);
+    }
+
+    /// Has the whole check of a lot's last commit, where it fails, set `flag`.
+    pub(crate) fn tells_failed(&mut self, flag: Arc<AtomicBool>) {
+        self.failed_whole = flag;
+    }
+
+    /// Says the whole check of the lot's last commit failed, before any search for the work that fails it.
+    pub(crate) fn note_failed_whole(&self) {
+        self.failed_whole.store(true, Ordering::SeqCst);
     }
 
     /// The cancels of the call's measurements.
@@ -529,6 +583,13 @@ impl Stop {
         // default: as in [`Stop::note_run`].
         let awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
         awaited.contains(run)
+    }
+
+    /// Notes as this stop's the runs that `step`, a probe of it, noted.
+    pub(crate) fn take_ran(&self, step: &Stop) {
+        for run in step.ran() {
+            self.note_run(&run.workflow, &run.call);
+        }
     }
 
     /// The runs noted ([`Stop::note_run`]).

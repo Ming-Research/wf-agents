@@ -127,3 +127,39 @@ async fn a_verdict_before_the_turn_told_to_stop_cancels_the_run_of_a_failed_test
     assert_eq!(workflows_asked(&hub), ["slow.yml", "fast.yml"]);
     assert_eq!(cancelled(&hub), [1001]);
 }
+
+// The check of the work follows the run its check before the turn asked for: it reads that run and asks for none, and
+// where no run was asked for it asks for none either and gives no verdict. Fails where a run is asked for anew.
+#[tokio::test]
+async fn a_following_stop_reads_the_run_asked_for_and_asks_for_none() {
+    let hub = Hub::new().with(slow_before);
+    let head = hub.committed().await;
+    hub.green(&head);
+    let (_kept, dropped) = tokio::sync::watch::channel(false);
+    let asking = hub.round();
+    let none = judged_by(&hub, &head, asking, &mut Stop::never().following(dropped.clone())).await;
+    assert_eq!((none, workflows_asked(&hub)), (None, Vec::<String>::new()));
+    judged_by(&hub, &head, asking, &mut Stop::never())
+        .await
+        .expect("judged");
+    let followed = judged_by(&hub, &head, asking, &mut Stop::never().following(dropped)).await;
+    assert_eq!(followed.expect("judged").failed, None);
+    assert_eq!(workflows_asked(&hub), ["slow.yml"]);
+}
+
+// Told to stop for the work's check to follow its run, the run of the round goes on. Fails where it is cancelled.
+#[tokio::test]
+async fn a_verdict_before_the_turn_told_to_stop_keeps_the_runs_that_are_followed() {
+    let hub = Hub::new().with(slow_before);
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    let (told, stopped) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(stopped);
+    let keeps = stop.keeper();
+    hub.github().on_dispatch(move || {
+        keeps.store(true, std::sync::atomic::Ordering::SeqCst);
+        told.send_replace(true);
+    });
+    assert_eq!(judged_before(&hub, &head, &mut stop).await, None);
+    assert_eq!(cancelled(&hub), Vec::<u64>::new());
+}

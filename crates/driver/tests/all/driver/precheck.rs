@@ -58,7 +58,10 @@ fn flow() -> Compiled {
         outputs = ["merged"]
     "#;
     let parts = [
-        ("blocks/main.toml", "from = \"main\"\n"),
+        (
+            "blocks/main.toml",
+            "from = \"main\"\nwrites = { text = \"Main is at {head}.\" }\n",
+        ),
         ("blocks/head.toml", "from = \"head\"\nshown = true\n"),
         (
             "blocks/lot.toml",
@@ -67,7 +70,8 @@ fn flow() -> Compiled {
         (
             "blocks/precheck.toml",
             "from = \"precheck\"\nstops_acts = true\n\
-             writes = { run = \"Check {head} on {base}.\", deliver = \"Send {head} back on {base}.\", \
+             writes = { run = \"Check {head} on {base} from {main}.\", deliver = \"Send {head} back on {base}.\", \
+             follow = \"Follow {run} at {at}: {head} on {base} from {main}.\", \
              one = \"{work} at {head}\", alone = \"main\", between = \", \" }\n",
         ),
         (
@@ -107,13 +111,18 @@ fn flow() -> Compiled {
 
 /// The project's declaration: one work to a lot, and `most` waiting works checked at once; none where `most` is 0.
 fn declare(h: &mut H, most: usize, ahead: bool) {
+    declare_lots(h, most, ahead, 1);
+}
+
+/// As [`declare`], with `lot_most` works to a lot.
+fn declare_lots(h: &mut H, most: usize, ahead: bool, lot_most: usize) {
     let ahead = if ahead { "ahead = [\"proof.yml\"]\n" } else { "" };
     let precheck = match most {
         0 => String::new(),
         most => format!("precheck = [\"proof.yml\"]\nprecheck_most = {most}\n"),
     };
     let text = format!(
-        "{}\n[pull_request]\nmerge_method = \"merge\"\ndelete_branch = true\nlot_most = 1\n\n\
+        "{}\n[pull_request]\nmerge_method = \"merge\"\ndelete_branch = true\nlot_most = {lot_most}\n\n\
          [ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n\
          [ci.full]\nworkflows = [\"ci.yml\", \"proof.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{precheck}{ahead}",
         include_str!("../../../../flow/tests/declaration/wf-agents.toml")
@@ -162,7 +171,28 @@ fn due_ahead<const N: usize>(most: usize, ahead: bool) -> (H, [WorkNumber; N]) {
 }
 
 fn run(work: WorkNumber, base: &[WorkNumber]) -> String {
-    format!("Check {} on {}.", head(work), said(base))
+    run_from(work, base, 1)
+}
+
+/// The ask of a run whose commits are made on the main of this number.
+fn run_from(work: WorkNumber, base: &[WorkNumber], main: u32) -> String {
+    format!("Check {} on {} from {main}.", head(work), said(base))
+}
+
+/// How the ask that has the work's check follow its run ends; the run and the version it names are left out.
+fn follow(work: WorkNumber, base: &[WorkNumber]) -> String {
+    format!(": {} on {} from 1.", head(work), said(base))
+}
+
+/// Fails unless the work was asked the run and then, in place of it, to have it followed.
+fn followed(h: &H, work: WorkNumber, base: &[WorkNumber]) {
+    let requests = requests(h, work);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0], run(work, base));
+    assert!(
+        requests[1].starts_with("Follow ") && requests[1].ends_with(&follow(work, base)),
+        "{requests:?}"
+    );
 }
 
 fn delivery(work: WorkNumber, base: &[WorkNumber]) -> String {
@@ -239,14 +269,14 @@ fn a_failure_sends_the_work_back_as_the_works_beneath_it_land_and_keeps_it_out_o
     assert_eq!(lists(&h, b), Vec::<String>::new());
 }
 
-// The turn comes to a work whose check before it is still running: the check is withdrawn before the list is written.
-// Fails where the lot's check would wait for the check before the turn.
+// The turn comes to a work whose check before it is still running, the works beneath having landed: the run is followed,
+// which the lot's check begins beside. Fails where it is withdrawn, or the ask is written after the list.
 #[test]
-fn a_lot_given_the_turn_waits_for_no_check_before_it() {
+fn a_run_going_as_its_work_takes_the_turn_is_followed() {
     let (mut h, [a, b]) = due(1);
     h.hands_in(a, &[("verdict", Some("yes"))]);
     h.hands_in(a, &[("merged", None)]);
-    assert_eq!(requests(&h, b), [run(b, &[a]), String::new()]);
+    followed(&h, b, &[a]);
     let kept = h.d().work(b).expect("the work is held");
     let written = |block: &str, nth: usize| {
         (kept.work.records.written.iter())
@@ -256,6 +286,112 @@ fn a_lot_given_the_turn_waits_for_no_check_before_it() {
             .at
     };
     assert!(written(driver::precheck::PRECHECK, 1) < written("lot", 0));
+}
+
+// The check that follows a run makes its commits again from the records of each work beneath and of its own, which the
+// engine hands its round (acceptance: the runs are found again from the records, after a restart too). A work beneath
+// has landed by then, and of a work that settled the engine holds only what is left, after a while and after a restart.
+// Fails where the records of a landed work beneath are not handed.
+#[test]
+fn a_check_that_follows_a_run_is_handed_the_records_of_the_landed_work_beneath() {
+    let (mut h, [a, b]) = due(1);
+    h.hands_in(a, &[("verdict", Some("yes"))]);
+    let merged = h.hands_in(a, &[("merged", None)]);
+    h.released(merged);
+    followed(&h, b, &[a]);
+    let handed = |h: &mut H| {
+        h.driver.as_mut().expect("the driver is open").rest_with(0);
+        assert!(h.d().settled_ended_at(a).is_some(), "the work beneath has not settled");
+        assert_eq!(h.d().settled_whole(), 0, "the records of a settled work are still held");
+        h.d().ahead_works(b).into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(handed(&mut h), [a, b]);
+    h.restart();
+    followed(&h, b, &[a]);
+    assert_eq!(handed(&mut h), [a, b]);
+}
+
+// The run going as the turn comes was made on main alone, after the works it had failed on could not land: it has no
+// work beneath, and is followed. Fails where it is withdrawn.
+#[test]
+fn a_run_on_main_alone_is_followed_at_the_turn() {
+    let (mut h, [a, b]) = due(1);
+    h.hands_in(b, &[("precheck_run", Some("red"))]);
+    moves(&mut h, a, "another");
+    held_for_main(&mut h, a);
+    let requests = requests(&h, b);
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    assert!(
+        requests[2].starts_with("Follow ") && requests[2].ends_with(&follow(b, &[])),
+        "{requests:?}"
+    );
+}
+
+// A work leaves the lot and another stays, so the list is written again: the run followed of the one that stays is kept
+// and not asked again. Fails where its ask is written again or withdrawn, or the list is not written without the other.
+#[test]
+fn a_followed_run_is_kept_as_its_lot_is_listed_again() {
+    let (mut h, [a, b, c]) = due(2);
+    declare_lots(&mut h, 2, false, 2);
+    h.hands_in(a, &[("verdict", Some("yes"))]);
+    h.hands_in(a, &[("merged", None)]);
+    followed(&h, c, &[a]);
+    // The run before the turn of the other is stopped, and its check gives the turn up.
+    h.stops(b);
+    h.hands_in(b, &[]);
+    held_for_main(&mut h, b);
+    assert_eq!(lists(&h, c).last(), Some(&listed(&[c])));
+    followed(&h, c, &[a]);
+}
+
+// The work beneath gives up the turn without landing, so that the run was made on what is not on main: it is withdrawn.
+// Fails where it is followed.
+#[test]
+fn a_run_on_works_that_did_not_land_is_withdrawn_at_the_turn() {
+    let (mut h, [a, b]) = due(1);
+    held_for_main(&mut h, a);
+    assert_eq!(requests(&h, b), [run(b, &[a]), String::new()]);
+}
+
+// The head of a work whose run is followed moves: nothing reads the run, which is withdrawn. Fails where it stays.
+#[test]
+fn a_followed_run_of_a_head_that_moved_is_withdrawn() {
+    let (mut h, [a, b]) = due(1);
+    h.hands_in(a, &[("verdict", Some("yes"))]);
+    h.hands_in(a, &[("merged", None)]);
+    moves(&mut h, b, "another");
+    let requests = requests(&h, b);
+    assert_eq!(requests.get(2), Some(&String::new()), "{requests:?}");
+}
+
+// A followed run takes a place among those checked at once, and no run is asked for one already followed. Fails where a
+// third work is asked beside it.
+#[test]
+fn a_followed_run_counts_among_those_checked_at_once() {
+    let (mut h, [a, b, c]) = due(1);
+    h.hands_in(a, &[("verdict", Some("yes"))]);
+    h.hands_in(a, &[("merged", None)]);
+    h.outside("main", "Main is at 2.");
+    followed(&h, b, &[a]);
+    assert_eq!(requests(&h, c), Vec::<String>::new());
+}
+
+// A work lands: the commits of a run asked afterwards leave it out, so none is asked before main is read again, and then
+// on the head read. Fails where it is asked on the head from before the landing, or not at all.
+#[test]
+fn after_a_work_lands_a_run_is_asked_only_on_main_read_since() {
+    let (mut h, [a, b, c]) = due(2);
+    h.hands_in(b, &[("precheck_run", Some("green"))]);
+    h.hands_in(a, &[("verdict", Some("yes"))]);
+    h.hands_in(a, &[("merged", None)]);
+    h.hands_in(c, &[("precheck_run", Some("green"))]);
+    assert_eq!(requests(&h, c), [run(c, &[a])]);
+    h.outside("main", "Main is at 2.");
+    assert_eq!(requests(&h, c), [run(c, &[a]), run_from(c, &[b], 2)]);
+    // With its result, a later move of main asks no run again.
+    h.hands_in(c, &[("precheck_run", Some("green"))]);
+    h.outside("main", "Main is at 3.");
+    assert_eq!(requests(&h, c), [run(c, &[a]), run_from(c, &[b], 2)]);
 }
 
 // The work being checked gets another head, so what a later work failed on will not land: that work is checked on main
@@ -277,7 +413,7 @@ fn a_failure_on_works_that_will_not_land_is_checked_again_on_main_alone() {
     assert_eq!(requests(&h, b), [run(b, &[a]), run(b, &[])]);
     // It passes there: nothing is sent back, and it is asked on the works that have the turn now.
     h.hands_in(b, &[("precheck_run", Some("green"))]);
-    let now = format!("Check {} on {a} at another.", head(b));
+    let now = format!("Check {} on {a} at another from 1.", head(b));
     assert_eq!(requests(&h, b), [run(b, &[a]), run(b, &[]), now]);
 }
 
@@ -347,7 +483,7 @@ fn a_run_replaced_before_its_result_is_asked_again() {
     let (mut h, [a, b]) = due(1);
     moves(&mut h, a, "another");
     moves(&mut h, a, &head(a));
-    let other = format!("Check {} on {a} at another.", head(b));
+    let other = format!("Check {} on {a} at another from 1.", head(b));
     assert_eq!(requests(&h, b), [run(b, &[a]), other, run(b, &[a])]);
 }
 
@@ -378,7 +514,7 @@ fn a_work_outside_the_running_scope_is_not_asked() {
     declare(&mut h, 1, false);
     h.outside("main", "Main is at 2.");
     assert_eq!(requests(&h, b), Vec::<String>::new());
-    assert_eq!(requests(&h, c), [run(c, &[a])]);
+    assert_eq!(requests(&h, c), [run_from(c, &[a], 2)]);
 }
 
 /// The work's check does not pass it, and the work waits for main to move.
@@ -421,7 +557,7 @@ fn a_work_given_the_turn_on_the_list_it_has_waits_for_no_check_before_it() {
     };
     at(&h, next, "before");
     let asked = requests(&h, next);
-    assert_eq!(asked.last(), Some(&run(next, &[first])), "{asked:?}");
+    assert_eq!(asked.last(), Some(&run_from(next, &[first], 2)), "{asked:?}");
     held_for_main(&mut h, first);
     // The next has the turn, on the list it had.
     assert_eq!(lists(&h, next), [listed(&[next])]);

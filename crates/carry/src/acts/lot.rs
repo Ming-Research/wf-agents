@@ -15,6 +15,7 @@
 //! round that asks for it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use decide::BlockId;
@@ -135,6 +136,15 @@ impl Lots {
     }
 }
 
+/// The flag the whole check of the lot's last commit sets as it fails: the round's stop is given it, to set, and the
+/// round reads it. The rounds of one lot's check hold the same one; a work in no lot has one of its own.
+pub(crate) fn failed_whole(in_lot: Option<&InLot>, stop: &mut Stop) -> Arc<AtomicBool> {
+    // default: a work in no lot shares the failure with no other round.
+    let failed = in_lot.map_or_else(Arc::default, |lot| lot.gather.failed_whole.clone());
+    stop.tells_failed(failed.clone());
+    failed
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // default: what is kept stays whole whatever panicked while it was held: each change is one assignment.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -145,6 +155,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Gather {
     state: Mutex<State>,
     changed: Notify,
+    /// Set once the whole check of the lot's last commit failed, before the search for the work that fails it.
+    pub(crate) failed_whole: Arc<AtomicBool>,
 }
 
 /// What the rounds of a lot have come to, by each work's place in the list, the first being 0.

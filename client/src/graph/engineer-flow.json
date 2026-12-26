@@ -2596,7 +2596,7 @@
           "tests": []
         },
         "values": null,
-        "what": "That this waiting work is to be checked on top of the works checked now, or sent back on what that found; empty where neither holds.",
+        "what": "That this waiting work is to be checked on top of the works checked now, sent back on what that found, or checked by following that run; empty where none holds.",
         "writes": [
           [
             "run",
@@ -2615,6 +2615,63 @@
               },
               {
                 "name": "base",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", on main at "
+              },
+              {
+                "name": "main",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "."
+              }
+            ]
+          ],
+          [
+            "follow",
+            [
+              {
+                "piece": "text",
+                "text": "Follow run "
+              },
+              {
+                "name": "run",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", asked at "
+              },
+              {
+                "name": "at",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", of the check of "
+              },
+              {
+                "name": "head",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " on top of "
+              },
+              {
+                "name": "base",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", on main at "
+              },
+              {
+                "name": "main",
                 "piece": "slot"
               },
               {

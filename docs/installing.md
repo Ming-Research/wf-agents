@@ -525,6 +525,10 @@ failure since is still waited for and judged, and nothing it comes to passes the
 held by that first judging, nothing is cancelled. A reading of main's head and the check of a waiting work before its
 turn run to their end, and so does a step of the search that runs what failed alone, unless the search ends without it.
 
+A check stopped because its lot's list now names other works cancels the runs of the whole check it asked for, and so
+does one that fails its work on a followed run. One stopped for any other reason, as by an engine that stops, keeps them
+for the round given again.
+
 The works before it in the list land without being checked again where the whole check passes the last of their
 commits. On GitHub the engine asks for that check only where full workflows failed the lot's last commit, so that the
 search ran them on that commit, and each other full workflow took less on the lot's last commit than the longest of
@@ -625,9 +629,19 @@ Each name must also be in `ci.full.workflows`, and `precheck_most` is required a
 the engine makes throw-away commits of the lot's works and of one waiting work on top, and runs the named workflows on
 the last, judged as the check of a lot of one work is. A work that fails is sent back with what failed, once the works
 beneath it have landed. Where they do not land, it is run again on main alone, and sent back only if it fails there too.
-A failure main has as well sends nothing back. A work whose turn comes while its run goes on is checked as usual and the
-run is cancelled. A pass lets no work skip its check. Each lot checked costs at most one run of each named workflow for
-each waiting work, more where a failed job is run again.
+A failure main has as well sends nothing back. A pass lets no work skip its check. Each lot checked costs at most one
+run of each named workflow for each waiting work, more where a failed job is run again.
+
+A work may take the turn while its run goes on. Where the works beneath it have landed with the heads it was checked
+on, or it was checked on main alone, the run is not cancelled: the check of the work follows it, reading the same runs
+and asking for no first run again. Where the followed run fails before the whole check of the lot's last commit does,
+the work is sent back and the others are checked again in a new list. Where the whole check fails first, the search for
+the work that fails decides, and where the work lands the followed runs are cancelled. A followed run counts among the
+`precheck_most` checked at once. Where the works beneath have not landed, the run is cancelled and the work is checked
+as usual. On a local repository nothing is followed.
+
+The commits of a run are made on the head of main the engine read since the last work of the project landed, so no run
+is asked before that read.
 
 ### The runs a lot's check was judged by
 
