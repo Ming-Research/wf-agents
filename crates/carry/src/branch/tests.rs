@@ -886,7 +886,7 @@ async fn the_reason_of_an_expected_value_given_last_is_listed_where_runs_returne
         kept([("data/a.txt".to_string(), explained)].into(), BTreeMap::new())
     })
     .await;
-    assert_eq!(text, "`data/a.txt` (+1 −1 words): Third.");
+    assert_eq!(text, "`data/a.txt`: Third.");
 }
 
 // The same of a protected file's reason.
@@ -901,7 +901,110 @@ async fn the_reason_of_a_protected_file_given_last_is_listed_where_runs_returned
         kept(BTreeMap::new(), [("AGENTS.md".to_string(), reasoned)].into())
     })
     .await;
-    assert_eq!(text, "`AGENTS.md` (+1 −1 words): Third.");
+    assert_eq!(text, "`AGENTS.md`: Third.");
+}
+
+/// A repository whose main holds `data/a.txt` with this text, and the work started on it.
+async fn work_on_a_file(text: &str) -> (Repo, Place) {
+    let repo = Repo::new("true");
+    std::fs::create_dir_all(repo.project.repo.join("data")).expect("the directory is made");
+    commit(&repo.project.repo, "data/a.txt", text);
+    let place = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap()
+        .place;
+    (repo, place)
+}
+
+/// A work whose first run returned the reason `why` for its change of `data/a.txt` as it is at `head`.
+async fn reasoned_at(repo: &Repo, place: &Place, head: &str, why: &str) -> Work {
+    let base = run(&repo.project.repo, &["rev-parse", "main"]);
+    let change = crate::file_changes::change(place, &base, head, &["data/a.txt".to_string()])
+        .await
+        .unwrap();
+    let explained = work::Explained {
+        why: why.to_string(),
+        told: serde_json::to_string(&change.files[0].told).unwrap(),
+        worktree: None,
+    };
+    let mut work = Work::default();
+    let back = kept([("data/a.txt".to_string(), explained)].into(), BTreeMap::new());
+    crate::reasons::tests::came_back(&mut work, RunId(1), back);
+    work
+}
+
+/// The entries of the lists written for `head` from the work's returns, each list read as the head is new.
+async fn listed_at(place: &Place, work: &Work, head: &str) -> Vec<(BlockId, String)> {
+    let mut lists = crate::reasons::Lists::of(&crate::reasons::tests::flow(), work, crate::reasons::tests::paths());
+    lists.read(place, "refs/heads/main", head, true).await.unwrap()
+}
+
+/// The text of the list of expected values among those written, where it is written.
+fn expected_text(new: &[(BlockId, String)]) -> Option<&str> {
+    (new.iter())
+        .find(|(block, _)| *block == BlockId::from("expected_files"))
+        .map(|(_, text)| text.as_str())
+}
+
+/// Whether the list of expected values gives `why` as the reason of `data/a.txt`. It does not say what else the line
+/// says of the file, so that the test is about the reason listed, not the words the line is written with.
+fn gives_reason(new: &[(BlockId, String)], why: &str) -> bool {
+    expected_text(new).is_some_and(|text| text.starts_with("`data/a.txt`") && text.ends_with(&format!(": {why}")))
+}
+
+// A change that also makes the file executable is another change: the reason given to the change of its contents alone
+// does not stand for it, so the file is listed with no reason. Fails where a listed file's reason is taken from an entry
+// of the same two blobs, which a change of the mode leaves as they were.
+#[tokio::test]
+async fn a_mode_change_added_to_a_reasoned_change_is_not_given_its_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    let (repo, place) = work_on_a_file("one\n").await;
+    let edited = commit(&place.dir, "data/a.txt", "two\n");
+    let work = reasoned_at(&repo, &place, &edited, "First.").await;
+    let at_edit = listed_at(&place, &work, &edited).await;
+    assert!(gives_reason(&at_edit, "First."), "{at_edit:?}");
+
+    std::fs::set_permissions(place.dir.join("data/a.txt"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    run(&place.dir, &["add", "data/a.txt"]);
+    run(&place.dir, &["commit", "-q", "-m", "Make the file executable"]);
+    let head = run(&place.dir, &["rev-parse", "HEAD"]);
+    let new = listed_at(&place, &work, &head).await;
+    assert_eq!(
+        expected_text(&new),
+        None,
+        "the mode is a change of its own, with no reason: {new:?}"
+    );
+}
+
+// The same line changed at another place is another change: a reason is told by its lines and by the content the file
+// ends with, so the reason of the first line does not stand for the last, though both tell the same lines. Passes on
+// main and here: it guards against a reason told by its lines alone.
+#[tokio::test]
+async fn a_reason_for_one_line_changed_is_not_given_to_the_same_line_changed_at_another_place() {
+    let (repo, place) = work_on_a_file("b\nx\nb\n").await;
+    let first = commit(&place.dir, "data/a.txt", "c\nx\nb\n");
+    let work = reasoned_at(&repo, &place, &first, "First.").await;
+    let at_first = listed_at(&place, &work, &first).await;
+    assert!(gives_reason(&at_first, "First."), "{at_first:?}");
+
+    let second = commit(&place.dir, "data/a.txt", "b\nx\nc\n");
+    let new = listed_at(&place, &work, &second).await;
+    assert_eq!(expected_text(&new), None, "the last line is another change: {new:?}");
+}
+
+// A change of the mode alone is a change of its own, listed with the reason given to it. Its two blobs are the same, so
+// only the mode lines of its diff tell it. Passes on main and here: a change whose blobs are equal must still be listed.
+#[tokio::test]
+async fn a_change_of_the_mode_alone_is_listed_with_the_reason_given_to_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let (repo, place) = work_on_a_file("one\n").await;
+    std::fs::set_permissions(place.dir.join("data/a.txt"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    run(&place.dir, &["add", "data/a.txt"]);
+    run(&place.dir, &["commit", "-q", "-m", "Make the file executable"]);
+    let head = run(&place.dir, &["rev-parse", "HEAD"]);
+    let work = reasoned_at(&repo, &place, &head, "Mode.").await;
+    let new = listed_at(&place, &work, &head).await;
+    assert!(gives_reason(&new, "Mode."), "{new:?}");
 }
 
 // The read that hands in what a round committed finds the tree of all the branch holds, which the limit of calls judges a

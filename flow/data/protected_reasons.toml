@@ -2,13 +2,12 @@
 # the latest: each protected file the work changes (`[protected]` of the project's declaration) with why the work says
 # the change is needed. A corrected reason can run the code review and the merge check without a new head. The engine
 # compares the recorded reasons and their changes, and never reads a reason back from the displayed text.
-what = "Each protected file that the work changes, with how many words the change adds and removes and why the work says the change is needed. The change itself is in the whole change of `head`."
+what = "Each protected file that the work changes, and why the work says the change is needed. The change itself is in the whole change of `head`."
 from = "protected_reasons"
 
-# What the engine writes, each text filled in a run. A file fills `{path}`, `{added}` and `{removed}` (how many words its
-# change adds and removes) and `{why}` (the work's reason, in its agent's words, or `no_reason`); the files are joined by
-# a blank line.
+# What the engine writes, each text filled in a run. A file fills `{path}` and `{why}` (the work's reason, in its agent's
+# words, or `no_reason`); the files are joined by a blank line.
 [writes]
-file = "`{path}` (+{added} −{removed} words): {why}"
+file = "`{path}`: {why}"
 none = "The work changes no protected file."
 no_reason = "No reason was given for this change."

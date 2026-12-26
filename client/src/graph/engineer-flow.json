@@ -1606,7 +1606,7 @@
           "tests": []
         },
         "values": null,
-        "what": "Each file of the project's expected values (the data its tests expect) that the work changes, with how many words the change adds and removes and why the work says the new value is what the code should give. The change itself is in the whole change of `head`.",
+        "what": "Each file of the project's expected values (the data its tests expect) that the work changes, and why the work says the new value is what the code should give. The change itself is in the whole change of `head`.",
         "writes": [
           [
             "file",
@@ -1621,23 +1621,7 @@
               },
               {
                 "piece": "text",
-                "text": "` (+"
-              },
-              {
-                "name": "added",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " −"
-              },
-              {
-                "name": "removed",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " words): "
+                "text": "`: "
               },
               {
                 "name": "why",
@@ -2784,7 +2768,7 @@
           "tests": []
         },
         "values": null,
-        "what": "Each protected file that the work changes, with how many words the change adds and removes and why the work says the change is needed. The change itself is in the whole change of `head`.",
+        "what": "Each protected file that the work changes, and why the work says the change is needed. The change itself is in the whole change of `head`.",
         "writes": [
           [
             "file",
@@ -2799,23 +2783,7 @@
               },
               {
                 "piece": "text",
-                "text": "` (+"
-              },
-              {
-                "name": "added",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " −"
-              },
-              {
-                "name": "removed",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " words): "
+                "text": "`: "
               },
               {
                 "name": "why",

@@ -575,7 +575,7 @@ async fn a_corrected_reason_of_a_protected_file_is_kept_with_its_return_and_give
         Some("The corrected reason.")
     );
     real.take(result);
-    let said = "`AGENTS.md` (+5 −0 words): The corrected reason.";
+    let said = "`AGENTS.md`: The corrected reason.";
     let shows = |c: &Call| c.of("Review") && c.stdin.contains(said);
     real.until(|real| real.calls().iter().any(shows) || real.failures > 0 || real.holds > 0)
         .await;

@@ -2326,7 +2326,7 @@ async fn explaining(repo: &Repo, head: &str) -> work::Back {
     }
 }
 
-const LISTED_EXPECTED: &str = "`data/a.txt` (+1 −1 words): The plan says two.";
+const LISTED_EXPECTED: &str = "`data/a.txt`: The plan says two.";
 
 // The reason of an expected value, listed by the check's own first read: the check and the merge wait for the review.
 // Fails where only the head is compared with what the judges consumed.
@@ -2379,10 +2379,7 @@ async fn a_protected_change_with_no_reason_is_listed_and_reviewed_once_the_owner
         write_outside(&mut kept, "code", "Says two.");
         kept
     };
-    let list = (
-        "protected_reasons",
-        "`AGENTS.md` (+1 −1 words): No reason was given for this change.",
-    );
+    let list = ("protected_reasons", "`AGENTS.md`: No reason was given for this change.");
     let Done::HandsIn(came) = held_until_reviewed(&repo, kept, &head, list).await else {
         panic!("the check hands nothing in");
     };
@@ -2487,7 +2484,7 @@ async fn a_lot_does_not_land_while_an_earlier_work_of_it_has_a_reason_the_review
         );
         let list = [(
             "expected_files".to_string(),
-            "`data/a.txt` (+1 −1 words): The plan says two.".to_string(),
+            "`data/a.txt`: The plan says two.".to_string(),
         )];
         merge(lot_round(WORK, reviewed_lists(kept.clone(), &list), &first, &main)).await
     };
@@ -2525,7 +2522,7 @@ async fn a_work_that_passed_before_the_protected_list_gets_none_at_a_head_that_i
     crate::reasons::tests::came_back(&mut kept, RunId(8), Arc::new(explaining(&repo, &head).await));
     let list = [(
         "expected_files".to_string(),
-        "`data/a.txt` (+1 −1 words): The plan says two.".to_string(),
+        "`data/a.txt`: The plan says two.".to_string(),
     )];
     let mut kept = reviewed_lists(kept, &list);
     passed_check(&mut kept, &head, &main);

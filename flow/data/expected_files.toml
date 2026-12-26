@@ -3,11 +3,11 @@
 # declaration), with the reason the work gave for the change. It holds no change: whoever reads it reads a file's change
 # with git from the head it describes. A correction can run the test review and the merge check without a new head.
 # The engine compares the recorded reasons and their changes, and never reads a reason back from the displayed text.
-what = "Each file of the project's expected values (the data its tests expect) that the work changes, with how many words the change adds and removes and why the work says the new value is what the code should give. The change itself is in the whole change of `head`."
+what = "Each file of the project's expected values (the data its tests expect) that the work changes, and why the work says the new value is what the code should give. The change itself is in the whole change of `head`."
 from = "expected_files"
 
-# What the engine writes, each text filled in a run. A file fills `{path}`, `{added}` and `{removed}` (how many words its
-# change adds and removes) and `{why}` (the work's reason, in its agent's words); the files are joined by a blank line.
+# What the engine writes, each text filled in a run. A file fills `{path}` and `{why}` (the work's reason, in its agent's
+# words); the files are joined by a blank line.
 [writes]
-file = "`{path}` (+{added} −{removed} words): {why}"
+file = "`{path}`: {why}"
 none = "The work changes no file of the project's expected values."

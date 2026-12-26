@@ -717,11 +717,14 @@ fn compiled(on: On) -> Compiled {
         *review = format!("reads = [\"head\"]\n{review}").replacen(kinds, "[kinds]\nhead = \"last_and_latest\"\n", 1);
     }
     if let On::Expected | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
-        let words = "file = \"{path} (+{added} -{removed} words): {why}\"\nnone = \"none\"\n";
+        // The writes are the product's, so the test is sent the texts the engine is.
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/expected_files.toml");
+        let product = std::fs::read_to_string(data).expect("the file of a datum is read");
+        let (_, writes) = product.split_once("[writes]").expect("the datum writes its texts");
         source.files.insert(
             "blocks/expected_files.toml".to_string(),
             format!(
-                "from = \"{}\"\nshown = true\n\n[writes]\n{words}",
+                "from = \"{}\"\nshown = true\n\n[writes]{writes}",
                 driver::EXPECTED_FILES
             ),
         );

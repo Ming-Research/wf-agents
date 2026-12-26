@@ -52,7 +52,7 @@ async fn a_build_that_changes_an_expected_value_is_sent_back_until_it_says_why_a
         .filter(|((block, _), _)| block.as_str() == "expected_files")
         .map(|(_, content)| content.read().expect("the text is held"))
         .collect();
-    let line = format!("{EXPECTED_FILE} (+3 -0 words): The plan says the new value.");
+    let line = format!("`{EXPECTED_FILE}`: The plan says the new value.");
     assert_eq!(said, [std::sync::Arc::from(line.as_str())]);
 }
 
@@ -116,6 +116,6 @@ async fn a_reason_given_in_a_return_sent_back_for_something_else_stands_in_the_r
         .filter(|((block, _), _)| block.as_str() == "expected_files")
         .map(|(_, content)| content.read().expect("the text is held"))
         .collect();
-    let line = format!("{EXPECTED_FILE} (+3 -0 words): The plan says the new value.");
+    let line = format!("`{EXPECTED_FILE}`: The plan says the new value.");
     assert_eq!(said, [std::sync::Arc::from(line.as_str())]);
 }

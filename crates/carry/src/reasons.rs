@@ -233,13 +233,7 @@ impl Lists {
                     None => return Ok(None),
                 },
             };
-            let (added, removed) = (file.added.to_string(), file.removed.to_string());
-            let places = [
-                ("path", file.path.as_str()),
-                ("added", added.as_str()),
-                ("removed", removed.as_str()),
-                ("why", why.as_str()),
-            ];
+            let places = [("path", file.path.as_str()), ("why", why.as_str())];
             shown.push(fill(list.texts.must("file"), &places));
         }
         Ok(Some(match shown.is_empty() {
@@ -272,42 +266,19 @@ fn add_protected(into: &mut BTreeMap<String, Vec<Entry>>, from: &BTreeMap<String
     }
 }
 
-/// The reason of the latest entry with one that is of the file's change as it is, and the file's change. The file's diff
-/// is read only where no entry of the same two contents holds how many words the change adds and removes.
+/// The reason of the latest entry with one that is of the file's change as it is, and the file's change.
 async fn matched(
     entries: &[Entry],
     place: &Place,
     (base, head): (&str, &str),
     (path, (from, to)): (&str, (String, String)),
 ) -> Result<(Option<String>, File), String> {
-    let mut read: Option<File> = None;
-    for entry in entries.iter().filter(|e| e.why.is_some()) {
-        let same = entry.told.from == from && entry.told.to == to;
-        if let (true, None, Some((added, removed))) = (same, &read, entry.told.words) {
-            let file = File {
-                path: path.to_string(),
-                told: entry.told.clone(),
-                added,
-                removed,
-                diff: String::new(),
-                carried: Vec::new(),
-            };
-            return Ok((entry.why.clone(), file));
-        }
-        if read.is_none() {
-            read = Some(file_changes::file(place, base, head, path, (&from, &to)).await?);
-        }
-        if let Some(file) = &read
-            && entry.told.is(&file.told)
-        {
-            return Ok((entry.why.clone(), file.clone()));
-        }
-    }
-    let file = match read {
-        Some(file) => file,
-        None => file_changes::file(place, base, head, path, (&from, &to)).await?,
-    };
-    Ok((None, file))
+    // The diff is read for each file: the same blobs can differ in their mode, which only the diff tells.
+    let file = file_changes::file(place, base, head, path, (&from, &to)).await?;
+    let why = (entries.iter())
+        .filter(|entry| entry.why.is_some() && entry.told.is(&file.told))
+        .find_map(|entry| entry.why.clone());
+    Ok((why, file))
 }
 
 #[cfg(test)]
@@ -437,6 +408,42 @@ protected_reasons = "latest"
         &found.unwrap_or_else(|| panic!("no version of {block}: {new:?}")).1
     }
 
+    // A telling a record kept with its word counts, from before they were dropped, still gives its reason to its change.
+    #[tokio::test]
+    async fn a_telling_kept_with_its_word_counts_still_gives_its_reason_to_its_change() {
+        let (_repo, place) = started().await;
+        let head = commits(&place.dir, "data/a.txt", "two\n");
+        let told = told_at(&place, &head, "data/a.txt").await;
+        let kept = told.replacen('{', "{\"words\":[1,2],", 1);
+        let mut lists = Lists::of(&flow(), &Work::default(), paths());
+        lists.add(&explained("First.", &kept), &BTreeMap::new());
+        let new = read(&mut lists, &place, &head, true).await;
+        assert_eq!(text(&new, "expected_files"), "`data/a.txt`: First.");
+    }
+
+    // The same contents at both ends of a change are not the same change when the file's mode differs: the reason of
+    // the change that makes the file executable does not stand for the change of its contents alone. Fails where the
+    // list is told by the blobs of the two ends, which carry no mode.
+    #[tokio::test]
+    async fn a_change_of_the_same_contents_is_not_given_the_reason_of_a_change_of_their_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_repo, place) = started().await;
+        let file = place.dir.join("data/a.txt");
+        std::fs::write(&file, "two\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        run(&place.dir, &["add", "data/a.txt"]);
+        run(&place.dir, &["commit", "-q", "-m", "Make the file executable"]);
+        let moded = run(&place.dir, &["rev-parse", "HEAD"]);
+        let told = told_at(&place, &moded, "data/a.txt").await;
+        let mut lists = Lists::of(&flow(), &Work::default(), paths());
+        lists.add(&explained("First.", &told), &BTreeMap::new());
+        // Another head has the same contents, and the file's mode as main has it: the same blobs, another change.
+        run(&place.dir, &["checkout", "-q", "--detach", "main"]);
+        let head = commits(&place.dir, "data/a.txt", "two\n");
+        let new = read(&mut lists, &place, &head, true).await;
+        assert_eq!(new, Vec::new(), "the change has no reason of its own: {new:?}");
+    }
+
     // A temporary file is never asked about, so nothing but a return says why of it: the reason it gives at the round's
     // end is listed, and with none the list is written all the same and says so.
     #[tokio::test]
@@ -476,8 +483,8 @@ protected_reasons = "latest"
             let [text] = protected[..] else {
                 panic!("one list names the file: {written:?}");
             };
-            assert!(text.starts_with(&format!("`{trial}` (+")), "{text}");
-            assert!(text.ends_with(&format!("): {listed}")), "{text}");
+            assert!(text.starts_with(&format!("`{trial}`: ")), "{text}");
+            assert!(text.ends_with(&format!(": {listed}")), "{text}");
         }
     }
 
@@ -497,7 +504,7 @@ protected_reasons = "latest"
             1,
             "no file of the protected paths is changed, and nothing was said of one: {new:?}"
         );
-        assert_eq!(text(&new, "expected_files"), "`data/a.txt` (+1 −1 words): First.");
+        assert_eq!(text(&new, "expected_files"), "`data/a.txt`: First.");
         assert_eq!(read(&mut lists, &place, &head, false).await, Vec::new());
         lists.add(&explained("First.", &told), &BTreeMap::new());
         assert_eq!(
@@ -507,7 +514,7 @@ protected_reasons = "latest"
         );
         lists.add(&explained("Second.", &told), &BTreeMap::new());
         let new = read(&mut lists, &place, &head, false).await;
-        assert_eq!(text(&new, "expected_files"), "`data/a.txt` (+1 −1 words): Second.");
+        assert_eq!(text(&new, "expected_files"), "`data/a.txt`: Second.");
 
         let again = commits(&place.dir, "data/a.txt", "three\n");
         assert_eq!(
@@ -518,7 +525,7 @@ protected_reasons = "latest"
         let told = told_at(&place, &again, "data/a.txt").await;
         lists.add(&explained("Third.", &told), &BTreeMap::new());
         let new = read(&mut lists, &place, &again, false).await;
-        assert_eq!(text(&new, "expected_files"), "`data/a.txt` (+1 −1 words): Third.");
+        assert_eq!(text(&new, "expected_files"), "`data/a.txt`: Third.");
 
         run(&place.dir, &["checkout", "-q", "main", "--", "data/a.txt"]);
         run(&place.dir, &["commit", "-q", "-m", "Take the change back"]);
@@ -556,7 +563,7 @@ protected_reasons = "latest"
         let told = told_at(&place, &again, file).await;
         give(&mut lists, "Second.", &told);
         let new = read(&mut lists, &place, &again, false).await;
-        assert_eq!(text(&new, block), format!("`{file}` (+1 −1 words): Second."));
+        assert_eq!(text(&new, block), format!("`{file}`: Second."));
         assert_eq!(read(&mut lists, &place, &again, false).await, Vec::new());
 
         run(&place.dir, &["checkout", "-q", "main", "--", file]);
@@ -577,9 +584,9 @@ protected_reasons = "latest"
         taken_up_again("AGENTS.md", "protected_reasons").await;
     }
 
-    // A deleted file of the expected values is a change, listed with the words it takes away.
+    // A deleted file of the expected values is a change, listed with its reason.
     #[tokio::test]
-    async fn a_deleted_file_is_listed_with_the_words_it_takes_away() {
+    async fn a_deleted_file_is_listed_with_its_reason() {
         let (_repo, place) = started().await;
         run(&place.dir, &["rm", "-q", "data/a.txt"]);
         run(&place.dir, &["commit", "-q", "-m", "Delete the value"]);
@@ -588,13 +595,13 @@ protected_reasons = "latest"
         let mut lists = Lists::of(&flow(), &Work::default(), paths());
         lists.add(&explained("Gone.", &told), &BTreeMap::new());
         let new = read(&mut lists, &place, &head, true).await;
-        assert_eq!(text(&new, "expected_files"), "`data/a.txt` (+0 −1 words): Gone.");
+        assert_eq!(text(&new, "expected_files"), "`data/a.txt`: Gone.");
     }
 
     // Git is started for a list only where there is something to compare: none where the project declares no paths, or
     // the head is not new and nothing is kept; the main the head holds and one raw diff for each kind that has a
-    // version or an entry where the files are unchanged, and at a new head the other kind's too, with the file's diff
-    // besides where its content is another.
+    // version or an entry where the files are unchanged, and at a new head the other kind's too, with the diff of each
+    // changed file besides.
     #[tokio::test]
     async fn the_lists_start_git_only_where_there_is_something_to_compare() {
         let (repo, place) = started().await;
@@ -614,7 +621,7 @@ protected_reasons = "latest"
         lists.add(&explained("Why.", &told), &BTreeMap::new());
         read(&mut lists, &place, &head, true).await;
         let (_, starts) = git::tests::starts::counted(&repo, read(&mut lists, &place, &head, false)).await;
-        git::tests::starts::made(&starts, &[("git read", 2)]);
+        git::tests::starts::made(&starts, &[("git read", 3)]);
 
         let again = commits(&place.dir, "data/a.txt", "three\n");
         let (_, starts) = git::tests::starts::counted(&repo, read(&mut lists, &place, &again, true)).await;
@@ -652,7 +659,7 @@ protected_reasons = "latest"
         );
         lists.add(&BTreeMap::new(), &reasoned(Some("Needed."), &told));
         let new = read(&mut lists, &place, &head, false).await;
-        assert_eq!(text(&new, "protected_reasons"), "`AGENTS.md` (+1 −1 words): Needed.");
+        assert_eq!(text(&new, "protected_reasons"), "`AGENTS.md`: Needed.");
     }
 
     // A list written before is the one compared with: the records' latest version of it, and the reasons their returns
@@ -665,15 +672,14 @@ protected_reasons = "latest"
         let block = BlockId::from("expected_files");
         let mut work = Work::default();
         work.records.push_written(written());
-        work.contents
-            .insert((block, Seq(2)), "`data/a.txt` (+1 −1 words): First.".into());
+        work.contents.insert((block, Seq(2)), "`data/a.txt`: First.".into());
         came_back(&mut work, decide::RunId(1), returned(explained("First.", &told)));
         let mut lists = Lists::of(&flow(), &work, paths());
         assert_eq!(read(&mut lists, &place, &head, false).await, Vec::new());
         came_back(&mut work, decide::RunId(2), returned(explained("Second.", &told)));
         let mut lists = Lists::of(&flow(), &work, paths());
         let new = read(&mut lists, &place, &head, false).await;
-        assert_eq!(text(&new, "expected_files"), "`data/a.txt` (+1 −1 words): Second.");
+        assert_eq!(text(&new, "expected_files"), "`data/a.txt`: Second.");
     }
 
     /// Keeps the return as the next round of the run to come back, as the engine records it.

@@ -493,7 +493,8 @@ fn asked(
             // default: a file with no reason is shown with the engine's own words for none (`no_reason`), not as
             // explained.
             let why = reasons.get(&file.path).unwrap_or(&words.no_reason);
-            let (added, removed) = (file.added.to_string(), file.removed.to_string());
+            let (added, removed) = file.words();
+            let (added, removed) = (added.to_string(), removed.to_string());
             let places = [
                 ("path", file.path.as_str()),
                 ("added", added.as_str()),
@@ -1490,9 +1491,9 @@ pub(crate) mod tests {
             lists.add(&Default::default(), &later.reasons);
             let listed = lists.read(&place, "refs/heads/main", &head, true).await.unwrap();
             assert!(
-                (listed.iter()).any(
-                    |(_, text)| text.ends_with("words): The guide must say it.") && text.starts_with("`AGENTS.md`")
-                ),
+                listed
+                    .iter()
+                    .any(|(_, text)| text == "`AGENTS.md`: The guide must say it."),
                 "{listed:?}"
             );
         }
@@ -1612,7 +1613,7 @@ pub(crate) mod tests {
         let kept = listed(asked_with(told, None)).await;
         assert_eq!(
             kept.first().map(|(_, text)| text.as_str()),
-            Some("`AGENTS.md` (+1 −0 words): The owner was told this.")
+            Some("`AGENTS.md`: The owner was told this.")
         );
         // A correction after the yes is kept with the change the owner approved.
         let approved = asked_with(asked.clone(), Some(merges));
@@ -1626,10 +1627,7 @@ pub(crate) mod tests {
         assert_eq!(listed(asked_with(asked.clone(), None)).await, Vec::new());
         let written = listed(asked_with(asked, Some(merges))).await;
         assert_eq!(written.len(), 1, "{written:?}");
-        assert_eq!(
-            written[0].1,
-            "`AGENTS.md` (+1 −0 words): No reason was given for this change."
-        );
+        assert_eq!(written[0].1, "`AGENTS.md`: No reason was given for this change.");
     }
 
     // Main changing the line next to the work's change makes a conflict the work resolves: the change is asked about

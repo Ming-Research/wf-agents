@@ -47,14 +47,9 @@ pub(crate) struct Told {
     pub(crate) to: String,
     /// The digest of the lines it removes and adds ([`told`]).
     pub(crate) lines: String,
-    /// How many words those lines add and remove: kept so that a list of files is written again with no diff read;
-    /// none in a change told before they were kept.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) words: Option<(usize, usize)>,
 }
 
-/// Two tellings are equal where they tell the same contents and lines: how many words those hold follows from them,
-/// and a telling kept before it was counted holds none.
+/// Two tellings are equal where they tell the same contents and lines.
 impl PartialEq for Told {
     fn eq(&self, other: &Told) -> bool {
         self.from == other.from && self.to == other.to && self.lines == other.lines
@@ -105,9 +100,6 @@ pub(crate) struct File {
     pub(crate) path: String,
     /// Its change, told from any other.
     pub(crate) told: Told,
-    /// How many words the lines its change adds hold, and those it removes.
-    pub(crate) added: usize,
-    pub(crate) removed: usize,
     /// Its change, as text.
     pub(crate) diff: String,
     /// The earlier tellings of the file that are this change on main's file as it is now, filled by the look that
@@ -128,27 +120,34 @@ impl File {
         if lines.is_empty() {
             return Err(format!("git shows nothing of the change of {path}"));
         }
-        let words = |sign: u8| -> usize {
-            (lines.iter())
-                .filter_map(|line| line.strip_prefix(&[sign]))
-                .map(|line| service::word_count(&String::from_utf8_lossy(line)))
-                .sum()
-        };
-        let (added, removed) = (words(b'+'), words(b'-'));
         Ok(File {
             path: path.to_string(),
             told: Told {
                 from: from.to_string(),
                 to: to.to_string(),
                 lines: work::digest_bytes(&lines.join(&b'\n')),
-                words: Some((added, removed)),
             },
-            added,
-            removed,
             diff: String::from_utf8_lossy(diff).trim_end().to_string(),
             carried: Vec::new(),
         })
     }
+
+    /// How many words the lines its change adds and removes hold, as (added, removed), counted from its diff.
+    pub(crate) fn words(&self) -> (usize, usize) {
+        word_counts(self.diff.as_bytes())
+    }
+}
+
+/// How many words the lines of a diff that tell its change add and remove, as (added, removed).
+fn word_counts(diff: &[u8]) -> (usize, usize) {
+    let lines = told(diff);
+    let words = |sign: u8| -> usize {
+        (lines.iter())
+            .filter_map(|line| line.strip_prefix(&[sign]))
+            .map(|line| service::word_count(&String::from_utf8_lossy(line)))
+            .sum()
+    };
+    (words(b'+'), words(b'-'))
 }
 
 /// The work's own change under the paths a look is given, between where it left main and its head.

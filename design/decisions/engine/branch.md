@@ -21,3 +21,7 @@ As a tests-only round of a work not cancelled ends, the engine puts back what it
 ### decision lock-commits-take-turns-with-testing-rounds
 The lock step and a tests-only round of one work take turns, so a commit of lock files is never taken for that round's change.
 - rejected: an agent proposed running both at once, the engine keeping each lock commit it makes and leaving it out when it takes changes back; the architect rejected it for the owner, because it needs a new kind of record kept for good and an exception to the rule for taking back.
+
+### decision a-listed-file-is-told-by-its-diff
+A listed file's reason is the one of the entry whose telling is the same change: the same lines, and, where main's file is as it was, the same end content; the engine reads each listed file's diff.
+- replaced: A reason taken for a listed file from an entry with the same two blob ids as the file and kept word counts, with no diff read, was on main; the architect changed it for the owner, because a change of only a file's mode has the same blob ids, so only the diff tells it.

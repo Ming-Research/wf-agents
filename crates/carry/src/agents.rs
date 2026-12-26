@@ -5829,7 +5829,8 @@ mod tests {
         assert!(looking.unreviewed_lists(&flow, &work, &check));
 
         // A round that only reads was told the lists with its read, so its end starts git for nothing; a writing round's
-        // end compares them again, from the main the head holds and one raw diff of the expected values.
+        // end compares them again, from the main the head holds, one raw diff of the expected values and the diff of the
+        // file it lists.
         let mut came = Came::default();
         let end = looking.lists_handed_in(&place, true, &mut came);
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
@@ -5838,7 +5839,7 @@ mod tests {
         let end = looking.lists_handed_in(&place, false, &mut came);
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
         ended.unwrap();
-        crate::git::tests::starts::made(&starts, &[("git read", 2)]);
+        crate::git::tests::starts::made(&starts, &[("git read", 3)]);
         assert!(came.read.is_empty(), "the list says what it said");
     }
 
