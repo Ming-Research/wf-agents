@@ -565,23 +565,28 @@ values of 19 separate hours):
   has no such job: none of its jobs waits for another (`.github/workflows/fast.yml` has no `needs`). A request with a job
   cut off before it judged the code, as one GitHub cancels at its time limit, has no known run time: it is left out of
   every history of run times and past no line, while the seconds its jobs held a runner still count. When a request's
-  reading arrives, it is judged against the run times of the project's earlier requests, and the project's fast job
-  seconds of the hour it is in, on the machine, against the same hour's seconds of the earlier hours. Either past its
-  line adds one observation of the machine, of the kind `requests`, and `wait` lists it; the engine adds no second for
-  the machine while the latest is not handled. The hour is judged as it stands, so it can only be low, and a request
-  that is long in an hour that is not is judged on its own.
-- The observation says whether the hour had more requests or longer ones, the longest jobs, and the tests the requests
-  asked for, each with how many requests asked for it, from which works, and the median run time of the requests that asked
-  for it against those that did not. The tests are the ones the call named, read from the work's record of the call, and the
-  tests of the results where the call is not there. Of these at most `LISTED` (20) are named, with the number left out and
-  where to read the rest. Where no test of the project has a time in its results (Whitefoot's JUnit gives none: 0 of 5,630
-  rows), it says so, and the seconds named are the seconds of the requests.
+  reading arrives, it is judged against the run times of the project's earlier requests that named the same checks, and
+  the project's fast job seconds of the hour it is in, on the machine, against the same hour's seconds of the earlier
+  hours. Each past its line can add its own observation, of the project of the work, which `wait` lists: one that a
+  request ran long, and one that the project's fast checks took much of the machine in an hour, which is all an hour of
+  many requests of the usual weight is. The hour is judged as it stands, so it can only be low.
+- Each is said once per matter: a request by project, machine, the checks it named and its longest job; an hour by
+  project, machine and the job that took most of it. The jobs of a matrix, whose names differ only in a trailing ` (…)`,
+  are one job. What was said stands whether or not its observation was handled. It is said again when the value passes
+  the one left standing by as much as its line was past its median, when the hour's number of requests or their median
+  run is newly past its line, or when the matter has ended: 19 hours in a row with a request of its history (the same
+  checks for a request, any request of the project for an hour) had no value past the line it was judged by with that job
+  first. A further report names the earlier observation, the level it left standing and why.
+- A request's report gives its run time, its wait, the line, the checks it named and how many tests it named by name (or
+  that no call asked for it, and how many tests its results list) and its longest jobs. An hour's report gives the number of requests and works, whether there were more requests or longer ones, and the time by
+  job with the number of jobs and works. At most `LISTED` (20) jobs are listed, with the number left out and where to
+  read the rest.
 - The observation of a queue says why: for the machine's last hour, the seconds of the fast jobs of each project, of the
   full workflows and of the measurements' turns, each said against its own earlier hours as past its line, within it, or
   not judged for want of hours, so that more requests, heavier ones and other jobs can be told apart. It is worked out from the records when the queue is judged, not from
   what a reading kept, since a job that came after the last fast reading counts.
-- A request whose jobs name no machine (28 of Whitefoot's 1,224 recorded requests) is judged by neither rule, since an
-  observation is of a machine; the engine says nothing of it.
+- A request whose jobs name no machine (28 of Whitefoot's 1,224 recorded requests) is judged by neither rule, since a
+  report is of a machine; the engine says nothing of it.
 - The result of `run_tests` has one more paragraph after its head where the request ran past the project's line, or waited
   for a runner past the line the machine's queue observation uses; the paragraph says its seconds, the usual ones and,
   for each test the request named that earlier requests also asked for, the median run time of those requests. A request

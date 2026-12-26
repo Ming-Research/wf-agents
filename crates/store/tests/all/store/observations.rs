@@ -557,6 +557,79 @@ fn an_observation_that_says_a_machine_is_loaded_is_kept_once_for_its_machine_and
     assert_eq!(say(&mut store, "14900k", "requests", 20), Ok(Some(9)));
 }
 
+// What an observation of a project's fast requests said is kept with its project, machine, value judged, checks and job,
+// and the latest of them is read whether or not its observation was handled: the engine itself judges whether it still
+// stands. Any other project, machine, value, checks or job has its own. The engine reads each as its own, with the
+// project it names. Fails where one key reads another's, an earlier report is read for a later one, a handled report is
+// forgotten, or a number or line is not kept.
+#[test]
+fn what_an_observation_of_fast_requests_said_is_kept_for_its_key_alone() {
+    let (db, mut store, _) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let key = store::FastRequestKey {
+        project: "one".to_string(),
+        machine: "14900k".to_string(),
+        judged: store::FastValue::Request,
+        checks: "lint".to_string(),
+        job: "tests".to_string(),
+    };
+    let kept = store::FastRequestKept {
+        millis: 40_000,
+        line: 10_000,
+        usual: 9_000,
+        more: false,
+        heavier: true,
+    };
+    assert_eq!(store.fast_request_said(&key), Ok(None));
+    let new = adding("A request ran long.");
+    assert_eq!(store.add_fast_request_observation(&new, Time(2), &key, &kept), Ok(1));
+    let later = store::FastRequestKept {
+        millis: 50_000,
+        more: true,
+        heavier: false,
+        ..kept
+    };
+    assert_eq!(store.add_fast_request_observation(&new, Time(3), &key, &later), Ok(2));
+    assert_eq!(
+        observations.change("Handled.", &[(2, ObservationChange::Deleted)], Time(4)),
+        Ok(Ok(vec![true]))
+    );
+    let said = store::FastRequestSaid {
+        observation: 2,
+        at: Time(3),
+        kept: later,
+    };
+    assert_eq!(store.fast_request_said(&key), Ok(Some(said)));
+    for other in [
+        store::FastRequestKey {
+            project: "two".to_string(),
+            ..key.clone()
+        },
+        store::FastRequestKey {
+            machine: "vps".to_string(),
+            ..key.clone()
+        },
+        store::FastRequestKey {
+            judged: store::FastValue::Hour,
+            ..key.clone()
+        },
+        store::FastRequestKey {
+            checks: String::new(),
+            ..key.clone()
+        },
+        store::FastRequestKey {
+            job: "proof".to_string(),
+            ..key.clone()
+        },
+    ] {
+        assert_eq!(store.fast_request_said(&other), Ok(None), "{other:?}");
+    }
+    let own = store.engine_observations().expect("read");
+    assert_eq!(own.len(), 1, "the one not deleted");
+    assert_eq!((own[0].number, own[0].engine_work), (1, None));
+    assert_eq!(own[0].project, Some(new.project.clone()));
+}
+
 // A looped session said in an observation is kept with its work, line and session, in one transaction: the same session
 // is said once, and no other of the work and line while the latest of them is not handled; once that is handled, the
 // next looped session is said. Another line of the work is another. Fails where a session is said twice, or one while the

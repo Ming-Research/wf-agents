@@ -1537,7 +1537,15 @@ fn a_file_before_the_text_of_a_runs_observation_was_kept_in_its_row_is_migrated_
     tx.commit().expect("the migrations are kept");
     let after = dump_of(&file);
     for table in named {
-        assert_eq!(after[table], before[table], "the rows of {table} changed");
+        let mut expected = before[table].clone();
+        // A later migration gives `reported_loads` the columns of what was said of fast requests, null in every row kept
+        // before it.
+        if table == "reported_loads" {
+            for row in &mut expected {
+                row.extend(std::iter::repeat_n("Null".to_string(), 9));
+            }
+        }
+        assert_eq!(after[table], expected, "the rows of {table} changed");
     }
     let texts: Vec<(u64, String)> = (file
         .prepare("SELECT number, text FROM observations ORDER BY number")

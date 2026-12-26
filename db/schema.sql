@@ -1698,12 +1698,29 @@ CREATE TABLE turns_taken (
 -- the machine was held by measurements longer than it usually is; `beside`: a job that is none of a measurement's began
 -- on an engine-only machine the measurement held; `requests`: the fast requests of a project took more of the machine
 -- in an hour than the project's own earlier hours did, or one request ran longer than the project's earlier ones) and
--- the observation that said it. The engine adds no second observation of a machine and kind while the latest of them is
--- not handled.
+-- the observation that said it. Of `queue`, `hold` and `beside` the engine adds no second observation of a machine and
+-- kind while the latest of them is not handled. A row of `requests` keeps what was said, handled or not, and the engine
+-- says nothing more of the same `project`, `machine`, `judged` (`request`: one request's run time; `hour`: the time
+-- the project's fast jobs took of the machine in an hour), `checks` (the checks a request's call named, joined by `,`;
+-- empty where it named none, and for an hour) and `job` (the longest job of the request, or the job that took most of
+-- the hour, the jobs of one matrix counted as one) until the value goes past `millis` + `line` - `usual`, or, of an
+-- hour, the number of requests (`more`) or their median run (`heavier`) passes its own line where the row says it had
+-- not, or the row ends: 19 hours with such requests in a row with no value past `line`. `millis` is the value left
+-- standing, `line` and `usual` the line and the median it was judged by, all three in milliseconds. These columns are
+-- null for the other kinds and for a row kept before them.
 CREATE TABLE reported_loads (
     machine TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold', 'beside', 'requests')),
     observation INTEGER NOT NULL REFERENCES observations (number),
+    project TEXT,
+    judged TEXT CHECK (judged IN ('request', 'hour')),
+    checks TEXT,
+    job TEXT,
+    millis INTEGER,
+    line INTEGER,
+    usual INTEGER,
+    more INTEGER CHECK (more IN (0, 1)),
+    heavier INTEGER CHECK (heavier IN (0, 1)),
     PRIMARY KEY (observation)
 );
 

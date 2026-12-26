@@ -622,8 +622,18 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ),
         ("observed.runners_title", &waits.observed.runners_title),
         ("observed.runners_text", &waits.observed.runners_text),
-        ("observed.requests_title", &waits.observed.requests_title),
+        (
+            "observed.requests_request_title",
+            &waits.observed.requests_request_title,
+        ),
+        ("observed.requests_hour_title", &waits.observed.requests_hour_title),
         ("observed.requests_request", &waits.observed.requests_request),
+        ("observed.requests_named", &waits.observed.requests_named),
+        (
+            "observed.requests_named_no_check",
+            &waits.observed.requests_named_no_check,
+        ),
+        ("observed.requests_unasked", &waits.observed.requests_unasked),
         ("observed.requests_job", &waits.observed.requests_job),
         ("observed.requests_hour", &waits.observed.requests_hour),
         ("observed.requests_kind_more", &waits.observed.requests_kind_more),
@@ -634,13 +644,16 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
             "observed.requests_kind_unjudged",
             &waits.observed.requests_kind_unjudged,
         ),
-        ("observed.requests_names_title", &waits.observed.requests_names_title),
-        ("observed.requests_name", &waits.observed.requests_name),
-        ("observed.requests_versus", &waits.observed.requests_versus),
-        ("observed.requests_alone", &waits.observed.requests_alone),
-        ("observed.requests_works_more", &waits.observed.requests_works_more),
-        ("observed.requests_more", &waits.observed.requests_more),
-        ("observed.requests_untimed", &waits.observed.requests_untimed),
+        ("observed.requests_jobs_title", &waits.observed.requests_jobs_title),
+        ("observed.requests_hour_job", &waits.observed.requests_hour_job),
+        ("observed.requests_jobs_more", &waits.observed.requests_jobs_more),
+        ("observed.requests_again", &waits.observed.requests_again),
+        ("observed.requests_again_bound", &waits.observed.requests_again_bound),
+        ("observed.requests_again_more", &waits.observed.requests_again_more),
+        (
+            "observed.requests_again_heavier",
+            &waits.observed.requests_again_heavier,
+        ),
         ("observed.queue_cause", &waits.observed.queue_cause),
         ("observed.queue_cause_empty", &waits.observed.queue_cause_empty),
         ("observed.queue_cause_fast", &waits.observed.queue_cause_fast),
@@ -7384,11 +7397,11 @@ impl Driver {
         requests::cause(words, now, &fast, &full, &self.loads.held_by_hour(machine))
     }
 
-    /// Says, in one observation of the engine's own project, that the fast requests of the project of the work's last
-    /// fast run were slow on the machine it ran on, where they were: the request ran past the line of the project's
-    /// earlier requests, or the project's fast jobs took more of the machine in the hour it began in than the line of its
-    /// earlier hours there ([`requests`]). It names the jobs, the tests asked for and the works. Not added while the
-    /// latest of the machine and kind is not handled. Gives how many it said. Where the store fails, the driver stops.
+    /// Says, in an observation of the project of the work, that the work's last fast request ran past the line of the
+    /// project's earlier requests, and in another that the project's fast jobs took more of the machine it ran on, in the
+    /// hour it began in, than the line of its earlier hours there ([`requests`]): each unless what was said of the same
+    /// matter before still stands and covers it ([`requests::due`]). A work of no project is said under the engine's own.
+    /// Gives how many it said. Where the store fails, the driver stops.
     pub fn note_fast_load(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
@@ -7404,6 +7417,7 @@ impl Driver {
             return Ok(0);
         }
         let asked = requests::asked_of(&held.work, &reading.asking);
+        let called = asked.is_some();
         let Some(request) = requests::Request::of(work, reading, asked) else {
             return Ok(0);
         };
@@ -7411,32 +7425,138 @@ impl Driver {
         let Some(machine) = request.machine.clone() else {
             return Ok(0);
         };
-        let project = held.item.project.as_deref();
-        let kept = self.fast_requests(project);
+        let project = held.item.project.clone();
+        let words = held.flow.waits.observed.clone();
+        let kept = self.fast_requests(project.as_deref());
         let judged = requests::judge_arrival(&kept.requests, &request, &machine);
         if judged.line.is_none() && judged.hour.is_none() {
             return Ok(0);
         }
-        let mut names = requests::by_name(&judged.in_hour);
-        // Where only the request is past its line, the tests it asked for are those said.
-        if judged.hour.is_none() {
-            names.retain(|fact| request.names.contains(&fact.name));
-        }
-        let asked_of_it = judged.line.and_then(|line| Some((&request, line, judged.median?)));
-        let untimed = !(kept.requests.iter()).any(|other| other.timed);
         // default: a work of no project is named by no project in the words.
-        let named = project.unwrap_or_default();
-        let slow = requests::Slow {
-            project: named,
-            machine: &machine,
-            now,
-            request: asked_of_it,
-            hour: judged.hour.as_ref(),
-            names: &names,
-            untimed,
+        let named = project.as_deref().unwrap_or_default();
+        // default: no other project is known to have asked for it, and the engine's own takes it in.
+        let of = project.as_deref().unwrap_or(engine_project);
+        let current = request.created / load::HOUR;
+        let key = |judged: store::FastValue, checks: String, job: &str| store::FastRequestKey {
+            project: of.to_string(),
+            machine: machine.clone(),
+            judged,
+            checks,
+            job: job.to_string(),
         };
-        let said = requests::say(&held.flow.waits.observed, &slow);
-        self.say_load(now, engine_project, &machine, "requests", said)
+        let mut said = Vec::new();
+        // A request is past its line only where its run time is known and there is an earlier one.
+        if let (Some(line), Some(usual), Some(ran), Some((longest, _))) =
+            (judged.line, judged.median, request.ran, request.jobs.first())
+        {
+            let job = requests::counted(longest);
+            let checks: Vec<&str> = request.checks.iter().map(String::as_str).collect();
+            let key = key(store::FastValue::Request, checks.join(","), job);
+            let before = self.fast_said(&key)?;
+            let value = store::FastRequestKept {
+                millis: ran,
+                line: line as u64,
+                usual: usual as u64,
+                more: false,
+                heavier: false,
+            };
+            let ended = before
+                .as_ref()
+                .is_some_and(|before| requests::request_ended(before, &judged.here, &request.checks, job, current));
+            let due = requests::due(before.as_ref(), &value, ended);
+            if due != requests::Due::Stands {
+                let again = match &due {
+                    requests::Due::Further(again) => Some(again),
+                    requests::Due::First | requests::Due::Stands => None,
+                };
+                let long = requests::LongRequest {
+                    project: named,
+                    machine: &machine,
+                    request: &request,
+                    called,
+                    ran,
+                    line,
+                    usual,
+                    again,
+                };
+                let value = requests::left_standing(before.as_ref(), &due, value);
+                said.push((key, value, requests::say_request(&words, &long)));
+            }
+        }
+        if let Some(states) = &judged.hour
+            && let requests::State::Past(line) = states.took
+            && let Some(usual) = states.usual
+        {
+            let jobs = requests::by_job(&judged.in_hour);
+            // An hour has a request, and a request a job.
+            if let Some(first) = jobs.first() {
+                let key = key(store::FastValue::Hour, String::new(), &first.name);
+                let before = self.fast_said(&key)?;
+                let value = store::FastRequestKept {
+                    millis: states.hour.took,
+                    line: line as u64,
+                    usual: usual as u64,
+                    more: matches!(states.requests, requests::State::Past(_)),
+                    heavier: matches!(states.median, requests::State::Past(_)),
+                };
+                let ended = before
+                    .as_ref()
+                    .is_some_and(|before| requests::hour_ended(before, &judged.here, &first.name, current));
+                let due = requests::due(before.as_ref(), &value, ended);
+                if due != requests::Due::Stands {
+                    let again = match &due {
+                        requests::Due::Further(again) => Some(again),
+                        requests::Due::First | requests::Due::Stands => None,
+                    };
+                    let works: BTreeSet<WorkNumber> = judged.in_hour.iter().map(|request| request.work).collect();
+                    let busy = requests::BusyHour {
+                        project: named,
+                        machine: &machine,
+                        now,
+                        states,
+                        jobs: &jobs,
+                        works: works.len(),
+                        again,
+                    };
+                    let value = requests::left_standing(before.as_ref(), &due, value);
+                    said.push((key, value, requests::say_hour(&words, &busy)));
+                }
+            }
+        }
+        let mut added = 0;
+        for (key, value, (title, text)) in said {
+            let new = NewObservation {
+                text,
+                title: Some(title),
+                tags: Vec::new(),
+                project: of.to_string(),
+                reported_by: of.to_string(),
+                engine_work: None,
+            };
+            match self.store.add_fast_request_observation(&new, now, &key, &value) {
+                Ok(number) => {
+                    self.engine_observed(&new, number);
+                    added += 1;
+                }
+                Err(fault) => return Err(self.store_failed(fault)),
+            }
+        }
+        Ok(added)
+    }
+
+    /// What was said last of fast requests under the key. Where the store fails, the driver stops.
+    fn fast_said(&mut self, key: &store::FastRequestKey) -> Result<Option<store::FastRequestSaid>, Fault> {
+        match self.store.fast_request_said(key) {
+            Ok(said) => Ok(said),
+            Err(fault) => Err(self.store_failed(fault)),
+        }
+    }
+
+    /// Stops the driver for a fault of the store, and gives the fault.
+    fn store_failed(&mut self, fault: store::Fault) -> Fault {
+        let fault = Fault::Store(fault);
+        self.stop(fault.clone(), true);
+        fault
     }
 
     /// Says, in one observation of the project whose runs were slower for each, every step of the work's last fast run

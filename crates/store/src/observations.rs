@@ -48,6 +48,56 @@ pub struct SlowStep {
     pub machine: String,
 }
 
+/// Which value of a project's fast requests an observation is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FastValue {
+    /// The run time of one request.
+    Request,
+    /// The time the project's fast jobs took of a machine in an hour.
+    Hour,
+}
+
+impl FastValue {
+    /// As `reported_loads.judged` names it.
+    fn name(self) -> &'static str {
+        match self {
+            FastValue::Request => "request",
+            FastValue::Hour => "hour",
+        }
+    }
+}
+
+/// What an observation of fast requests is about: two of one key are of the same matter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FastRequestKey {
+    pub project: String,
+    pub machine: String,
+    pub judged: FastValue,
+    /// The checks a request's call named, joined by `,`; empty where it named none, and for an hour.
+    pub checks: String,
+    /// The longest job of the request, or the job that took most of the hour.
+    pub job: String,
+}
+
+/// What an observation of fast requests leaves standing: the value said, the line and the median it was judged by, all
+/// three in milliseconds, and, of an hour, whether the number of requests and their median run were past their lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FastRequestKept {
+    pub millis: u64,
+    pub line: u64,
+    pub usual: u64,
+    pub more: bool,
+    pub heavier: bool,
+}
+
+/// The latest thing said under a key: by which observation, when, and what it left standing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FastRequestSaid {
+    pub observation: u64,
+    pub at: Time,
+    pub kept: FastRequestKept,
+}
+
 /// The observation that said a step became slower.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SlowStepSaid {
@@ -889,6 +939,67 @@ impl Observations {
             params![machine, kind, number],
         )?;
         Ok(Some(number))
+    }
+
+    /// Adds an observation of a project's fast requests and, in the same transaction of the caller's, what it said.
+    /// Whether it is to be said is judged by whoever calls, from what was said before ([`Observations::said_of_fast`]):
+    /// one not handled holds none back. Gives the observation's number.
+    pub(crate) fn insert_fast_requests(
+        db: &Connection,
+        new: &NewObservation,
+        at: Time,
+        key: &FastRequestKey,
+        kept: &FastRequestKept,
+    ) -> Result<u64, Fault> {
+        let number = insert_unless_standing(db, new, at, None)?.ok_or_else(|| Fault::Value {
+            table: "observations",
+            message: "an observation that nothing holds back was not added".to_string(),
+        })?;
+        db.execute(
+            "INSERT INTO reported_loads
+                 (machine, kind, observation, project, judged, checks, job, millis, line, usual, more, heavier)
+             VALUES (?1, 'requests', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                key.machine,
+                number,
+                key.project,
+                key.judged.name(),
+                key.checks,
+                key.job,
+                sqlite_number(kept.millis),
+                sqlite_number(kept.line),
+                sqlite_number(kept.usual),
+                kept.more,
+                kept.heavier
+            ],
+        )?;
+        Ok(number)
+    }
+
+    /// The latest thing said of fast requests under this key; none where nothing was.
+    pub(crate) fn said_of_fast(db: &Connection, key: &FastRequestKey) -> Result<Option<FastRequestSaid>, Fault> {
+        Ok(db
+            .query_row(
+                "SELECT r.observation, o.added_at, r.millis, r.line, r.usual, r.more, r.heavier
+                 FROM reported_loads r JOIN observations o ON o.number = r.observation
+                 WHERE r.project = ?1 AND r.machine = ?2 AND r.judged = ?3 AND r.checks = ?4 AND r.job = ?5
+                 ORDER BY r.observation DESC LIMIT 1",
+                params![key.project, key.machine, key.judged.name(), key.checks, key.job],
+                |row| {
+                    Ok(FastRequestSaid {
+                        observation: row.get(0)?,
+                        at: Time(row.get(1)?),
+                        kept: FastRequestKept {
+                            millis: row.get(2)?,
+                            line: row.get(3)?,
+                            usual: row.get(4)?,
+                            more: row.get(5)?,
+                            heavier: row.get(6)?,
+                        },
+                    })
+                },
+            )
+            .optional()?)
     }
 
     /// Adds an observation that says the work's line looped in its session of this number, and, in the same transaction

@@ -1,6 +1,6 @@
-//! The fast requests of a project, said to the architect in an observation of the engine's own project where a request
-//! ran past the line of the project's earlier requests, or the project's fast jobs took more of a machine in an hour than
-//! the line of its earlier hours draws. The expectations come from the rule the decisions state, never from the code's own
+//! The fast requests of a project, said in an observation of that project where a request ran past the line of the
+//! project's earlier requests, and in another where the project's fast jobs took more of a machine in an hour than the
+//! line of its earlier hours draws; each unless what was said of the same matter still stands. The expectations come from the rule the decisions state, never from the code's own
 //! output: a line stands past the largest value left once the top one in twenty is set aside (at least one), by as much
 //! as that is past the median, `2 x largest - median`, and a history gives one only from 19 values met in 19 separate
 //! hours. A request's run time is how long its jobs ran, each counted from when it was created, its wait for a runner
@@ -11,10 +11,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use driver::requests::{
-    AskedFor, Request, Slow, State, by_name, cause, hours, judge_arrival, judge_request, requests_of, say, states,
-    usual, usual_by_checks,
+    Again, AskedFor, BusyHour, Due, Request, State, Why, cause, counted, due, hour_ended, hours, judge_arrival,
+    judge_request, left_standing, request_ended, requests_of, say_hour, states, usual, usual_by_checks,
 };
-use store::{ObservationChange, Observations, Storage};
+use store::{FastRequestKept, FastRequestSaid, ObservationChange, Observations, Storage};
 use work::Ask;
 use work::timed::{Job, Reading, Test, asked_tests};
 
@@ -250,16 +250,17 @@ fn an_hour_with_no_known_run_time_is_not_said_to_be_within_the_line_of_its_media
         ..Default::default()
     };
     let said = |words: &flow::agents::ObservedWords| {
-        let slow = Slow {
+        let busy = BusyHour {
             project: "p",
             machine: MACHINE,
             now: Time(20 * HOUR + 30 * MINUTE),
-            request: None,
-            hour: Some(&states),
-            names: &[],
-            untimed: false,
+            states: &states,
+            jobs: &[],
+            works: 1,
+            again: None,
         };
-        say(words, &slow).1
+        let text = say_hour(words, &busy).1;
+        text.lines().next().unwrap_or_default().to_string()
     };
     assert_eq!(said(&words), "1 within, not known not judged");
     words.requests_kind_unjudged = String::new();
@@ -379,35 +380,6 @@ fn what_the_requests_usually_take_is_their_line_and_median_and_what_the_tests_as
     );
 }
 
-// Each test the requests asked for is told by how much the requests that asked for it ran longer than those that did not.
-// Of a request of 100 s that asked for `slow` and two that ran 10 s and 20 s and asked for `quick`: `slow` is at 100 s
-// against 15 s (the median of 10 s and 20 s) and `quick` at 15 s against 100 s, so `slow` comes first, with its work.
-// Where every request asked for a test, the others are none. Fails where the order is the names' or where the others
-// include the requests that asked for it.
-#[test]
-fn the_tests_asked_for_are_told_by_how_much_longer_the_requests_that_asked_for_them_ran() {
-    let all = requests(&[
-        fast(1, 0, 100_000, &["slow"]),
-        fast(2, HOUR, 10_000, &["quick"]),
-        fast(3, 2 * HOUR, 20_000, &["quick"]),
-    ]);
-    let facts = by_name(&refs(&all));
-    let names: Vec<&str> = facts.iter().map(|fact| fact.name.as_str()).collect();
-    assert_eq!(names, ["slow", "quick"]);
-    assert_eq!(
-        (facts[0].requests, facts[0].with, facts[0].without),
-        (1, 100_000.0, Some(15_000.0))
-    );
-    assert_eq!(facts[0].works.iter().copied().collect::<Vec<_>>(), [WorkNumber(1)]);
-    assert_eq!(
-        (facts[1].requests, facts[1].with, facts[1].without),
-        (2, 15_000.0, Some(100_000.0))
-    );
-    let alone = requests(&[fast(1, 0, 10_000, &["only"]), fast(2, HOUR, 20_000, &["only"])]);
-    let facts = by_name(&refs(&alone));
-    assert_eq!((facts[0].requests, facts[0].without), (2, None));
-}
-
 /// What the engine said, as `wait` lists it: the texts, in the order they were added.
 fn said(h: &H) -> Vec<(String, String)> {
     (h.reader
@@ -429,73 +401,468 @@ fn handle(h: &mut H, number: u64) {
     assert_eq!(made, vec![true]);
 }
 
+/// Sets up what a test starts from without the harness's checks of the driver against its store after every step, which
+/// cost most of a test's time: the steps the tests are of are checked.
+fn unchecked(h: &mut H, set_up: impl FnOnce(&mut H)) {
+    h.checking = false;
+    set_up(h);
+    h.checking = true;
+}
+
 /// A work of the flow that reads times, let on, which the twenty earlier hours were read for.
 fn after_twenty_hours() -> (H, WorkNumber) {
     let mut h = H::with(vec![timed()]);
     let (_, a) = h.add_let_on(new_item("A", &[], "timed"));
-    for reading in twenty_hours() {
-        h.on(a, Event::Timed { reading });
-    }
+    unchecked(&mut h, |h| {
+        for reading in twenty_hours() {
+            h.on(a, Event::Timed { reading });
+        }
+    });
     (h, a)
 }
 
-// An hour of the project's fast jobs that took more of the machine than the line of its own earlier hours is said once, in an
-// observation of the engine's own project that `wait` lists, which says what past it was (more requests, here and heavier
-// ones), names the tests asked for with how many requests asked for each, their works, and the median run of those
-// requests against the others, the tests that lengthen a request most first; the seconds, the lines and how long ago the
-// hour began are those the rule gives. Not said again while it stands unhandled; said again once handled. Fails where an
-// hour within its lines is said, where `more` or `heavier` is said for the other, where a test is listed that no request
-// of the hour asked for, where the order is not by the lengthening, or where it is said twice.
+/// A run of the fast workflow of jobs of these names, all created at this time, that waited 1 s and ran this long each.
+fn jobs(n: u64, created: u64, millis: u64, names: &[&str]) -> Reading {
+    Reading {
+        jobs: (names.iter()).map(|name| job(name, created, 1_000, millis)).collect(),
+        tests: vec![test("base", None)],
+        ..reading(&format!("call/{n}"))
+    }
+}
+
+/// The reading comes of the work, and the engine says of it what it says `30 min` into this hour: how many observations.
+fn comes(h: &mut H, work: WorkNumber, hour: u64, reading: Reading) -> usize {
+    h.on(work, Event::Timed { reading });
+    h.dm()
+        .note_fast_load(Time(hour * HOUR + 30 * MINUTE), ENGINE, work)
+        .expect("the store answers")
+}
+
+/// A request of one job `tests` in this hour that ran this long.
+fn comes_of(h: &mut H, work: WorkNumber, hour: u64, millis: u64) -> usize {
+    comes(h, work, hour, fast(100 + hour, hour * HOUR + 1_000, millis, &["x"]))
+}
+
+/// Every observation the engine has standing is handled.
+fn handle_all(h: &mut H) {
+    let numbers: Vec<u64> = (h.reader.engine_observations().expect("read").iter())
+        .map(|observation| observation.number)
+        .collect();
+    for number in numbers {
+        handle(h, number);
+    }
+}
+
+// A request of 40 s after twenty hours of one request of 10 s is past the line of 10 s, and its hour took 40 s, past the
+// line of 10 s: one observation of each, and the first report names no earlier one. Once they are handled, the same
+// again adds nothing: the bound is what was left standing and as much as the line was past the median, 40 s + 10 s - 10 s.
+// 41 s is past it and adds both, each naming the earlier observation, the 40 s it left standing and the bound. Fails
+// where a handled report is said again by the same value, or a further one does not say what it follows.
 #[test]
-fn an_hour_past_its_projects_earlier_hours_is_said_once_with_the_tests_asked_for_until_it_is_handled() {
+fn what_was_said_of_fast_requests_is_said_again_only_past_its_bound_and_names_the_earlier_report() {
     let (mut h, a) = after_twenty_hours();
-    for n in 0..5 {
-        let (ran, name) = if n < 3 { (20_000, "heavy") } else { (10_000, "quick") };
-        h.on(
-            a,
-            Event::Timed {
-                reading: fast(20 + n, 20 * HOUR + n * MINUTE, ran, &[name]),
-            },
+    assert_eq!(comes_of(&mut h, a, 20, 40_000), 2);
+    let first = h.reader.engine_observations().expect("read");
+    for observation in &first {
+        assert!(
+            !observation.text.contains("reported this before"),
+            "{}",
+            observation.text
         );
     }
-    let now = Time(20 * HOUR + 30 * MINUTE);
-    assert_eq!(h.dm().note_fast_load(now, ENGINE, a), Ok(1));
-    let said_now = said(&h);
-    assert_eq!(said_now.len(), 1);
-    let (title, text) = &said_now[0];
-    assert!(title.contains(PROJECT) && title.contains(MACHINE), "{title}");
+    handle_all(&mut h);
+    assert_eq!(comes_of(&mut h, a, 21, 40_000), 0);
+    assert_eq!(comes_of(&mut h, a, 22, 41_000), 2);
+    let again = said(&h);
+    for ((_, text), earlier) in again.iter().zip(&first) {
+        for part in [
+            format!("O{} reported this before and left 40 s standing", earlier.number),
+            "it is past 40 s".to_string(),
+        ] {
+            assert!(text.contains(&part), "{part} is not in {text}");
+        }
+    }
+}
+
+// Another longest job is another matter: after the reports of `tests`, a request and an hour of 30 s whose job is `proof`,
+// under their bound of 40 s, are said. Fails where the job is no part of what was said.
+#[test]
+fn another_job_is_said_though_under_the_bound_of_what_was_said() {
+    let (mut h, a) = after_twenty_hours();
+    assert_eq!(comes_of(&mut h, a, 20, 40_000), 2);
+    assert_eq!(
+        comes(&mut h, a, 21, jobs(121, 21 * HOUR + 1_000, 30_000, &["proof"])),
+        2
+    );
+}
+
+/// How many observations a request of this long adds in hour 21, after a report of 60 s in hour 20 made against eighteen
+/// hours of one request of 10 s and two of 30 s: a line of 50 s over a median of 10 s.
+fn after_uneven_hours(millis: u64) -> usize {
+    let mut h = H::with(vec![timed()]);
+    let (_, a) = h.add_let_on(new_item("A", &[], "timed"));
+    unchecked(&mut h, |h| {
+        for hour in 0..20u64 {
+            let ran = if hour == 5 || hour == 12 { 30_000 } else { 10_000 };
+            let reading = fast(hour, hour * HOUR + 1_000, ran, &["base"]);
+            h.on(a, Event::Timed { reading });
+        }
+    });
+    assert_eq!(comes_of(&mut h, a, 20, 60_000), 2);
+    handle_all(&mut h);
+    comes_of(&mut h, a, 21, millis)
+}
+
+// The bound is what was left standing and as much as the line was past the median, 60 s + 50 s - 10 s, for a request
+// and for an hour: 100 s is within it, though past what was said and past the line, and 101 s is past it. Fails where the
+// bound is the value said alone, the difference is taken the other way, or the line is kept for the median.
+#[test]
+fn a_further_report_waits_for_as_much_again_as_the_line_was_past_the_median() {
+    assert_eq!(after_uneven_hours(100_000), 0);
+    assert_eq!(after_uneven_hours(101_000), 2);
+}
+
+/// How many observations a request of 30 s adds, after a report of 40 s in hour 20 and this many hours of one request of
+/// 10 s each.
+fn after_quiet_hours(quiet: u64) -> usize {
+    let (mut h, a) = after_twenty_hours();
+    assert_eq!(comes_of(&mut h, a, 20, 40_000), 2);
+    // The quiet hours are history: what they read is recorded, and nothing is judged until the request after them.
+    unchecked(&mut h, |h| {
+        for hour in 21..21 + quiet {
+            let reading = fast(100 + hour, hour * HOUR + 1_000, 10_000, &["x"]);
+            h.on(a, Event::Timed { reading });
+        }
+    });
+    comes_of(&mut h, a, 21 + quiet, 30_000)
+}
+
+// A report ends after 19 hours with a request, in a row, none past the line it was judged by: 30 s, under the bound of
+// 40 s, is not said after 18 such hours. Fails where the report ends earlier.
+#[test]
+fn a_report_of_fast_requests_stands_after_18_hours_without_a_value_past_its_line() {
+    assert_eq!(after_quiet_hours(18), 0);
+}
+
+// The same after 19 such hours is said. Fails where the report ends later or never.
+#[test]
+fn a_report_of_fast_requests_ends_after_19_hours_without_a_value_past_its_line() {
+    assert_eq!(after_quiet_hours(19), 2);
+}
+
+/// A kept report of 40 s in hour 20, judged by a line of 10 s and a median of 10 s.
+fn said_in_hour_20() -> FastRequestSaid {
+    FastRequestSaid {
+        observation: 7,
+        at: Time(20 * HOUR + 30 * MINUTE),
+        kept: FastRequestKept {
+            millis: 40_000,
+            line: 10_000,
+            usual: 10_000,
+            more: false,
+            heavier: false,
+        },
+    }
+}
+
+// Only the hours that had a request of the matter count: 19 of them, though every other hour is empty, end a report; one
+// past the kept line among them starts the count again, unless its job is another; and requests that named other checks
+// end nothing. Fails where the hours of the clock are counted, a value past the line is counted as quiet, or another
+// job's value or other checks' requests are counted.
+#[test]
+fn the_end_of_a_report_counts_the_hours_of_its_population_in_a_row() {
+    let said = said_in_hour_20();
+    let none = BTreeSet::new();
+    let every_other = |past_at: Option<u64>| {
+        let readings: Vec<Reading> = (0..40)
+            .map(|n| {
+                let ran = if past_at == Some(n) { 15_000 } else { 10_000 };
+                fast(n, (21 + 2 * n) * HOUR, ran, &["x"])
+            })
+            .collect();
+        requests(&readings)
+    };
+    let all = every_other(None);
+    // The 19th hour with a request is hour 57.
+    assert!(!request_ended(&said, &refs(&all), &none, "tests", 57));
+    assert!(request_ended(&said, &refs(&all), &none, "tests", 58));
+    assert!(!hour_ended(&said, &refs(&all), "tests", 57));
+    assert!(hour_ended(&said, &refs(&all), "tests", 58));
+    // The eleventh of them, in hour 41, was past the line: the 19 after it end at hour 79.
+    let past = every_other(Some(10));
+    assert!(!request_ended(&said, &refs(&past), &none, "tests", 79));
+    assert!(request_ended(&said, &refs(&past), &none, "tests", 80));
+    assert!(!hour_ended(&said, &refs(&past), "tests", 79));
+    assert!(hour_ended(&said, &refs(&past), "tests", 80));
+    // The same value of another job is nothing of this matter.
+    let mut other: Vec<Reading> = (0..40).map(|n| fast(n, (21 + 2 * n) * HOUR, 10_000, &["x"])).collect();
+    other[10] = jobs(10, 41 * HOUR, 15_000, &["proof"]);
+    let other = requests(&other);
+    assert!(request_ended(&said, &refs(&other), &none, "tests", 58));
+    assert!(hour_ended(&said, &refs(&other), "tests", 58));
+    let lint: BTreeSet<String> = ["lint".to_string()].into();
+    assert!(!request_ended(&said, &refs(&all), &lint, "tests", 100));
+}
+
+// What stands covers a value up to its bound, 40 s + 10 s - 10 s, and each line of the hour it said was passed. A line
+// newly passed is said under the bound, and what it leaves standing keeps the larger value and every line, so two reasons
+// do not take turns in being new. Nothing stands where nothing was said or it has ended. Fails where a lower value said
+// for a line lowers the bound, or a line already said is said again.
+#[test]
+fn what_stands_covers_its_bound_and_the_lines_it_said() {
+    let said = said_in_hour_20();
+    let now = |millis, more, heavier| FastRequestKept {
+        millis,
+        more,
+        heavier,
+        ..said.kept
+    };
+    assert_eq!(due(None, &now(1, false, false), false), Due::First);
+    assert_eq!(due(Some(&said), &now(1, false, false), true), Due::First);
+    assert_eq!(due(Some(&said), &now(40_000, false, false), false), Due::Stands);
+    let further = |why| {
+        Due::Further(Again {
+            observation: 7,
+            level: 40_000,
+            why,
+        })
+    };
+    assert_eq!(
+        due(Some(&said), &now(40_001, false, false), false),
+        further(vec![Why::Past(40_000)])
+    );
+    let heavier = due(Some(&said), &now(20_000, false, true), false);
+    assert_eq!(heavier, further(vec![Why::Heavier]));
+    let kept = left_standing(Some(&said), &heavier, now(20_000, false, true));
+    assert_eq!(kept, now(40_000, false, true));
+    let later = FastRequestSaid { kept, ..said };
+    assert_eq!(due(Some(&later), &now(20_000, false, true), false), Due::Stands);
+    let more = due(Some(&later), &now(20_000, true, false), false);
+    assert_eq!(more, further(vec![Why::More]));
+    assert_eq!(
+        left_standing(Some(&later), &more, now(20_000, true, false)),
+        now(40_000, true, true)
+    );
+}
+
+// Twenty hours of one request of 10 s, then an hour whose one request ran 10 s in two jobs: 20 s of the machine, past the
+// line of 10 s, with neither the number of requests nor their median past its line. It is said once, under a title that
+// says it took much of the machine. The same again adds nothing; two requests of 8 s, 16 s under the bound of 20 s, are
+// past the line of 1 request and are said. Fails where such an hour is called slow, or a line newly passed is not said.
+#[test]
+fn an_hour_of_many_requests_of_the_usual_weight_is_said_to_take_much_of_the_machine() {
+    let (mut h, a) = after_twenty_hours();
+    assert_eq!(
+        comes(&mut h, a, 20, jobs(120, 20 * HOUR, 10_000, &["tests", "tests (2)"])),
+        1
+    );
+    let (title, text) = said(&h)[0].clone();
+    assert!(title.contains("took much of the machine"), "{title}");
+    assert!(!title.contains("slow") && !title.contains("ran long"), "{title}");
+    assert!(text.contains("neither"), "{text}");
+    handle_all(&mut h);
+    assert_eq!(
+        comes(&mut h, a, 21, jobs(121, 21 * HOUR, 10_000, &["tests", "tests (2)"])),
+        0
+    );
+    assert_eq!(comes(&mut h, a, 22, fast(122, 22 * HOUR, 8_000, &["x"])), 0);
+    assert_eq!(comes(&mut h, a, 22, fast(123, 22 * HOUR + MINUTE, 8_000, &["x"])), 1);
+    let text = said(&h)[0].1.clone();
     for part in [
-        "30 min ago",
-        "took 80 s of the machine",
-        "past the line of 10 s",
-        "there were more requests, 5, past the line of 1",
-        "they ran longer, a median run of 20 s, past the line of 10 s",
-        "`heavy`: 3 request(s) of the works",
-        "ran a median of 20 s, against 10 s for the others",
-        "`quick`: 2 request(s)",
-        "ran a median of 10 s, against 20 s for the others",
+        "the number of requests is now past its line",
+        "there were more requests, 2, past the line of 1 that the numbers of its earlier hours draw.",
     ] {
         assert!(text.contains(part), "{part} is not in {text}");
     }
-    assert!(!text.contains("`base`"), "no request of the hour asked for it: {text}");
-    assert!(
-        text.find("`heavy`") < text.find("`quick`"),
-        "the test that lengthens a request most is first: {text}"
+}
+
+// After such an hour, one of a single request of 15 s, under the hour's bound of 20 s, has a median past its line: the
+// hour is said again for that, beside the request itself. Fails where the median newly past is covered by the report.
+#[test]
+fn a_median_newly_past_its_line_is_said_under_the_bound() {
+    let (mut h, a) = after_twenty_hours();
+    assert_eq!(
+        comes(&mut h, a, 20, jobs(120, 20 * HOUR, 10_000, &["tests", "tests (2)"])),
+        1
     );
-    assert!(
-        !text.contains("fast request call/"),
-        "no request is past its line, only the hour: {text}"
-    );
-    assert!(
-        text.contains("No test of this project's fast runs has a time"),
-        "the results give no test a time, and the text says so: {text}"
-    );
-    assert_eq!(super::test_times::observed_works(&h), [None], "`wait` lists it");
-    // Said once while it stands, and again once handled.
-    assert_eq!(h.dm().note_fast_load(now, ENGINE, a), Ok(0));
-    let number = h.reader.engine_observations().expect("read")[0].number;
-    handle(&mut h, number);
-    assert_eq!(h.dm().note_fast_load(now, ENGINE, a), Ok(1));
+    assert_eq!(comes_of(&mut h, a, 21, 15_000), 2);
+    let again: Vec<(String, String)> = (said(&h).into_iter())
+        .filter(|(_, text)| text.contains("the median run is now past its line"))
+        .collect();
+    assert_eq!(again.len(), 1, "{again:?}");
+    let heavier = "the requests ran longer, a median run of 15 s, past the line of 10 s that the median runs";
+    assert!(again[0].1.contains(heavier), "{again:?}");
+}
+
+/// A work of this project whose call of `run_tests` names these checks, and the call's number.
+fn asking(h: &mut H, project: &str, checks: &str) -> (WorkNumber, u64) {
+    asking_for(h, project, checks, format!(r#"{{"checks":["{checks}"]}}"#))
+}
+
+/// A work of this project, titled so, whose call of `run_tests` has this input, and the call's number.
+fn asking_for(h: &mut H, project: &str, title: &str, input: String) -> (WorkNumber, u64) {
+    let mut item = new_item(title, &[], "timed");
+    item.project = project.to_string();
+    let (_, work) = h.add_let_on(item);
+    let ask = Ask::Tool {
+        name: driver::timed::RUN_TESTS.to_string(),
+        input,
+    };
+    h.returns(work, Came::asks(vec![ask]));
+    let halts = &h.d().work(work).expect("the work").work.records.halted;
+    let call = halts.last().expect("the call").halt.0;
+    (work, call)
+}
+
+/// A request the call asked for, in this hour, that ran this long: each hour's is another run of the call's asking.
+fn of_call(call: u64, hour: u32, offset: u64, millis: u64) -> Reading {
+    Reading {
+        again: hour,
+        ..fast(call, u64::from(hour) * HOUR + offset, millis, &[])
+    }
+}
+
+/// Twenty hours of one request of 10 s of the work, asked for by the call.
+fn history(h: &mut H, work: WorkNumber, call: u64, offset: u64) {
+    unchecked(h, |h| {
+        for hour in 0..20 {
+            let reading = of_call(call, hour, offset, 10_000);
+            h.on(work, Event::Timed { reading });
+        }
+    });
+}
+
+// Requests that named other checks are another matter, though their longest job is the same: after a report of a request
+// that named `lint`, one that named `all-rust-tests` and ran as long is said too, and neither's is replaced by the
+// other's, so `lint` again adds nothing. The hour is one matter whatever the checks. Fails where the checks are no part
+// of what was said. Each report says the checks its request named and the tests named by name, so that two matters of the
+// same job are told apart; fails where a request that named checks reads as naming no test and nothing else.
+#[test]
+fn requests_that_named_other_checks_keep_their_own_reports() {
+    let mut h = H::with(vec![timed()]);
+    let (a, a_call) = asking(&mut h, PROJECT, "lint");
+    let (b, b_call) = asking(&mut h, PROJECT, "all-rust-tests");
+    history(&mut h, a, a_call, 1_000);
+    history(&mut h, b, b_call, 2_000);
+    let long = |call, hour| of_call(call, hour, 1_000, 40_000);
+    // The request and the hour, past the line of the two works' 20 s an hour.
+    assert_eq!(comes(&mut h, a, 20, long(a_call, 20)), 2);
+    assert_eq!(comes(&mut h, b, 21, long(b_call, 21)), 1);
+    assert_eq!(comes(&mut h, a, 22, long(a_call, 22)), 0);
+    let texts: Vec<String> = said(&h).into_iter().map(|(_, text)| text).collect();
+    for part in [
+        "It named the check(s) lint, and besides what those run, 0 test(s) by name.",
+        "It named the check(s) all-rust-tests, and besides what those run, 0 test(s) by name.",
+    ] {
+        assert!(
+            texts.iter().any(|text| text.contains(part)),
+            "{part} is not in {texts:?}"
+        );
+    }
+}
+
+// A request whose call named tests and no check is said so. Fails where it reads as having named checks, or as asked for
+// by no call.
+#[test]
+fn a_report_of_a_request_that_named_no_check_says_so() {
+    let mut h = H::with(vec![timed()]);
+    let (a, a_call) = asking_for(&mut h, PROJECT, "none", r#"{"tests":["x"]}"#.to_string());
+    history(&mut h, a, a_call, 1_000);
+    assert_eq!(comes(&mut h, a, 20, of_call(a_call, 20, 1_000, 40_000)), 2);
+    let part = "It named no check and 1 test(s) by name.";
+    let texts: Vec<String> = said(&h).into_iter().map(|(_, text)| text).collect();
+    assert!(texts.iter().any(|text| text.contains(part)), "{texts:?}");
+}
+
+// Each project is told of its own, in its own name, and one project's report holds back none of another's. Fails where
+// the engine's own project is named, or what was said of one covers the other.
+#[test]
+fn each_project_is_told_of_its_own_fast_requests() {
+    let mut h = H::with(vec![timed()]);
+    let (a, a_call) = asking(&mut h, PROJECT, "lint");
+    let (b, b_call) = asking(&mut h, "other", "lint");
+    history(&mut h, a, a_call, 1_000);
+    history(&mut h, b, b_call, 2_000);
+    let long = |call| of_call(call, 20, 1_000, 40_000);
+    assert_eq!(comes(&mut h, a, 20, long(a_call)), 2);
+    assert_eq!(comes(&mut h, b, 20, long(b_call)), 2);
+    let projects: Vec<(Option<String>, Option<String>)> = (h.reader.engine_observations().expect("read").into_iter())
+        .map(|observation| (observation.project, observation.reported_by))
+        .collect();
+    let of = |project: &str| (Some(project.to_string()), Some(project.to_string()));
+    // The newest first.
+    assert_eq!(projects, [of("other"), of("other"), of(PROJECT), of(PROJECT)]);
+}
+
+// The jobs of a matrix, whose names differ only in a trailing ` (…)`, are one job: the hour's text gives the time of the
+// two parts together, above `lint`, with how many jobs and works, and names no test; and another two parts, under the
+// bound, add nothing. Fails where each part is a job of its own.
+#[test]
+fn the_hour_lists_the_time_by_job_with_the_parts_of_a_matrix_as_one() {
+    assert_eq!(counted("Lean part (3)"), "Lean part");
+    assert_eq!(counted("Lean part (a) (b)"), "Lean part (a)");
+    assert_eq!(counted("lint"), "lint");
+    assert_eq!(counted("(3)"), "(3)");
+    let (mut h, a) = after_twenty_hours();
+    let parts = jobs(120, 20 * HOUR, 10_000, &["Lean part (1)", "Lean part (2)", "lint"]);
+    assert_eq!(comes(&mut h, a, 20, parts), 1);
+    let text = said(&h)[0].1.clone();
+    for part in [
+        "took 30 s of the machine in 1 request(s) of 1 work(s)",
+        "- Lean part: 20 s, 2 job(s) of 1 work(s)",
+        "- lint: 10 s, 1 job(s) of 1 work(s)",
+    ] {
+        assert!(text.contains(part), "{part} is not in {text}");
+    }
+    assert!(text.find("- Lean part") < text.find("- lint"), "{text}");
+    assert!(!text.contains("base"), "no test is named: {text}");
+    let parts = jobs(121, 21 * HOUR, 10_000, &["Lean part (3)", "Lean part (4)", "lint"]);
+    assert_eq!(comes(&mut h, a, 21, parts), 0);
+    // A long request whose longest job is another part of the matrix is the same matter too.
+    let (mut h, a) = after_twenty_hours();
+    let part = jobs(120, 20 * HOUR, 40_000, &["Lean part (1)"]);
+    assert_eq!(comes(&mut h, a, 20, part), 2);
+    let part = jobs(121, 21 * HOUR, 40_000, &["Lean part (3)"]);
+    assert_eq!(comes(&mut h, a, 21, part), 0);
+}
+
+// The hour is of all the project's requests, whatever checks they named: one work's request of 16 s that named
+// `all-rust-tests` is an hour past the line of 10 s that twenty hours of one request of `lint` draw, its one run heavier.
+// Another work's request of 40 s that named `lint` makes it 56 s in 2 requests of 2 works, more than 1 and a median of
+// 28 s past 10 s. Fails where the hour counts only the requests of the same checks, or counts its works wrongly.
+#[test]
+fn the_hour_counts_the_requests_and_works_of_every_check() {
+    let mut h = H::with(vec![timed()]);
+    let (a, a_call) = asking(&mut h, PROJECT, "lint");
+    let (b, b_call) = asking(&mut h, PROJECT, "all-rust-tests");
+    history(&mut h, a, a_call, 1_000);
+    assert_eq!(comes(&mut h, b, 20, of_call(b_call, 20, 1_000, 16_000)), 1);
+    assert_eq!(comes(&mut h, a, 20, of_call(a_call, 20, 2_000, 40_000)), 2);
+    let texts: Vec<String> = said(&h).into_iter().map(|(_, text)| text).collect();
+    let of_both = (texts.iter())
+        .find(|text| text.contains("2 request(s)"))
+        .expect("the hour is said again");
+    for part in [
+        "took 56 s of the machine in 2 request(s) of 2 work(s)",
+        "there were more requests, 2, past the line of 1, and they ran longer, a median run of 28 s, past the line of 10 s.",
+        "- tests: 56 s, 2 job(s) of 2 work(s)",
+    ] {
+        assert!(of_both.contains(part), "{part} is not in {of_both}");
+    }
+}
+
+// What is listed is bounded by the bound the datum of the tests' times lists by, 20: of 25 jobs of an hour 20 are listed
+// and the text says 5 more are left out, with what they took and where to read all of them.
+#[test]
+fn the_jobs_listed_are_bounded_and_the_rest_are_counted() {
+    let (mut h, a) = after_twenty_hours();
+    let names: Vec<String> = (0..25u64).map(|n| format!("job_{n:02}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(comes(&mut h, a, 20, jobs(120, 20 * HOUR, 10_000, &names)), 1);
+    let text = said(&h)[0].1.clone();
+    assert_eq!(text.matches("job(s) of").count(), 20, "{text}");
+    assert!(text.contains("5 more jobs, 50 s together, are not listed"), "{text}");
+    assert!(text.contains("`query`"), "{text}");
 }
 
 // A request that ran past the line of the project's earlier requests is said though its hour is within its line: twenty
@@ -529,8 +896,8 @@ fn a_request_past_the_line_of_the_earlier_requests_is_said_though_its_hour_is_wi
         "ran 40 s after it waited 1 s",
         "past the line of 10 s",
         "their median is 10 s",
+        "No call of `run_tests` asked for it; its results list 1 test(s).",
         "- tests: 40 s",
-        "`big`",
     ] {
         assert!(text.contains(part), "{part} is not in {text}");
     }
@@ -577,7 +944,7 @@ fn the_run_of_the_first_checks_is_no_fast_request() {
             reading: fast(901, 20 * HOUR, 40_000, &[]),
         },
     );
-    assert_eq!(h.dm().note_fast_load(Time(20 * HOUR + 10 * MINUTE), ENGINE, a), Ok(1));
+    assert_eq!(h.dm().note_fast_load(Time(20 * HOUR + 10 * MINUTE), ENGINE, a), Ok(2));
 }
 
 // Eighteen earlier hours are too few to draw a line from, however long the request is: nothing is said. Fails where a
@@ -608,43 +975,6 @@ fn nothing_is_said_where_the_run_gave_no_times_or_no_machine() {
     h.on(a, Event::Timed { reading: no_machine });
     assert_eq!(h.dm().note_fast_load(Time(21 * HOUR + MINUTE), ENGINE, a), Ok(0));
     assert_eq!(said(&h), []);
-}
-
-// Where some test of the project's results has a time, the text does not say that none has. A project whose results give
-// times says each test's own seconds nowhere but in the results; here only the claim is read. Fails where the claim is said
-// of a project whose results give times.
-#[test]
-fn a_project_whose_results_give_a_time_is_not_said_to_give_none() {
-    let (mut h, a) = after_twenty_hours();
-    for n in 0..5 {
-        let mut reading = fast(20 + n, 20 * HOUR + n * MINUTE, 20_000, &["heavy"]);
-        reading.tests = vec![test("heavy", Some(19_000))];
-        h.on(a, Event::Timed { reading });
-    }
-    assert_eq!(h.dm().note_fast_load(Time(20 * HOUR + 30 * MINUTE), ENGINE, a), Ok(1));
-    let text = said(&h)[0].1.clone();
-    assert!(!text.contains("No test of this project's fast runs"), "{text}");
-}
-
-// What is listed is bounded by the bound the datum of the tests' times lists by, 20: of 25 tests one request asked for, 20
-// are listed and the text says 5 more are left out, and where to read all of them. Fails where all are listed or none says
-// how many are left out.
-#[test]
-fn the_tests_listed_are_bounded_and_the_rest_are_counted() {
-    let (mut h, a) = after_twenty_hours();
-    let names: Vec<String> = (0..25u64).map(|n| format!("test_{n:02}")).collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    h.on(
-        a,
-        Event::Timed {
-            reading: fast(20, 20 * HOUR + 1_000, 40_000, &names),
-        },
-    );
-    assert_eq!(h.dm().note_fast_load(Time(20 * HOUR + 30 * MINUTE), ENGINE, a), Ok(1));
-    let text = said(&h)[0].1.clone();
-    assert_eq!(text.matches("request(s) of the works").count(), 20, "{text}");
-    assert!(text.contains("5 more tests are not listed"), "{text}");
-    assert!(text.contains("`query`"), "{text}");
 }
 
 // The tests a call of `run_tests` asked for are the names of its request in the work's records: a run read under the
@@ -741,7 +1071,6 @@ fn recorded() -> Vec<Request> {
                 jobs: Vec::new(),
                 names: Vec::new(),
                 checks: Default::default(),
-                timed: false,
             }
         })
         .collect()

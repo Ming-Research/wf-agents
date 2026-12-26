@@ -168,8 +168,16 @@ struct Db {
 }
 
 impl Db {
+    /// A new file, in memory where the system keeps files there (`/dev/shm`), so that no write of a test waits for a
+    /// disk.
     fn new() -> Self {
-        let dir = tempfile::tempdir().expect("a directory for the database");
+        let in_memory = Path::new("/dev/shm");
+        let dir = if in_memory.is_dir() {
+            tempfile::tempdir_in(in_memory)
+        } else {
+            tempfile::tempdir()
+        };
+        let dir = dir.expect("a directory for the database");
         let path = dir.path().join("store.db");
         Self { _dir: dir, path }
     }

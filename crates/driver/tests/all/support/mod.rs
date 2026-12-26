@@ -1004,6 +1004,20 @@ impl Storage for Failing {
         self.store.add_load_observation(new, at, machine, kind)
     }
 
+    fn add_fast_request_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        key: &store::FastRequestKey,
+        kept: &store::FastRequestKept,
+    ) -> Result<u64, store::Fault> {
+        self.store.add_fast_request_observation(new, at, key, kept)
+    }
+
+    fn fast_request_said(&self, key: &store::FastRequestKey) -> Result<Option<store::FastRequestSaid>, store::Fault> {
+        self.store.fast_request_said(key)
+    }
+
     fn add_machine_fault_observation(
         &mut self,
         new: &store::NewObservation,

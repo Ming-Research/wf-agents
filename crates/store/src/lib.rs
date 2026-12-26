@@ -125,8 +125,9 @@ pub use nightly::{
 pub use nightly_lists::{Listed, ListedOutcome, NightlyList};
 pub use nightly_starts::{NightlyStart, NightlyStarts, StartAnswer};
 pub use observations::{
-    FromRound, LayerKind, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange,
-    ObservationStatus, Observations, Refusal, RunnerLayer, Selection, SlowStep, SlowStepSaid, TagCount,
+    FastRequestKept, FastRequestKey, FastRequestSaid, FastValue, FromRound, LayerKind, Listing, MachineFaultKey,
+    NewObservation, NotMade, Observation, ObservationChange, ObservationStatus, Observations, Refusal, RunnerLayer,
+    Selection, SlowStep, SlowStepSaid, TagCount,
 };
 pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
@@ -1000,6 +1001,19 @@ pub trait Storage {
         machine: &str,
         kind: &str,
     ) -> Result<Option<u64>, Fault>;
+
+    /// Adds an observation of a project's fast requests, and keeps what it said, in one transaction, and gives its
+    /// number, whatever was said before.
+    fn add_fast_request_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        key: &FastRequestKey,
+        kept: &FastRequestKept,
+    ) -> Result<u64, Fault>;
+
+    /// The latest thing said of fast requests under this key; none where nothing was.
+    fn fast_request_said(&self, key: &FastRequestKey) -> Result<Option<FastRequestSaid>, Fault>;
 
     /// Adds an observation that says a step of a job failed on a machine for several works, and keeps that it was said, in
     /// one transaction, and gives its number; none, and nothing added, where the latest observation kept for the key is
@@ -2093,6 +2107,20 @@ impl Storage for Store {
         kind: &str,
     ) -> Result<Option<u64>, Fault> {
         self.write(|db| Observations::insert_loading(db, new, at, machine, kind))
+    }
+
+    fn add_fast_request_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        key: &FastRequestKey,
+        kept: &FastRequestKept,
+    ) -> Result<u64, Fault> {
+        self.write(|db| Observations::insert_fast_requests(db, new, at, key, kept))
+    }
+
+    fn fast_request_said(&self, key: &FastRequestKey) -> Result<Option<FastRequestSaid>, Fault> {
+        Observations::said_of_fast(&self.db, key)
     }
 
     fn add_machine_fault_observation(

@@ -1018,18 +1018,27 @@ pub struct ObservedWords {
     /// Its text, with `{machine}` and `{why}`, the lists not read as `load_layer_repository` and `load_layer_organisation`
     /// say them, joined by `; `.
     pub runners_text: String,
-    /// The title of the one the engine adds where a project's fast requests ran, or took of a machine in an hour, more
-    /// than the project's own history says, with `{project}` and `{machine}`.
-    pub requests_title: String,
+    /// The title of the one the engine adds where a request of a project ran long, with `{project}` and `{machine}`.
+    pub requests_request_title: String,
+    /// The title of the one it adds where a project's fast requests took of a machine in an hour more than the project's
+    /// own history says, with `{project}` and `{machine}`.
+    pub requests_hour_title: String,
     /// The part of its text about a request past the line of the project's earlier requests: `{asking}`, `{work}`,
     /// `{ran}` how long it ran, `{queued}` how long it waited for a runner, `{line}` the line of the earlier requests'
-    /// run times, `{median}` their median, and `{jobs}` each job as `requests_job` says it, one to a line.
+    /// run times, `{median}` their median, `{named}` what it named, as one of the three below says it, and `{jobs}` each
+    /// job as `requests_job` says it, one to a line.
     pub requests_request: String,
+    /// What a request whose call named checks named: `{checks}`, and `{tests}` how many tests it named by name.
+    pub requests_named: String,
+    /// What a request whose call named no check named: `{tests}`.
+    pub requests_named_no_check: String,
+    /// What a request no call of `run_tests` asked for named: nothing; `{tests}` is how many tests its results list.
+    pub requests_unasked: String,
     /// One job of a request: `{name}` and `{took}`.
     pub requests_job: String,
     /// The part about an hour past the line of the project's earlier hours: `{ago}` since when the hour began, `{took}`
-    /// the time its fast jobs took of the machine, `{line}` the line of the earlier hours, and `{kind}`, which is one
-    /// of the four that follow.
+    /// the time its fast jobs took of the machine in `{requests}` requests of `{works}` works, `{line}` the line of the
+    /// earlier hours, and `{kind}`, which is one of the five that follow.
     pub requests_hour: String,
     /// What the hour was where the number of requests was past its own line: `{requests}`, `{requests_line}`.
     pub requests_kind_more: String,
@@ -1044,21 +1053,22 @@ pub struct ObservedWords {
     /// sentence.
     #[serde(default)]
     pub requests_kind_unjudged: String,
-    /// What opens the list of the tests the requests asked for.
-    pub requests_names_title: String,
-    /// One test asked for: `{name}`, `{requests}` how many requests asked for it, `{works}` their works, `{with}` the
-    /// median run time of those requests, and `{versus}`, as `requests_versus` or `requests_alone` says it.
-    pub requests_name: String,
-    /// What the others ran: `{without}`.
-    pub requests_versus: String,
-    /// Said where every request asked for the test.
-    pub requests_alone: String,
-    /// The works said, past the first few: `{shown}` and `{left}` more.
-    pub requests_works_more: String,
-    /// How many of the tests asked for are not listed, `{left}`, and where to read all of them.
-    pub requests_more: String,
-    /// Said where no test of the project's requests has a time.
-    pub requests_untimed: String,
+    /// What opens the list of the jobs the hour's time went to.
+    pub requests_jobs_title: String,
+    /// One job of the hour, the jobs of a matrix counted as one: `{name}`, `{took}` their time together, `{jobs}` how
+    /// many jobs they were and `{works}` of how many works.
+    pub requests_hour_job: String,
+    /// How many jobs are not listed, `{left}`, and what they took together, `{took}`.
+    pub requests_jobs_more: String,
+    /// Opens a report of a matter whose earlier report has not ended: `{observation}` the number of that one, `{level}`
+    /// the value it left standing and `{why}` the reasons this one is made, each as one of the three that follow.
+    pub requests_again: String,
+    /// The value is past `{bound}`.
+    pub requests_again_bound: String,
+    /// The number of requests is newly past its line.
+    pub requests_again_more: String,
+    /// The median run time is newly past its line.
+    pub requests_again_heavier: String,
     /// What a queue's observation says of the machine's latest hour: `{figures}`, each as `queue_cause_fast` or
     /// `queue_cause_other` says it, joined by `; `.
     pub queue_cause: String,

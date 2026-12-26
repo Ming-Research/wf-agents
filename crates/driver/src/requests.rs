@@ -7,8 +7,8 @@
 //!   project's earlier requests that named the same checks ([`judge_request`]).
 //! - The seconds the project's fast jobs took of a machine in an hour, with how many requests that was and how long
 //!   they ran, judged by the project's earlier hours on that machine ([`states`]).
-//! - Which tests the requests asked for, and how long the requests that asked for each ran against those that did not
-//!   ([`by_name`]): a project's results may give no time of a test, but every request names the tests it asks for.
+//! - Where an hour's time went, by job ([`by_job`]).
+//! - Whether what was said of a matter still stands, so that it is not said again ([`due`]).
 //! - What the project's earlier requests that named the same checks usually take, which a call of `run_tests` is given
 //!   so that the result says where the request stands ([`FastUsual`]). A check of every test takes far longer than a
 //!   named one, so requests are compared only with those that ran the same checks.
@@ -22,11 +22,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::HaltId;
 use flow::agents::{ObservedWords, fill};
-use store::WorkNumber;
+use store::{FastRequestKept, FastRequestSaid, WorkNumber};
 use work::timed::{Reading, Source, asked_checks, asked_tests, each_run_once};
 use work::{Ask, Halt, Time, Work};
 
-use crate::history::median;
+use crate::history::{HISTORY_SAMPLES, median};
 use crate::load::{HOUR, Judgment, line_of, over_line, span};
 use crate::timed::LISTED;
 
@@ -62,8 +62,6 @@ pub struct Request {
     pub names: Vec<String>,
     /// The checks the call that asked for it named; none where no call asked for it.
     pub checks: BTreeSet<String>,
-    /// Whether its results give any test a time.
-    pub timed: bool,
 }
 
 /// What a call of `run_tests` that asked for a fast run named.
@@ -110,7 +108,6 @@ impl Request {
             names: names.into_iter().map(str::to_string).collect(),
             // default: a request no call asked for named no check.
             checks: asked.map(|asked| asked.checks).unwrap_or_default(),
-            timed: reading.tests.iter().any(|test| test.millis.is_some()),
         })
     }
 }
@@ -297,6 +294,8 @@ pub struct HourStates {
     /// Their median run time against the hours before, in milliseconds; not judged ([`State::Young`]) where the hour has
     /// none.
     pub median: State,
+    /// The median of the time the jobs took in the hours before, in milliseconds; none where there is no earlier hour.
+    pub usual: Option<f64>,
 }
 
 impl HourStates {
@@ -311,6 +310,11 @@ pub fn states(hours: &[Hour], index: u64) -> Option<HourStates> {
     let hour = hours.iter().find(|hour| hour.began.0 / HOUR == index)?;
     Some(HourStates {
         took: state_of(hour.took, &earlier_series(hours, index, |hour| Some(hour.took as f64))),
+        usual: median(
+            &(earlier_series(hours, index, |hour| Some(hour.took as f64)).iter())
+                .map(|(_, took)| *took)
+                .collect::<Vec<_>>(),
+        ),
         requests: state_of(
             hour.requests as u64,
             &earlier_series(hours, index, |hour| Some(hour.requests as f64)),
@@ -334,8 +338,10 @@ pub struct Arrival<'a> {
     /// What the request's hour says of the project's jobs on its machine, where they took more of it than the line of
     /// the earlier hours draws; none otherwise.
     pub hour: Option<HourStates>,
-    /// The project's requests on the machine that began in the request's hour and named the same checks.
+    /// The project's requests on the machine that began in the request's hour.
     pub in_hour: Vec<&'a Request>,
+    /// The project's requests on the machine, of every hour.
+    pub here: Vec<&'a Request>,
 }
 
 /// What the arrival of the request says of it, `all` being the project's requests that have come, the request among
@@ -361,90 +367,215 @@ pub fn judge_arrival<'a>(all: &'a [Request], request: &Request, machine: &str) -
         in_hour: (here.iter())
             .copied()
             .filter(|other| other.created / HOUR == index)
-            .filter(same)
             .collect(),
+        here,
     }
 }
 
-/// A test the requests asked for, and what asking for it came to.
-#[derive(Clone, Debug, PartialEq)]
-pub struct NameFact {
-    pub name: String,
-    /// How many of the requests asked for it.
-    pub requests: usize,
-    pub works: BTreeSet<WorkNumber>,
-    /// The median run time of the requests that asked for it, in milliseconds.
-    pub with: f64,
-    /// The median run time of the requests that did not; none where every request asked for it.
-    pub without: Option<f64>,
+/// The name a job is counted under: the jobs of a matrix, whose names differ only in a trailing ` (…)`, are one job.
+pub fn counted(job: &str) -> &str {
+    match job.strip_suffix(')').and_then(|_| job.rfind(" (")) {
+        Some(at) => &job[..at],
+        None => job,
+    }
 }
 
-/// Each test the requests asked for, those that most lengthen a request first: by how much the median run time of the
-/// requests that asked for it is past that of the others (past that of all of them where none did not).
-pub fn by_name(requests: &[&Request]) -> Vec<NameFact> {
-    let all: Vec<f64> = (requests.iter())
-        .filter_map(|request| Some(request.ran? as f64))
-        .collect();
-    let overall = median(&all);
-    let names: BTreeSet<&str> = (requests.iter())
-        .flat_map(|request| request.names.iter().map(String::as_str))
-        .collect();
-    let mut facts: Vec<NameFact> = (names.into_iter())
-        .filter_map(|name| {
-            let (mut with, mut without) = (Vec::new(), Vec::new());
-            let mut works = BTreeSet::new();
-            for request in requests {
-                let Some(ran) = request.ran.map(|ran| ran as f64) else {
-                    continue;
-                };
-                match request.names.iter().any(|asked| asked == name) {
-                    true => {
-                        with.push(ran);
-                        works.insert(request.work);
-                    }
-                    false => without.push(ran),
-                }
-            }
-            Some(NameFact {
+/// What the jobs of one counted name took in some requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobTime {
+    pub name: String,
+    /// The time they took together, in milliseconds.
+    pub took: u64,
+    /// How many jobs they were.
+    pub jobs: usize,
+    pub works: BTreeSet<WorkNumber>,
+}
+
+/// Where the time of the requests went, by job, the job that took most first.
+pub fn by_job(requests: &[&Request]) -> Vec<JobTime> {
+    let mut jobs: BTreeMap<&str, JobTime> = BTreeMap::new();
+    for request in requests {
+        for (name, millis) in &request.jobs {
+            let name = counted(name);
+            let job = jobs.entry(name).or_insert_with(|| JobTime {
                 name: name.to_string(),
-                requests: with.len(),
-                works,
-                with: median(&with)?,
-                without: median(&without),
-            })
+                took: 0,
+                jobs: 0,
+                works: BTreeSet::new(),
+            });
+            job.took += millis;
+            job.jobs += 1;
+            job.works.insert(request.work);
+        }
+    }
+    let mut jobs: Vec<JobTime> = jobs.into_values().collect();
+    jobs.sort_by(|a, b| b.took.cmp(&a.took).then_with(|| a.name.cmp(&b.name)));
+    jobs
+}
+
+/// Why a matter whose earlier report has not ended is said again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The value is past this bound, in milliseconds.
+    Past(u64),
+    /// The number of requests of the hour is past its line, which the report that stands had not said.
+    More,
+    /// Their median run time is past its line, which the report that stands had not said.
+    Heavier,
+}
+
+/// A matter said again: the observation that said it last, the value it left standing, in milliseconds, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Again {
+    pub observation: u64,
+    pub level: u64,
+    pub why: Vec<Why>,
+}
+
+/// What is to be done with a value past its line, given what was said of its matter before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Due {
+    /// Nothing stands: it is said, as a first report.
+    First,
+    /// What was said stands, and the value goes further: it is said again.
+    Further(Again),
+    /// What was said stands, and covers it.
+    Stands,
+}
+
+/// Whether the value `now` is to be said, `said` being the latest said of its matter and `ended` whether that has ended
+/// ([`request_ended`], [`hour_ended`]). What stands covers a value up to the one it left standing plus as much as its
+/// line was past its median, and each of the two lines of an hour that it had said were passed.
+pub fn due(said: Option<&FastRequestSaid>, now: &FastRequestKept, ended: bool) -> Due {
+    let Some(said) = said.filter(|_| !ended) else {
+        return Due::First;
+    };
+    let bound = (said.kept.millis + said.kept.line).saturating_sub(said.kept.usual);
+    let why: Vec<Why> = [
+        (now.millis > bound).then_some(Why::Past(bound)),
+        (now.more && !said.kept.more).then_some(Why::More),
+        (now.heavier && !said.kept.heavier).then_some(Why::Heavier),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    match why.is_empty() {
+        true => Due::Stands,
+        false => Due::Further(Again {
+            observation: said.observation,
+            level: said.kept.millis,
+            why,
+        }),
+    }
+}
+
+/// What a report of the value `now` leaves standing: where an earlier one stands, the larger value and every line either
+/// said was passed, so that two reasons do not take turns in being new.
+pub fn left_standing(said: Option<&FastRequestSaid>, due: &Due, now: FastRequestKept) -> FastRequestKept {
+    match (due, said) {
+        (Due::Further(_), Some(said)) => FastRequestKept {
+            millis: now.millis.max(said.kept.millis),
+            more: now.more || said.kept.more,
+            heavier: now.heavier || said.kept.heavier,
+            ..now
+        },
+        _ => now,
+    }
+}
+
+/// Whether [`HISTORY_SAMPLES`] hours of the population in a row, after the hour the report was made in and before the
+/// current one, had no value past the line: `hours` says of each hour of the population whether it had one.
+fn quiet_since(said: &FastRequestSaid, current: u64, hours: &BTreeMap<u64, bool>) -> bool {
+    let after = said.at.0 / HOUR + 1;
+    let mut quiet = 0;
+    after < current
+        && hours.range(after..current).any(|(_, past)| {
+            quiet = if *past { 0 } else { quiet + 1 };
+            quiet >= HISTORY_SAMPLES
+        })
+}
+
+/// Whether what was said of a request's matter has ended: among the requests `here` that named these checks and whose run
+/// time is known, 19 hours in a row had none whose longest job is this one past the line the report was judged by.
+pub fn request_ended(
+    said: &FastRequestSaid,
+    here: &[&Request],
+    checks: &BTreeSet<String>,
+    job: &str,
+    current: u64,
+) -> bool {
+    let mut hours: BTreeMap<u64, bool> = BTreeMap::new();
+    for request in here.iter().filter(|request| request.checks == *checks) {
+        let Some(ran) = request.ran else { continue };
+        let longest = request.jobs.first().map(|(name, _)| counted(name));
+        *hours.entry(request.created / HOUR).or_default() |= ran > said.kept.line && longest == Some(job);
+    }
+    quiet_since(said, current, &hours)
+}
+
+/// Whether what was said of an hour's matter has ended: of the hours in which the requests `here` began, 19 in a row had
+/// none that took more than the line the report was judged by with this job first.
+pub fn hour_ended(said: &FastRequestSaid, here: &[&Request], job: &str, current: u64) -> bool {
+    let mut by_hour: BTreeMap<u64, Vec<&Request>> = BTreeMap::new();
+    for request in here {
+        by_hour.entry(request.created / HOUR).or_default().push(request);
+    }
+    let hours: BTreeMap<u64, bool> = (by_hour.into_iter())
+        .map(|(hour, requests)| {
+            let took: u64 = requests.iter().map(|request| request.took).sum();
+            let past = took > said.kept.line && by_job(&requests).first().is_some_and(|first| first.name == job);
+            (hour, past)
         })
         .collect();
-    // default: where every request asked for a test the others it is told from are none, and it stands past nothing.
-    let past = |fact: &NameFact| fact.with - fact.without.or(overall).unwrap_or(0.0);
-    facts.sort_by(|a, b| past(b).total_cmp(&past(a)).then_with(|| a.name.cmp(&b.name)));
-    facts
+    quiet_since(said, current, &hours)
 }
 
-/// What an observation of slow fast requests says: of the project, on the machine, the request that ran past its line,
-/// the hour that took more of the machine than its line, the tests asked for in them, and whether the project's results
-/// give a time of any test.
-pub struct Slow<'a> {
+/// What an observation of a request that ran long says: of the project, on the machine, the request, the line its run
+/// time is past and the median of the earlier requests, in milliseconds.
+pub struct LongRequest<'a> {
+    pub project: &'a str,
+    pub machine: &'a str,
+    pub request: &'a Request,
+    /// Whether a call of `run_tests` asked for it: where none did, it named no check and its tests are those of its
+    /// results.
+    pub called: bool,
+    /// How long it ran, in milliseconds: only a request whose run time is known is past its line.
+    pub ran: u64,
+    pub line: f64,
+    pub usual: f64,
+    pub again: Option<&'a Again>,
+}
+
+/// What an observation of an hour that took much of a machine says.
+pub struct BusyHour<'a> {
     pub project: &'a str,
     pub machine: &'a str,
     pub now: Time,
-    /// The request, the line its run time is past and the median of the earlier requests, in milliseconds.
-    pub request: Option<(&'a Request, f64, f64)>,
-    pub hour: Option<&'a HourStates>,
-    pub names: &'a [NameFact],
-    /// Whether no test of the project's requests has a time.
-    pub untimed: bool,
+    pub states: &'a HourStates,
+    /// Where the time of the hour's requests went ([`by_job`]).
+    pub jobs: &'a [JobTime],
+    /// The works of the hour's requests.
+    pub works: usize,
+    pub again: Option<&'a Again>,
 }
 
-/// The works as a list of words, the first [`LISTED`] of them, then how many more.
-fn works_said(words: &ObservedWords, works: &BTreeSet<WorkNumber>) -> String {
-    let shown: Vec<String> = works.iter().take(LISTED).map(|work| work.to_string()).collect();
-    match works.len().saturating_sub(LISTED) {
-        0 => shown.join(", "),
-        left => fill(
-            &words.requests_works_more,
-            &[("shown", &shown.join(", ")), ("left", &left.to_string())],
-        ),
-    }
+/// That an earlier observation reported the matter, the value it left standing and why this one is made.
+fn again_said(words: &ObservedWords, again: &Again) -> String {
+    let why: Vec<String> = (again.why.iter())
+        .map(|why| match why {
+            Why::Past(bound) => fill(&words.requests_again_bound, &[("bound", span(*bound).as_str())]),
+            Why::More => words.requests_again_more.clone(),
+            Why::Heavier => words.requests_again_heavier.clone(),
+        })
+        .collect();
+    fill(
+        &words.requests_again,
+        &[
+            ("observation", again.observation.to_string().as_str()),
+            ("level", span(again.level).as_str()),
+            ("why", why.join("; ").as_str()),
+        ],
+    )
 }
 
 /// A number of milliseconds as a span, whole.
@@ -458,106 +589,122 @@ fn median_said(words: &ObservedWords, median: Option<f64>) -> String {
     median.map_or_else(|| words.unknown_number.clone(), spanned)
 }
 
-/// The title and the text of the observation of slow fast requests, in the words of the flow. What is listed is
-/// bounded by [`LISTED`], and what is left out is counted, with where to read all of it.
-pub fn say(words: &ObservedWords, slow: &Slow<'_>) -> (String, String) {
+/// The title and the text of the observation of a request that ran long, in the words of the flow. Its jobs listed are
+/// bounded by [`LISTED`].
+pub fn say_request(words: &ObservedWords, long: &LongRequest<'_>) -> (String, String) {
     let title = fill(
-        &words.requests_title,
-        &[("project", slow.project), ("machine", slow.machine)],
+        &words.requests_request_title,
+        &[("project", long.project), ("machine", long.machine)],
     );
-    let mut parts: Vec<String> = Vec::new();
-    // A request is judged past its line only where its run time is known.
-    if let Some((request, line, usual)) = slow.request
-        && let Some(ran) = request.ran
-    {
-        let jobs: Vec<String> = (request.jobs.iter())
-            .take(LISTED)
-            .map(|(name, millis)| {
-                fill(
-                    &words.requests_job,
-                    &[("name", name.as_str()), ("took", span(*millis).as_str())],
-                )
-            })
-            .collect();
+    let request = long.request;
+    let jobs: Vec<String> = (request.jobs.iter())
+        .take(LISTED)
+        .map(|(name, millis)| {
+            fill(
+                &words.requests_job,
+                &[("name", name.as_str()), ("took", span(*millis).as_str())],
+            )
+        })
+        .collect();
+    let mut parts: Vec<String> = long.again.map(|again| again_said(words, again)).into_iter().collect();
+    let checks: Vec<&str> = request.checks.iter().map(String::as_str).collect();
+    let tests = request.names.len().to_string();
+    let named = if !long.called {
+        &words.requests_unasked
+    } else if checks.is_empty() {
+        &words.requests_named_no_check
+    } else {
+        &words.requests_named
+    };
+    let named = fill(
+        named,
+        &[("checks", checks.join(", ").as_str()), ("tests", tests.as_str())],
+    );
+    parts.push(fill(
+        &words.requests_request,
+        &[
+            ("asking", request.asking.as_str()),
+            ("work", request.work.to_string().as_str()),
+            ("ran", span(long.ran).as_str()),
+            ("queued", span(request.queued).as_str()),
+            ("line", spanned(long.line).as_str()),
+            ("median", spanned(long.usual).as_str()),
+            ("named", named.as_str()),
+            ("jobs", jobs.join("\n").as_str()),
+        ],
+    ));
+    (title, parts.join("\n\n"))
+}
+
+/// The title and the text of the observation of an hour that took much of a machine, in the words of the flow. What is
+/// listed is bounded by [`LISTED`], and what is left out is counted, with where to read all of it.
+pub fn say_hour(words: &ObservedWords, busy: &BusyHour<'_>) -> (String, String) {
+    let title = fill(
+        &words.requests_hour_title,
+        &[("project", busy.project), ("machine", busy.machine)],
+    );
+    let states = busy.states;
+    let past = |state: State| matches!(state, State::Past(_));
+    let line = |state: State| match state {
+        State::Past(line) => line,
+        State::Within | State::Young => 0.0,
+    };
+    let kind = match (past(states.requests), states.median) {
+        (true, State::Past(_)) => &words.requests_kind_both,
+        (true, State::Within | State::Young) => &words.requests_kind_more,
+        (false, State::Past(_)) => &words.requests_kind_heavier,
+        (false, State::Within) => &words.requests_kind_neither,
+        // A median not judged, for no run time or too short a history, is not said to be within its line. A flow
+        // kept from before the sentence has none, and says only that nothing is known of what the hour was.
+        (false, State::Young) if words.requests_kind_unjudged.is_empty() => &words.unknown_number,
+        (false, State::Young) => &words.requests_kind_unjudged,
+    };
+    let requests = states.hour.requests.to_string();
+    let median = median_said(words, states.hour.median);
+    let (requests_line, median_line) = (format!("{:.0}", line(states.requests)), spanned(line(states.median)));
+    let kind = fill(
+        kind,
+        &[
+            ("requests", requests.as_str()),
+            ("requests_line", requests_line.as_str()),
+            ("median", median.as_str()),
+            ("median_line", median_line.as_str()),
+        ],
+    );
+    let mut parts: Vec<String> = busy.again.map(|again| again_said(words, again)).into_iter().collect();
+    parts.push(fill(
+        &words.requests_hour,
+        &[
+            ("ago", span(busy.now.0.saturating_sub(states.hour.began.0)).as_str()),
+            ("took", span(states.hour.took).as_str()),
+            ("requests", requests.as_str()),
+            ("works", busy.works.to_string().as_str()),
+            ("line", spanned(line(states.took)).as_str()),
+            ("kind", kind.as_str()),
+        ],
+    ));
+    let lines: Vec<String> = (busy.jobs.iter())
+        .take(LISTED)
+        .map(|job| {
+            fill(
+                &words.requests_hour_job,
+                &[
+                    ("name", job.name.as_str()),
+                    ("took", span(job.took).as_str()),
+                    ("jobs", job.jobs.to_string().as_str()),
+                    ("works", job.works.len().to_string().as_str()),
+                ],
+            )
+        })
+        .collect();
+    parts.push(format!("{}\n{}", words.requests_jobs_title, lines.join("\n")));
+    let left = busy.jobs.len().saturating_sub(LISTED);
+    if left > 0 {
+        let took: u64 = busy.jobs.iter().skip(LISTED).map(|job| job.took).sum();
         parts.push(fill(
-            &words.requests_request,
-            &[
-                ("asking", request.asking.as_str()),
-                ("work", request.work.to_string().as_str()),
-                ("ran", span(ran).as_str()),
-                ("queued", span(request.queued).as_str()),
-                ("line", spanned(line).as_str()),
-                ("median", spanned(usual).as_str()),
-                ("jobs", jobs.join("\n").as_str()),
-            ],
+            &words.requests_jobs_more,
+            &[("left", left.to_string().as_str()), ("took", span(took).as_str())],
         ));
-    }
-    if let Some(states) = slow.hour {
-        let past = |state: State| matches!(state, State::Past(_));
-        let line = |state: State| match state {
-            State::Past(line) => line,
-            State::Within | State::Young => 0.0,
-        };
-        let kind = match (past(states.requests), states.median) {
-            (true, State::Past(_)) => &words.requests_kind_both,
-            (true, State::Within | State::Young) => &words.requests_kind_more,
-            (false, State::Past(_)) => &words.requests_kind_heavier,
-            (false, State::Within) => &words.requests_kind_neither,
-            // A median not judged, for no run time or too short a history, is not said to be within its line. A flow
-            // kept from before the sentence has none, and says only that nothing is known of what the hour was.
-            (false, State::Young) if words.requests_kind_unjudged.is_empty() => &words.unknown_number,
-            (false, State::Young) => &words.requests_kind_unjudged,
-        };
-        let requests = states.hour.requests.to_string();
-        let median = median_said(words, states.hour.median);
-        let (requests_line, median_line) = (format!("{:.0}", line(states.requests)), spanned(line(states.median)));
-        let kind = fill(
-            kind,
-            &[
-                ("requests", requests.as_str()),
-                ("requests_line", requests_line.as_str()),
-                ("median", median.as_str()),
-                ("median_line", median_line.as_str()),
-            ],
-        );
-        parts.push(fill(
-            &words.requests_hour,
-            &[
-                ("ago", span(slow.now.0.saturating_sub(states.hour.began.0)).as_str()),
-                ("took", span(states.hour.took).as_str()),
-                ("line", spanned(line(states.took)).as_str()),
-                ("kind", kind.as_str()),
-            ],
-        ));
-    }
-    if !slow.names.is_empty() {
-        let lines: Vec<String> = (slow.names.iter())
-            .take(LISTED)
-            .map(|fact| {
-                let versus = match fact.without {
-                    Some(without) => fill(&words.requests_versus, &[("without", spanned(without).as_str())]),
-                    None => words.requests_alone.clone(),
-                };
-                fill(
-                    &words.requests_name,
-                    &[
-                        ("name", fact.name.as_str()),
-                        ("requests", fact.requests.to_string().as_str()),
-                        ("works", works_said(words, &fact.works).as_str()),
-                        ("with", spanned(fact.with).as_str()),
-                        ("versus", versus.as_str()),
-                    ],
-                )
-            })
-            .collect();
-        parts.push(format!("{}\n{}", words.requests_names_title, lines.join("\n")));
-        let left = slow.names.len().saturating_sub(LISTED);
-        if left > 0 {
-            parts.push(fill(&words.requests_more, &[("left", left.to_string().as_str())]));
-        }
-    }
-    if slow.untimed {
-        parts.push(words.requests_untimed.clone());
     }
     (title, parts.join("\n\n"))
 }

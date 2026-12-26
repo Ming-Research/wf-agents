@@ -548,6 +548,46 @@ fn a_file_before_the_kind_requests_of_a_machines_load_is_migrated_and_then_keeps
     assert!(load(&file, 5, "other").is_err(), "a kind that is none is refused");
 }
 
+// Reference: the migration's own words (db/migrations/202612260100-keep-what-was-said-of-fast-requests.sql): a file made
+// before it holds the loads of the kind `requests` with their machine alone; opened, each still reads as it was, its
+// observation stays the engine's own, and the file has the table a new file has, which keeps what a report of fast
+// requests said. Fails where the migration loses a row or leaves the file otherwise than a new file's.
+#[test]
+fn a_file_before_what_was_said_of_fast_requests_is_migrated_and_keeps_its_observations_the_engines() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612260100", &d.work);
+    assert_eq!(done(&old.path), done_before("202612260100"));
+    {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        file.execute(
+            "INSERT INTO observations (number, text, project, reported_by, added_at, title) \
+             VALUES (1, 'text', 'one', 'one', 1, 'title')",
+            [],
+        )
+        .expect("an observation");
+        file.execute(
+            "INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', 'requests', 1)",
+            [],
+        )
+        .expect("a load kept before");
+    }
+    let store = old.open();
+    let own = store.engine_observations().expect("read");
+    assert_eq!(own.iter().map(|o| o.number).collect::<Vec<_>>(), [1]);
+    let key = store::FastRequestKey {
+        project: "one".to_string(),
+        machine: "14900k".to_string(),
+        judged: store::FastValue::Hour,
+        checks: String::new(),
+        job: "tests".to_string(),
+    };
+    assert_eq!(store.fast_request_said(&key), Ok(None));
+    drop(store);
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+}
+
 // Reference: the migration's own words (db/migrations/202612080300-keep-the-lists-of-a-machines-runners-an-observation-said-could-not-be-read.sql):
 // a file made before it holds the observations of a machine's load as they were and has no table of the lists of runners
 // an observation said could not be read; opened, each load reads as it was, and the file has the table a new file has,
