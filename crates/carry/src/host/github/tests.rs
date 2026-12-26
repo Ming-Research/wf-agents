@@ -218,6 +218,7 @@ fn ci() -> flow::agents::Ci {
             call_input: "call".to_string(),
             test_stop_input: "test_stop".to_string(),
             work_input: String::new(),
+            kind_input: String::new(),
             results: "test-results".to_string(),
             first_checks: Vec::new(),
             publish_runs: false,
@@ -306,6 +307,48 @@ fn taken_from(config: &mut Config) -> Tuned {
 /// The machines of an installation of its own, which no other host shares.
 fn machines() -> Arc<Machines> {
     Arc::new(Machines::new(Arc::new(service::SystemClock)))
+}
+
+/// The project names `kind` as the input its full workflows take the kind of each run by.
+fn names_kind(config: &mut Config) {
+    config.ci.as_mut().expect("a declaration").full.kind_input = "kind".to_string();
+}
+
+/// The values the kind input takes in the dispatches of `workflow`, in the order GitHub was asked; none for a dispatch
+/// that carries no kind.
+fn kinds_of(hub: &Hub, workflow: &str) -> Vec<Option<String>> {
+    (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch {
+                workflow: w, inputs, ..
+            } if w == workflow => Some(
+                inputs
+                    .iter()
+                    .find(|(name, _)| name == "kind")
+                    .map(|(_, value)| value.clone()),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every value each dispatch of `workflow` gives the input `name`, in the order GitHub was asked: one list for each
+/// dispatch, empty where it gives no such input, and with two entries where it gives the input twice.
+fn values_named(hub: &Hub, workflow: &str, name: &str) -> Vec<Vec<String>> {
+    (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch {
+                workflow: w, inputs, ..
+            } if w == workflow => Some(
+                inputs
+                    .iter()
+                    .filter(|(input, _)| input == name)
+                    .map(|(_, value)| value.clone())
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Hub {

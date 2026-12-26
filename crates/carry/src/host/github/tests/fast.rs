@@ -3418,10 +3418,12 @@ pub(super) fn hosted(
 
 // A call of run_tests gives the fast workflow its budget in whole seconds, the one run_tests.toml gives every project,
 // and the work's number, each as the input the declaration names; a workflow that names neither is given neither, as
-// the other tests of this file show.
+// the other tests of this file show. Where the project names the kind input, the fast workflow is still given no kind:
+// the kind is for the full workflows alone, and the exact list of inputs shows that none is given. Fails where the fast
+// workflow is sent one.
 #[tokio::test]
 async fn a_call_gives_the_fast_workflow_its_budget_and_the_works_number_where_the_declaration_names_their_inputs() {
-    let hub = Hub::new().with(takes_budget_and_work);
+    let hub = Hub::new().with(takes_budget_and_work).with(super::names_kind);
     let head = hub.committed().await;
     hub.github()
         .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));

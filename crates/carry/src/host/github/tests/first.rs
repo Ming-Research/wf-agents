@@ -111,7 +111,7 @@ impl Hub {
 // lint's run has ended, or where the run of the lint is taken for the run again on the commit.
 #[tokio::test]
 async fn a_first_check_that_fails_cancels_the_full_run_before_its_own_run_ends_and_fails_the_commit_main_passes() {
-    let hub = Hub::new().with(lint_first);
+    let hub = Hub::new().with(lint_first).with(names_kind);
     let head = hub.committed().await;
     let main = hub.main_on_github();
     hub.first_on(
@@ -163,6 +163,14 @@ async fn a_first_check_that_fails_cancels_the_full_run_before_its_own_run_ends_a
     ];
     expected.sort();
     assert_eq!(kinds(&readings), expected);
+    // Where the project names the kind input, the runs of the lint, on the commit and on main's head, carry no kind, as no
+    // fast run does, and the full run carries a formal check's.
+    let fast_kinds = kinds_of(&hub, "fast.yml");
+    assert!(
+        !fast_kinds.is_empty() && fast_kinds.iter().all(Option::is_none),
+        "{fast_kinds:?}"
+    );
+    assert_eq!(kinds_of(&hub, "ci.yml"), [Some("check".to_string())]);
 }
 
 // The lint, run first, fails, fails again on the commit, and fails on main's head as well: the commit is held, not

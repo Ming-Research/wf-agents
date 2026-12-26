@@ -109,6 +109,30 @@ impl Asking {
     }
 }
 
+/// Which kind of run of a full workflow a dispatch is for, sent in the input `ci.full.kind_input` names, so that the
+/// workflow can tell its runs apart: a formal check, a run on a work waiting for its turn, or a run started before a
+/// lot's turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKind {
+    /// A formal check: a round of the check before a merge, a reading of main, or a search step of a failed lot.
+    Check,
+    /// A full workflow run on a work waiting for its turn, before its lot's turn.
+    Precheck,
+    /// A full workflow run started for the lot after the one that has the turn, before its turn.
+    Ahead,
+}
+
+impl RunKind {
+    /// The value the input takes: `check`, `precheck` or `ahead`.
+    pub fn wire(self) -> &'static str {
+        match self {
+            RunKind::Check => "check",
+            RunKind::Precheck => "precheck",
+            RunKind::Ahead => "ahead",
+        }
+    }
+}
+
 /// Why the host did not do what it was asked, with the kind of its cause where the host's answer, or what the host
 /// found, tells it: a fault of the host that passes by itself, a hindrance that only keeps it from doing what it was
 /// asked for now ([`Failure::Held`]), or a refusal no wait mends. Where nothing tells it, as where a command gave no

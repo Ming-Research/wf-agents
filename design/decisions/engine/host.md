@@ -69,6 +69,14 @@ A lot's last commit runs full workflows together (one after its early run), firs
 - replaced: Waiting for every full workflow to end before judging the commit was on main; the overseer changed it for the owner, because a lot that had failed already held the merge turn until its slowest check ended (data: `research/certain-red-lot-waits.md`).
 - rejected: an agent proposed letting the other workflows end while the search begins, their results used too; the overseer rejected it for the owner, because the turn would still be held until the proof check ends (data: `research/certain-red-lot-waits.md`).
 
+### decision the-full-workflows-are-sent-the-kind-of-their-run
+A project that names the kind input has each full workflow sent the kind of its run: check, precheck or ahead; fast workflows are never sent it; the engine does not check that workflows declare it.
+- rejected: an agent proposed reading each workflow file before a start to check its declaration; the architect rejected it for the owner, because it adds cases to every start, while a project adds a few lines to each workflow.
+- rejected: an agent proposed a fourth value for the runs that are not formal checks; the architect rejected it for the owner, because no current work needs those runs told apart.
+- rejected: an agent proposed recording a workflow that does not declare the kind input as an engine observation on this work; the architect rejected it for the owner, because a wrongly written name is rare and each check already shows it, so a new write path in the engine is not worth it.
+- rejected: an agent proposed recording such a workflow as a project-level engine observation, written when the declaration is read; the architect rejected it for the owner, because a wrongly written name is rare and each check already shows it, so a new write path in the engine is not worth it.
+- rejected: an agent proposed recording such a workflow as a sentence in each check's observations; the architect rejected it for the owner, because the engine does not read the workflow files, so it cannot find such a workflow.
+
 ### decision the-next-lots-slowest-checks-start-early
 A lot taking the turn starts the ahead workflows of the next, never merged, unless all its works are in a check before their turn; its check waits for a run of what it checks, then judges by its own.
 - replaced: No check of a lot before its turn was on main; the architect changed it for the owner, because one early workflow adds one main job a lot, not what put running lots ahead past GitHub's limit, and saves an estimated 9% of check time (data: `research/early-next-lot.md`).

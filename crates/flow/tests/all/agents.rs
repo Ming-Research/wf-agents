@@ -1207,6 +1207,95 @@ fn one_optional_lot_input_is_shared_by_the_fast_and_full_workflows() {
     }
 }
 
+// A project whose full workflows take the kind of each run names it as `kind_input` of `[ci.full]`: left out it is empty,
+// and a name that is no name, or that is the name of another input the full workflows take or of the lot manifest (letter
+// case aside), is refused with its key and the key it is named by. Each name the kind is checked against is refused on its
+// own, in upper and mixed case, so that dropping one from the check fails here.
+#[test]
+fn a_full_workflows_kind_input_is_a_name_none_of_their_other_inputs_or_the_lot_manifest_names() {
+    let text = declaration_text();
+    let ci = |full: &str, lot: &str| {
+        format!(
+            "{text}\n[ci]\n{lot}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{full}\n"
+        )
+    };
+    let left_out = declared(&ci("", "")).unwrap().ci.expect("it declares both");
+    assert_eq!(left_out.full.kind_input, "");
+    let named = declared(&ci("kind_input = \"kind\"", ""))
+        .unwrap()
+        .ci
+        .expect("it declares both");
+    assert_eq!(named.full.kind_input, "kind");
+    for name in ["kind", "2kind", "kind-1", "kind_1"] {
+        let read = declared(&ci(&format!("kind_input = \"{name}\""), "")).unwrap();
+        assert_eq!(read.ci.expect("it declares both").full.kind_input, name);
+    }
+    let with_lot = declared(&ci("kind_input = \"kind\"", "lot_input = \"manifest\"")).unwrap();
+    assert_eq!(with_lot.ci.expect("it declares both").full.kind_input, "kind");
+    for (full, lot, faults) in [
+        (
+            "kind_input = \"run kind\"",
+            "",
+            &["ci.full.kind_input", "is no name"][..],
+        ),
+        ("kind_input = \"kind.x\"", "", &["ci.full.kind_input", "is no name"][..]),
+        ("kind_input = \"kind x\"", "", &["ci.full.kind_input", "is no name"][..]),
+        ("kind_input = \"kindé\"", "", &["ci.full.kind_input", "is no name"][..]),
+        ("kind_input = \"kïnd\"", "", &["ci.full.kind_input", "is no name"][..]),
+        (
+            "runner_input = \"kind\"\nkind_input = \"KIND\"",
+            "",
+            &["ci.full.kind_input", "ci.full.runner_input"][..],
+        ),
+        (
+            "commit_input = \"Kind\"\nkind_input = \"kind\"",
+            "",
+            &["ci.full.kind_input", "ci.full.commit_input"][..],
+        ),
+        (
+            "call_input = \"kind\"\nkind_input = \"kind\"",
+            "",
+            &["ci.full.kind_input", "ci.full.call_input"][..],
+        ),
+        (
+            "test_stop_input = \"KIND\"\nkind_input = \"kind\"",
+            "",
+            &["ci.full.kind_input", "ci.full.test_stop_input"][..],
+        ),
+        (
+            "work_input = \"kind\"\nkind_input = \"Kind\"",
+            "",
+            &["ci.full.kind_input", "ci.full.work_input"][..],
+        ),
+        (
+            "kind_input = \"KIND\"",
+            "lot_input = \"kind\"",
+            &["ci.full.kind_input", "ci.lot_input"][..],
+        ),
+        (
+            "kind_input = \"Manifest\"",
+            "lot_input = \"manifest\"",
+            &["ci.full.kind_input", "ci.lot_input"][..],
+        ),
+        (
+            "work_input = \"run\"\nkind_input = \"RUN\"",
+            "",
+            &["ci.full.kind_input", "ci.full.work_input"][..],
+        ),
+        (
+            "kind_input = \"commit\"",
+            "",
+            &["ci.full.kind_input", "ci.full.commit_input"][..],
+        ),
+    ] {
+        let problem = declared(&ci(full, lot)).unwrap_err();
+        for fault in faults {
+            assert!(problem.contains(fault), "{full}: {problem}");
+        }
+    }
+}
+
 // A project that has the engine publish the runs a lot's check was judged by sets `publish_runs` of `[ci.full]`: left out
 // it is false, and set it needs `lot_input` of `[ci]`, because the record names the manifest the full workflows were
 // given. One that sets it with no `lot_input` is refused with a fault that names both keys; one that sets both is read.

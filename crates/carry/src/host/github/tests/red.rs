@@ -1423,7 +1423,7 @@ async fn a_red_check_beside_the_red_job_that_sums_the_others_up_is_the_only_red_
     let test_ran =
         r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::a" time="0.1"/></testsuite></testsuites>"#;
     for red_jobs in [&["lint", "check"][..], &["lint", "page", "check"][..], &["check"][..]] {
-        let hub = Hub::new();
+        let hub = Hub::new().with(names_kind);
         hub.with_workflow(CI);
         let head = hub.committed().await;
         let outcome = |name: &str| {
@@ -1483,5 +1483,12 @@ async fn a_red_check_beside_the_red_job_that_sums_the_others_up_is_the_only_red_
             }
             other => unreachable!("a case of the loop: {other:?}"),
         }
+        // Where the project names the kind input, each dispatch of the workflow is sent the kind check, and the run again
+        // of the summing job is none of them.
+        let kinds = kinds_of(&hub, "ci.yml");
+        assert!(
+            !kinds.is_empty() && kinds.iter().all(|kind| kind.as_deref() == Some("check")),
+            "{kinds:?}"
+        );
     }
 }

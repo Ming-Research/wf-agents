@@ -359,7 +359,7 @@ fn call_of(hub: &Hub, asking: Asking, commit: &str, runs: Runs, workflow: &str, 
 // or call, shares a branch, or leaves one.
 #[tokio::test]
 async fn a_red_lot_whose_named_check_failed_is_searched_by_fast_runs_of_that_check_alone() {
-    let hub = Hub::new();
+    let hub = Hub::new().with(names_kind);
     let commits = four(&hub).await;
     hub.green(&commits[0]);
     hub.green(&commits[1]);
@@ -391,6 +391,14 @@ async fn a_red_lot_whose_named_check_failed_is_searched_by_fast_runs_of_that_che
     );
     assert!(failed.starts_with(&opening), "{failed}");
     assert_eq!(red.part, Some(lint));
+    // Where the project names the kind input, the runs of the search carry no kind, as no fast run does, and the full run
+    // of the lot's last commit carries a formal check's.
+    let fast_kinds = kinds_of(&hub, "fast.yml");
+    assert!(
+        !fast_kinds.is_empty() && fast_kinds.iter().all(Option::is_none),
+        "{fast_kinds:?}"
+    );
+    assert_eq!(kinds_of(&hub, "ci.yml"), [Some("check".to_string())]);
     let ran: Vec<(String, String, String, String)> = runs(&hub);
     let lint_alone = "[\"lint\"]".to_string();
     let expected = [
@@ -530,10 +538,14 @@ async fn a_search_step_whose_runner_the_installation_lacks_is_judged_by_the_full
 // to explain it, red again when run again, and green on main's head: each commit before the last runs `slow.yml`
 // alone, run again where it is red again, and never `ci.yml`, which passed. Fails where a step runs a workflow that did
 // not fail the last commit, or where the step that passed has the runs it was judged by recorded on its commit, as the
-// lot's last would, the project asking for it (`publish_runs`).
+// lot's last would, the project asking for it (`publish_runs`), or where a dispatch of a full workflow is sent a kind other
+// than `check`, the project naming the kind input.
 #[tokio::test]
 async fn a_red_lot_whose_workflow_failed_unexplained_is_searched_by_that_workflow_alone() {
-    let hub = Hub::new().with(super::again::two_full).with(super::record::publishing);
+    let hub = Hub::new()
+        .with(super::again::two_full)
+        .with(super::record::publishing)
+        .with(names_kind);
     let commits = four(&hub).await;
     let green = || Some(("test-results", fast::junit_green()));
     for commit in &commits {
@@ -602,6 +614,17 @@ async fn a_red_lot_whose_workflow_failed_unexplained_is_searched_by_that_workflo
     assert!(
         !calls.contains(&"check_runs") && !calls.contains(&"create_check_run"),
         "{calls:?}"
+    );
+    // Where the project names the kind input, each dispatch of a full workflow in the search is sent the kind check.
+    let slow_kinds = kinds_of(&hub, "slow.yml");
+    assert!(
+        !slow_kinds.is_empty() && slow_kinds.iter().all(|kind| kind.as_deref() == Some("check")),
+        "{slow_kinds:?}"
+    );
+    let ci = kinds_of(&hub, "ci.yml");
+    assert!(
+        !ci.is_empty() && ci.iter().all(|kind| kind.as_deref() == Some("check")),
+        "{ci:?}"
     );
 }
 

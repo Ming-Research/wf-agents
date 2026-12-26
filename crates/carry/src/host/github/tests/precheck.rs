@@ -56,10 +56,11 @@ fn workflows_asked(hub: &Hub) -> Vec<String> {
 }
 
 // Only the workflow declared for waiting works is run, and its run is a reading of no check and not of main. Fails where
-// the whole check's workflows are run, or the run is kept as the check's.
+// the whole check's workflows are run, or the run is kept as the check's. Where the project names the kind input, that
+// run is sent the kind precheck, not the kind of a formal check. Fails where it is sent no kind, or check.
 #[tokio::test]
 async fn a_verdict_before_the_turn_runs_the_declared_workflows_alone() {
-    let hub = Hub::new().with(slow_before);
+    let hub = Hub::new().with(slow_before).with(names_kind);
     let head = hub.committed().await;
     hub.green(&head);
     let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
@@ -68,6 +69,7 @@ async fn a_verdict_before_the_turn_runs_the_declared_workflows_alone() {
     let verdict = judged_before(&hub, &head, &mut stop).await.expect("judged");
     assert_eq!(verdict.failed, None);
     assert_eq!(workflows_asked(&hub), ["slow.yml"]);
+    assert_eq!(kinds_of(&hub, "slow.yml"), [Some("precheck".to_string())]);
     let sources: Vec<(&str, String)> = (timed(&mut said).into_iter())
         .map(|reading| (reading.source.as_str(), reading.workflow))
         .collect();
@@ -108,7 +110,7 @@ async fn a_verdict_before_the_turn_told_to_stop_cancels_its_runs() {
 // cancelled too. Fails where a run the judgment asked for beside the declared workflows goes on.
 #[tokio::test]
 async fn a_verdict_before_the_turn_told_to_stop_cancels_the_run_of_a_failed_test_again() {
-    let hub = Hub::new().with(slow_before);
+    let hub = Hub::new().with(slow_before).with(names_kind);
     let head = hub.committed().await;
     hub.green(&head);
     let failed = vec![check("test", Outcome::Failed("failure".into()))];
@@ -125,6 +127,14 @@ async fn a_verdict_before_the_turn_told_to_stop_cancels_the_run_of_a_failed_test
     let mut stop = Stop::told_by(stopped);
     assert_eq!(judged_before(&hub, &head, &mut stop).await, None);
     assert_eq!(workflows_asked(&hub), ["slow.yml", "fast.yml"]);
+    // Where the project names the kind input, the declared workflow's run is sent precheck, and the fast run that runs the
+    // failed test again is sent no kind, as no fast run is.
+    assert_eq!(kinds_of(&hub, "slow.yml"), [Some("precheck".to_string())]);
+    let fast_kinds = kinds_of(&hub, "fast.yml");
+    assert!(
+        !fast_kinds.is_empty() && fast_kinds.iter().all(Option::is_none),
+        "{fast_kinds:?}"
+    );
     assert_eq!(cancelled(&hub), [1001]);
 }
 

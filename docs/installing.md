@@ -643,6 +643,44 @@ as usual. On a local repository nothing is followed.
 The commits of a run are made on the head of main the engine read since the last work of the project landed, so no run
 is asked before that read.
 
+### Telling the kind of each full run
+
+A project whose full workflows must tell their runs apart may name, in `kind_input` of `[ci.full]`, an input that each full
+workflow takes. Each dispatch of a full workflow then carries that input, given one of three values. A precheck's runs go
+only to the workflows of `ci.full.precheck`, and an early start's only to those of `ci.full.ahead`; the other runs go to the
+workflows they went to before:
+
+- `check`: a formal check, a run of the full workflows on main's head, or a step of the search for a failed lot.
+- `precheck`: a run on a work waiting for its turn, from `precheck`.
+- `ahead`: a run started early for the lot after the one that has the turn, from `ahead`.
+
+Each workflow declares the input in its own file, with `check` as its default, and `wf-agents.toml` names it:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        type: string
+        default: check
+```
+
+```toml
+[ci.full]
+kind_input = "kind"
+```
+
+The default only matters for a dispatch made by hand: the engine always gives the value. The name is one or more ASCII
+letters, digits, `_` or `-`; the engine checks no more than that, and GitHub's own rule for input names is what a start
+refused for a name it does not take shows. It must not be the name of another input the full workflows take (`runner_input`, `commit_input`,
+`call_input`, `test_stop_input`, `work_input`) or of `lot_input`, letter case aside; the declaration is refused otherwise.
+
+The engine sends the input with every dispatch of a full workflow and reads no workflow file. A workflow that does not
+declare the input is sent it all the same. GitHub's answer to such an input is not checked here: GitHub either refuses
+the dispatch, which then fails as any refused dispatch does, or ignores the input, and then that workflow's runs carry no
+kind. The fast workflow and the runs of `run_tests` never carry it. A project that names no `kind_input` dispatches its
+full workflows with the inputs it had before.
+
 ### The runs a lot's check was judged by
 
 A project whose own check on main is to skip what the engine's check ran already can have the engine record, for each

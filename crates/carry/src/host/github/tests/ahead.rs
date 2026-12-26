@@ -139,14 +139,17 @@ async fn the_check_asks_for_its_own_run_where_the_early_one_is_not_listed() {
 }
 
 // A run started early that goes on and is of nothing checked is cancelled, and one that ended is left. Fails where the
-// run goes on, or an ended run is asked to be cancelled.
+// run goes on, or an ended run is asked to be cancelled. Where the project names the kind input, the early run is sent
+// the kind ahead, which tells it from a run of the check. Fails where the early run is sent no kind, or another one.
 #[tokio::test]
 async fn a_run_started_early_is_cancelled_while_it_goes_on_and_not_once_it_ended() {
-    let hub = Hub::new().with(slow_ahead);
+    let hub = Hub::new().with(slow_ahead).with(names_kind);
     let head = hub.committed().await;
     hub.green(&head);
     hub.github().runs_go_on();
     let early = started_early(&hub, &head).await;
+    assert_eq!(early.len(), 1, "{early:?}");
+    assert_eq!(kinds_of(&hub, "slow.yml"), [Some("ahead".to_string())]);
     (hub.host.cancel_early(&early, false, &Stop::never()).await).expect("cancelled");
     assert_eq!(cancelled(&hub), [1000]);
     (hub.host.cancel_early(&early, false, &Stop::never()).await).expect("nothing to cancel");

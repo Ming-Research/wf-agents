@@ -110,11 +110,19 @@ pub(super) fn two_full(config: &mut Config) {
 }
 
 // The check before the merge asks GitHub for every full workflow at once: both runs are asked for before either ends,
-// so that the check takes the time of the slowest workflow, not of all of them. A wait that began only once the first
-// run had ended would find one run asked for here.
+// so that the check takes the time of the slowest workflow, not of all of them. Where the project names the kind
+// input, the input goes to every full workflow the project declares, and each of the two runs is sent the kind of a
+// formal check, under the name the project gives, once, and under no other name. Each run is given exactly the
+// inputs its declaration names, the work's number and the kind beside them. Fails where a full workflow is sent no
+// kind, or the kind twice, or under a name the code fixes, or under another name as well, or a run lacks one of its
+// inputs, or has one more.
 #[tokio::test]
-async fn the_check_asks_for_every_full_workflow_before_any_ends() {
-    let hub = Hub::new().with(two_full);
+async fn the_check_asks_for_every_full_workflow_at_once_with_its_kind_and_inputs() {
+    let hub = Hub::new().with(two_full).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.full.kind_input = "run_kind".to_string();
+        ci.full.work_input = "work".to_string();
+    });
     let head = hub.committed().await;
     hub.green(&head);
     hub.github().runs_go_on();
@@ -126,6 +134,43 @@ async fn the_check_asks_for_every_full_workflow_before_any_ends() {
         assert!(by.contains(run), "{by}");
     }
     assert_eq!(hub.dispatched().len(), 2);
+    for workflow in ["ci.yml", "slow.yml"] {
+        assert_eq!(
+            values_named(&hub, workflow, "run_kind"),
+            [vec!["check".to_string()]],
+            "{workflow}"
+        );
+        assert_eq!(
+            values_named(&hub, workflow, "kind"),
+            [Vec::<String>::new()],
+            "{workflow}"
+        );
+    }
+    let mut want = vec![
+        ("commit".to_string(), head),
+        ("call".to_string(), "<call>".to_string()),
+        ("runner".to_string(), "github".to_string()),
+        ("work".to_string(), WORK.0.to_string()),
+        ("run_kind".to_string(), "check".to_string()),
+    ];
+    want.sort();
+    let dispatched: Vec<Vec<(String, String)>> = (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { inputs, .. } => Some(inputs),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dispatched.len(), 2);
+    for mut inputs in dispatched {
+        // The call is a number each run is given, different on each run: it must be there, and is compared as "<call>".
+        for (name, value) in inputs.iter_mut() {
+            if name.as_str() == "call" {
+                *value = "<call>".to_string();
+            }
+        }
+        inputs.sort();
+        assert_eq!(inputs, want);
+    }
 }
 
 // A project with six full workflows, as Whitefoot has: all six are asked for before any ends, and each one's failed

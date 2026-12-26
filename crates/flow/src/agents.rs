@@ -1678,6 +1678,7 @@ impl Declaration {
             faults.extend(ci.full.ahead_faults());
             faults.extend(ci.full.precheck_faults());
             faults.extend(ci.lot_input_faults());
+            faults.extend(ci.kind_input_faults());
             for (name, measurement) in &ci.measure {
                 faults.extend(measurement.faults(name));
             }
@@ -2105,6 +2106,36 @@ impl Ci {
         .filter(|(_, name)| name.eq_ignore_ascii_case(input))
         .map(|(path, _)| format!("ci.lot_input: {input:?} is also named by ci.{path}"))
         .collect()
+    }
+
+    /// What is wrong with `kind_input` of `[ci.full]`, in words with its key: a name that is no name, and a name that is
+    /// also the name of another input the full workflows take, or of `lot_input`, letter case aside.
+    fn kind_input_faults(&self) -> Vec<String> {
+        let kind = self.full.kind_input.as_str();
+        if kind.is_empty() {
+            return Vec::new();
+        }
+        if !is_a_name(kind) {
+            return vec![format!(
+                "ci.full.kind_input: {kind:?} is no name, one or more letters, digits, `_` or `-`"
+            )];
+        }
+        let full = &self.full;
+        let mut others = vec![
+            ("ci.full.runner_input", full.runner_input.as_str()),
+            ("ci.full.commit_input", full.commit_input.as_str()),
+            ("ci.full.call_input", full.call_input.as_str()),
+            ("ci.full.test_stop_input", full.test_stop_input.as_str()),
+            ("ci.full.work_input", full.work_input.as_str()),
+        ];
+        if let Some(lot) = &self.lot_input {
+            others.push(("ci.lot_input", lot.as_str()));
+        }
+        others
+            .into_iter()
+            .filter(|(_, name)| name.eq_ignore_ascii_case(kind))
+            .map(|(path, name)| format!("ci.full.kind_input: {kind:?} is also named by {path} ({name:?})"))
+            .collect()
     }
 
     /// The longest one test run before every merge may take, in whole milliseconds; none where the project declares no
@@ -2655,6 +2686,12 @@ pub struct CiFull {
     /// left out, where the workflows take none.
     #[serde(default)]
     pub work_input: String,
+    /// The input that takes which kind of run of a full workflow this is: `check` for a formal check, a main reading or a
+    /// search step, `precheck` for a run on a work waiting for its turn, or `ahead` for a run started before a lot's turn.
+    /// Empty, as where it is left out, where the workflows take none. The engine sends it with each dispatch of a full
+    /// workflow, and with none of the fast workflow's runs.
+    #[serde(default)]
+    pub kind_input: String,
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,

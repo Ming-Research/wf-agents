@@ -76,7 +76,7 @@ use crate::git;
 use crate::held::Stop;
 use crate::host::output;
 use crate::host::{
-    Asking, Budgets, EarlyRun, EarlyStart, Failed, Failure, Measure, Named, NewTest, Part, Verdict,
+    Asking, Budgets, EarlyRun, EarlyStart, Failed, Failure, Measure, Named, NewTest, Part, RunKind, Verdict,
     test_names_on_one_line,
 };
 use crate::programs::Git;
@@ -174,6 +174,15 @@ impl Runs {
             (Runs::Search, _) => Source::Search,
             (Runs::Precheck, _) => Source::Precheck,
             (Runs::Main, true) => Source::MainFull,
+        }
+    }
+
+    /// The kind a full workflow's run is dispatched as, where the project names the kind input: a run on a work waiting
+    /// for its turn is a precheck's, and every other run of the full workflows is a formal check.
+    fn kind(self) -> RunKind {
+        match self {
+            Runs::Precheck => RunKind::Precheck,
+            Runs::Own | Runs::First | Runs::Search | Runs::Main => RunKind::Check,
         }
     }
 }
@@ -3879,6 +3888,9 @@ impl<A: Api> GitHub<A> {
                 started.failed.push(why.why);
                 continue;
             }
+            if !full.kind_input.is_empty() {
+                inputs.push((full.kind_input.clone(), RunKind::Ahead.wire().to_string()));
+            }
             match self.api.dispatch(&run.workflow, main, &inputs).await {
                 Ok(()) => started.runs.push(run),
                 Err(failed) => {
@@ -4061,6 +4073,11 @@ impl<A: Api> GitHub<A> {
             inputs.extend(work_number(&full.work_input, request));
             if let Some(lot) = request.lot_input {
                 lot.add(workflow, &mut inputs)?;
+            }
+            // The kind of the run, where the project names the kind input: a formal check, a main reading, a search step or
+            // a precheck. A job run again in its run is given no inputs, so it keeps the kind of the run it reruns.
+            if !full.kind_input.is_empty() {
+                inputs.push((full.kind_input.clone(), request.runs.kind().wire().to_string()));
             }
             inputs
         };
