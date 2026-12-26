@@ -3145,16 +3145,19 @@ fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() 
     );
 }
 
-// The limit is a number of paid deliveries, independent of the number of entries in a delivery. At the limit the
-// messages begin no run of their own: the other work goes on, and the next run the line has for something else is given
-// them.
+// The limit is a number of paid deliveries, independent of the number of entries in a delivery, each of messages written
+// after the line was given the one before. At the limit the messages begin no run of their own: the other work goes on,
+// and the next run the line has for something else is given them.
 #[test]
 fn fresh_messages_stop_beginning_runs_at_the_receiving_lines_limit_and_ride_on_the_next() {
     use work::talk::Who;
     let (mut sim, review) = until("P1");
     tried(&mut sim, &review);
-    for n in 1..=11 {
+    let say = |sim: &mut Sim, n: u32| {
         sim.take(item_message(Who::Architect, "engineer", &format!("Request {n}.")));
+    };
+    for n in 1..=3 {
+        say(&mut sim, n);
     }
     sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
     for n in [1, 4, 7] {
@@ -3163,6 +3166,9 @@ fn fresh_messages_stop_beginning_runs_at_the_receiving_lines_limit_and_ride_on_t
         assert!(input.text.contains(&format!("Request {n}.")));
         assert!(!input.text.contains(&format!("Request {}.", n + 3)));
         sim.tries(&run, 1, input.fills);
+        for next in n + 3..=(n + 5).min(11) {
+            say(&mut sim, next);
+        }
         sim.hands_in(&run, &[]);
     }
     let other = sim.round().expect("the review of the plan against the tree goes on");
@@ -3182,19 +3188,26 @@ fn a_second_senders_message_begins_a_run_that_is_given_the_first_senders_too() {
     use work::talk::Who;
     let (mut sim, review) = until("P1");
     tried(&mut sim, &review);
-    for _ in 0..9 {
-        sim.take(item_message(Who::Architect, "engineer", "One more check."));
-    }
-    sim.take(item_message(
-        Who::Line("plan_reviewer".into()),
-        "engineer",
-        "A different check.",
-    ));
-    sim.take(item_message(Who::Architect, "engineer", "Beyond the allowance."));
+    let checks = |sim: &mut Sim| {
+        for _ in 0..3 {
+            sim.take(item_message(Who::Architect, "engineer", "One more check."));
+        }
+    };
+    checks(&mut sim);
     sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
-    for _ in 0..3 {
+    for delivery in 1..=3 {
         let run = sim.round().expect("an architect delivery");
         tried(&mut sim, &run);
+        if delivery < 3 {
+            checks(&mut sim);
+        } else {
+            sim.take(item_message(
+                Who::Line("plan_reviewer".into()),
+                "engineer",
+                "A different check.",
+            ));
+            sim.take(item_message(Who::Architect, "engineer", "Beyond the allowance."));
+        }
         sim.hands_in(&run, &[]);
     }
     let run = sim.round().expect("the reviewer still has its allowance");

@@ -581,7 +581,7 @@ export function waitedWords(waited: Waited): string {
     case 'precondition':
       return `${waited.words}, which ${waited.by.map(makerWords).join(' or ')} can make hold`;
     case 'exchange':
-      return `the owner or overseer to let ${waited.recipient} take input ${waited.version} from ${waited.sender} after ${waited.runs} consecutive deliveries`;
+      return `the owner or overseer to let ${waited.recipient} take input ${waited.version} from ${waited.sender} after ${waited.runs} deliveries`;
     case 'limit':
       return `the owner to let the cell go on: ${waited.by} sent it back ${
         waited.runs === 1 ? 'once' : `${waited.runs} times in a row`

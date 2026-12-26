@@ -457,9 +457,11 @@ new session lacks it.
       the architect takes them.
     - A line whose cells cease to apply while it holds messages it accepted handles them before the work ends, in a
       cell of its own that changes no file (decision a-line-that-stops-applying-handles-its-messages-read-only).
-    - Messages from one role to one line in a row, each delivered to a paid round with no other work of the line
-      between, stop at the receiving flow's limit of runs. Other work is any run that dealt with something else new to
-      the line, what a later cell sent it back for and what it asked tools for included. A message at the limit begins
+    - Messages from one role to one line that go back and forth, with no other work of the line between, stop at the
+      receiving flow's limit of runs. A run that dealt with them counts only where the message counted after it (the one
+      waiting, to begin with) was written after the line was first given that run's messages: else both are one backlog,
+      delivered over several rounds. Other work is any run that dealt with something else new to the line, what a later
+      cell sent it back for and what it asked tools for included. A message at the limit begins
       no round of its own and releases no question; a round that anything else pays for, another sender's message
       included, is given it. The walk goes on past it, and the work waits for it only where it would take the turn or
       end, or where nothing else can go on: then only the owner or the overseer lets that exchange on (decisions

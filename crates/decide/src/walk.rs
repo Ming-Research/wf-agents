@@ -2257,10 +2257,55 @@ impl<'a> Walk<'a> {
         (was, new)
     }
 
-    /// Read the finishes on one line backwards, including a supposed finish: how many runs, up to the limit, the pair's
-    /// messages have reached in a row. The row ends at a run that dealt with other work of the line, of which only what
-    /// was put into its round counts.
-    fn exchange_runs(&self, block: &BlockId, versions: Versions<'a>, pair: &crate::Exchange, limit: u32) -> u32 {
+    /// The count of the pair's messages against the cell's limit ([`Walk::exchange_runs`]), ending in the newest of the
+    /// pair that a round of the cell would be told; kept in `counted` for the next message of the pair.
+    fn exchange_count<'p>(
+        &self,
+        cell: &Cell,
+        block: &BlockId,
+        versions: Versions<'a>,
+        pair: &'p crate::Exchange,
+        counted: &mut BTreeMap<&'p crate::Exchange, u32>,
+    ) -> u32 {
+        *counted.entry(pair).or_insert_with(|| {
+            let ix = self.ix();
+            let newest = (self.pending(cell, block, versions).rev())
+                .map(|k| ix.raw(versions, k))
+                .find(|v| v.exchange == Some(pair));
+            // default: a pair with no message to tell has no row for one to end.
+            newest.map_or(0, |v| self.exchange_runs(block, versions, pair, v.at, cell.limit))
+        })
+    }
+
+    /// Read the finishes on one line backwards, including a supposed finish: how many rounds, up to the limit, the
+    /// pair's messages have gone back and forth in a row, ending in the message at `latest`. A run that dealt with the
+    /// line's messages counts only where the message counted after it (at first the one at `latest`) was written after
+    /// the line was first told that run's batch: else the later one answers nothing the line did with it, and both are
+    /// one backlog, delivered over several rounds. The row ends at a run that dealt with other work of the line, of
+    /// which only what was put into its round counts.
+    fn exchange_runs(
+        &self,
+        block: &BlockId,
+        versions: Versions<'a>,
+        pair: &crate::Exchange,
+        mut latest: Seq,
+        limit: u32,
+    ) -> u32 {
+        // The pair's messages a run that dealt with them was told, not yet judged: the earlier runs that were told them
+        // and dealt with nothing may still show that they were given sooner.
+        struct Batch {
+            floor: Seq,
+            newest: Seq,
+            given: Seq,
+        }
+        fn judge(batch: &mut Option<Batch>, latest: &mut Seq, count: &mut u32) {
+            if let Some(batch) = batch.take()
+                && *latest > batch.given
+            {
+                *latest = batch.newest;
+                *count += 1;
+            }
+        }
         let ix = self.ix();
         let released = ix.exchange_release(pair);
         let mut histories: Vec<_> = self
@@ -2270,6 +2315,8 @@ impl<'a> Walk<'a> {
             .iter()
             .map(|id| ix.finished_of(id).rev().peekable())
             .collect();
+        let of_pair = |k: usize| k < versions.count() && ix.raw(versions, k).exchange == Some(pair);
+        let mut batch: Option<Batch> = None;
         let mut count = 0;
         while count < limit {
             let last = histories
@@ -2288,50 +2335,78 @@ impl<'a> Walk<'a> {
                 None => start.basis.contains_key(b),
             };
             let owner = |b: &BlockId| self.flow.is_words(b) && consumed(b);
-            if ix.put_in_of(start.run).any(|p| owner(&p.block)) {
-                break;
-            }
-            // A message of the pair put into the run's round while it was under way reached the line as one it began
-            // with does (design document `data-and-context`, 45).
-            let put = consumed(block)
-                && ix.put_in_of(start.run).any(|p| {
-                    let k = ix.first_from(versions, p.version);
-                    p.block == *block && k < versions.count() && ix.raw(versions, k).exchange == Some(pair)
-                });
             let mut progress = false;
-            let mut received = false;
-            let mut intervened = false;
+            let mut intervened = ix.put_in_of(start.run).any(|p| owner(&p.block));
+            // The version of the line's messages the run's start was new from, where its messages ran it.
+            let mut told_from = None;
             for cause in &start.because {
                 match cause {
                     Cause::Results { .. } => {}
-                    Cause::Changed { block: b, was, .. } if b == block => {
-                        if consumed(b)
-                            && let Some(through) = ix.told(&fin.run, b)
-                        {
-                            let from = match was {
-                                None => 0,
-                                Some(at) => ix.first_from(versions, *at) + 1,
-                            };
-                            let end = ix.first_from(versions, through);
-                            received = (from..=end).any(|k| ix.raw(versions, k).exchange == Some(pair));
-                        }
-                    }
+                    Cause::Changed { block: b, was, .. } if b == block => told_from = Some(*was),
                     Cause::Changed { block: b, .. } if owner(b) => intervened = true,
                     Cause::Changed { block: b, .. } if consumed(b) => progress = true,
                     _ => {}
                 }
             }
-            if intervened {
+            let dealt = consumed(block);
+            if dealt {
+                judge(&mut batch, &mut latest, &mut count);
+            } else if let Some(batch) = &mut batch {
+                // default: a run that started with no version of the block was told none at its start.
+                if start.basis.get(block).copied().flatten() >= Some(batch.floor) {
+                    batch.given = batch.given.min(start.at);
+                }
+                for put in ix.put_in_of(start.run) {
+                    if put.block == *block && put.version >= batch.floor {
+                        batch.given = batch.given.min(put.at);
+                    }
+                }
+            }
+            if intervened || count >= limit {
                 break;
             }
+            // A message of the pair put into the run's round while it was under way reached the line as one it began
+            // with does (design document `data-and-context`, 45).
+            let put_in = || {
+                (ix.put_in_of(start.run)).filter(|p| p.block == *block && of_pair(ix.first_from(versions, p.version)))
+            };
             // A run that dealt with other work of the line, asked for by a tool's result or sent back by a later cell
             // as any, ends the row before it: only what was put into it counts.
             if progress {
-                count += u32::from(put);
+                judge(&mut batch, &mut latest, &mut count);
+                if dealt && count < limit && put_in().any(|p| latest > p.at) {
+                    count += 1;
+                }
                 break;
             }
-            count += u32::from(received || put);
+            if !dealt {
+                continue;
+            }
+            let through = start.basis.get(block).copied().flatten();
+            if let (Some(was), Some(through)) = (told_from, through) {
+                // default: a run new from no version was told from the first.
+                let from = was.map_or(0, |at| ix.first_from(versions, at) + 1);
+                let told = from..=ix.first_from(versions, through);
+                let mut told = told.filter(|&k| of_pair(k)).map(|k| ix.raw(versions, k).at);
+                if let Some(floor) = told.next() {
+                    batch = Some(Batch {
+                        floor,
+                        // default: a batch of one message of the pair has it for its newest.
+                        newest: told.last().unwrap_or(floor),
+                        given: start.at,
+                    });
+                }
+            }
+            for put in put_in() {
+                let batch = batch.get_or_insert(Batch {
+                    floor: put.version,
+                    newest: put.version,
+                    given: put.at,
+                });
+                batch.newest = batch.newest.max(put.version);
+            }
         }
+        judge(&mut batch, &mut latest, &mut count);
         count
     }
 
@@ -2360,9 +2435,7 @@ impl<'a> Walk<'a> {
         for k in self.pending(cell, block, versions) {
             let v = self.ix().raw(versions, k);
             let pair = v.exchange.expect("an agent message carries both roles");
-            let runs = *counted
-                .entry(pair)
-                .or_insert_with(|| self.exchange_runs(block, versions, pair, cell.limit));
+            let runs = self.exchange_count(cell, block, versions, pair, &mut counted);
             if runs < cell.limit {
                 return None;
             }
@@ -2824,10 +2897,7 @@ impl<'a> Walk<'a> {
             Some(v.at) > told
                 && (self.flow.is_words(block)
                     || v.exchange.is_some_and(|pair| {
-                        *counted
-                            .entry(pair)
-                            .or_insert_with(|| self.exchange_runs(block, versions, pair, cell.limit))
-                            < cell.limit
+                        self.exchange_count(cell, block, versions, pair, &mut counted) < cell.limit
                     }))
         })
     }

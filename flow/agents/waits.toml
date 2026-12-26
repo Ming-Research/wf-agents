@@ -309,7 +309,7 @@ queue_state_young = "not judged, as its earlier hours are too few"
 # `{why}` what its check or its round found, after a colon, said as `met_under` where the account `{account}` it was
 # found under is named, and `mend`, what the owner does about it, which is done elsewhere than where the wait is shown.
 [owner]
-exchange = "Messages from {sender} to {recipient} have taken {runs} consecutive runs. Input {version} waits for the owner or overseer to let this exchange continue."
+exchange = "Messages from {sender} to {recipient} have taken {runs} runs. Input {version} waits for the owner or overseer to let this exchange continue."
 limit = "`{by}` sent the cell back, {runs} in a row, which is its limit."
 calls = "The cell ran {runs} times in a row dealing with nothing and asking for calls with nothing new among them, which is its limit: the flow's, since too few such rows of runs are history to draw a line."
 calls_own = "The cell ran {runs} times in a row dealing with nothing and asking for calls with nothing new among them, which is past its limit: the line of its own {samples} such rows of runs allows {allowed} at most."

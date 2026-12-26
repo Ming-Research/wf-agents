@@ -321,7 +321,7 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             version,
             runs,
         } => format!(
-            "the owner or overseer to let {recipient} take input {version} from {sender} after {runs} consecutive deliveries"
+            "the owner or overseer to let {recipient} take input {version} from {sender} after {runs} deliveries"
         ),
         Waited::Limit { runs, by } => {
             let times = if *runs == 1 {

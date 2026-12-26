@@ -495,31 +495,35 @@ fn an_unfinished_work_moves_an_owner_message_that_never_reached_the_old_round_on
 #[test]
 fn a_release_survives_restart_and_cannot_release_the_next_exchange_on_the_same_line() {
     let mut h = H::with(vec![speaking(true)]);
-    // The architect's messages are of a kind other tests check after each; the stop, the releases and the restarts
-    // after them are checked here after each, and the harness checks all the store holds as the test ends.
-    h.checking = false;
     let (_, work) = h.add_let_on(NewItem {
         // The owner says at once that the merge may go, so that the work ends with it.
         writes: vec![first_write("request", None), first_write("go", Some("yes"))],
         ..new_item("spoken", &[], "spoken")
     });
-    for n in 1..=13 {
+    // Each message is written while the writer works on the one before it: one all written before the line was given
+    // the first of them would be one backlog, which stops nothing.
+    // The architect's messages are of a kind other tests check after each; the stop, the releases and the restarts
+    // are checked here after each, and the harness checks all the store holds as the test ends.
+    let say = |h: &mut H| {
+        h.checking = false;
         h.on(
             work,
             Event::Talked {
                 who: work::talk::Who::Architect,
                 to: work::talk::Who::Line("main".into()),
                 after: 0,
-                text: format!("Check {n}."),
+                text: "Check.".into(),
             },
         );
-    }
+        h.checking = true;
+    };
+    say(&mut h);
     h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
-    h.checking = true;
     // The stop is the same once the driver opens again; that is shown of the first stop alone.
     let take_two = |h: &mut H, restart: bool| {
         for _ in 0..2 {
             assert_eq!(h.round(work).1, "write");
+            say(h);
             h.returns(work, Came::works(vec!["main_agent_messages".into()], vec![]));
         }
         let decision = h.decision(work);
