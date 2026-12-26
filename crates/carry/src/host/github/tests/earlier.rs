@@ -1,0 +1,462 @@
+//! The runs of `ci.full.earlier_commits` a lot's check asks for on each commit before the last as it begins (decision
+//! the-named-workflows-of-a-lots-earlier-commits-start-with-its-check): the search for the work that fails finds them
+//! by their calls, and those no step needs are cancelled. Each test here runs a repository on disk and GitHub in
+//! memory, in well under 200 ms.
+
+use std::collections::BTreeMap;
+
+use super::again::two_full;
+use super::lots::{assert_manifest_inputs, counted, dispatches, entries_for, under_way, with_manifest};
+use super::*;
+use crate::acts::answering::Answering;
+use crate::host::{Host, LotVerdict, Part};
+
+/// The full workflow the project asks for on the earlier commits.
+const PROOF: &str = "slow.yml";
+
+/// The project runs `slow.yml` beside `ci.yml`, and asks for it on a lot's earlier commits.
+fn proof_early(config: &mut Config) {
+    two_full(config);
+    let ci = config.ci.as_mut().expect("a declaration");
+    ci.full.earlier_commits = vec![PROOF.to_string()];
+    config.start = Duration::from_millis(100);
+}
+
+/// A lot of three commits, each made on the one before it, every run of which passes unless the test says otherwise.
+async fn lot(hub: &Hub) -> [String; 3] {
+    let first = hub.committed().await;
+    let place = hub.place();
+    let commits = [
+        first,
+        commit(&place.dir, "two.txt", "Two.\n"),
+        commit(&place.dir, "three.txt", "Three.\n"),
+    ];
+    for commit in &commits {
+        hub.green(commit);
+    }
+    hub.green(&hub.main_on_github());
+    commits
+}
+
+/// Has the workflow fail on these commits, by a job with no test of its own.
+fn red_on(hub: &Hub, workflow: &str, commits: &[String]) {
+    for commit in commits {
+        let jobs = vec![check("proof", Outcome::Failed("failure".into()))];
+        let green = Some(("test-results", fast::junit_green()));
+        hub.github().of_workflow(workflow, commit, jobs, green);
+    }
+}
+
+/// The verdict on the lot, asked for as a round's act asks the host.
+async fn judged(hub: &Hub, commits: &[String], asking: Asking, stop: &mut Stop) -> Option<LotVerdict> {
+    let (to, _said) = tokio::sync::mpsc::unbounded_channel();
+    let host = Answering::new(hub.host.clone(), service::RoundReply::new(WORK, RunId(1), to).teller());
+    let (entries, place, main) = (entries_for(commits), hub.place(), hub.main_on_github());
+    let repository = Mutex::new(());
+    crate::host::lot_verdict(&host, &branch(&place), &entries, &main, (asking, &repository), stop)
+        .await
+        .expect("the host judges")
+}
+
+/// The verdict on the lot, while `meanwhile` acts on GitHub.
+async fn judged_while<T>(hub: &Hub, commits: &[String], meanwhile: impl Future<Output = T>) -> (LotVerdict, T) {
+    let mut stop = Stop::never();
+    let verdict = judged(hub, commits, hub.round(), &mut stop);
+    let both = async { tokio::join!(verdict, meanwhile) };
+    let (verdict, seen) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the check ends");
+    (verdict.expect("not stopped"), seen)
+}
+
+/// Ends every run, again and again, until the verdict is had.
+async fn finishing(hub: &Hub) {
+    loop {
+        hub.github().finish_runs();
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+/// The verdict on the lot, the runs GitHub goes on with ended, again and again, once `first` is over.
+async fn judged_then(hub: &Hub, commits: &[String], mut stop: Stop, first: impl Future<Output = ()>) -> LotVerdict {
+    let verdict = judged(hub, commits, hub.round(), &mut stop);
+    let finishing = async {
+        first.await;
+        finishing(hub).await;
+    };
+    let both = async {
+        tokio::select! {
+            verdict = verdict => verdict,
+            () = finishing => unreachable!("the finishing never ends"),
+        }
+    };
+    let verdict = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the check ends");
+    verdict.expect("not stopped")
+}
+
+/// The numbers of the runs going on on these commits.
+fn going(hub: &Hub, commits: &[String]) -> Vec<u64> {
+    (commits.iter())
+        .flat_map(|commit| hub.github().going_on(commit))
+        .collect()
+}
+
+fn runs_of(runs: &[(&str, &String, usize)]) -> BTreeMap<(String, String), usize> {
+    (runs.iter())
+        .map(|&(workflow, commit, times)| ((workflow.to_string(), commit.clone()), times))
+        .collect()
+}
+
+// The named workflow is asked for on both earlier commits while the last commit's runs go on. It then fails the last
+// commit and the second: the search finds the early runs and asks for no second one, only the run again that any red
+// workflow has. Fails where nothing is asked for before the last commit's verdict, or the search asks anew.
+#[tokio::test]
+async fn a_lots_earlier_commits_are_asked_for_with_the_check_and_the_search_finds_those_runs() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    red_on(&hub, PROOF, &commits[1..]);
+    hub.github().runs_go_on();
+    let found = judged_then(&hub, &commits, Stop::never(), async {
+        dispatches(&hub, 4).await;
+        assert_eq!(hub.github().going_on(&commits[0]).len(), 1);
+        assert_eq!(hub.github().going_on(&commits[1]).len(), 1);
+    })
+    .await;
+    assert_eq!(found.red.map(|(at, _)| at), Some(1));
+    let main = hub.main_on_github();
+    let expected = runs_of(&[
+        ("ci.yml", &commits[2], 1),
+        (PROOF, &commits[2], 2),
+        (PROOF, &main, 1),
+        (PROOF, &commits[0], 1),
+        (PROOF, &commits[1], 2),
+    ]);
+    assert_eq!(counted(&hub), expected);
+}
+
+// The last commit fails by the named workflow and the first commit fails it too while the second's early run goes on:
+// the first is named, and the run of the second is cancelled. Fails where it is left to run, or is asked for only by the
+// search.
+#[tokio::test]
+async fn a_search_settled_early_leaves_no_early_run_going_on() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    red_on(&hub, PROOF, &commits);
+    hub.github().goes_on_from(PROOF, &commits[1], 0);
+    hub.github().goes_on_from(PROOF, &commits[2], 0);
+    let mut early = Vec::new();
+    let mut stop = Stop::never();
+    let verdict = judged(&hub, &commits, hub.round(), &mut stop);
+    // The last commit's run, and the one that runs it again, are ended; the second commit's goes on.
+    let finishing = async {
+        dispatches(&hub, 4).await;
+        under_way(&hub, &[&commits[1], &commits[2]]).await;
+        early = hub.github().going_on(&commits[1]);
+        loop {
+            hub.github().finish_commit(&commits[2]);
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let both = async {
+        tokio::select! {
+            verdict = verdict => verdict,
+            () = finishing => unreachable!("the finishing never ends"),
+        }
+    };
+    let found = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the check ends")
+        .expect("not stopped");
+    assert_eq!(found.red.map(|(at, _)| at), Some(0));
+    assert_eq!(cancelled(&hub), early);
+}
+
+// A lot that passes cancels the early runs still going, deletes the branches they were asked for on, and does not wait
+// for their end. Fails where they are left to run, or the verdict waits for them.
+#[tokio::test]
+async fn a_lot_that_passes_cancels_its_early_runs() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    hub.github().goes_on_from(PROOF, &commits[0], 0);
+    hub.github().goes_on_from(PROOF, &commits[1], 0);
+    hub.github().goes_on_from(PROOF, &commits[2], 0);
+    let (found, early) = judged_while(&hub, &commits, async {
+        dispatches(&hub, 4).await;
+        under_way(&hub, &[&commits[0], &commits[1], &commits[2]]).await;
+        let early = going(&hub, &commits[..2]);
+        hub.github().finish_commit(&commits[2]);
+        early
+    })
+    .await;
+    assert_eq!(found.red, None);
+    assert_eq!(early.len(), 2);
+    assert_eq!(cancelled(&hub), early);
+    assert_eq!(hub.checks(), Vec::<String>::new());
+}
+
+// GitHub never lists the early runs: the lot's verdict comes all the same. Fails where the cancel waits for a run to be
+// listed. The run is said to take a minute to be listed, long against the five seconds the test gives the check.
+#[tokio::test]
+async fn a_verdict_waits_for_no_early_run_to_be_listed() {
+    let hub = Hub::new()
+        .with(proof_early)
+        .with(|config| config.start = Duration::from_secs(60));
+    let commits = lot(&hub).await;
+    hub.github().hides_runs_on(&commits[0]);
+    hub.github().hides_runs_on(&commits[1]);
+    hub.github().goes_on_from(PROOF, &commits[2], 0);
+    let (found, ()) = judged_while(&hub, &commits, async {
+        dispatches(&hub, 4).await;
+        under_way(&hub, &[&commits[2]]).await;
+        hub.github().finish_commit(&commits[2]);
+    })
+    .await;
+    assert_eq!(found.red, None);
+}
+
+// The last commit's verdict comes while the first early run is being asked for: none is asked for after it, and it is
+// cancelled. Fails where the early start goes on after the verdict, or leaves the run it asked for going.
+#[tokio::test]
+async fn a_verdict_that_comes_during_the_early_start_ends_it() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    hub.github().goes_on_from(PROOF, &commits[0], 0);
+    hub.github().goes_on_from(PROOF, &commits[2], 0);
+    let (held, release) = hub.github().hold_dispatch_on(&commits[0]);
+    let (found, ()) = judged_while(&hub, &commits, async {
+        held.await.expect("the first early run is asked for");
+        under_way(&hub, &[&commits[2]]).await;
+        hub.github().finish_commit(&commits[2]);
+        // The check of the last commit deletes its branch once it has its verdict; the early one's stays.
+        while hub.checks().len() > 2 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        release.send(()).expect("the ask waits");
+    })
+    .await;
+    assert_eq!(found.red, None);
+    let asked = counted(&hub);
+    assert_eq!(asked.get(&(PROOF.to_string(), commits[0].clone())), Some(&1));
+    assert_eq!(asked.get(&(PROOF.to_string(), commits[1].clone())), None);
+    assert_eq!(cancelled(&hub).len(), 1);
+    assert_eq!(going(&hub, &commits[..1]), Vec::<u64>::new());
+}
+
+// The last commit fails by another workflow than the named one: the early runs are of no use to the search and are
+// cancelled. Fails where they are left to run.
+#[tokio::test]
+async fn a_failure_of_another_workflow_cancels_the_early_runs() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    red_on(&hub, "ci.yml", &commits[1..]);
+    hub.github().goes_on_from(PROOF, &commits[0], 0);
+    hub.github().goes_on_from(PROOF, &commits[1], 0);
+    hub.github().goes_on_from(PROOF, &commits[2], 0);
+    let (found, early) = judged_while(&hub, &commits, async {
+        dispatches(&hub, 4).await;
+        under_way(&hub, &[&commits[0], &commits[1], &commits[2]]).await;
+        let early = going(&hub, &commits[..2]);
+        hub.github().finish_commit(&commits[2]);
+        early
+    })
+    .await;
+    assert_eq!(found.last.part, Some(Part::Workflows(vec!["ci.yml".to_string()])));
+    assert_eq!(found.red.map(|(at, _)| at), Some(1));
+    assert_eq!(cancelled(&hub), early);
+}
+
+// An early run GitHub refuses leaves the lot's verdict what it is, and the verdict says what could not be started. Fails
+// where the refusal fails or holds the check, or is not said.
+#[tokio::test]
+async fn an_early_run_refused_is_said_beside_the_verdict() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    hub.github().refuse_dispatch_on(&commits[0], "HTTP 403: not allowed");
+    hub.github().goes_on_from("ci.yml", &commits[2], 0);
+    let (found, ()) = judged_while(&hub, &commits, async {
+        // The run refused is never made.
+        dispatches(&hub, 3).await;
+        hub.github().finish_commit(&commits[2]);
+    })
+    .await;
+    assert_eq!(found.red, None);
+    assert_eq!(found.last.failed, None);
+    assert_eq!(found.last.held, None);
+    let notes = found.last.notes.join("\n");
+    assert!(
+        notes.contains(&commits[0]) && notes.contains("HTTP 403: not allowed"),
+        "{notes}"
+    );
+}
+
+// The push of the earlier commits is refused: the lot's verdict is what it is, and says what could not be started and
+// why. Fails where the refusal fails or holds the check, or is not said.
+#[tokio::test]
+async fn a_refused_push_of_the_earlier_commits_is_said_beside_the_verdict() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    // Only the branch of the first earlier commit ends so; the last commit's has no place after its run.
+    let refused = "case \"$1\" in refs/heads/wf-check/*-0) echo 'no such branches here' >&2; exit 1;; esac\n";
+    hub.github().hooked("update", refused);
+    let found = judged_then(&hub, &commits, Stop::never(), async {}).await;
+    assert_eq!(found.red, None);
+    assert_eq!(found.last.failed, None);
+    assert_eq!(found.last.held, None);
+    let notes = found.last.notes.join("\n");
+    assert!(
+        notes.contains("earlier commits") && notes.contains("no such branches here"),
+        "{notes}"
+    );
+    let expected = runs_of(&[("ci.yml", &commits[2], 1), (PROOF, &commits[2], 1)]);
+    assert_eq!(counted(&hub), expected);
+    // The push may have taken the other branch, which a pass deletes.
+    assert_eq!(hub.checks(), Vec::<String>::new());
+}
+
+// A round told to stop cancels nothing, its early runs noted as the round's, which a new list of the lot cancels; the
+// round given again asks for none of them a second time. Fails where a stop cancels the runs, the round's stop does not
+// hold them, or a run is asked for twice.
+#[tokio::test]
+async fn a_round_stopped_keeps_its_early_runs_for_the_next() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    hub.github().runs_go_on();
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(told);
+    let run = RunId(1);
+    let first = judged(&hub, &commits, Asking::Round(run, 1), &mut stop);
+    let stopping = async {
+        dispatches(&hub, 4).await;
+        under_way(&hub, &[&commits[0], &commits[1], &commits[2]]).await;
+        tell.send(true).expect("the check listens");
+    };
+    let both = async { tokio::join!(first, stopping) };
+    let (found, ()) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the stop ends the round");
+    assert!(found.is_none(), "{found:?}");
+    assert_eq!(cancelled(&hub), Vec::<u64>::new());
+    assert_eq!(stop.ran().len(), 4, "{:?}", stop.ran());
+
+    hub.github().finish_runs();
+    let mut stop = Stop::never();
+    let again = judged(&hub, &commits, Asking::Round(run, 2), &mut stop).await;
+    assert_eq!(again.expect("not stopped").red, None);
+    assert_eq!(hub.dispatched().len(), 4, "nothing is asked for twice");
+}
+
+// The last commit fails by another workflow, so the early runs are cancelled, and the round is then told to stop for a
+// new list of its lot while the search goes on: cancelling what the round's stop holds, as that stop does, waits for
+// none of them. Fails where an early run already cancelled is still held, and waited for as one not listed yet. The run
+// is said to take a minute to be listed, long against the five seconds the test gives the cancel.
+#[tokio::test]
+async fn a_new_list_during_the_search_waits_for_no_early_run_already_cancelled() {
+    let hub = Hub::new()
+        .with(proof_early)
+        .with(|config| config.start = Duration::from_secs(60));
+    let commits = lot(&hub).await;
+    red_on(&hub, "ci.yml", &commits[1..]);
+    for commit in &commits {
+        hub.github().goes_on_from(PROOF, commit, 0);
+    }
+    hub.github().goes_on_from("ci.yml", &commits[0], 0);
+    hub.github().goes_on_from("ci.yml", &commits[1], 0);
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(told);
+    let verdict = judged(&hub, &commits, hub.round(), &mut stop);
+    let stopping = async {
+        dispatches(&hub, 4).await;
+        under_way(&hub, &[&commits[0], &commits[1], &commits[2]]).await;
+        hub.github().finish_commit(&commits[2]);
+        // Both steps of the search have asked for their runs.
+        dispatches(&hub, 6).await;
+        under_way(&hub, &[&commits[0], &commits[1]]).await;
+        tell.send(true).expect("the check listens");
+    };
+    let both = async { tokio::join!(verdict, stopping) };
+    let (found, ()) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("the stop ends the round");
+    assert!(found.is_none(), "{found:?}");
+    let ran = stop.ran();
+    let never = Stop::never();
+    let cancel = hub.host.cancel_ahead(&ran, true, &never);
+    tokio::time::timeout(Duration::from_secs(5), cancel)
+        .await
+        .expect("no run already cancelled is waited for")
+        .expect("cancelled");
+    assert_eq!(going(&hub, &commits[..2]), Vec::<u64>::new());
+}
+
+// A project that names no workflow for earlier commits has only the last commit's runs asked for. Fails where the early
+// start runs without the declaration.
+#[tokio::test]
+async fn a_project_that_names_none_asks_only_for_the_last_commits_runs() {
+    let hub = Hub::new().with(two_full);
+    let commits = lot(&hub).await;
+    let found = judged_then(&hub, &commits, Stop::never(), async {}).await;
+    assert_eq!(found.red, None);
+    let expected = runs_of(&[("ci.yml", &commits[2], 1), (PROOF, &commits[2], 1)]);
+    assert_eq!(counted(&hub), expected);
+}
+
+// The lot passes while the push of its earlier commits is still under way: nothing is asked for on them, and the
+// branches the push made are deleted (docs/installing.md and the change's description: a pass deletes them). Fails where
+// a branch of an earlier commit stays on GitHub.
+#[tokio::test]
+async fn a_lot_that_passes_during_the_early_push_leaves_no_branch_of_it() {
+    let hub = Hub::new().with(proof_early);
+    let commits = lot(&hub).await;
+    let place = hub.place();
+    let go = place.dir.join("go");
+    // The push of the first earlier commit's branch waits until the test lets it on, five seconds at most.
+    let waits = format!(
+        "case \"$1\" in refs/heads/wf-check/*-0) n=0; while [ ! -f '{}' ] && [ $n -lt 500 ]; do sleep 0.01; n=$((n+1)); done;; esac\n",
+        go.display()
+    );
+    hub.github().hooked("update", &waits);
+    let (found, ()) = judged_while(&hub, &commits, async {
+        dispatches(&hub, 2).await;
+        // The check of the last commit deletes its branch once it has its verdict.
+        while !hub.checks().is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        std::fs::write(&go, "").expect("the push is let on");
+    })
+    .await;
+    assert_eq!(found.red, None);
+    assert_eq!(hub.dispatched().len(), 2, "nothing is asked for on the earlier commits");
+    assert_eq!(hub.checks(), Vec::<String>::new());
+}
+
+// Where the project names the lot input and the kind input, each early run is sent the manifest of its own prefix, as a
+// step of the search is (decision a-project-declares-one-input-for-the-lot-manifest), and the kind `check`
+// (docs/installing.md). Fails where an early run lacks the manifest, carries another prefix's, or another kind.
+#[tokio::test]
+async fn each_early_run_is_sent_the_manifest_of_its_prefix_and_the_kind_check() {
+    let hub = Hub::new().with(proof_early).with(with_manifest).with(|config| {
+        config.ci.as_mut().expect("a declaration").full.kind_input = "run_kind".to_string();
+    });
+    let commits = lot(&hub).await;
+    hub.github().goes_on_from("ci.yml", &commits[2], 0);
+    let (found, ()) = judged_while(&hub, &commits, async {
+        dispatches(&hub, 4).await;
+        hub.github().finish_commit(&commits[2]);
+    })
+    .await;
+    assert_eq!(found.red, None);
+    assert_manifest_inputs(&hub, &commits);
+    let kinds: Vec<_> = (hub.dispatched().into_iter())
+        .map(|asked| {
+            let Asked::Dispatch { inputs, .. } = asked else {
+                panic!("{asked:?}")
+            };
+            (inputs.into_iter())
+                .find(|(key, _)| key == "run_kind")
+                .map(|(_, value)| value)
+        })
+        .collect();
+    assert_eq!(kinds, vec![Some("check".to_string()); 4]);
+}

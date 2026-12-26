@@ -9,8 +9,8 @@ use tokio::sync::Mutex;
 
 use crate::held::Stop;
 use crate::host::{
-    Asking, Branch, Completion, EarlyRun, EarlyStart, Ended, Failed, Found, Host, Landing, Manifest, Named, NotMerged,
-    Part, Pushed, Readied, Ready, Verdict,
+    Asking, Branch, Completion, EarlierStart, EarlyRun, EarlyStart, Ended, Failed, Found, Host, Landing, Manifest,
+    Named, NotMerged, Part, Pushed, Readied, Ready, Verdict,
 };
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
@@ -91,6 +91,19 @@ impl<H: Host> Host for Answering<H> {
     ) -> Result<EarlyStart, Failed> {
         let started = self.host.run_ahead(branch, manifest, settings, stop).await;
         self.tell(matches!(&started, Ok(started) if !started.runs.is_empty()));
+        started
+    }
+
+    async fn run_earlier(
+        &self,
+        branch: &Branch<'_>,
+        commits: &[Manifest<'_>],
+        settings: &Self::CheckSettings,
+        asking: Asking,
+        stop: &Stop,
+    ) -> EarlierStart {
+        let started = self.host.run_earlier(branch, commits, settings, asking, stop).await;
+        self.tell(started.pushed && started.failed.is_empty());
         started
     }
 

@@ -50,6 +50,7 @@ mod budgets;
 mod building;
 mod closing;
 mod continued;
+mod earlier;
 mod early;
 mod ended;
 mod ends;
@@ -223,6 +224,7 @@ fn ci() -> flow::agents::Ci {
             first_checks: Vec::new(),
             publish_runs: false,
             ahead: Vec::new(),
+            earlier_commits: Vec::new(),
             precheck: Vec::new(),
             precheck_most: None,
         },

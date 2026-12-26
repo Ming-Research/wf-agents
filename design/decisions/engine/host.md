@@ -55,6 +55,13 @@ On GitHub each commit judged is forced to `wf-check/<branch>/run/<run>` of the a
 GitHub judges a red lot's earlier commits at once (a local host halves), sends back the first judged failing after the last judged passing, and cancels the rest once that is settled.
 - replaced: Judging one commit at a time by halving was on main; the architect changed it for the owner, because each step held the project's turn while no other lot could be checked (data: `research/lot-search-at-once.md`).
 
+### decision the-named-workflows-of-a-lots-earlier-commits-start-with-its-check
+As a lot's check begins, the declared workflows are asked for on every commit before the last as a search step would ask; the search finds those runs, and those no step needs are cancelled.
+- rejected: an agent proposed running them only on the commit before the last; the architect rejected it for the owner, because it saves about half as much check time, and merge speed comes first (data: `research/lot-prefix-checks-replayed.md`).
+- rejected: an agent proposed running them only on the middle earlier commit; the architect rejected it for the owner, because it saves about 6% of check time against 18% (data: `research/lot-prefix-checks-replayed.md`).
+- rejected: an agent proposed running the other full workflows on every earlier commit as a search begins; the architect rejected it for the owner, because after this it saves only about 1% more, for more jobs on every earlier commit (data: `research/lot-prefix-checks-replayed.md`).
+- rejected: an agent proposed not starting them while many jobs already run; the architect rejected it for the owner, because the engine does not know how many jobs the account runs, and a project that sees runs queue can remove the names.
+
 ### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit
 Where a project declares it, a passing lot, or passing works before its red one, gets on the last commit a check run of the engine's App naming each full workflow run and attempt that judged it.
 - rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.

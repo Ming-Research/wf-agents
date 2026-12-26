@@ -614,6 +614,28 @@ run, at most the time a run takes to be listed. A work that comes to wait for th
 turn after a lot was given it is in no early run. The workflow receives the same inputs as a run of the check, and the
 commit is pushed to `wf-check/<branch>/ahead`.
 
+### Checking a lot's earlier commits as its check begins
+
+A project whose failed lots wait long for the search to run one workflow again may name it in `earlier_commits` of
+`[ci.full]`, a list of names each also in `ci.full.workflows`:
+
+```toml
+[ci.full]
+earlier_commits = ["proof.yml"]
+```
+
+As the check of a lot begins, the engine pushes each commit before the last to the branch the search would judge it on,
+`wf-check/<branch>/run/<run>-<place>`, all in one push, and asks for each named workflow on each of them, with the calls
+and inputs of the search's runs. It waits for none. Where the named workflow fails the last commit, the search finds
+these runs and asks for no second one. The runs that are still going and that no step needs are cancelled: all of them
+where the lot passes, is held, or fails otherwise than by whole workflows; those of the other workflows where it fails by
+workflows. The verdict waits for none of them, so a run GitHub does not list yet may go on to its end.
+Once the last commit has its verdict, no more are asked for. A run that cannot be started is said beside the lot's
+verdict and changes nothing of it.
+
+The setting costs runners' time: each lot of N works asks for up to N - 1 more runs of each named workflow. Removing it
+stops that. `research/lot-prefix-checks-replayed.md` holds what it saved and cost on a replay of past lots.
+
 ### Checking waiting works before their turn
 
 A project whose waiting works often fail on a main that moved may name, in `precheck` of `[ci.full]`, full workflows to
@@ -650,7 +672,8 @@ workflow takes. Each dispatch of a full workflow then carries that input, given 
 only to the workflows of `ci.full.precheck`, and an early start's only to those of `ci.full.ahead`; the other runs go to the
 workflows they went to before:
 
-- `check`: a formal check, a run of the full workflows on main's head, or a step of the search for a failed lot.
+- `check`: a formal check, a run of the full workflows on main's head, or a step of the search for a failed lot, those
+  asked for as the lot's check begins (`earlier_commits`) included.
 - `precheck`: a run on a work waiting for its turn, from `precheck`.
 - `ahead`: a run started early for the lot after the one that has the turn, from `ahead`.
 

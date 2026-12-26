@@ -1676,6 +1676,7 @@ impl Declaration {
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
             faults.extend(ci.full.first_checks_faults(&ci.fast));
             faults.extend(ci.full.ahead_faults());
+            faults.extend(ci.full.earlier_commits_faults());
             faults.extend(ci.full.precheck_faults());
             faults.extend(ci.lot_input_faults());
             faults.extend(ci.kind_input_faults());
@@ -2706,6 +2707,12 @@ pub struct CiFull {
     /// None, as where it is left out, starts nothing early.
     #[serde(default)]
     pub ahead: Vec<String>,
+    /// The full workflows, each one of `workflows`, that the engine asks for on each commit of a lot before its last as
+    /// the lot's check begins, such as a proof check that a commit holding only the first works can fail alone: where
+    /// one fails the last commit, the search for the work that fails finds these runs going on, and where none does
+    /// they are cancelled. None, as where it is left out, asks for none before the search.
+    #[serde(default)]
+    pub earlier_commits: Vec<String>,
     /// The full workflows, each one of `workflows`, that the engine runs for each work waiting for the turn, on the work
     /// made on what the lot that has the turn would leave on main, such as a proof check: a red one that the work made
     /// sends it back before it enters a lot. None, as where it is left out, checks no waiting work.
@@ -2746,6 +2753,22 @@ impl CiFull {
                 faults.push(format!("ci.full.ahead: {name:?} is none of ci.full.workflows"));
             } else if self.ahead[..n].contains(name) {
                 faults.push(format!("ci.full.ahead: names {name} twice"));
+            }
+        }
+        faults
+    }
+
+    /// What is wrong with the workflows of a lot's earlier commits, each in words with its key: a name that is none of
+    /// the full workflows, and a name written twice.
+    fn earlier_commits_faults(&self) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (n, name) in self.earlier_commits.iter().enumerate() {
+            if !self.workflows.contains(name) {
+                faults.push(format!(
+                    "ci.full.earlier_commits: {name:?} is none of ci.full.workflows"
+                ));
+            } else if self.earlier_commits[..n].contains(name) {
+                faults.push(format!("ci.full.earlier_commits: names {name} twice"));
             }
         }
         faults

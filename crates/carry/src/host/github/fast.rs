@@ -1952,6 +1952,37 @@ fn work_number(input: &str, request: Request<'_>) -> Option<(String, String)> {
     Some((input.to_string(), request.work.0.to_string()))
 }
 
+/// One run of a full workflow to ask for.
+struct FullRun<'a> {
+    workflow: &'a str,
+    commit: &'a str,
+    call: &'a str,
+    runner: &'a str,
+    work: WorkNumber,
+    lot_input: Option<&'a LotInput<'a>>,
+    kind: RunKind,
+}
+
+/// The inputs a run of a full workflow is asked for with.
+fn full_inputs(full: &CiFull, asked: &FullRun<'_>, stop: &Stop) -> Result<Vec<(String, String)>, Failed> {
+    let mut inputs = vec![
+        (full.commit_input.clone(), asked.commit.to_string()),
+        (full.call_input.clone(), asked.call.to_string()),
+        (full.runner_input.clone(), asked.runner.to_string()),
+    ];
+    inputs.extend(test_stop(&full.test_stop_input, stop));
+    if !full.work_input.is_empty() {
+        inputs.push((full.work_input.clone(), asked.work.0.to_string()));
+    }
+    if let Some(lot) = asked.lot_input {
+        lot.add(asked.workflow, &mut inputs)?;
+    }
+    if !full.kind_input.is_empty() {
+        inputs.push((full.kind_input.clone(), asked.kind.wire().to_string()));
+    }
+    Ok(inputs)
+}
+
 /// A test a request names whose median, by the project's earlier fast runs, is over the budget, or which a request is
 /// refused with: its name, and its median in milliseconds, none where no fast run timed it.
 #[derive(Clone, Debug, PartialEq)]
@@ -3851,8 +3882,6 @@ impl<A: Api> GitHub<A> {
         let Some(Pick { placed, .. }) = self.place_run(&full.runners, &calls, None, stop).await? else {
             return Ok(EarlyStart::default());
         };
-        let main = &self.project.main;
-        let said = self.run_words()?;
         let mut started = EarlyStart::default();
         for run in runs {
             if stop.was_told() {
@@ -3873,43 +3902,115 @@ impl<A: Api> GitHub<A> {
                 started.runs.push(run);
                 continue;
             }
-            let mut inputs = vec![
-                (full.commit_input.clone(), commit.to_string()),
-                (full.call_input.clone(), run.call.clone()),
-                (full.runner_input.clone(), placed.machine().to_string()),
-            ];
-            inputs.extend(test_stop(&full.test_stop_input, stop));
-            if !full.work_input.is_empty() {
-                inputs.push((full.work_input.clone(), work.0.to_string()));
-            }
-            if let Some(lot) = lot_input
-                && let Err(why) = lot.add(&run.workflow, &mut inputs)
-            {
-                started.failed.push(why.why);
-                continue;
-            }
-            if !full.kind_input.is_empty() {
-                inputs.push((full.kind_input.clone(), RunKind::Ahead.wire().to_string()));
-            }
-            match self.api.dispatch(&run.workflow, main, &inputs).await {
-                Ok(()) => started.runs.push(run),
-                Err(failed) => {
-                    started.failed.push(fill(
-                        &said.dispatch_refused,
-                        &[
-                            ("workflow", run.workflow.as_str()),
-                            ("main", main),
-                            ("commit", commit),
-                            ("why", &failed.why),
-                        ],
-                    ));
-                    if may_have_been_taken(&failed) {
-                        started.runs.push(run);
-                    }
-                }
+            let asked = FullRun {
+                workflow: &run.workflow,
+                commit,
+                call: &run.call,
+                runner: placed.machine(),
+                work,
+                lot_input,
+                kind: RunKind::Ahead,
+            };
+            if self.dispatch_unwaited(full, &asked, &mut started.failed, stop).await? {
+                started.runs.push(run);
             }
         }
         Ok(started)
+    }
+
+    /// Asks for one run of a full workflow that nothing waits for, saying in `failed` why where it could not be: whether
+    /// GitHub may have taken it, so that a run of the call may stand.
+    async fn dispatch_unwaited(
+        &self,
+        full: &CiFull,
+        asked: &FullRun<'_>,
+        failed: &mut Vec<String>,
+        stop: &Stop,
+    ) -> Result<bool, Failed> {
+        let inputs = match full_inputs(full, asked, stop) {
+            Ok(inputs) => inputs,
+            Err(why) => {
+                failed.push(why.why);
+                return Ok(false);
+            }
+        };
+        let main = &self.project.main;
+        let said = self.run_words()?;
+        let Err(refused) = self.api.dispatch(asked.workflow, main, &inputs).await else {
+            return Ok(true);
+        };
+        failed.push(fill(
+            &said.dispatch_refused,
+            &[
+                ("workflow", asked.workflow),
+                ("main", main),
+                ("commit", asked.commit),
+                ("why", &refused.why),
+            ],
+        ));
+        Ok(may_have_been_taken(&refused))
+    }
+
+    /// Asks for each of these runs of a step of a lot's search, the request and the workflow of each, that GitHub lists
+    /// none of by its call, and waits for none. A run listed already, a cancelled one too, is left to the step that
+    /// needs it. Notes on `stop` each run it asked for or found going; asks for no more once `stop` is told.
+    pub(super) async fn start_searched(
+        &self,
+        full: &CiFull,
+        wanted: &[(Request<'_>, &str)],
+        failed: &mut Vec<String>,
+        stop: &Stop,
+    ) -> Result<(), Failed> {
+        let runs: Vec<EarlyRun> = (wanted.iter())
+            .map(|&(request, workflow)| EarlyRun {
+                workflow: workflow.to_string(),
+                call: self.call(request, workflow),
+            })
+            .collect();
+        let calls: Vec<(&str, &str)> = (runs.iter())
+            .map(|run| (run.workflow.as_str(), run.call.as_str()))
+            .collect();
+        let Some(Pick { placed, .. }) = self.place_run(&full.runners, &calls, None, stop).await? else {
+            return Ok(());
+        };
+        for (&(request, _), run) in wanted.iter().zip(runs) {
+            if stop.was_told() {
+                break;
+            }
+            let looked = self
+                .runs_for(&run.workflow, &run.call, Duration::ZERO, Seeking::Earlier, stop)
+                .await;
+            let listed = match looked {
+                Ok(Some((listed, _, _))) => listed,
+                Ok(None) => break,
+                Err(why) => {
+                    failed.push(format!("{}: {why}", run.workflow));
+                    continue;
+                }
+            };
+            if !listed.is_empty() {
+                if listed.iter().any(|listed| !listed.cancelled()) {
+                    stop.note_run(&run.workflow, &run.call);
+                }
+                continue;
+            }
+            if stop.was_told() {
+                break;
+            }
+            let asked = FullRun {
+                workflow: &run.workflow,
+                commit: request.commit,
+                call: &run.call,
+                runner: placed.machine(),
+                work: request.work,
+                lot_input: request.lot_input,
+                kind: request.runs.kind(),
+            };
+            if self.dispatch_unwaited(full, &asked, failed, stop).await? {
+                stop.note_asked(&run.workflow, &run.call);
+            }
+        }
+        Ok(())
     }
 
     /// Cancels each of these runs started early that the latest runs of its workflow show has not ended, each whatever
@@ -4064,22 +4165,18 @@ impl<A: Api> GitHub<A> {
         let inputs = if rerun.is_some() {
             Vec::new()
         } else {
-            let mut inputs = vec![
-                (full.commit_input.clone(), request.commit.to_string()),
-                (full.call_input.clone(), call.clone()),
-                (full.runner_input.clone(), placed.machine().to_string()),
-            ];
-            inputs.extend(test_stop(&full.test_stop_input, stop));
-            inputs.extend(work_number(&full.work_input, request));
-            if let Some(lot) = request.lot_input {
-                lot.add(workflow, &mut inputs)?;
-            }
-            // The kind of the run, where the project names the kind input: a formal check, a main reading, a search step or
-            // a precheck. A job run again in its run is given no inputs, so it keeps the kind of the run it reruns.
-            if !full.kind_input.is_empty() {
-                inputs.push((full.kind_input.clone(), request.runs.kind().wire().to_string()));
-            }
-            inputs
+            // The kind of the run is a formal check, a main reading, a search step or a precheck. A job run again in its
+            // run is given no inputs, so it keeps the kind of the run it reruns.
+            let asked = FullRun {
+                workflow,
+                commit: request.commit,
+                call: &call,
+                runner: placed.machine(),
+                work: request.work,
+                lot_input: request.lot_input,
+                kind: request.runs.kind(),
+            };
+            full_inputs(full, &asked, stop)?
         };
         let plan = Plan {
             workflow,

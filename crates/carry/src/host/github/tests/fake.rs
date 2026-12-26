@@ -109,6 +109,16 @@ struct Kept {
     hides_runs: bool,
     /// The number of the first run by hand GitHub does not list yet, where the latest are not listed.
     unlisted_from: Option<usize>,
+    /// The commits none of whose runs by hand is listed.
+    unlisted_commits: Vec<String>,
+    /// The commit whose next run by hand is refused, with these words.
+    refuses_commit_once: Option<(String, String)>,
+    /// The commit whose next run by hand waits to be answered until it is released.
+    held_dispatch: Option<(
+        String,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
     /// Why listing the runs by hand of a workflow is refused, where it is.
     refuses_runs: Option<String>,
     held_run_list: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
@@ -695,6 +705,28 @@ impl Fake {
 
     pub(crate) fn lists_runs(&self) {
         self.kept().unlisted_from = None;
+    }
+
+    /// Never lists a run by hand on this commit.
+    pub(crate) fn hides_runs_on(&self, commit: &str) {
+        self.kept().unlisted_commits.push(commit.to_string());
+    }
+
+    /// Refuses the next run by hand asked for on this commit, with these words.
+    pub(crate) fn refuse_dispatch_on(&self, commit: &str, why: &str) {
+        self.kept().refuses_commit_once = Some((commit.to_string(), why.to_string()));
+    }
+
+    /// Has the next run by hand asked for on this commit wait to be taken: the first end hears that it was asked for,
+    /// and the second releases it.
+    pub(crate) fn hold_dispatch_on(
+        &self,
+        commit: &str,
+    ) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (began, waiting) = tokio::sync::oneshot::channel();
+        let (release, finish) = tokio::sync::oneshot::channel();
+        self.kept().held_dispatch = Some((commit.to_string(), began, finish));
+        (waiting, release)
     }
 
     /// Refuses to give the log of any job, with these words, until it is told otherwise.
@@ -1472,6 +1504,7 @@ impl Api for Fake {
         let shown = kept.unlisted_from.unwrap_or(kept.runs.len());
         let listed: Vec<Run> = (kept.runs.iter().take(shown).rev())
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
+            .filter(|d| !kept.unlisted_commits.contains(&d.commit))
             .map(|d| d.run.clone())
             .collect();
         // As GitHub's, the page is the latest hundred, and its list says whether it holds more.
@@ -1677,6 +1710,16 @@ impl Api for Fake {
     async fn dispatch(&self, workflow: &str, branch: &str, inputs: &[(String, String)]) -> Result<(), Failed> {
         self.kept().calls.push("dispatch");
         let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        let on = input("commit");
+        let held = {
+            let mut kept = self.kept();
+            let here = (kept.held_dispatch.as_ref()).is_some_and(|(commit, ..)| on.as_ref() == Some(commit));
+            here.then(|| kept.held_dispatch.take()).flatten()
+        };
+        if let Some((_, began, finish)) = held {
+            let _ = began.send(());
+            let _ = finish.await;
+        }
         let mut kept = self.kept();
         if let Some(next) = kept.refuses_runs_next.take() {
             kept.refuses_runs_once = Some(next);
@@ -1690,11 +1733,16 @@ impl Api for Fake {
         if stops.is_some() {
             kept.stops_at = None;
         }
+        let refused_once = (kept.refuses_commit_once.as_ref()).is_some_and(|(commit, _)| on.as_ref() == Some(commit));
+        let refused_once = refused_once.then(|| kept.refuses_commit_once.take()).flatten();
         drop(kept);
         if stops.is_some() {
             tokio::time::pause();
         }
         self.dispatched.notify_one();
+        if let Some((_, why)) = refused_once {
+            return Err(answered(&why));
+        }
         let kept = self.kept();
         if let Some(why) = kept
             .refuses_dispatch

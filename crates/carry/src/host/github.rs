@@ -563,6 +563,29 @@ impl<A: Api> GitHub<A> {
         })
     }
 
+    /// Pushes each commit to its branch, forced, by one push. `tip` is the commit that holds all the others, so that
+    /// what [`GitHub::refuses_not_by`] reads of it covers each.
+    async fn push_stacked(&self, tip: &str, targets: &[(&str, String)]) -> Result<(), Failed> {
+        self.refuses_not_by(tip).await?;
+        let targets: Vec<String> = (targets.iter())
+            .map(|(commit, branch)| format!("+{commit}:refs/heads/{branch}"))
+            .collect();
+        let mut args = vec![
+            "push",
+            "--quiet",
+            "--no-verify",
+            "--recurse-submodules=no",
+            &self.config.url,
+        ];
+        args.extend(targets.iter().map(String::as_str));
+        let pushed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
+        if pushed.ok {
+            return Ok(());
+        }
+        let words = if pushed.err.is_empty() { pushed.out } else { pushed.err };
+        Err(format!("the push of the lot's earlier commits to GitHub was refused: {words}").into())
+    }
+
     /// The commit the call pushed before a retry. The remote branch keeps that choice after a restart.
     async fn trial_head(&self, reference: &str) -> Result<Option<String>, Failed> {
         let args = ["ls-remote", "--heads", &self.config.url, reference];
@@ -870,6 +893,54 @@ impl<A: Api> GitHub<A> {
         Ok(Some(verdict))
     }
 
+    /// What [`Host::run_earlier`] does here, told in `started`; an error where nothing more could be asked for.
+    async fn start_earlier(
+        &self,
+        branch: &Branch<'_>,
+        commits: &[super::Manifest<'_>],
+        given: &Given,
+        asking: Asking,
+        started: &mut super::EarlierStart,
+        stop: &Stop,
+    ) -> Result<(), Failed> {
+        let declared = given.ci.as_ref().map(|ci| ci.full.earlier_commits.as_slice());
+        let (Some(workflows @ [_, ..]), [.., tip]) = (declared, commits) else {
+            return Ok(());
+        };
+        // default: a declaration the full workflows cannot be run by is refused by the check of the last commit.
+        let Ok(full) = self.full_role(given.ci.as_ref())? else {
+            return Ok(());
+        };
+        let name = given.ci.as_ref().and_then(|ci| ci.lot_input.as_deref());
+        let inputs = (commits.iter())
+            .map(|manifest| name.map(|name| lot::LotInput::new(name, *manifest)).transpose())
+            .collect::<Result<Vec<_>, Failed>>()?;
+        if stop.was_told() {
+            return Ok(());
+        }
+        let targets: Vec<(&str, String)> = (commits.iter().enumerate())
+            .map(|(place, manifest)| (manifest.tail(), step_branch(branch, asking, place)))
+            .collect();
+        // Said before the push ends: one that fails may have taken some of the branches.
+        started.pushed = true;
+        self.push_stacked(tip.tail(), &targets).await?;
+        let mut wanted = Vec::new();
+        for (manifest, lot_input) in commits.iter().zip(&inputs) {
+            let request = fast::Request {
+                work: branch.work,
+                commit: manifest.tail(),
+                asking,
+                again: 0,
+                runs: fast::Runs::Search,
+                given,
+                lot_input: lot_input.as_ref(),
+                reads: None,
+            };
+            wanted.extend(workflows.iter().map(|workflow| (request, workflow.as_str())));
+        }
+        self.start_searched(full, &wanted, &mut started.failed, stop).await
+    }
+
     /// Lets go of what a step of a lot's search left that the search has its answer without: nothing reads the runs it
     /// asked for, those it ran again and those on main's head included, or its branch `checking`. A run asked for and
     /// not listed yet is waited for, to cancel it.
@@ -938,6 +1009,24 @@ impl<A: Api> Host for GitHub<A> {
         .await?;
         self.start_ahead(branch.work, commit, lot_input.as_ref(), given, stop)
             .await
+    }
+
+    /// Each commit is pushed, forced, to the branch its step of the search judges it on, all by one push, and the
+    /// runs are asked for by the calls and with the inputs of that step's.
+    async fn run_earlier(
+        &self,
+        branch: &Branch<'_>,
+        commits: &[super::Manifest<'_>],
+        given: &Self::CheckSettings,
+        asking: Asking,
+        stop: &Stop,
+    ) -> super::EarlierStart {
+        let mut started = super::EarlierStart::default();
+        let asked = self.start_earlier(branch, commits, given, asking, &mut started, stop);
+        if let Err(why) = asked.await {
+            started.failed.push(why.why);
+        }
+        started
     }
 
     async fn cancel_ahead(&self, runs: &[super::EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {

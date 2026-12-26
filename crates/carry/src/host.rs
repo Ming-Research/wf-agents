@@ -427,6 +427,15 @@ pub struct EarlyStart {
     pub failed: Vec<String>,
 }
 
+/// What a host did of asking for runs on a lot's earlier commits: whether it began to push those commits to the
+/// branches of the search's steps, which are to be deleted where no search judges them, and why each thing that could
+/// not be started did not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EarlierStart {
+    pub pushed: bool,
+    pub failed: Vec<String>,
+}
+
 /// The runs started early and what they are of: the tree the lot that had the turn would leave on main, and the works
 /// after it, each with the head its branch had, in the order their commits were made on that tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -614,12 +623,50 @@ pub(crate) async fn lot_verdict(
 ) -> Result<Option<LotVerdict>, Failed> {
     let manifest = Manifest::new(main, works)?;
     let settings = host.check_settings();
-    let Some(last) = host
-        .verdict(branch, manifest, &settings, asking, repository, stop)
-        .await?
-    else {
-        return Ok(None);
+    let earlier = (1..works.len())
+        .map(|end| Manifest::new(main, &works[..end]))
+        .collect::<Result<Vec<_>, Failed>>()?;
+    // The runs asked for on the earlier commits go out while the last commit is judged, and no more once it has been.
+    let (judged_last, told) = watch::channel(false);
+    let beside = stop.following(told);
+    // Both futures are written where they are joined, and the second boxed: named first, each would be held twice, and
+    // a round's future is large for the stack it is polled on.
+    let (last, started) = tokio::join!(
+        async {
+            let last = host
+                .verdict(branch, manifest, &settings, asking, repository, stop)
+                .await;
+            judged_last.send_replace(true);
+            last
+        },
+        Box::pin(host.run_earlier(branch, &earlier, &settings, asking, &beside)),
+    );
+    let mut last = match last {
+        Ok(Some(last)) => last,
+        // With no verdict every one of them is the round's: one told to stop for a new list of its lot cancels them.
+        none => {
+            stop.take_ran(&beside);
+            return none.map(|_| None);
+        }
     };
+    // A step of the search asks for the runs of the workflows that failed the last commit, where only those did.
+    let red = match (&last.failed, &last.part) {
+        (Some(_), Some(Part::Workflows(red))) => red.clone(),
+        _ => Vec::new(),
+    };
+    let (wanted, unwanted): (Vec<_>, Vec<_>) = (beside.ran().into_iter()).partition(|run| red.contains(&run.workflow));
+    // Only those kept are the round's: a cancel for a new list would wait for a cancelled one as for one not listed yet.
+    for run in &wanted {
+        stop.note_run(&run.workflow, &run.call);
+    }
+    cancel_earlier(host, branch, &unwanted).await;
+    if last.failed.is_none() && started.pushed {
+        // No search judges these commits, so nothing else deletes the branches they were pushed to.
+        for place in 0..earlier.len() {
+            host.let_go(branch, place, asking, &Stop::never()).await;
+        }
+    }
+    last.notes.extend(started.failed);
     // What is judged after the lot's last commit, each step of the search, waits for no early run.
     stop.set_follows(Vec::new());
     if last.failed.is_some() {
@@ -757,6 +804,7 @@ pub(crate) async fn lot_verdict(
         }
         search.judged_late(late);
         if let Some(judged) = search.judged(&came).and_then(|at| held.remove(&at)) {
+            cancel_earlier(host, branch, &wanted).await;
             return Ok(Some(LotVerdict {
                 last: judged,
                 red: None,
@@ -765,6 +813,8 @@ pub(crate) async fn lot_verdict(
             }));
         }
     }
+    // A step the search stopped before it found its run leaves that run to be cancelled here.
+    cancel_earlier(host, branch, &wanted).await;
     let at = search.found();
     // default: the place found is the last, or one judged failing, each of which `failing` holds.
     let red = failing.remove(&at).unwrap_or_default();
@@ -774,6 +824,21 @@ pub(crate) async fn lot_verdict(
         steps: search.steps(),
         before: at.checked_sub(1).and_then(|before| passing.remove(&before)),
     }))
+}
+
+/// Cancels those of these runs, asked for on a lot's earlier commits, that have not ended and that GitHub lists, at one
+/// look each: the verdict waits for none of them.
+async fn cancel_earlier(host: &impl Host, branch: &Branch<'_>, runs: &[EarlyRun]) {
+    if runs.is_empty() {
+        return;
+    }
+    if let Err(why) = host.cancel_ahead(runs, false, &Stop::never()).await {
+        engine_log::say!(
+            "a run on an earlier commit of {}'s lot was not cancelled: {}",
+            branch.work,
+            why.why
+        );
+    }
 }
 
 /// Where the project's repository is hosted. A failure of the host itself (it cannot be reached, it refuses, it does
@@ -863,6 +928,22 @@ pub trait Host: Send + Sync + 'static {
         _stop: &Stop,
     ) -> impl Future<Output = Result<EarlyStart, Failed>> + Send {
         async { Ok(EarlyStart::default()) }
+    }
+
+    /// Asks, as the check of a lot begins, for a run of each workflow the project's declaration names for a lot's earlier
+    /// commits (`ci.full.earlier_commits`) on each of `commits`, the lot's before its last, each the one a step of the
+    /// search of the round `asking` would ask for, and waits for none: a run listed already is not asked for again. Each
+    /// run it asks for, or finds, it notes on `stop`; once `stop` is told it asks for no more. Gives what it did
+    /// ([`EarlierStart`]); what it could not start fails nothing. A host that runs nothing asks for nothing.
+    fn run_earlier(
+        &self,
+        _branch: &Branch<'_>,
+        _commits: &[Manifest<'_>],
+        _settings: &Self::CheckSettings,
+        _asking: Asking,
+        _stop: &Stop,
+    ) -> impl Future<Output = EarlierStart> + Send {
+        async { EarlierStart::default() }
     }
 
     /// Cancels each of these runs that has not ended. Those `just_asked` for may not be listed yet, and are waited for.
@@ -1269,6 +1350,17 @@ impl<H: Host> Host for Arc<H> {
         stop: &Stop,
     ) -> Result<EarlyStart, Failed> {
         (**self).run_ahead(branch, manifest, settings, stop).await
+    }
+
+    async fn run_earlier(
+        &self,
+        branch: &Branch<'_>,
+        commits: &[Manifest<'_>],
+        settings: &Self::CheckSettings,
+        asking: Asking,
+        stop: &Stop,
+    ) -> EarlierStart {
+        (**self).run_earlier(branch, commits, settings, asking, stop).await
     }
 
     async fn cancel_ahead(&self, runs: &[EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {

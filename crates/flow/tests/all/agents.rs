@@ -1726,6 +1726,33 @@ fn a_declaration_may_name_full_workflows_run_ahead_once_each() {
     }
 }
 
+// A project may name full workflows asked for on each earlier commit of a lot: none where it says nothing, and a name
+// that is no full workflow, or one given twice, is refused with its key. Fails where such a declaration is read.
+#[test]
+fn a_declaration_may_name_full_workflows_of_a_lots_earlier_commits_once_each() {
+    let text = declaration_text();
+    let ci = |earlier: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\", \"proof.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{earlier}"
+        )
+    };
+    let none = declared(&ci("")).unwrap().ci.expect("it declares both");
+    assert!(none.full.earlier_commits.is_empty());
+    let named = declared(&ci("earlier_commits = [\"proof.yml\"]\n"))
+        .unwrap()
+        .ci
+        .expect("it declares both");
+    assert_eq!(named.full.earlier_commits, ["proof.yml"]);
+    let refused = declared(&ci("earlier_commits = [\"lint.yml\", \"proof.yml\", \"proof.yml\"]\n")).unwrap_err();
+    for fault in [
+        "ci.full.earlier_commits: \"lint.yml\" is none of ci.full.workflows",
+        "ci.full.earlier_commits: names proof.yml twice",
+    ] {
+        assert!(refused.contains(fault), "{fault} is not in {refused}");
+    }
+}
+
 // A project may name full workflows run on each waiting work, with how many works at once: none where it says nothing. A
 // name that is no full workflow or is given twice, and names with no number of works, or zero, are refused with their key.
 // Fails where such a declaration is read. Well under a millisecond alone; no other test holds these keys.

@@ -75,7 +75,7 @@ pub(super) async fn lot_judged(hub: &Hub, commits: &[String], asking: Asking) ->
         .unwrap()
 }
 
-fn entries_for(commits: &[String]) -> Vec<LotEntry> {
+pub(super) fn entries_for(commits: &[String]) -> Vec<LotEntry> {
     commits
         .iter()
         .enumerate()
@@ -324,7 +324,7 @@ fn calls(hub: &Hub) -> Vec<(String, String, String)> {
 }
 
 /// How many runs of each workflow on each commit GitHub was asked for.
-fn counted(hub: &Hub) -> BTreeMap<(String, String), usize> {
+pub(super) fn counted(hub: &Hub) -> BTreeMap<(String, String), usize> {
     let mut counted = BTreeMap::new();
     for (workflow, commit, ..) in runs(hub) {
         *counted.entry((workflow, commit)).or_insert(0) += 1;
@@ -1370,14 +1370,14 @@ async fn a_search_settled_early_cancels_the_runs_of_the_steps_it_has_no_need_of(
 }
 
 /// Waits until GitHub has made `runs` runs: a run asked for is listed only once the request for it is answered.
-async fn dispatches(hub: &Hub, runs: usize) {
+pub(super) async fn dispatches(hub: &Hub, runs: usize) {
     while hub.github().runs_made() < runs {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
 
 /// Waits until a run is under way on each of these commits.
-async fn under_way(hub: &Hub, commits: &[&str]) {
+pub(super) async fn under_way(hub: &Hub, commits: &[&str]) {
     while (commits.iter()).any(|commit| hub.github().going_on(commit).is_empty()) {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }

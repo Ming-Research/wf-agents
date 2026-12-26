@@ -325,9 +325,9 @@ impl Stop {
         }
     }
 
-    /// The stop of a check's round as it follows the run a check before the work's turn asked for: as [`Stop::probe`],
-    /// told also once `settled` says nothing reads the runs, saying nowhere, and waiting only for runs already asked
-    /// for. Whether it keeps them as the round is told to stop is what [`Stop::keeper`] says.
+    /// The stop of what a check's round does beside its own judging, such as following the run a check before the
+    /// work's turn asked for: as [`Stop::probe`], told also once `settled` says nothing reads the runs, saying nowhere,
+    /// and waiting only for runs already asked for. Whether it keeps them as the round is told to stop is what [`Stop::keeper`] says.
     pub(crate) fn following(&self, settled: watch::Receiver<bool>) -> Stop {
         let mut stop = self.probe(0, settled);
         stop.saying = None;
