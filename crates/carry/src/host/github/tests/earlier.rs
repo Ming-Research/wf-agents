@@ -1,7 +1,7 @@
 //! The runs of `ci.full.earlier_commits` a lot's check asks for on each commit before the last as it begins (decision
 //! the-named-workflows-of-a-lots-earlier-commits-start-with-its-check): the search for the work that fails finds them
 //! by their calls, and those no step needs are cancelled. Each test here runs a repository on disk and GitHub in
-//! memory, in well under 200 ms.
+//! memory.
 
 use std::collections::BTreeMap;
 
@@ -250,15 +250,19 @@ async fn a_verdict_that_comes_during_the_early_start_ends_it() {
 async fn a_failure_of_another_workflow_cancels_the_early_runs() {
     let hub = Hub::new().with(proof_early);
     let commits = lot(&hub).await;
+    let main = hub.main_on_github();
     red_on(&hub, "ci.yml", &commits[1..]);
+    // The last commit fails only once its run on main's head has ended, so that the early runs are seen going first.
+    // It is ended after the last commit's own runs, so that none of those is called off for the failure.
+    hub.github().goes_on_from("ci.yml", &main, 0);
     hub.github().goes_on_from(PROOF, &commits[0], 0);
     hub.github().goes_on_from(PROOF, &commits[1], 0);
     hub.github().goes_on_from(PROOF, &commits[2], 0);
     let (found, early) = judged_while(&hub, &commits, async {
-        dispatches(&hub, 4).await;
-        under_way(&hub, &[&commits[0], &commits[1], &commits[2]]).await;
+        under_way(&hub, &[&commits[0], &commits[1], &commits[2], &main]).await;
         let early = going(&hub, &commits[..2]);
         hub.github().finish_commit(&commits[2]);
+        hub.github().finish_commit(&main);
         early
     })
     .await;
@@ -357,7 +361,11 @@ async fn a_new_list_during_the_search_waits_for_no_early_run_already_cancelled()
         .with(proof_early)
         .with(|config| config.start = Duration::from_secs(60));
     let commits = lot(&hub).await;
+    let main = hub.main_on_github();
     red_on(&hub, "ci.yml", &commits[1..]);
+    // The last commit fails only once its run on main's head has ended, so that the early runs are seen going first.
+    // It is ended after the last commit's own runs, so that none of those is called off for the failure.
+    hub.github().goes_on_from("ci.yml", &main, 0);
     for commit in &commits {
         hub.github().goes_on_from(PROOF, commit, 0);
     }
@@ -367,11 +375,11 @@ async fn a_new_list_during_the_search_waits_for_no_early_run_already_cancelled()
     let mut stop = Stop::told_by(told);
     let verdict = judged(&hub, &commits, hub.round(), &mut stop);
     let stopping = async {
-        dispatches(&hub, 4).await;
-        under_way(&hub, &[&commits[0], &commits[1], &commits[2]]).await;
+        under_way(&hub, &[&commits[0], &commits[1], &commits[2], &main]).await;
         hub.github().finish_commit(&commits[2]);
+        hub.github().finish_commit(&main);
         // Both steps of the search have asked for their runs.
-        dispatches(&hub, 6).await;
+        dispatches(&hub, 8).await;
         under_way(&hub, &[&commits[0], &commits[1]]).await;
         tell.send(true).expect("the check listens");
     };
