@@ -2658,10 +2658,11 @@ fn told_of(work: &Work, run: RunId, block: &BlockId) -> Option<Seq> {
 }
 
 /// The versions a round of the run, of this cell, is told of as it begins beside what the run was told: where the cell
-/// is an act of the engine's, the latest version of each block that stops such acts and that the cell runs on, where
-/// the run was told of an earlier one, as where it was written while the run rested. An act reads the work as it stands
-/// as its round begins, so what the round does is for that version, and the walk stops the round only for a later one
-/// (`decide::Abandoning::Stopped`). None for an agent's cell, whose round is told to hand in what it has instead.
+/// is an act of the engine's, the latest version of each block the cell runs on, where the run was told of an earlier
+/// one, as where it was written while the run rested. An act reads the work as it stands as its round begins, so what the
+/// round does is for those versions, and the run that finishes has dealt with them: one left untold would run the cell
+/// again for what its round had already read. None for an agent's cell, whose round is told to hand in what it has
+/// instead.
 fn told_anew(flow: &Compiled, work: &Work, run: RunId, cell: &CellId) -> Vec<(BlockId, Seq)> {
     let Some(own) = flow.flow.place(cell).map(|i| &flow.flow.cells()[i]) else {
         return Vec::new();
@@ -2670,7 +2671,6 @@ fn told_anew(flow: &Compiled, work: &Work, run: RunId, cell: &CellId) -> Vec<(Bl
         return Vec::new();
     }
     (own.runs_on.iter())
-        .filter(|block| flow.flow.stops_acts(block))
         .filter_map(|block| {
             let latest = decide::latest_version(&work.records, block, None)?;
             told_of(work, run, block)

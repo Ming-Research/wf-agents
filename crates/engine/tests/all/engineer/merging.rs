@@ -870,6 +870,55 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
+// The course of a lot of Whitefoot's: a round of the check failed in passing, a question was asked and answered while its
+// run rested, the work was listed in a lot again, and the run was taken again and passed. The round taken again was
+// begun with every question answered, so the check is not run once more for the answer, which would write the lot's list
+// anew and check every work of it again.
+#[test]
+fn a_check_taken_again_after_a_question_was_asked_and_answered_is_not_run_once_more() {
+    let mut w = reviewed_at_c1();
+    let (run, cell) = w.round();
+    assert_eq!(cell, "M5");
+    w.on(Event::WroteForRound {
+        run,
+        block: "main".into(),
+        content: "The main branch main is at m2.".to_string(),
+    });
+    w.on(Event::Failed {
+        run,
+        why: "The branch does not merge into main without a conflict.".to_string(),
+        failure: Failure::Passing,
+        resets: None,
+        hindrance: None,
+        spent: Spent::NOTHING,
+        stopped_after_ms: None,
+    });
+    w.hands_in("I2", &[("mergeable_found", None)], Vec::new());
+    w.commits_and_asks("I1", &[], &[("head", "c2")], vec![choice("naming", false)]);
+    w.reviews_pass();
+    answers(&mut w, "naming", 1);
+    w.on(wrote("lot", Outsider::Outside, None));
+    let wait = (pending(&w.flow, &w.work).into_iter())
+        .find_map(|effect| match effect {
+            Effect::Halt {
+                halt: call,
+                what: Halt::Wait { .. },
+                ..
+            } => Some(call),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the check does not wait: {:?}", w.decision()));
+    w.on(Event::Done {
+        halt: wait,
+        result: "waited".to_string(),
+    });
+    assert_eq!(w.round(), (run, "M5".to_string()), "the check's run is taken again");
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M6", &[], Vec::new());
+    w.hands_in("M7", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged));
+}
+
 // A check whose round meets a main the records do not have, in conflict, fails in passing: the look at whether the work
 // merges finds it, the implementation mends it and the check's run is taken again. The check's count of its own sends
 // back holds what failed before and after, and not the conflict.
