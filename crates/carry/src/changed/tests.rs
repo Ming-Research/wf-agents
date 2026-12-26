@@ -3,7 +3,7 @@
 //! few commits and runs a few dozen git commands, in well under a second.
 
 use super::*;
-use crate::git::tests::{Repo, commit, run};
+use crate::git::tests::{Repo, commit, run, two_of_main};
 
 const WORK: WorkNumber = WorkNumber(1);
 
@@ -192,9 +192,8 @@ async fn a_head_with_no_history_in_common_with_main_gives_why_and_no_base() {
     let r = &repo.project.repo;
     let tree = run(r, &["rev-parse", "HEAD^{tree}"]);
     let orphan = run(r, &["commit-tree", &tree, "-m", "Alone"]);
-    let why = base(r, MAIN, &orphan).await.unwrap_err();
-    assert!(why.contains("git rev-list --first-parent --parents"), "{why}");
-    assert!(why.contains("holds no commit of main's own line"), "{why}");
+    let why = base(&repo.project, MAIN, &orphan).await.unwrap_err();
+    assert!(why.contains("shares no history with"), "{why}");
 }
 
 // A work main never held, as one a squash merged, has the base it had when it left main, which main moving on does not
@@ -228,11 +227,60 @@ async fn a_work_whose_head_main_never_held_keeps_the_base_it_left_main_at_as_mai
 #[tokio::test]
 async fn a_head_git_cannot_say_main_holds_gives_why_and_no_base() {
     let (repo, _) = started().await;
-    let why = base(&repo.project.repo, MAIN, "0123456789abcdef0123456789abcdef01234567")
-        .await
-        .unwrap_err();
-    assert!(why.contains("git rev-list --first-parent --parents"), "{why}");
-    assert!(why.contains("^0123456789abcdef"), "{why}");
+    let unknown = "0123456789abcdef0123456789abcdef01234567";
+    let why = base(&repo.project, MAIN, unknown).await.unwrap_err();
+    assert!(why.contains("git rev-list --topo-order --ancestry-path"), "{why}");
+    assert!(why.contains(unknown), "{why}");
+}
+
+// What a work whose branch holds two commits of main changed leaves out what each brought, before it merges and after.
+// Fails where one of the two is taken for where the branch left main, and the other's files are listed.
+#[tokio::test]
+async fn a_work_that_holds_two_commits_of_main_lists_its_own_files_before_and_after_it_merges() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    two_of_main(r, &place.dir);
+    let before = listed(&Known::default(), &repo, &place).await;
+    assert_eq!(files(&before), [("src/lib.rs", 1, 0, false)]);
+    run(r, &["merge", "-q", "--no-ff", "-m", "Land the work", &before.head]);
+    commit(r, "after.txt", "After.\n");
+    let after = listed(&Known::default(), &repo, &place).await;
+    assert_eq!(files(&after), [("src/lib.rs", 1, 0, false)]);
+}
+
+// The same of a work that holds two commits of main where what lands is the check's merge of main on top of its kept
+// head, main having moved on before and after: the landing holds the head beneath a merge. Fails where one of the two
+// commits of main is taken for where the branch left main, or the landing is not found.
+#[tokio::test]
+async fn a_work_holding_two_commits_of_main_that_lands_beneath_a_merge_of_main_lists_its_own_files() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    two_of_main(r, &place.dir);
+    let head = run(&place.dir, &["rev-parse", "HEAD"]);
+    crate::head::keep(&place, &head).await.unwrap();
+    commit(r, "elsewhere.txt", "Not the work's.\n");
+    run(&place.dir, &["merge", "-q", "--no-ff", "-m", "Merge main", "main"]);
+    let checked = run(&place.dir, &["rev-parse", "HEAD"]);
+    run(r, &["merge", "-q", "--no-ff", "-m", "Land the work", &checked]);
+    commit(r, "after.txt", "After.\n");
+    git::remove(&repo.project, &place).await.unwrap();
+    run(r, &["branch", "-D", &place.branch]);
+    let after = listed(&Known::default(), &repo, &place).await;
+    assert_eq!(after.head, head);
+    assert_eq!(files(&after), [("src/lib.rs", 1, 0, false)]);
+}
+
+// The merge of a branch's two commits of main runs the merge drivers the repository's configuration names, so the
+// page's look refuses one there first. Fails where the merge is run without that refusal.
+#[tokio::test]
+async fn a_look_that_has_to_merge_two_commits_of_main_refuses_a_merge_driver_first() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    two_of_main(r, &place.dir);
+    let tip = run(&place.dir, &["rev-parse", "HEAD"]);
+    run(r, &["config", "merge.x.driver", "true"]);
+    let why = base(&repo.project, MAIN, &tip).await.unwrap_err();
+    assert!(why.contains("merge.x.driver"), "{why}");
 }
 
 /// The repository's own directory stands aside, a file no git can read in its place, so that every git command there
@@ -617,10 +665,11 @@ async fn the_look_at_what_a_work_changed_starts_git_this_often() {
     crate::git::tests::starts::made(&starts, &[("git read", 0)]);
 }
 
-// Where main moved on after the work's branch left it, the base is found by one start of git, the query of main's own
-// line, in place of two: with the head's and the numbers' starts, a first look starts git three times.
+// Where main moved on after the work's branch left it, the base takes two starts of git, the look for the head's landing
+// and the query of the commits of main it holds: with the head's and the numbers' starts, a first look starts git four
+// times.
 #[tokio::test]
-async fn the_look_at_a_work_main_moved_on_from_starts_git_three_times() {
+async fn the_look_at_a_work_main_moved_on_from_starts_git_four_times() {
     let (repo, place) = started().await;
     commit(&place.dir, "farewell.txt", "Bye.\n");
     commit(&repo.project.repo, "elsewhere.txt", "Not the work's.\n");
@@ -628,5 +677,5 @@ async fn the_look_at_a_work_main_moved_on_from_starts_git_three_times() {
     let (first, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     first.expect("the work is looked at");
-    crate::git::tests::starts::made(&starts, &[("git read", 3)]);
+    crate::git::tests::starts::made(&starts, &[("git read", 4)]);
 }

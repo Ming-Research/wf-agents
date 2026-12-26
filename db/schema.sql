@@ -1901,9 +1901,10 @@ CREATE TABLE main_conflicts (
     UNIQUE (work, run)
 );
 
--- A round of a line that changes only the project's tests began on this head of the work (`head`, whole; NULL where the
--- branch held no change of its own), which its carrier read and the engine kept before the round's program was started:
--- what the round changed is counted from it. A round kept before this was kept has none.
+-- A round of a line that changes only the project's tests began on this commit of the work's branch (`head`, whole),
+-- which its carrier read and the engine kept before the round's program was started: what the round changed is counted
+-- from it. An older row may hold the branch's head without the merges of main on top of it, or NULL where the branch
+-- held no change of its own. A round kept before this was kept has none.
 CREATE TABLE began_on (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -1915,8 +1916,8 @@ CREATE TABLE began_on (
 );
 
 -- The engine is to put back the files the round of this number of the run changed outside the project's tests, which
--- is kept before the work's branch is touched: the head of the work the round began on (`began`, NULL where the branch
--- held no change of its own), the commit that holds the agent's version of the files (`agents`, NULL where they could
+-- is kept before the work's branch is touched: the commit the round began on, as `began_on` holds it (`began`, NULL
+-- where that holds none), the commit that holds the agent's version of the files (`agents`, NULL where they could
 -- not be looked for) and the files (`files`, JSON; none where they could not be looked for). What came of it is in
 -- `restored`; the latest restore of a round with no row there is owed.
 CREATE TABLE restores (

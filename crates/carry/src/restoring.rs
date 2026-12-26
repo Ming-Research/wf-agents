@@ -205,12 +205,13 @@ impl Restoring<'_> {
         came(Outcome::Made).await.map(|()| Some(made))
     }
 
-    /// The files changed outside the tests from where the round began to the work's head, each with what clears it.
+    /// The files changed outside the tests from what the round was handed to the branch's head, each with what clears
+    /// it.
     async fn look(&self, began: Option<&str>) -> Result<Vec<tests_only::Outside>, String> {
         // The round's agent may have rewritten the configuration, as every read of the branch allows for.
         git::configuration(self.project, self.place).await?;
-        let now = head::now(self.place, self.main).await?;
-        tests_only::outside(self.project, self.place, self.main, began, now.as_deref(), self.tests).await
+        let now = head::tip(self.place).await?;
+        tests_only::outside(self.project, self.place, self.main, began, &now, self.tests).await
     }
 
     /// The files the look names now that the head holds as `agents`, the commit of the round's version of them, does.

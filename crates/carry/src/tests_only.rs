@@ -2,18 +2,18 @@
 //! (`[tests] paths` of its declaration), which git takes as pathspecs: what one of its rounds changed outside them, the
 //! engine takes back as the round ends ([`crate::restoring`]), and the round's return is sent back naming it.
 //!
-//! What the round changed is what the work itself changed from the head of the work the round began on, as the records
-//! keep it (`work::began_on`), to the work's head as the round ended: the files of the diff a round is given between two
-//! versions of the head, which leaves main's code out ([`head::base`]). The head a round began on is read from the
-//! branch as the round begins, once it holds its work's turn, and kept before its program is started, never taken from
-//! the latest version of the head the records hold: while a cell that may change the work waits for results, what
-//! another cell commits is written as no version, and the latest one would be older than the branch. A head that is none
-//! is a branch holding no change of its own as the round began: it begins where the branch left main.
+//! What the round changed is what differs, at the branch's head as the round ended, from what it was handed: the commit
+//! its branch was at as it began, as the records keep it (`work::began_on`), with what main brought that the round took
+//! in merged into it ([`head::with_main`]). The commit handed is read from the branch as the round begins, once it holds
+//! its work's turn, and kept before its program is started, never taken from the latest version of the head the records
+//! hold: while a cell that may change the work waits for results, what another cell commits is written as no version,
+//! and the latest one would be older than the branch. So a restore gives a file only what the round was handed, or what
+//! git makes of that and main.
 //!
-//! Where the head the round began on conflicts with the later main the round took in, each path is judged by itself. Of
-//! a path that did not conflict, what the merge gives is known, and the file is compared with that and put back to it.
-//! Of a path in conflict no one content is known to be right, nor of any path where the two heads cannot be compared
-//! without main's code at all. Of these the round changed the ones that differ both from main and between the two heads.
+//! Where what was handed conflicts with the main the round took in, each path is judged by itself. Of a path that did
+//! not conflict, what the merge gives is known, and the file is compared with that and put back to it. Of a path in
+//! conflict no one content is known to be right: the round changed it where it differs from what was handed and from
+//! each commit of main it took in.
 //!
 //! The look holds the line to its tests where nothing after it does, so a look that cannot be made fails the round,
 //! saying why, rather than take its change as tests. Git is run as the look at the protected paths runs it: the
@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::git::{self, Place};
-use crate::head::{self, Base};
+use crate::head;
 use crate::programs::Git;
 use crate::settings::Project;
 
@@ -44,63 +44,49 @@ pub(crate) struct Outside {
     pub(crate) from: Option<String>,
 }
 
-/// Each file the run changed that none of the paths of the project's `tests` takes in, those with a content that clears
-/// them first; or why it cannot be said. The run changed what the work itself changed from the head of the work it
-/// `began` on, none where the branch held no change of its own, to its head `now` as the round ended, none where the
-/// branch holds no change of its own; main being where the reference `main` holds it. A project that names no tests keeps the engine from
+/// Each file the round changed that none of the paths of the project's `tests` takes in, those with a content that
+/// clears them first; or why it cannot be said. The round was handed `began`, and left the branch at `now`, main being
+/// where the reference `main` holds it. A round with no commit kept as handed, as records of a branch that held no
+/// change of its own say, was handed the main its head holds. A project that names no tests keeps the engine from
 /// starting ([`crate::system::faults`]), and is a look that cannot be made here.
 pub(crate) async fn outside(
     project: &Project,
     place: &Place,
     main: &str,
     began: Option<&str>,
-    now: Option<&str>,
+    now: &str,
     tests: &[String],
 ) -> Result<Vec<Outside>, String> {
     if tests.is_empty() {
         return Err("wf-agents.toml names no paths of the project's tests in [tests]".to_string());
     }
-    let Some(now) = now else {
-        return Ok(Vec::new());
-    };
     git::configuration(project, place).await?;
     let dir = &place.dir;
+    let identity = project.identity.get();
     let began = match began {
         Some(began) => began.to_string(),
-        None => git::git(Git::Read, dir, &["merge-base", main, now]).await?,
+        None => head::held(dir, main, now, &identity).await?,
     };
-    let base = head::base(dir, main, &began, now).await?;
-    // The tree that holds what clears a file, and the paths it does not hold that of: all where there is no such tree.
-    let (tree, unknown): (Option<&String>, Option<&[String]>) = match &base {
-        Base::Work(from) => (Some(from), Some(&[])),
-        Base::Conflicted { tree, paths, .. } => (Some(tree), Some(paths.as_slice())),
-        Base::Main(_) => (None, None),
-    };
-    let is_unknown = |path: &String| unknown.is_none_or(|unknown| unknown.contains(path));
-    let mut found = Vec::new();
-    if let Some(tree) = tree {
-        let changed = not_tests(dir, tree, now, tests).await?;
-        found.extend(
-            changed
-                .into_iter()
-                .filter(|path| !is_unknown(path))
-                .map(|path| Outside {
-                    path,
-                    from: Some(tree.clone()),
-                }),
-        );
-    }
-    // Only a round that met a conflict, or whose heads cannot be compared, costs these further looks.
-    if unknown.is_none_or(|unknown| !unknown.is_empty()) {
-        let changed = not_tests(dir, base.taken_from(), now, tests).await?;
-        let ran = names(dir, &began, now, &[]).await?;
-        let of_the_run = |path: &String| is_unknown(path) && ran.contains(path);
-        found.extend(
-            changed
-                .into_iter()
-                .filter(of_the_run)
-                .map(|path| Outside { path, from: None }),
-        );
+    let with = head::with_main(dir, main, (&began, now), &identity).await?;
+    // default: no merge of what main brought conflicted, so no path is in conflict.
+    let conflicted = with.conflicted.unwrap_or_default();
+    let mut found: Vec<Outside> = (not_tests(dir, &with.tree, now, tests).await?)
+        .into_iter()
+        .filter(|path| !conflicted.contains(path))
+        .map(|path| Outside {
+            path,
+            from: Some(with.tree.clone()),
+        })
+        .collect();
+    // Only a round that met a conflict costs these further looks.
+    if !conflicted.is_empty() {
+        let mut own = not_tests(dir, &began, now, tests).await?;
+        own.retain(|path| conflicted.contains(path));
+        for brought in &with.brought {
+            let differs = names(dir, brought, now, &[]).await?;
+            own.retain(|path| differs.contains(path));
+        }
+        found.extend(own.into_iter().map(|path| Outside { path, from: None }));
     }
     Ok(found)
 }
@@ -145,7 +131,7 @@ mod tests {
     use store::WorkNumber;
 
     use super::*;
-    use crate::git::tests::{Repo, run};
+    use crate::git::tests::{Repo, run, two_of_main};
 
     const WORK: WorkNumber = WorkNumber(1);
 
@@ -187,10 +173,15 @@ mod tests {
         head::read(&place.dir, branch, "main", None).await.unwrap()
     }
 
-    /// What the run changed outside the tests, as a round of it ends, from the work's head it began on.
+    /// The commit the work's branch is at.
+    async fn tip(place: &Place) -> String {
+        head::tip(place).await.expect("the branch is read")
+    }
+
+    /// What the run changed outside the tests, as a round of it ends, from the commit it began on.
     async fn found(repo: &Repo, place: &Place, began: Option<&str>) -> Result<Vec<String>, String> {
-        let now = work_head(place).await;
-        paths_of(outside(&repo.project, place, "main", began, now.as_deref(), &tests()).await)
+        let now = tip(place).await;
+        paths_of(outside(&repo.project, place, "main", began, &now, &tests()).await)
     }
 
     /// The paths of the files found, where the look was made.
@@ -209,15 +200,7 @@ mod tests {
         commits(&place.dir, "client/src/greeting.test.ts", "it('greets', () => {});\n");
         assert_eq!(found(&repo, &place, None).await, Ok(Vec::new()));
         // A project that names no tests has no file to tell from the tests, and the look says so.
-        let unnamed = outside(
-            &repo.project,
-            &place,
-            "main",
-            None,
-            work_head(&place).await.as_deref(),
-            &[],
-        )
-        .await;
+        let unnamed = outside(&repo.project, &place, "main", None, &tip(&place).await, &[]).await;
         assert!(unnamed.is_err(), "{unnamed:?}");
     }
 
@@ -230,8 +213,8 @@ mod tests {
         commits(&place.dir, "Cargo.lock", "# A lock.\n");
         commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
         removes(&place.dir, "greeting.txt");
-        let (now, tests) = (work_head(&place).await, tests());
-        let look = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests);
+        let (now, tests) = (tip(&place).await, tests());
+        let look = outside(&repo.project, &place, "main", began.as_deref(), &now, &tests);
         let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
         let mut named = paths_of(named).unwrap();
         named.sort();
@@ -293,6 +276,81 @@ mod tests {
         );
     }
 
+    // A branch may hold two commits of main neither of which holds the other. What main brought is none of the run's
+    // change. Fails where only one of the two is taken for the main the branch holds, and the other's files are named.
+    #[tokio::test]
+    async fn what_each_of_two_commits_of_main_brought_is_not_the_runs_change() {
+        let (repo, place) = started().await;
+        two_of_main(&repo.project.repo, &place.dir);
+        let began = work_head(&place).await;
+        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        assert_eq!(found(&repo, &place, began.as_deref()).await, Ok(Vec::new()));
+    }
+
+    // A round handed a branch that holds two commits of main takes a newer main in: only its own change is named.
+    #[tokio::test]
+    async fn a_round_handed_two_commits_of_main_that_takes_a_newer_one_in_is_named_only_its_own_change() {
+        let (repo, place) = started().await;
+        two_of_main(&repo.project.repo, &place.dir);
+        let began = tip(&place).await;
+        commits(&repo.project.repo, "later.txt", "Later.\n");
+        run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+        commits(&place.dir, "notes.md", "The round's.\n");
+        assert_eq!(
+            found(&repo, &place, Some(&began)).await,
+            Ok(vec!["notes.md".to_string()])
+        );
+    }
+
+    // A file the round changed that the main it took in changed elsewhere is put back to what was handed with main's
+    // change. Fails where it is put back to the content handed, main's change lost, or to main's, the work's lost.
+    #[tokio::test]
+    async fn a_file_main_also_changed_is_put_back_holding_mains_change() {
+        let (repo, place) = started().await;
+        let story = "One.\nTwo.\nThree.\nFour.\nFive.\nSix.\nSeven.\n";
+        commits(&repo.project.repo, "story.txt", story);
+        run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+        let works = story.replace("One.", "One, the work's.");
+        commits(&place.dir, "story.txt", &works);
+        let began = tip(&place).await;
+        commits(
+            &repo.project.repo,
+            "story.txt",
+            &story.replace("Seven.", "Seven, main's."),
+        );
+        run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+        let merged = works.replace("Seven.", "Seven, main's.");
+        commits(&place.dir, "story.txt", &merged.replace("Four.", "Four, the round's."));
+        let now = tip(&place).await;
+        let found = outside(&repo.project, &place, "main", Some(&began), &now, &tests()).await;
+        let found = found.expect("the look is made");
+        let [file] = found.as_slice() else {
+            panic!("one file is named: {found:?}");
+        };
+        let from = file.from.as_deref().expect("a content that clears it");
+        let known = git::blob(&place.dir, &format!("{from}:story.txt")).await;
+        assert_eq!(known, Ok(merged));
+    }
+
+    // A round that resets the branch below a merge of main it was handed has what that merge held put back. Fails where
+    // the older main the branch then holds is taken for what the round was handed.
+    #[tokio::test]
+    async fn a_merge_of_main_the_round_reset_away_is_put_back() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        commits(&repo.project.repo, "README.md", "Read me.\n");
+        run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+        let began = tip(&place).await;
+        run(&place.dir, &["reset", "-q", "--hard", "HEAD^"]);
+        let now = tip(&place).await;
+        let found = outside(&repo.project, &place, "main", Some(&began), &now, &tests()).await;
+        let named = Outside {
+            path: "README.md".to_string(),
+            from: Some(began),
+        };
+        assert_eq!(found, Ok(vec![named]));
+    }
+
     /// Starts a merge of main in the work's worktree, which stops at a conflict.
     fn conflicts(place: &Place) {
         let merging = std::process::Command::new("git")
@@ -304,7 +362,7 @@ mod tests {
         assert!(!merging.status.success(), "the two conflict");
     }
 
-    // Where the head the run began on conflicts with the main the run took in, a file in conflict outside the tests is
+    // Where the commit the run began on conflicts with the main the run took in, a file in conflict outside the tests is
     // the run's, with no one content known that clears it and keeps what main and others brought. What another line
     // committed before the run, and what main brought in elsewhere, is not the run's.
     #[tokio::test]
@@ -318,8 +376,8 @@ mod tests {
         conflicts(&place);
         std::fs::write(place.dir.join("greeting.txt"), "Hello, both.\n").unwrap();
         run(&place.dir, &["commit", "-q", "-a", "--no-edit"]);
-        let (now, tests) = (work_head(&place).await, tests());
-        let look = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests).await;
+        let (now, tests) = (tip(&place).await, tests());
+        let look = outside(&repo.project, &place, "main", began.as_deref(), &now, &tests).await;
         let named = Outside {
             path: "greeting.txt".to_string(),
             from: None,
@@ -355,7 +413,7 @@ mod tests {
         run(&place.dir, &["commit", "-q", "-a", "--no-edit"]);
         let heads = run(&place.dir, &["rev-parse", "HEAD^1", "HEAD"]);
         let (began, now) = heads.split_once('\n').expect("two heads");
-        let look = outside(&repo.project, &place, "main", Some(began), Some(now), &tests()).await;
+        let look = outside(&repo.project, &place, "main", Some(began), now, &tests()).await;
         (repo, place, look.expect("the look is made"))
     }
 
@@ -394,9 +452,9 @@ mod tests {
             commits(&repo.project.repo, "README.md", "Read me.\n");
             run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
         }
-        let now = work_head(&place).await;
+        let now = tip(&place).await;
         let tests = tests();
-        let named = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests);
+        let named = outside(&repo.project, &place, "main", began.as_deref(), &now, &tests);
         let named = named.await.unwrap();
         assert_eq!(named.len(), 1, "{named:?}");
         let from = named[0].from.as_deref().expect("a content to restore from");

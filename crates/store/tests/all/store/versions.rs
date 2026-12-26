@@ -462,8 +462,8 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
     assert_eq!(count(&db.path, "fork_began"), 1);
 }
 
-// The head of the work each round of a line of tests began on reads back as written, with its run and its round, a round
-// that began where the branch held no change of its own included; and the table is only added to, as the others are.
+// The commit each round of a line of tests began on reads back as written, with its run and its round, a round kept with
+// none included; and the table is only added to, as the others are.
 #[test]
 fn the_heads_rounds_began_on_read_back_as_written_and_are_only_added_to() {
     let db = Db::new();

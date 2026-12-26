@@ -81,6 +81,7 @@ fn reading() -> Reading {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
         paths: Default::default(),
+        identity: Default::default(),
     }
 }
 
@@ -846,7 +847,10 @@ async fn listed_after_interleaved_returns(
         crate::reasons::tests::came_back(&mut work, key, back(why, told.clone()));
     }
     let mut lists = crate::reasons::Lists::of(&crate::reasons::tests::flow(), &work, crate::reasons::tests::paths());
-    let new = lists.read(&place, "refs/heads/main", &head, true).await.unwrap();
+    let new = lists
+        .read(&place, ("refs/heads/main", Default::default()), &head, true)
+        .await
+        .unwrap();
     let text = new.into_iter().find(|(b, _)| *b == BlockId::from(block));
     text.expect("the list is written").1
 }
@@ -936,7 +940,10 @@ async fn reasoned_at(repo: &Repo, place: &Place, head: &str, why: &str) -> Work 
 /// The entries of the lists written for `head` from the work's returns, each list read as the head is new.
 async fn listed_at(place: &Place, work: &Work, head: &str) -> Vec<(BlockId, String)> {
     let mut lists = crate::reasons::Lists::of(&crate::reasons::tests::flow(), work, crate::reasons::tests::paths());
-    lists.read(place, "refs/heads/main", head, true).await.unwrap()
+    lists
+        .read(place, ("refs/heads/main", Default::default()), head, true)
+        .await
+        .unwrap()
 }
 
 /// The text of the list of expected values among those written, where it is written.

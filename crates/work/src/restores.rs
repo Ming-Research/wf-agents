@@ -26,7 +26,7 @@ pub struct Restore {
     pub at: Seq,
     pub run: RunId,
     pub round: usize,
-    /// The work's head the round began on, none where the branch held no change of its own.
+    /// The commit the round began on, as [`crate::BeganOn`] holds it.
     pub began: Option<String>,
     /// The commit that holds the agent's version of the files, none where they could not be looked for.
     pub agents: Option<String>,

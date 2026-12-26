@@ -7,7 +7,8 @@ use store::WorkNumber;
 
 use super::*;
 use crate::catch_up::{self, Outcome};
-use crate::git::tests::{Repo, commit, run};
+use crate::git::tests::{Repo, commit, run, two_of_main};
+use crate::settings::Identity;
 
 const WORK: WorkNumber = WorkNumber(1);
 
@@ -23,6 +24,19 @@ const COMMAND: &str = "`git diff {from} {to}`";
 /// The reference that holds main's head in the tests' repository, its own main branch.
 const MAIN: &str = "refs/heads/main";
 
+/// Who a commit made to compare with is by.
+fn identity() -> Identity {
+    Identity {
+        name: "Tests".to_string(),
+        email: "tests@localhost".to_string(),
+    }
+}
+
+/// The files that differ between the two commits.
+fn differing(dir: &Path, from: &str, to: &str) -> String {
+    run(dir, &["diff", "--name-only", from, to])
+}
+
 /// A started work whose branch has a commit of its own, and that commit.
 async fn built() -> (Repo, Place, String) {
     let repo = Repo::new("true");
@@ -36,8 +50,8 @@ async fn built() -> (Repo, Place, String) {
 /// The command that shows what the work itself changed between two heads, the main the later holds worked out first as
 /// a round is given it.
 async fn shown_between(dir: &Path, main: &str, was: &str, now: &str) -> Result<String, String> {
-    let held = held(dir, main, now).await?;
-    between(dir, main, (was, now), (&held, COMMAND)).await
+    let held = held(dir, main, now, &identity()).await?;
+    between(dir, main, (was, now), (&held, COMMAND), &identity()).await
 }
 
 /// The content of the work's new version of its head after `last`, the branch's head read first as the read of the
@@ -240,7 +254,7 @@ async fn the_whole_change_is_taken_from_the_main_the_head_holds_not_from_the_bra
     run(&repo.project.repo, &["update-ref", "refs/heads/main", &behind]);
     run(&place.dir, &["merge", "--no-ff", "-q", "-m", "Take main in", ENGINES]);
     let now = commit(&place.dir, "weather.txt", "Sunny.\n");
-    let held = held(&place.dir, ENGINES, &now).await.unwrap();
+    let held = held(&place.dir, ENGINES, &now, &identity()).await.unwrap();
     assert_eq!(held, gained, "the main the head holds is the one the engine read");
     let command = whole(COMMAND, &held, &now);
     let from = command
@@ -266,9 +280,9 @@ async fn the_command_is_said_in_the_words_it_is_given_with_the_two_commits_fille
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let now = commit(&place.dir, "weather.txt", "Sunny.\n");
     let command = "show {from} up to {to}";
-    let held = held(&place.dir, MAIN, &now).await.unwrap();
+    let held = held(&place.dir, MAIN, &now, &identity()).await.unwrap();
     assert_eq!(held, main);
-    let between = between(&place.dir, MAIN, (&built, &now), (&held, command))
+    let between = between(&place.dir, MAIN, (&built, &now), (&held, command), &identity())
         .await
         .unwrap();
     assert_eq!(between, format!("show {built} up to {now}"));
@@ -284,6 +298,156 @@ async fn a_head_that_shares_no_history_with_main_has_no_main_it_holds() {
         &place.dir,
         &["commit-tree", "-m", "Alone", &format!("{built}^{{tree}}")],
     );
-    let why = held(&place.dir, MAIN, &alone).await.unwrap_err();
+    let why = held(&place.dir, MAIN, &alone, &identity()).await.unwrap_err();
     assert!(why.contains("shares no history"), "{why}");
+}
+
+// A branch that holds two commits of main neither of which holds the other holds the merge of both: the whole change of
+// its head leaves out what each brought, the same commit is made of the two each time, and the change from that head to
+// one that took a newer main in is the work's alone. Fails where one of the two is taken for the main it holds.
+#[tokio::test]
+async fn the_main_a_branch_holds_is_the_merge_of_each_commit_of_main_it_holds() {
+    let repo = Repo::new("true");
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
+    let place = started.place;
+    two_of_main(&repo.project.repo, &place.dir);
+    let was = run(&place.dir, &["rev-parse", "HEAD"]);
+    let main = held(&place.dir, MAIN, &was, &identity()).await.unwrap();
+    assert_eq!(differing(&place.dir, &main, &was), "src/lib.rs");
+    assert_eq!(held(&place.dir, MAIN, &was, &identity()).await, Ok(main));
+    commit(&repo.project.repo, "later.txt", "Later.\n");
+    run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+    let now = commit(&place.dir, "farewell.txt", "Bye.\n");
+    let newer = held(&place.dir, MAIN, &now, &identity()).await.unwrap();
+    let base = base_from(&place.dir, MAIN, &was, &newer, &identity()).await.unwrap();
+    assert_eq!(differing(&place.dir, &base, &now), "farewell.txt");
+}
+
+/// Branches of main, one for each name, each from main as it stands and writing its text to its file; the worktree and
+/// then main merge each in turn, so that the branch holds them all and none holds another. A merge that conflicts is
+/// resolved in the worktree as `resolved`, and on main the same way.
+fn mains_beside_each_other(main: &Path, dir: &Path, mains: &[(&str, &str, &str)], resolved: &str) {
+    let base = run(main, &["rev-parse", "main"]);
+    for (branch, file, text) in mains {
+        run(main, &["checkout", "-q", "-b", branch, &base]);
+        commit(main, file, text);
+    }
+    run(main, &["checkout", "-q", "main"]);
+    for at in [dir, main] {
+        for (branch, file, _) in mains {
+            let merged = std::process::Command::new("git")
+                .arg("-C")
+                .arg(at)
+                .args(["merge", "-q", "--no-ff", "--no-edit", branch])
+                .output()
+                .expect("git runs");
+            if !merged.status.success() {
+                std::fs::write(at.join(file), resolved).unwrap();
+                run(at, &["add", file]);
+                run(at, &["commit", "-q", "--no-edit"]);
+            }
+        }
+    }
+}
+
+/// The latest commits of main the commit holds, as `git merge-base --all` names them.
+fn bases(dir: &Path, commit: &str) -> usize {
+    run(dir, &["merge-base", "--all", MAIN, commit]).lines().count()
+}
+
+/// A repository whose main holds `x.txt` and `y.txt`, and a work started on it: its place.
+async fn started_on_two_files() -> (Repo, Place) {
+    let repo = Repo::new("true");
+    commit(&repo.project.repo, "x.txt", "Old.\n");
+    commit(&repo.project.repo, "y.txt", "Old.\n");
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
+    (repo, started.place)
+}
+
+// Reference: `git merge-base --all`, which names three commits of main here, and the acceptance that the whole change
+// leaves out what main brought. Fails where the merge of several takes only one pair of them.
+#[tokio::test]
+async fn the_main_of_a_branch_that_holds_three_commits_of_main_is_the_merge_of_all_three() {
+    let (repo, place) = started_on_two_files().await;
+    let mains = [("a", "a.txt", "A.\n"), ("b", "b.txt", "B.\n"), ("c", "c.txt", "C.\n")];
+    mains_beside_each_other(&repo.project.repo, &place.dir, &mains, "");
+    let now = commit(&place.dir, "farewell.txt", "Bye.\n");
+    assert_eq!(bases(&place.dir, &now), 3);
+    let held = held(&place.dir, MAIN, &now, &identity()).await.unwrap();
+    assert_eq!(differing(&place.dir, &held, &now), "farewell.txt");
+}
+
+// Two commits of main may conflict with each other, main having resolved it in a later commit the branch does not hold.
+// The main the branch holds is still made, keeping the markers, so that the file the branch resolved itself is shown as
+// its own. It is dated at the start of 1970 (git's own log is the reference), so that the same two commits give the
+// same commit whenever it is asked for.
+#[tokio::test]
+async fn two_commits_of_main_that_conflict_are_merged_with_the_markers_kept_and_no_date_of_the_clock() {
+    let (repo, place) = started_on_two_files().await;
+    let mains = [("a", "x.txt", "A.\n"), ("b", "x.txt", "B.\n")];
+    mains_beside_each_other(&repo.project.repo, &place.dir, &mains, "Both.\n");
+    let now = commit(&place.dir, "farewell.txt", "Bye.\n");
+    assert_eq!(bases(&place.dir, &now), 2);
+    let held = held(&place.dir, MAIN, &now, &identity()).await.unwrap();
+    assert_eq!(differing(&place.dir, &held, &now), "farewell.txt\nx.txt");
+    let kept = run(&place.dir, &["show", &format!("{held}:x.txt")]);
+    assert!(kept.contains("<<<<<<<") && kept.contains(">>>>>>>"), "{kept}");
+    assert_eq!(run(&place.dir, &["log", "-1", "--format=%at %ct", &held]), "0 0");
+}
+
+// The earlier head holds one commit of main, and the later one holds another beside it as well: the change between
+// them is the work's alone. Fails where the earlier head is not merged with the merge of both.
+#[tokio::test]
+async fn a_head_that_takes_in_a_commit_of_main_beside_the_one_it_held_shows_only_the_works_change() {
+    let (repo, place) = started_on_two_files().await;
+    let main = &repo.project.repo;
+    let base = run(main, &["rev-parse", "main"]);
+    run(main, &["checkout", "-q", "-b", "other", &base]);
+    commit(main, "other.txt", "Other.\n");
+    run(main, &["checkout", "-q", "main"]);
+    commit(main, "beside.txt", "Beside.\n");
+    run(&place.dir, &["merge", "-q", "--no-ff", "--no-edit", "main"]);
+    let was = commit(&place.dir, "weather.txt", "Sunny.\n");
+    run(&place.dir, &["merge", "-q", "--no-ff", "--no-edit", "other"]);
+    run(main, &["merge", "-q", "--no-edit", "other"]);
+    let now = commit(&place.dir, "farewell.txt", "Bye.\n");
+    assert_eq!(bases(&place.dir, &now), 2);
+    let newer = held(&place.dir, MAIN, &now, &identity()).await.unwrap();
+    let from = base_from(&place.dir, MAIN, &was, &newer, &identity()).await.unwrap();
+    assert_eq!(differing(&place.dir, &from, &now), "farewell.txt");
+}
+
+// A round may take in two commits of main beside each other: both are merged into what it was handed, one after the
+// other, so nothing either brought is the round's. Fails where only one of the two is merged in.
+#[tokio::test]
+async fn both_commits_of_main_a_round_takes_in_are_merged_into_what_it_was_handed() {
+    let (repo, place) = started_on_two_files().await;
+    let handed = commit(&place.dir, "farewell.txt", "Bye.\n");
+    let mains = [("a", "a.txt", "A.\n"), ("b", "b.txt", "B.\n")];
+    mains_beside_each_other(&repo.project.repo, &place.dir, &mains, "");
+    let now = run(&place.dir, &["rev-parse", "HEAD"]);
+    let with = with_main(&place.dir, MAIN, (&handed, &now), &identity()).await.unwrap();
+    assert_eq!(with.brought.len(), 2);
+    assert_eq!(with.conflicted, None);
+    assert_eq!(differing(&place.dir, &with.tree, &now), "");
+}
+
+// Where each of the two conflicts with what was handed in a file of its own, both files are in conflict, whichever is
+// merged first: the second merge keeps the first one's. A path dropped from them would be put back with the markers.
+#[tokio::test]
+async fn the_paths_in_conflict_with_each_commit_of_main_a_round_takes_in_are_all_kept() {
+    let (repo, place) = started_on_two_files().await;
+    commit(&place.dir, "x.txt", "The work's.\n");
+    let handed = commit(&place.dir, "y.txt", "The work's.\n");
+    let mains = [("a", "x.txt", "A.\n"), ("b", "y.txt", "B.\n")];
+    mains_beside_each_other(&repo.project.repo, &place.dir, &mains, "Resolved.\n");
+    let now = run(&place.dir, &["rev-parse", "HEAD"]);
+    let with = with_main(&place.dir, MAIN, (&handed, &now), &identity()).await.unwrap();
+    assert_eq!(with.brought.len(), 2);
+    let both: BTreeSet<String> = ["x.txt", "y.txt"].map(str::to_string).into();
+    assert_eq!(with.conflicted, Some(both));
 }

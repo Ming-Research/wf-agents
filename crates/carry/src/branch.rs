@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use decide::{BlockId, Cause, RunId, Seq};
 use engine::Came;
@@ -24,7 +25,7 @@ use work::{Handed, Work};
 
 use crate::git::{self, Place};
 use crate::reasons::{Lists, Paths};
-use crate::settings::Project;
+use crate::settings::{Identity, Project, Shared};
 use crate::{head, tree};
 
 /// What a datum of the branch is read with: the directory of the checkout that holds the design tree, the reference
@@ -35,6 +36,15 @@ pub(crate) struct Reading {
     pub(crate) tree: String,
     pub(crate) main: String,
     pub(crate) paths: Paths,
+    /// Who a commit made to compare with is by, where the branch holds several commits of main ([`head::held`]).
+    pub(crate) identity: Shared<Identity>,
+}
+
+impl Reading {
+    /// What the lists of changed files are compared with: main's head, and who a commit made to compare with is by.
+    fn listed_against(&self) -> (&str, Arc<Identity>) {
+        (&self.main, self.identity.get())
+    }
 }
 
 /// A datum the engine reads of the work's branch, by the source that writes its block.
@@ -84,7 +94,7 @@ impl Datum {
             Datum::Tree => tree::changed(dir, &reading.tree, was, now).await,
             Datum::Head => {
                 let held = held.ok_or_else(|| format!("the main that the head {now} holds was not worked out"))?;
-                head::between(dir, &reading.main, (was, now), (held, command)).await
+                head::between(dir, &reading.main, (was, now), (held, command), &reading.identity.get()).await
             }
         }
     }
@@ -224,7 +234,10 @@ impl Looking {
         if listed {
             let head_new = self.head_in(&new).is_some();
             if let Some(head) = self.head_in(&new).or(self.head()).map(str::to_string) {
-                let lists = self.lists.read(place, &self.reading.main, &head, head_new).await?;
+                let lists = self
+                    .lists
+                    .read(place, self.reading.listed_against(), &head, head_new)
+                    .await?;
                 new.extend(lists);
             }
         }
@@ -317,7 +330,11 @@ impl Looking {
         let of_head = self.kept.iter().find(|k| k.datum == Datum::Head);
         let head_new = of_head.is_some_and(|k| came.read.iter().any(|h| h.block == k.block));
         self.lists.add(&came.expected, &came.protected_reasons);
-        for (block, content) in self.lists.read(place, &self.reading.main, &head, head_new).await? {
+        for (block, content) in self
+            .lists
+            .read(place, self.reading.listed_against(), &head, head_new)
+            .await?
+        {
             came.read.push(Handed {
                 block,
                 content,
@@ -352,7 +369,11 @@ impl Looking {
         let Some(head) = self.head_in(&new).map(str::to_string) else {
             return Ok(false);
         };
-        new.extend(self.lists.read(place, &self.reading.main, &head, true).await?);
+        new.extend(
+            self.lists
+                .read(place, self.reading.listed_against(), &head, true)
+                .await?,
+        );
         for (block, content) in new {
             teller.outside_wrote(block, content);
         }
@@ -395,6 +416,7 @@ impl Looking {
             tree: String::new(),
             main: String::new(),
             paths: Paths::default(),
+            identity: Shared::default(),
         };
         Looking {
             reading,
@@ -560,7 +582,7 @@ pub(crate) async fn changes(
             git::configuration(project, place).await?;
             refused = true;
         }
-        let main = head::held(dir, &reading.main, &now).await?;
+        let main = head::held(dir, &reading.main, &now, &reading.identity.get()).await?;
         looked
             .against
             .insert(given.block.clone(), head::whole(command, &main, &now));

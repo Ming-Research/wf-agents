@@ -2094,7 +2094,7 @@ impl Real {
     }
 
     /// Takes what comes until the carrier of a round of a line that changes only the project's tests asks the loop to
-    /// keep the head of the work the round begins on, and gives that ask back, not taken: its carrier waits for the
+    /// keep the commit the round begins on, and gives that ask back, not taken: its carrier waits for the
     /// answer, and its program is not started. Fails where nothing comes for half a minute.
     pub async fn until_asked_to_keep_the_head_a_round_began_on(&mut self) -> Message {
         loop {

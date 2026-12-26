@@ -838,6 +838,7 @@ impl<H: Host> Inner<H> {
             tree: protecting.tree.clone(),
             main: self.host.kept_main(),
             paths: protecting.listed(),
+            identity: self.project.identity.clone(),
         };
         let looking = || Looking::of(&round.flow, &round.kept, read_with.clone(), Some(round.run));
         // What a testing round of the work changed outside the tests and the engine has not taken back is taken back
@@ -2171,7 +2172,7 @@ async fn tree_faults(
     (rules, dir): (&flow::agents::Tree, &str),
     words: &CheckWords,
 ) -> Result<Option<String>, String> {
-    let base = git::git(Git::Read, &place.dir, &["merge-base", main, head]).await?;
+    let base = crate::head::held(&place.dir, main, head, &project.identity.get()).await?;
     let unformed = crate::tree::unformed(place, &base, dir, rules, tree).await?;
     Ok((!unformed.is_empty()).then(|| {
         let faults = unformed.join("\n");
@@ -3066,6 +3067,7 @@ pub(crate) mod tests {
             tree: "design/".to_string(),
             main: crate::host::kept_main(&repo.project),
             paths: Default::default(),
+            identity: repo.project.identity.clone(),
         };
         let mut looking = Looking::head_only(reading, last);
         let told = std::sync::Mutex::new(Vec::new());

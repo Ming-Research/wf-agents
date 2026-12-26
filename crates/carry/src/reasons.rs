@@ -15,6 +15,7 @@ use work::{Back, Explained, Reasoned, Work};
 use crate::file_changes::{self, File, Told};
 use crate::git::Place;
 use crate::protected::{Approvals, never_merges};
+use crate::settings::Identity;
 
 /// The paths whose changes the lists are of, and the words of the engine's question of a protected one, which tell
 /// what the owner was asked and answered.
@@ -178,14 +179,14 @@ impl Lists {
     pub(crate) async fn read(
         &mut self,
         place: &Place,
-        main: &str,
+        (main, identity): (&str, std::sync::Arc<Identity>),
         head: &str,
         head_new: bool,
     ) -> Result<Vec<(BlockId, String)>, String> {
         if self.lists.is_empty() || !(head_new || self.any_to_compare()) {
             return Ok(Vec::new());
         }
-        let base = crate::head::held(&place.dir, main, head).await?;
+        let base = crate::head::held(&place.dir, main, head, &identity).await?;
         let mut new = Vec::new();
         for n in 0..self.lists.len() {
             if !(head_new || self.starts(n)) {
@@ -344,6 +345,14 @@ protected_reasons = "latest"
         flow::compile(&source, &has).expect("the flow compiles")
     }
 
+    /// Who a commit made to compare with is by.
+    fn identity() -> std::sync::Arc<Identity> {
+        std::sync::Arc::new(Identity {
+            name: "Tests".to_string(),
+            email: "tests@localhost".to_string(),
+        })
+    }
+
     pub(crate) fn paths() -> Paths {
         Paths {
             expected: vec!["data/".to_string()],
@@ -374,7 +383,9 @@ protected_reasons = "latest"
 
     /// The change of the file as the work has it at this head, as an entry keeps it.
     async fn told_at(place: &Place, head: &str, path: &str) -> String {
-        let base = crate::head::held(&place.dir, "refs/heads/main", head).await.unwrap();
+        let base = crate::head::held(&place.dir, "refs/heads/main", head, &identity())
+            .await
+            .unwrap();
         let change = file_changes::change(place, &base, head, &[path.to_string()])
             .await
             .unwrap();
@@ -400,7 +411,10 @@ protected_reasons = "latest"
     }
 
     async fn read(lists: &mut Lists, place: &Place, head: &str, head_new: bool) -> Vec<(BlockId, String)> {
-        lists.read(place, "refs/heads/main", head, head_new).await.unwrap()
+        lists
+            .read(place, ("refs/heads/main", identity()), head, head_new)
+            .await
+            .unwrap()
     }
 
     fn text<'n>(new: &'n [(BlockId, String)], block: &str) -> &'n str {
@@ -466,7 +480,9 @@ protected_reasons = "latest"
                 .into_iter()
                 .map(|why| (trial.to_string(), why.to_string()))
                 .collect();
-            let base = crate::head::held(&place.dir, "refs/heads/main", &head).await.unwrap();
+            let base = crate::head::held(&place.dir, "refs/heads/main", &head, &identity())
+                .await
+                .unwrap();
             let of = (&paths.protected[..], &paths.temporary[..], None);
             let looked =
                 crate::protected::look(&place, Some(&base), of, &words, &Work::default(), (&given, true), None)
@@ -475,7 +491,10 @@ protected_reasons = "latest"
             assert_eq!(looked.asks, None);
             let mut lists = Lists::of(&flow(), &Work::default(), paths.clone());
             lists.add(&BTreeMap::new(), &looked.reasons);
-            let written = lists.read(&place, "refs/heads/main", &head, true).await.unwrap();
+            let written = lists
+                .read(&place, ("refs/heads/main", identity()), &head, true)
+                .await
+                .unwrap();
             let protected: Vec<&str> = (written.iter())
                 .filter(|(_, text)| text.contains(trial))
                 .map(|(_, text)| text.as_str())

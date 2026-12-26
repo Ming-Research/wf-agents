@@ -360,6 +360,7 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
         tree: "design/".to_string(),
         main: host.kept_main(),
         paths: Default::default(),
+        identity: Default::default(),
     };
     let mut looking = crate::branch::Looking::tree_and_head(reading);
     let mut gate = crate::acts::Gate {
@@ -727,6 +728,7 @@ async fn the_read_of_a_works_head() {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
         paths: Default::default(),
+        identity: Default::default(),
     };
     let mut looking = crate::branch::Looking::head_only(reading, None);
     let (read, starts) = counted(&repo, looking.read(&place)).await;
@@ -745,6 +747,7 @@ async fn the_read_of_a_works_design_tree_and_head() {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
         paths: Default::default(),
+        identity: Default::default(),
     };
     let mut looking = crate::branch::Looking::tree_and_head(reading);
     let (read, starts) = counted(&repo, looking.read(&place)).await;
@@ -769,6 +772,7 @@ async fn the_look_at_what_the_branch_holds_while_another_cell_waits() {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
         paths: Default::default(),
+        identity: Default::default(),
     };
     let looking = crate::branch::Looking::head_only(reading, None);
     let head = decide::BlockId::from("head");
@@ -792,6 +796,7 @@ async fn the_look_at_what_the_branch_holds_through_a_merge_of_main() {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
         paths: Default::default(),
+        identity: Default::default(),
     };
     let looking = crate::branch::Looking::head_only(reading, None);
     let head = decide::BlockId::from("head");
@@ -810,6 +815,7 @@ fn reading_of_the_tests() -> crate::branch::Reading {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
         paths: Default::default(),
+        identity: Default::default(),
     }
 }
 

@@ -71,7 +71,7 @@
 //! yet, beside the return, each file with why the work says it is needed; where a file of it, or of the expected values,
 //! has no reason, the return is found wanting for each such file, and so sent back, and nothing is asked
 //! ([`protected`](crate::protected), [`expected`](crate::expected)). As a round of a line that changes only the project's tests ends with a return of
-//! either kind, what the work itself changed from the head the round began on, which the engine kept before the
+//! either kind, what differs from what the round was handed, the commit it began on, which the engine kept before the
 //! round's program was started, to its head as the round ended is held to the tests, and the return is found wanting
 //! for each file that is none of them; a look that cannot be made, a read of the branch that failed among them, fails
 //! the round ([`tests_only`](crate::tests_only)). As a
@@ -544,7 +544,7 @@ impl Of {
 /// A round of a line that changes only the project's tests, from the time it holds its work's turn to the restore at
 /// its end.
 struct Testing {
-    /// The head of the work the round began on.
+    /// The commit the round began on.
     began: Option<String>,
     _turn: tokio::sync::OwnedMutexGuard<()>,
     /// What came of taking back what it changed outside the tests, once that was tried.
@@ -1285,6 +1285,7 @@ impl Inner {
                 temporary: declared.declaration.protected.temporary.clone(),
                 ask: Some(of.beside.asks.protected.clone()),
             },
+            identity: of.project().identity.clone(),
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
         let read_now = (main.is_some() && round.number == 1) || moved;
@@ -1299,18 +1300,18 @@ impl Inner {
                 Spent::NOTHING,
             ));
         }
-        // The head of the work a round of a line that changes only the project's tests begins on is kept with the work
-        // before its program is started, so that what other cells committed meanwhile is none of the round's.
+        // The commit of the branch a round of a line that changes only the project's tests begins on is kept with the
+        // work before its program is started, so that what other cells committed meanwhile is none of the round's.
         let round_start = match round.cell.tests_only {
             true => {
                 let at = (work, round.run, round.number);
                 let anew = matches!(begun, Begun::Anew(..));
-                match kept_start(of, &place, at, (anew, refused_now), teller).await {
+                match kept_start(&place, at, anew, teller).await {
                     Ok(kept) => kept,
                     Err(why) => {
                         // No program has run: the round took nothing.
                         return Ok(Carried::Failed(
-                            format!("the head of the work the round begins on could not be kept: {why}"),
+                            format!("the commit the round begins on could not be kept: {why}"),
                             Failure::Other,
                             program::Fields::default(),
                             Spent::NOTHING,
@@ -3981,29 +3982,23 @@ pub(crate) async fn see_what_a_held_read_leaves(
 }
 
 /// Where a round of a line that changes only the project's tests begins, kept with the work before its program is
-/// started (`work::began_on::start`): the head of the work as the branch stands, none where it holds no change of its
-/// own, read anew for each round that has no entry. A round the records hold the entry of already, as one given again
-/// after the engine ended, has it as it is kept, and so has a try the engine that ended left. A try with no entry, which
-/// a program begun before entries were kept would leave, has no head to be counted from, and is refused. Why where the
-/// branch could not be read, the engine did not keep it, or there is none to keep.
+/// started (`work::began_on::start`): the commit the work's branch is at, which the round is handed, read anew for each
+/// round that has no entry. A round the records hold the entry of already, as one given again after the engine ended,
+/// has it as it is kept, and so has a try the engine that ended left. A try with no entry, which a program begun before
+/// entries were kept would leave, has nothing to be counted from, and is refused. Why where the branch could not be
+/// read, the engine did not keep it, or there is none to keep.
 async fn kept_start(
-    of: &Of,
     place: &git::Place,
     (work, run, number): (&Work, RunId, usize),
-    (anew, refused_now): (bool, bool),
+    anew: bool,
     teller: &Teller,
 ) -> Result<Option<String>, String> {
     use work::began_on::{Start, start};
     let on = match (start(work, run, number), anew) {
         (Start::Kept(on), _) => return Ok(on),
-        (Start::Read, true) => {
-            if !refused_now {
-                git::configuration(&of.project(), place).await?;
-            }
-            head::now(place, &of.main()).await?
-        }
+        (Start::Read, true) => Some(head::tip(place).await?),
         (Start::Read, false) => {
-            return Err("no record says which head of the work the round began on".to_string());
+            return Err("no record says which commit the round began on".to_string());
         }
     };
     if !teller.began_on(number, on.clone()).await {
@@ -4057,7 +4052,8 @@ pub(crate) async fn looks_at_the_end(
     };
     let base = match protecting || expecting || forming {
         true => {
-            let base = git::git(Git::Read, &place.dir, &["merge-base", &of.main(), &place.reference()]).await;
+            let identity = of.project().identity.get();
+            let base = head::held(&place.dir, &of.main(), &place.reference(), &identity).await;
             Some(base.map_err(|why| if protecting { unreadable(why) } else { why })?)
         }
         false => None,
@@ -5542,19 +5538,20 @@ mod tests {
         let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
-        let on_the_branch = head::now(&place, "main").await.expect("the head is read");
-        assert!(on_the_branch.is_some(), "another cell's commit is the work's head");
-        let (of, _) = of_repo(&repo);
+        // A merge of main on top, which the work's head leaves out, is part of what the round is handed.
+        commit(&repo.project.repo, "elsewhere.txt", "Main's.\n");
+        crate::git::tests::run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+        let on_the_branch = Some(crate::git::tests::run(&place.dir, &["rev-parse", "HEAD"]));
         let (teller, mut told) = listened_to();
         let work = Work::default();
         let at = (&work, RunId(7), 1);
-        let begins = kept_start(&of, &place, at, (true, true), &teller);
+        let begins = kept_start(&place, at, true, &teller);
         let both = async { tokio::join!(begins, says_began_on(&mut told, true)) };
         let ((kept, said), starts) = starts::counted(&repo, both).await;
         assert_eq!(kept, Ok(on_the_branch.clone()));
         assert_eq!(said, (RunId(7), 1, on_the_branch));
-        // The head is read once: 3 starts of git for a plain commit on it, the configuration refused by the caller.
-        starts::made(&starts, &[("git read", 3)]);
+        // The branch is read once.
+        starts::made(&starts, &[("git read", 1)]);
         assert!(told.try_recv().is_err(), "it said it once");
     }
 
@@ -5565,7 +5562,6 @@ mod tests {
         let repo = crate::git::tests::Repo::new("true");
         let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
-        let (of, _) = of_repo(&repo);
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
         work.records.extend_rounds([decide::Round {
@@ -5579,16 +5575,16 @@ mod tests {
             head: Some("abc".to_string()),
         }]
         .into();
-        let kept = kept_start(&of, &place, (&work, RunId(7), 1), (true, false), &teller).await;
+        let kept = kept_start(&place, (&work, RunId(7), 1), true, &teller).await;
         assert_eq!(kept, Ok(Some("abc".to_string())), "the work's own entry");
         assert!(told.try_recv().is_err(), "nothing is said of a round the work holds");
         // The work does not keep it.
-        let refused = kept_start(&of, &place, (&work, RunId(7), 2), (true, false), &teller);
+        let refused = kept_start(&place, (&work, RunId(7), 2), true, &teller);
         let (refused, _) = tokio::join!(refused, says_began_on(&mut told, false));
         assert_eq!(refused, Err("the engine did not keep it".to_string()));
         // A try the engine that ended left has its round's entry; one with none is of a program begun before heads were
         // kept, and has no head to be counted from: it is refused, and nothing is said.
-        let left = kept_start(&of, &place, (&work, RunId(7), 2), (false, false), &teller).await;
+        let left = kept_start(&place, (&work, RunId(7), 2), false, &teller).await;
         assert!(matches!(&left, Err(why) if why.contains("no record")), "{left:?}");
         assert!(told.try_recv().is_err());
     }
@@ -5603,15 +5599,14 @@ mod tests {
         let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
-        let on_the_branch = head::now(&place, "main").await.expect("the head is read");
-        let (of, _) = of_repo(&repo);
+        let on_the_branch = Some(head::tip(&place).await.expect("the branch is read"));
         let (teller, mut told) = listened_to();
         let mut work = Work::default();
         work.records.extend_rounds((1..=2).map(|n| decide::Round {
             run: RunId(7),
             at: Seq(n),
         }));
-        let begins = kept_start(&of, &place, (&work, RunId(7), 3), (true, false), &teller);
+        let begins = kept_start(&place, (&work, RunId(7), 3), true, &teller);
         let (kept, said) = tokio::join!(begins, says_began_on(&mut told, true));
         assert_eq!(kept, Ok(on_the_branch.clone()));
         assert_eq!(said, (RunId(7), 3, on_the_branch));
@@ -5666,6 +5661,7 @@ mod tests {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
             paths: Default::default(),
+            identity: of.project().identity.clone(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
         let read = read_at_the_end(&of.project(), &place, &mut looking, false, &teller()).await;
@@ -5726,6 +5722,7 @@ mod tests {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
             paths: Default::default(),
+            identity: of.project().identity.clone(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
         let read = read_at_the_start(&of.project(), &place, &mut looking, refused_now, &teller()).await;
@@ -5791,6 +5788,7 @@ mod tests {
                 expected: vec!["data/".to_string()],
                 ..Default::default()
             },
+            identity: of.project().identity.clone(),
         };
         let check = decide::CellId::from("M5");
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading(), None);
@@ -5862,6 +5860,7 @@ mod tests {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
             paths: Default::default(),
+            identity: of.project().identity.clone(),
         };
         let kept = Work::default();
         let mut looking = branch::Looking::of(&flow, &kept, reading, None);
@@ -5996,6 +5995,29 @@ mod tests {
         assert_eq!(other, (Vec::new(), Vec::new()));
     }
 
+    // A protected file that one of two commits of main the branch holds changed, neither holding the other, is no change
+    // of the work's, so a round's end asks no reason for it and sends nothing back. Fails where the look takes one of the
+    // two for the main the branch holds.
+    #[tokio::test]
+    async fn a_protected_file_one_of_two_commits_of_main_changed_is_no_change_of_the_work() {
+        use crate::git::tests::{Repo, two_of_main_with};
+        let repo = Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
+        let place = started.expect("the work starts").place;
+        two_of_main_with(&repo.project.repo, &place.dir, "AGENTS.md");
+        let (of, flow) = of_repo(&repo);
+        let cell = (flow.cells.iter())
+            .find(|c| !c.reads_only && !c.tests_only)
+            .expect("the flow has a cell that writes");
+        let (kept, nothing) = (Work::default(), BTreeMap::new());
+        let mut came = Came::default();
+        let frozen = of.frozen();
+        let given = (&nothing, &nothing);
+        let looked = looks_at_the_end(&frozen, &place, (&flow, cell, &kept), &mut came, given, Vec::new());
+        looked.await.expect("the round's end looks");
+        assert_eq!((came.engine, came.found), (Vec::new(), Vec::new()));
+    }
+
     // A round's end of a line that may change the work names each commit of the branch that main does not hold and that
     // another made, with who wrote and who committed it, whether its return hands in or asks for calls, which could
     // push it; a commit by another on main is not named, and a line that only reads is not looked at. Fails where the
@@ -6118,6 +6140,7 @@ mod tests {
                     expected: paths.to_vec(),
                     ..Default::default()
                 },
+                identity: self.of.project().identity.clone(),
             };
             let mut looking = branch::Looking::of(&self.flow, kept, reading, None);
             came.read = looking.handed_in(&self.place).await.expect("the branch is read");

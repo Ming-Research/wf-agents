@@ -394,7 +394,7 @@ async fn read_index(dir: &Path, relative: &Path) -> Result<(Vec<String>, Vec<Pat
 }
 
 async fn branch_problem(project: &Project, main: &str, head: &str, words: &Words) -> Result<Option<String>, String> {
-    let base = git::git(Git::Read, &project.repo, &["merge-base", main, head]).await?;
+    let base = crate::head::held(&project.repo, main, head, &project.identity.get()).await?;
     let tree = match merged_tree(project, main, head, &words.check).await? {
         Ok(tree) => tree,
         Err(why) => return Ok(Some(why)),
@@ -589,6 +589,7 @@ impl<H: Host> Inner<H> {
             tree: protecting.tree.clone(),
             main: main.to_string(),
             paths: protecting.listed(),
+            identity: self.project.identity.clone(),
         };
         let mut looking = Looking::of(&round.flow, &round.kept, reading, Some(round.run));
         looking.tell_head(place, teller).await
@@ -927,7 +928,7 @@ pub(in crate::acts) mod tests {
         assert!(complete.writes[0].content.contains(&main));
 
         run(&place.dir, &["merge", "--ff-only", "main"]);
-        assert_eq!(crate::head::now(&place, &main).await.unwrap(), None);
+        assert_eq!(crate::head::tip(&place).await.unwrap(), main);
         let Done::HandsIn(refreshed) = acts.inner.act(&round, &teller, &mut Stop::never()).await.unwrap() else {
             panic!("the work still completes after another branch check");
         };

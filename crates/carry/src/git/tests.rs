@@ -164,6 +164,36 @@ pub(crate) fn commit(dir: &Path, file: &str, text: &str) -> String {
     run(dir, &["rev-parse", "HEAD"])
 }
 
+/// Leaves the work's branch in the worktree `dir` holding two commits of main neither of which holds the other: it
+/// merges the branch `other` of the repository `main` before main does, commits `src/lib.rs`, and takes in main's
+/// commit of `beside.txt`; main then merges `other`, which holds `other.txt`. The commit of `other` is dated after the
+/// one beside it, so that `git merge-base` gives that one of the two.
+pub(crate) fn two_of_main(main: &Path, dir: &Path) {
+    two_of_main_with(main, dir, "beside.txt");
+}
+
+/// [`two_of_main`], main's commit beside `other` writing `beside`.
+pub(crate) fn two_of_main_with(main: &Path, dir: &Path, beside: &str) {
+    run(main, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(main.join("other.txt"), "Other.\n").expect("the file is written");
+    run(main, &["add", "other.txt"]);
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(main)
+        .env("GIT_COMMITTER_DATE", "@4000000000 +0000")
+        .args(["commit", "-q", "-m", "Other"])
+        .status()
+        .expect("git runs");
+    assert!(committed.success());
+    run(main, &["checkout", "-q", "main"]);
+    commit(main, beside, "Beside.\n");
+    run(dir, &["merge", "-q", "--no-ff", "--no-edit", "other"]);
+    std::fs::create_dir_all(dir.join("src")).expect("the directory is made");
+    commit(dir, "src/lib.rs", "pub fn greet() {}\n");
+    run(dir, &["merge", "-q", "--no-edit", "main"]);
+    run(main, &["merge", "-q", "--no-edit", "other"]);
+}
+
 /// Writes an untracked file ignored by this repository's own exclude list.
 pub(crate) fn write_ignored(dir: &Path, file: &str, text: &str) {
     use std::io::Write;

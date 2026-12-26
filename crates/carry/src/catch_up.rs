@@ -416,6 +416,7 @@ mod tests {
             tree: "design/".to_string(),
             main: "refs/heads/main".to_string(),
             paths: Default::default(),
+            identity: Default::default(),
         };
         let mut looking = crate::branch::Looking::head_only(reading, Some(&built));
         let seen = [Some(built.clone())];

@@ -7,9 +7,12 @@
 //! ended; once the worktree is gone, the reference the engine keeps each head under ([`crate::head::kept`]), or, for a
 //! work whose heads were read before they were kept so, its branch. A look ([`Known::stat`]) reads the head and records
 //! it; the list of files and the diff of one ([`Known::changed`], [`Known::diff`]) take the head the last look
-//! recorded, so that a count, a list and a diff are of one head. Where the branch left main, the newest commit of main's
-//! own line the head holds, is worked out from the head and main alone ([`base`]), and is the same before the work
-//! merges and after; so what a work at a head changed is worked out once for each head and kept in memory ([`Known`]).
+//! recorded, so that a count, a list and a diff are of one head. Where the branch left main, the main the head holds, is
+//! worked out from the head and main ([`base`]), and is the same before the work merges and after; so what a work at a
+//! head changed is worked out once for each head and kept in memory ([`Known`]). It can change once for one head: where
+//! the head holds another work's branch that lands after it was worked out. What is kept then still lists that branch's
+//! files, as the head had committed them, until the head moves or the engine starts again: seeing that main moved would
+//! cost every look more starts of git for this case.
 //! When a look is made, and when it is made again, is not decided here: the looks are asked for by the web crate's cache
 //! of the items, once for each new record of a work.
 //!
@@ -107,7 +110,7 @@ impl Known {
         let Some(head) = self.head(&project.repo, work, place, true).await? else {
             return Ok(None);
         };
-        let between = self.between(&project.repo, main, &head).await?;
+        let between = self.between(project, main, &head).await?;
         Ok(Some(stat_of(&between)))
     }
 
@@ -125,7 +128,7 @@ impl Known {
         let Some(head) = self.head(&project.repo, work, place, false).await? else {
             return Ok(None);
         };
-        let between = self.between(&project.repo, main, &head).await?;
+        let between = self.between(project, main, &head).await?;
         Ok(Some(changes_of(&between, head)))
     }
 
@@ -202,11 +205,12 @@ impl Known {
     }
 
     /// What a work at this head changed, worked out once for each head.
-    async fn between(&self, repo: &Path, main: &str, head: &str) -> Result<Arc<Between>, String> {
+    async fn between(&self, project: &Project, main: &str, head: &str) -> Result<Arc<Between>, String> {
         if let Some(between) = known(&self.between).get(head) {
             return Ok(between.clone());
         }
-        let base = base(repo, main, head).await?;
+        let repo = &project.repo;
+        let base = base(project, main, head).await?;
         let (lead, tail) = (["diff", "--numstat", "-z"], [base.as_str(), head]);
         let args = [&lead[..], &PLAIN[..], &tail[..]].concat();
         let files = numstat(&git::git(Git::Read, repo, &args).await?);
@@ -254,36 +258,35 @@ async fn commit_of(repo: &Path, reference: &str) -> Result<Option<String>, Strin
     }
 }
 
-/// Where the branch whose head is `tip` left main, `main` naming main's head: the newest commit of main's own line, the
-/// first parents from main's head back, that the head holds. The commits of the line the head does not hold are listed
-/// newest first, and the first parent of the oldest of them is that commit. It is the same before the work merges and
-/// after, however the merge reached main, as a squash, or a merge commit that holds the head or a merge of main made on
-/// top of it as its second parent; and a head on main's own line is its own base. Where main's head is the head's own, no
-/// commit is listed and the base is main's head. A head that holds no commit of main's line has no base, which is said.
-pub(crate) async fn base(repo: &Path, main: &str, tip: &str) -> Result<String, String> {
-    let not_held = format!("^{tip}");
+/// Where the branch whose head is `tip` left main, `main` naming main's head: the main the head holds
+/// ([`crate::head::held`]) of main as it stood before the head landed, so that it is the same before the work merges and
+/// after, however the merge reached main: as a squash, or as a merge commit that holds the head or a merge of main made
+/// on top of it. The head landed where a commit of main's own line, the first parents from main's head back, holds it:
+/// the oldest such commit is its landing, and main before it is that commit's first parent. A head on main's own line is
+/// its own base. A head that shares no history with main has no base, which is said.
+pub(crate) async fn base(project: &Project, main: &str, tip: &str) -> Result<String, String> {
+    let repo = &project.repo;
+    // Each commit of main that holds the head, with its parents, main's head first: by any parent, as the landing may
+    // hold it beneath a merge of main.
+    let above = format!("{tip}..{main}");
     let listed = git::git(
         Git::Read,
         repo,
-        &["rev-list", "--first-parent", "--parents", main, &not_held],
+        &["rev-list", "--topo-order", "--ancestry-path", "--parents", &above],
     )
     .await?;
-    let Some(oldest) = listed.lines().last() else {
-        return git::git(
-            Git::Read,
-            repo,
-            &["rev-parse", "--verify", &format!("{main}^{{commit}}")],
-        )
-        .await;
-    };
-    // The oldest commit listed has the head's newest commit of main's line for its first parent, and has none where the
-    // head holds none of the line.
-    match oldest.split_whitespace().nth(1) {
-        Some(held) => Ok(held.to_string()),
-        None => Err(format!(
-            "git rev-list --first-parent --parents {main} {not_held}: the head {tip} holds no commit of main's own line"
-        )),
+    let first_parents: HashMap<&str, &str> = (listed.lines())
+        .filter_map(|line| {
+            let mut ids = line.split_whitespace();
+            Some((ids.next()?, ids.next()?))
+        })
+        .collect();
+    // default: no commit of main holds the head, which has not landed: main as it stands is what it is compared with.
+    let mut before = listed.split_whitespace().next().unwrap_or(main);
+    while let Some(first) = first_parents.get(before) {
+        before = first;
     }
+    crate::head::held_in_checkout(project, before, tip).await
 }
 
 /// The files of `git diff --numstat -z` with no renames, by their paths.

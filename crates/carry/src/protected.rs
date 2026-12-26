@@ -1489,7 +1489,10 @@ pub(crate) mod tests {
             let (flow, paths) = (crate::reasons::tests::flow(), crate::reasons::tests::paths());
             let mut lists = crate::reasons::Lists::of(&flow, &work, paths);
             lists.add(&Default::default(), &later.reasons);
-            let listed = lists.read(&place, "refs/heads/main", &head, true).await.unwrap();
+            let listed = lists
+                .read(&place, ("refs/heads/main", Default::default()), &head, true)
+                .await
+                .unwrap();
             assert!(
                 listed
                     .iter()
@@ -1601,7 +1604,10 @@ pub(crate) mod tests {
             async move {
                 let mut lists =
                     crate::reasons::Lists::of(&crate::reasons::tests::flow(), &work, crate::reasons::tests::paths());
-                lists.read(place, "refs/heads/main", head, true).await.unwrap()
+                lists
+                    .read(place, ("refs/heads/main", Default::default()), head, true)
+                    .await
+                    .unwrap()
             }
         };
         // A record from before returns kept protected reasons holds one in the owner's question alone, and the next new

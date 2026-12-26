@@ -179,7 +179,7 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
     );
 }
 
-// What a round of a line of tests changed is counted from the head of the work it began on, which the work keeps before
+// What a round of a line of tests changed is counted from the commit it was handed, which the work keeps before
 // the round's program is started: the carrier asks the loop to keep it and waits for the answer. While the loop has not
 // answered, no program has been started; once it has taken the head, the program runs, and the run's second round
 // reads the branch anew once the first one's file is taken back. Fails where the program is started before
@@ -246,7 +246,7 @@ async fn a_round_of_a_line_of_tests_whose_head_the_work_does_not_keep_fails_befo
     };
     assert_eq!(*failure, Failure::Other);
     assert!(
-        why.contains("the head of the work the round begins on could not be kept: "),
+        why.contains("the commit the round begins on could not be kept: "),
         "{why}"
     );
     assert!(kept.began_on.is_empty());

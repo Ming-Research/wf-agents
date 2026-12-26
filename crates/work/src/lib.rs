@@ -152,7 +152,7 @@ pub struct Work {
     pub paid: List<ForkPaid>,
     /// Each fork of a round's session that began, before its program was started, in order ([`unended_forks`]).
     pub fork_began: List<ForkBegan>,
-    /// The head of the work each round of a line that changes only the project's tests began on, in order (module
+    /// The commit of the branch each round of a line that changes only the project's tests began on, in order (module
     /// [`began_on`]).
     pub began_on: List<BeganOn>,
     /// Each time main did not merge into the work's branch as a run started, in order (module [`conflicts`]).
