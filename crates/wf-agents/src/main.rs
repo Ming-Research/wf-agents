@@ -794,9 +794,9 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// `expected_files`, written where the work's head is read or a round hands one in, of each file of the project's
 /// expected values the work's branch changes; `protected_reasons`, the same of the protected files with why the work
 /// says each change is needed; `test_times`,
-/// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
-/// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
-/// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `conversation`, written by the
+/// written by the engine's driver as it keeps a reading of a fast run or of a host that gives no time, from what the
+/// work's runs of the project's CI said of how long its tests took, `test_runs`, written by it as each call of
+/// `run_tests` ends, what the call asked for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `conversation`, written by the
 /// engine's loop as a message is addressed to a line, the line's owner and agent messages. The records of entries the
 /// engine's driver keeps for a project's architect: `happened`, what in the project needs the architect; `talks`,
 /// written as the owner says a message in the talk of one of the project's items; `architects`, what the architects of

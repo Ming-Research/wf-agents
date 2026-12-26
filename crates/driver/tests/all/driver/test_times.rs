@@ -1,4 +1,4 @@
-//! The datum of the tests' times: the engine writes it as a call of `run_tests` ends, from what the work's runs of the
+//! The datum of the tests' times: the engine writes it as it keeps a reading of a run, from what the work's runs of the
 //! CI said of how long their tests took, and writes no new version where what it says is the same.
 
 use decide::BlockId;
@@ -47,9 +47,8 @@ pub(super) fn timed() -> Compiled {
              covers = \"Covers only what ran.\"\n\
              new_title = \"New:\"\n\
              all_title = \"All:\"\n\
-             test = \"- {name} ({unit}): {millis} ms in {readings}.\"\n\
-             more = \"More {left}.\"\n\
-             sum = \"Sum {millis}.\"\n",
+             test = \"- {name} ({unit}): {millis} ms in {readings} on {commit}.\"\n\
+             more = \"More {left}.\"\n",
         ),
     ];
     let write = r#"
@@ -132,13 +131,18 @@ fn versions(h: &H, work: WorkNumber) -> Vec<String> {
 
 /// The run of the work asks for the tests, and has the result.
 fn runs_tests(h: &mut H, work: WorkNumber) {
+    let call = asks_for_tests(h, work);
+    h.answer(work, call);
+}
+
+/// The run of the work asks for the tests: the call.
+fn asks_for_tests(h: &mut H, work: WorkNumber) -> decide::HaltId {
     let ask = Ask::Tool {
         name: driver::timed::RUN_TESTS.to_string(),
         input: "{}".to_string(),
     };
     h.returns(work, Came::asks(vec![ask]));
-    let call = h
-        .d()
+    h.d()
         .work(work)
         .expect("the work")
         .work
@@ -146,15 +150,39 @@ fn runs_tests(h: &mut H, work: WorkNumber) {
         .halted
         .last()
         .expect("the call")
-        .halt;
-    h.answer(work, call);
+        .halt
 }
 
-// A reading the host gave is told to the cells as the call ends: in the words the flow's file gives, with the tests the
+// The host says a run's reading before the result of its call, and the run that goes on with the result is given the
+// datum with that reading: the datum is written before that run begins. Fails where it is written as the call ends,
+// after the step that began the run, so that the round is given the version from before the call.
+#[test]
+fn the_run_that_goes_on_with_a_calls_result_begins_after_the_datum_has_its_readings() {
+    let mut h = H::with(vec![timed()]);
+    let (_, work) = h.add_let_on(new_item("Greet", &[], "timed"));
+    let call = asks_for_tests(&mut h, work);
+    h.on(
+        work,
+        Event::Timed {
+            reading: reading("call/1"),
+        },
+    );
+    h.answer(work, call);
+    let kept = h.d().work(work).expect("the work").work;
+    let block = BlockId::from("times");
+    let datum = (kept.records.written.iter().rev())
+        .find(|w| w.block == block)
+        .expect("the datum is written")
+        .at;
+    let goes_on = kept.records.started.last().expect("the run that goes on").at;
+    assert!(datum < goes_on, "the datum at {datum:?}, the run at {goes_on:?}");
+}
+
+// A reading the host gave is told to the cells as it is kept: in the words the flow's file gives, with the tests the
 // work's runs reported. The same run read again says nothing new, and a run that read another time of the same test
 // does.
 #[test]
-fn the_datum_is_written_as_a_call_of_the_tests_ends_and_again_only_where_it_says_something_new() {
+fn the_datum_is_written_as_a_reading_is_kept_and_again_only_where_it_says_something_new() {
     let mut h = H::with(vec![timed()]);
     let (_, work) = h.add_let_on(new_item("Greet", &[], "timed"));
     assert_eq!(
@@ -169,7 +197,7 @@ fn the_datum_is_written_as_a_call_of_the_tests_ends_and_again_only_where_it_says
         },
     );
     runs_tests(&mut h, work);
-    let first = "Basis 0.\nNot compared: 0 of 0.\nCovers only what ran.\nAll:\n- a (carry): 120 ms in 1.\nSum 120.";
+    let first = "Basis 0.\nNot compared: 0 of 0.\nCovers only what ran.\nAll:\n- a (carry): 120 ms in 1 on c0ffee.";
     assert_eq!(versions(&h, work), [first]);
     // The same run read again, as after the engine started again, is kept once and says nothing new.
     h.on(
@@ -188,7 +216,7 @@ fn the_datum_is_written_as_a_call_of_the_tests_ends_and_again_only_where_it_says
         },
     );
     runs_tests(&mut h, work);
-    let second = first.replace("120 ms in 1.", "120 ms in 2.");
+    let second = first.replace("120 ms in 1 on", "120 ms in 2 on");
     assert_eq!(versions(&h, work), [first.to_string(), second]);
 }
 
@@ -238,11 +266,18 @@ fn a_round_whose_first_checks_failed_keeps_each_run_it_read_once() {
 }
 
 // A work whose runs reported nothing and whose host gives no time of any test is told apart from one whose runs
-// reported none yet.
+// reported none yet. A call that read no run says nothing: the block is as before any call.
 #[test]
-fn a_host_that_gives_no_time_is_said_so_and_a_call_that_read_none_says_none_read() {
+fn a_host_that_gives_no_time_is_said_so_and_a_run_that_read_no_test_says_none_read() {
     let mut h = H::with(vec![timed()]);
     let (_, work) = h.add_let_on(new_item("Greet", &[], "timed"));
+    runs_tests(&mut h, work);
+    assert_eq!(versions(&h, work), Vec::<String>::new());
+    let empty = Reading {
+        tests: Vec::new(),
+        ..reading("call/1")
+    };
+    h.on(work, Event::Timed { reading: empty });
     runs_tests(&mut h, work);
     assert_eq!(versions(&h, work), ["None read."]);
     let none = Reading {

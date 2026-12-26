@@ -2264,7 +2264,8 @@ fn a_research_sent_back_for_stalling_whose_next_return_asks_for_calls_is_run_aga
 
 const ONLY_WHAT_IS_LISTED: &str =
     "Return again with only what is listed here. What you returned before and is not listed stands.";
-const WHOLE_AGAIN: &str = "Return again, with everything this return should say in one return.";
+const WHOLE_AGAIN: &str =
+    "None of its tool requests ran. Return again, with everything this return should say in one return.";
 
 // A return that asks for calls stands for nothing of what the one after it gives, so a return sent back that asked for
 // a call, or that could not be read, is told to be given whole again, and one that did the cell's work to give only

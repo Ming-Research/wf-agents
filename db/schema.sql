@@ -1437,7 +1437,9 @@ CREATE TABLE timed_jobs (
 -- judged the test, one new to the project, with this run's reading, to have taken longer than the project's limit for one
 -- test in three readings at the commit: the reading that completes them, over the limit as the two before it were. It is
 -- 0 for every test it did not judge and for a reading that completes none; a reading kept before the check judged by
--- three readings is 1 where that run alone was over the limit. A test the run did not run is not here.
+-- three readings is 1 where that run alone was over the limit. A test the run did not run is not here. `test` is the
+-- test's number in `tests_ever_reported`, which holds its unit and name: join the two to find a test by name. `machine`
+-- is the number in `machines`, which holds its name.
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -1505,7 +1507,8 @@ CREATE TABLE measurement_rows (
 -- 0 where it is known to have failed and NULL where no pass or failure of it is known; for the run of a work the result of
 -- the job is in `timed_jobs.passed`, by the job's name, and is kept once, there. `status` is what the project said of how
 -- the step ended, in its file of statuses beside its file of seconds: `ok` for a step that ran to its end, `failed` for one
--- that stopped or exited otherwise; NULL where it said nothing.
+-- that stopped or exited otherwise; NULL where it said nothing. `machine` is the number in `machines`, which holds its
+-- name.
 CREATE TABLE timed_steps (
     reading INTEGER NOT NULL REFERENCES timed (reading),
     command TEXT NOT NULL,
@@ -1538,7 +1541,9 @@ CREATE TABLE nightly_lists (
 -- Each test of a list kept in `nightly_lists`: whether the run's results say it passed, failed or did not run
 -- (`skipped`, as a test that is ignored does not; it is a test of main all the same), how long it took in milliseconds
 -- (null where they give no time) and the machine it ran on (null where they say none). A test of a nightly group that
--- no merge touched has its seconds here and nowhere else.
+-- no merge touched has its seconds here and nowhere else. `test` is the test's number in `tests_ever_reported`, which
+-- holds its unit and name: join the two to find a test by name. `machine` is the number in `machines`, which holds its
+-- name.
 CREATE TABLE nightly_tests (
     listing INTEGER NOT NULL REFERENCES nightly_lists (listing),
     test INTEGER NOT NULL REFERENCES tests_ever_reported (test),

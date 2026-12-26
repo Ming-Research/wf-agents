@@ -4020,7 +4020,7 @@
             [
               {
                 "piece": "text",
-                "text": "Where that is told, a test a merged check has is not listed: the check before the merge judges its time. A fast run runs only the tests asked for, so its readings are longer than a run of the whole suite gives, and no time of the merged checks is set beside them."
+                "text": "Where that is told, a test a merged check has is not listed: the check before the merge judges its time. A fast run runs only the tests asked for, so its readings are longer than a run of the whole suite gives, and no time of the merged checks is set beside them. A test that last passed on an earlier commit may have been renamed or removed since: look for it before asking about it."
               }
             ]
           ],
@@ -4029,7 +4029,7 @@
             [
               {
                 "piece": "text",
-                "text": "Tests in no merged check, each with the median of its readings in this work's fast runs:"
+                "text": "Tests in no merged check that passed in this work's fast runs, each with the median of its passing readings:"
               }
             ]
           ],
@@ -4038,7 +4038,7 @@
             [
               {
                 "piece": "text",
-                "text": "Tests this work's fast runs reported, each with the median of its readings (which of them are new cannot be told yet):"
+                "text": "Tests that passed in this work's fast runs, each with the median of its passing readings (which of them are new cannot be told yet):"
               }
             ]
           ],
@@ -4079,7 +4079,15 @@
               },
               {
                 "piece": "text",
-                "text": " readings."
+                "text": " readings, last passed on "
+              },
+              {
+                "name": "commit",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "."
               }
             ]
           ],
@@ -4096,32 +4104,7 @@
               },
               {
                 "piece": "text",
-                "text": " more, "
-              },
-              {
-                "name": "millis",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms together."
-              }
-            ]
-          ],
-          [
-            "sum",
-            [
-              {
-                "piece": "text",
-                "text": "Together these tests take "
-              },
-              {
-                "name": "millis",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " ms."
+                "text": " more."
               }
             ]
           ]

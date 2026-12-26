@@ -14,7 +14,7 @@ again = "Return again with only what is listed here. What you returned before an
 # What follows the list where what the return sent back holds itself stands for nothing of what the next gives: it
 # asked for calls, or it could not be read. Such a return is given whole again, as a return that asks for calls asks for
 # nothing else.
-again_whole = "Return again, with everything this return should say in one return."
+again_whole = "None of its tool requests ran. Return again, with everything this return should say in one return."
 
 # The words of each thing that can be wrong. In a text, `{block}` is a block's name; `{name}` a name as the return wrote
 # it, or, of what it dealt with, the name of the block or group; `{value}` a value it wrote; `{values}` the values of a

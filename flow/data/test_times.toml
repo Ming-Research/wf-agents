@@ -1,5 +1,5 @@
-# The engine writes a version as a call of `run_tests` of the work ends, and only where its text differs from the
-# latest: what the CI measured of the tests the work's fast runs reported. The merged checks of the project only tell
+# The engine writes a version as it keeps a reading of a fast run, or of a host that gives no time, and only where its
+# text differs from the latest: what the CI measured of the tests the work's fast runs reported. The merged checks of the project only tell
 # which tests are new. A cell reads it and none is run by it. The engine judges no test's time here and sets no time of
 # a merged check beside a reading: whoever reads this does, and the check before the merge judges the tests a merged
 # check has.
@@ -7,17 +7,16 @@ what = "How long the tests the work's fast runs ran took, as the project's CI me
 from = "test_times"
 
 # What the engine writes, each text filled in a run. A line of a test fills `{name}`, `{unit}`, `{millis}` (the median of
-# its readings in the work's fast runs) and `{readings}` (how many there are); `{checks}` is how many merged checks the
-# project has, `{needed}` how many telling which tests are new needs; `{left}` and `{millis}` of `more` how many tests
-# are not listed and what they take; `{millis}` of `sum` what the listed and the unlisted tests take together.
+# its passing readings in the work's fast runs), `{readings}` (how many there are) and `{commit}` (the commit of the
+# latest of them); `{checks}` is how many merged checks the project has, `{needed}` how many telling which tests are new
+# needs; `{left}` of `more` how many tests are not listed.
 [writes]
 no_times = "The host this work runs on gives no time of any test, so no test's time is known here."
 none_read = "No fast run of this work has reported a test's time yet."
 basis = "Which tests are new is told from {checks} merged checks of the project."
 not_compared = "The project has {checks} merged checks and telling which tests are new needs {needed}, so every test is listed here."
-covers = "Where that is told, a test a merged check has is not listed: the check before the merge judges its time. A fast run runs only the tests asked for, so its readings are longer than a run of the whole suite gives, and no time of the merged checks is set beside them."
-new_title = "Tests in no merged check, each with the median of its readings in this work's fast runs:"
-all_title = "Tests this work's fast runs reported, each with the median of its readings (which of them are new cannot be told yet):"
-test = "- {name} ({unit}): {millis} ms in {readings} readings."
-more = "And {left} more, {millis} ms together."
-sum = "Together these tests take {millis} ms."
+covers = "Where that is told, a test a merged check has is not listed: the check before the merge judges its time. A fast run runs only the tests asked for, so its readings are longer than a run of the whole suite gives, and no time of the merged checks is set beside them. A test that last passed on an earlier commit may have been renamed or removed since: look for it before asking about it."
+new_title = "Tests in no merged check that passed in this work's fast runs, each with the median of its passing readings:"
+all_title = "Tests that passed in this work's fast runs, each with the median of its passing readings (which of them are new cannot be told yet):"
+test = "- {name} ({unit}): {millis} ms in {readings} readings, last passed on {commit}."
+more = "And {left} more."

@@ -3479,16 +3479,6 @@ impl Driver {
         self.filled_after(now, todos)
     }
 
-    /// Whether the call of the work is a call of the tool that runs the project's tests.
-    fn runs_tests(&self, work: WorkNumber, call: decide::HaltId) -> bool {
-        self.whole(work).is_some_and(|held| {
-            matches!(
-                held.work.halts.get(&call),
-                Some(Halt::Asked(Ask::Tool { name, .. })) if name == timed::RUN_TESTS
-            )
-        })
-    }
-
     /// The merged checks of the project, brought up to the works as they stand: a work that merged since the last ask
     /// adds its own check, one that changed since replaces its own, and one that is merged no more takes its own out;
     /// no other work's records are read, but of a check whose times are read again as another was taken out or the
@@ -3952,9 +3942,11 @@ impl Driver {
         if let Event::Pinged { line, .. } = &event {
             self.pinging.remove(&(work, line.clone()));
         }
-        // A call of the tool that runs the project's tests ended: what the work's runs said of the tests' times is told
-        // to the cells that read them, once the call's own record is kept.
-        let tested = matches!(&event, Event::Done { halt: call, .. } if self.runs_tests(work, *call));
+        // A reading the datum of the tests' times is worked out from: that of a fast run, or of a host's command, which
+        // gives no time. The datum is written once the reading is kept, so before the call's result, which the host says
+        // after it, begins the run that goes on with it.
+        let tested = matches!(&event, Event::Timed { reading }
+            if matches!(reading.source, work::Source::Fast | work::Source::Command));
         let gate = match begins_a_wait {
             Some(held) => self.gate_of(work).and(held),
             None => self.gate_of(work),

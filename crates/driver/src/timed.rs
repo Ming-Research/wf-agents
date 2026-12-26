@@ -53,7 +53,7 @@ pub const RUNS_WORDS: [&str; 1] = ["call"];
 pub const FORK_RUNS_WORDS: [&str; 1] = ["call"];
 
 /// The words the datum's definition gives in its `writes`, each a text the engine fills.
-pub const WORDS: [&str; 10] = [
+pub const WORDS: [&str; 9] = [
     "no_times",
     "none_read",
     "basis",
@@ -63,10 +63,9 @@ pub const WORDS: [&str; 10] = [
     "all_title",
     "test",
     "more",
-    "sum",
 ];
 
-/// How many tests of a kind the datum lists, the slowest first; the rest are counted and summed.
+/// How many tests of a kind a list here gives; the rest are left out, counted where the list says how many.
 pub const LISTED: usize = 20;
 
 /// How many of the latest merges the series gives.
@@ -1615,6 +1614,8 @@ pub struct Listed {
     /// The median of its readings in the work's runs, in milliseconds, and how many readings there are.
     pub millis: u64,
     pub readings: usize,
+    /// The commit of the latest of those runs, the one the test last passed on.
+    pub commit: String,
 }
 
 /// What the datum `test_times` says of a work, before it is put in words.
@@ -1632,26 +1633,33 @@ pub enum Facts {
         /// Whether the history is long enough to tell which tests are new.
         compared: bool,
         /// The tests the work's fast runs reported: those in no merged check, and so new, where the history tells;
-        /// every one of them where it does not.
+        /// every one of them where it does not. Those of the commit read latest are first, and of one commit the slowest.
         new: Vec<Listed>,
-        /// How many of `new` there are in all, and their time together.
+        /// How many of `new` there are in all.
         new_count: usize,
-        new_millis: u64,
     },
 }
 
 /// The facts of the datum for a work's records: the tests its fast runs reported, those no merged check has where the
 /// history of the project's merged checks is long enough to tell which they are. A fast run runs only the tests asked
 /// for, so its readings are longer than a run of the whole suite gives and are set against no time of the merged checks;
-/// a run of the full workflows, which the check before the merge and the act `precheck` ask for, is not read here.
+/// a run of the full workflows, which the check before the merge and the act `precheck` ask for, is not read here. The
+/// engine cannot tell which tests a commit holds, so each test is said with the commit it last passed on, and no time is
+/// added across tests: a test of an earlier commit may be gone.
 pub fn facts(work: &Work, history: &History) -> Facts {
-    let mut readings: BTreeMap<NamedTest, Vec<u64>> = BTreeMap::new();
+    // Each test's times, with the commit of its latest reading: the runs are in the order they were kept.
+    let mut readings: BTreeMap<NamedTest, (Vec<u64>, &str)> = BTreeMap::new();
+    // The place of the latest run that gave a reading of each commit.
+    let mut latest: BTreeMap<&str, usize> = BTreeMap::new();
     let runs = each_run_once(work.timed.iter().map(|t| &t.reading));
-    for reading in runs.filter(|r| r.source == Source::Fast) {
+    for (place, reading) in runs.filter(|r| r.source == Source::Fast).enumerate() {
         for test in reading.tests.iter().filter(|t| t.passed) {
             // A test the run gave no time for has no reading.
             if let Some(millis) = test.millis {
-                readings.entry(test.test).or_default().push(millis);
+                let (times, commit) = readings.entry(test.test).or_default();
+                times.push(millis);
+                *commit = &reading.commit;
+                latest.insert(&reading.commit, place);
             }
         }
     }
@@ -1663,7 +1671,7 @@ pub fn facts(work: &Work, history: &History) -> Facts {
     let compared = samples > 0 && history.len() >= samples;
     let known = history.names();
     let mut new = Vec::new();
-    for (key, millis) in &readings {
+    for (key, (millis, commit)) in &readings {
         // A test a merged check has is not listed: its time is judged by the check before the merge, by machine.
         if known.contains(key) && compared {
             continue;
@@ -1677,16 +1685,18 @@ pub fn facts(work: &Work, history: &History) -> Facts {
             name: key.name.to_string(),
             millis: own.round() as u64,
             readings: sorted.len(),
+            commit: commit.to_string(),
         });
     }
-    let by_time = |a: &Listed, b: &Listed| {
-        b.millis
-            .cmp(&a.millis)
+    // The commit read latest first, so that a list too long leaves out the tests of older commits.
+    new.sort_by(|a, b| {
+        latest
+            .get(b.commit.as_str())
+            .cmp(&latest.get(a.commit.as_str()))
+            .then_with(|| b.millis.cmp(&a.millis))
             .then_with(|| (&a.unit, &a.name).cmp(&(&b.unit, &b.name)))
-    };
-    new.sort_by(by_time);
+    });
     let new_count = new.len();
-    let new_millis = new.iter().map(|l| l.millis).sum();
     new.truncate(LISTED);
     Facts::Read {
         checks: history.len(),
@@ -1694,7 +1704,6 @@ pub fn facts(work: &Work, history: &History) -> Facts {
         compared,
         new,
         new_count,
-        new_millis,
     }
 }
 
@@ -1711,7 +1720,6 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
             compared,
             new,
             new_count,
-            new_millis,
         } => {
             let mut lines = vec![fill(says("basis"), &[("checks", &checks.to_string())])];
             if !compared {
@@ -1728,16 +1736,8 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
             }
             if *new_count > new.len() {
                 let left = new_count - new.len();
-                let listed: u64 = new.iter().map(|t| t.millis).sum();
-                lines.push(fill(
-                    says("more"),
-                    &[
-                        ("left", &left.to_string()),
-                        ("millis", &new_millis.saturating_sub(listed).to_string()),
-                    ],
-                ));
+                lines.push(fill(says("more"), &[("left", &left.to_string())]));
             }
-            lines.push(fill(says("sum"), &[("millis", &new_millis.to_string())]));
             lines.join("\n")
         }
     }
@@ -1750,6 +1750,8 @@ fn test_slots(t: &Listed) -> Vec<(&'static str, String)> {
         ("unit", t.unit.clone()),
         ("millis", t.millis.to_string()),
         ("readings", t.readings.to_string()),
+        // default: a commit named by fewer than ten characters is said whole.
+        ("commit", t.commit.get(..10).unwrap_or(&t.commit).to_string()),
     ]
 }
 
@@ -2539,7 +2541,7 @@ mod tests {
                 .map(|w| {
                     (
                         w.to_string(),
-                        format!("<{w}:{{name}}:{{millis}}:{{readings}}:{{share}}:{{left}}:{{checks}}>"),
+                        format!("<{w}:{{name}}:{{millis}}:{{readings}}:{{share}}:{{left}}:{{checks}}:{{commit}}>"),
                     )
                 })
                 .collect(),
@@ -2661,10 +2663,62 @@ mod tests {
         for gone in ["<test_new:", "<test_plain:", "<sum_alone:", "<merges:"] {
             assert!(!said.contains(gone), "no {gone} is said: {said}");
         }
+    }
+
+    // Each test is said with the commit it last passed on, those of the commit read latest first, and no time is added
+    // across them: a test renamed stands under its old name with the old commit, and a later run in which a test failed
+    // is no commit it passed on. The commits are read in an order that is neither that of their ids nor its reverse.
+    // Fails where the list is put in the order of times and summed, as it was, or in the order of the commits' ids.
+    #[test]
+    fn each_test_is_said_with_the_commit_it_last_passed_on_the_latest_commit_first_and_no_sum() {
+        let history: Vec<Merge> = (1..=3).map(|w| merge(w, &[("old", 100)], &[])).collect();
+        let run = |at, commit, tests| ran(at, &format!("call/{at}"), commit, Source::Fast, "fast.yml", &[], tests);
+        let work = Work {
+            timed: vec![
+                run(1, "bbbbbbbbbbbbbbbb", &[("old_name", true, 800), ("kept", true, 5)]),
+                run(2, "cccccccccccccccc", &[("between", true, 40)]),
+                run(3, "aaaaaaaaaaaaaaaa", &[("new_name", true, 12), ("kept", true, 7)]),
+                run(4, "dddddddddddddddd", &[("kept", false, 3)]),
+            ]
+            .into(),
+            ..Work::default()
+        };
+        let said = render(&facts(&work, &history, 3), &words());
+        let lines: Vec<&str> = said.lines().filter(|line| line.starts_with("<test:")).collect();
+        let starts = [
+            ("<test:new_name:12:1:", ":aaaaaaaaaa>"),
+            ("<test:kept:6:2:", ":aaaaaaaaaa>"),
+            ("<test:between:40:1:", ":cccccccccc>"),
+            ("<test:old_name:800:1:", ":bbbbbbbbbb>"),
+        ];
+        assert_eq!(lines.len(), starts.len(), "{said}");
+        for (line, (start, end)) in lines.iter().zip(starts) {
+            assert!(line.starts_with(start) && line.ends_with(end), "{start}..{end}: {said}");
+        }
+        assert!(!said.contains("<sum:"), "no time is added across tests: {said}");
+    }
+
+    // A list too long leaves out the tests of older commits before any of the latest, however slow they are, and says
+    // how many it left out. Fails where the slowest are kept whatever their commit.
+    #[test]
+    fn a_list_too_long_leaves_out_the_tests_of_older_commits_first() {
+        let names: Vec<String> = (0..LISTED).map(|n| format!("new{n:02}")).collect();
+        let newer: Vec<(&str, bool, u64)> = names.iter().map(|n| (n.as_str(), true, 1)).collect();
+        let work = Work {
+            timed: vec![
+                ran(1, "call/1", "b", Source::Fast, "fast.yml", &[], &[("gone", true, 900)]),
+                ran(2, "call/2", "a", Source::Fast, "fast.yml", &[], &newer),
+            ]
+            .into(),
+            ..Work::default()
+        };
+        let Facts::Read { new, new_count, .. } = facts(&work, &[], 19) else {
+            panic!("the work's runs reported tests");
+        };
+        assert_eq!(new_count, LISTED + 1);
         assert_eq!(
-            said.matches("<sum:").count(),
-            1,
-            "the tests' time together is said once: {said}"
+            new.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            names.iter().map(String::as_str).collect::<Vec<_>>()
         );
     }
 
