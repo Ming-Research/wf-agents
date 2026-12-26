@@ -11,8 +11,8 @@ From the top down, items are related by dependency, never by class: a parent wai
 A deliver item directly under a project's root is a purpose of the project itself that serves no other item; what serves another stands under it, and a wide purpose with its parts below is one thing.
 - rejected: an agent proposed splitting two wide purposes as classes of things and lifting four items that serve one of them to the first layer; the owner rejected it, because the first layer is the original root: nothing else depends on it, it is the whole, and the four serve that purpose.
 
-### decision a-dependency-is-a-need-of-what-another-provides
-An item depends on another where it needs what the other is to provide and has not provided yet; code, such as two works changing the same code, makes no dependency.
+### decision works-changing-the-same-code-do-not-depend-on-each-other
+Two works changing the same code do not depend on each other for it.
 - rejected: an agent proposed that, of two works changing the same code, the one that fewer items wait for depend on the other; the owner rejected it, because whether one depends on another is a matter of logic, not of code.
 - replaced: Two works touching the same code being no dependency, only a reason for the architect not to let them on side by side, was on main; the owner changed it, because works no longer wait to be let on, so what must not run beside another is said by what it depends on.
 - replaced: Of two works changing the same code, the later depending on the earlier was on main; the owner changed it, because a dependency is of logic between two things to be done, and has nothing to do with the code they change.

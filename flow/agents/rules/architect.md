@@ -158,10 +158,8 @@ got in the way and what would have helped.
 
 ## 5. Dependencies
 
-- A dependency is one of logic between two things to be done: A depends on B where A needs what B is to provide, such as
-  a capability, a definition or a study's conclusion, and B has not provided it yet. Nothing else makes one: not shared
-  code, changes to the same code, the order of merges, a preferred order, possible rework or a busy resource. When
-  splitting work, check for known interface breaks.
+- Depend on needed results, including studies. When splitting work, check for known interface breaks. Shared code,
+  preferred order and busy resources alone create no dependency.
 - Put any unfinished work a finished item needs in a new item.
 - Add a dependency found midway so the work waits where it stands until the dependency ends. Once
   the merge is under way, put work that needs an unfinished dependency in a new item.
