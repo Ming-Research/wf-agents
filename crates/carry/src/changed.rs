@@ -1,7 +1,12 @@
 //! What a work changed, as its page shows it, worked out with git in the project's repository: each file between where
 //! the work's branch left main and the work's latest head, and the unified diff of one of them. Only what is committed
-//! is counted: what the work's worktree holds besides is not read. Nothing here writes: only commits are compared, and
-//! no index is read.
+//! is counted: what the work's worktree holds besides is not read. Only commits are compared, and no index is read.
+//!
+//! The one thing written here is the repository's commit-graph, git's own cache of each commit's parents, brought up to
+//! date over every reference before the first look of the process ([`Known::graph`]). The walks of [`base`] open each
+//! commit the graph does not hold, so with a graph weeks old and many loose objects one look takes a second, and a look
+//! at every work after a start takes minutes. It changes what no walk answers. Git writes it in one start of its own,
+//! once in the engine's life for each project.
 //!
 //! The work's latest head is its branch while its worktree is there, which holds what it committed since its last round
 //! ended; once the worktree is gone, the reference the engine keeps each head under ([`crate::head::kept`]), or, for a
@@ -25,7 +30,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use service::{Changes, Diff, Diffstat, FileChanged};
 use store::WorkNumber;
-use tokio::sync::Semaphore;
+use tokio::sync::{OnceCell, Semaphore};
 
 use crate::git::{self, Place};
 use crate::programs::Git;
@@ -54,6 +59,8 @@ pub(crate) struct Known {
     between: Mutex<HashMap<String, Arc<Between>>>,
     heads: Mutex<HashMap<WorkNumber, Head>>,
     pulls: Mutex<HashMap<String, Option<u64>>>,
+    /// Filled once the repository's commit-graph was written, or the write failed ([`Known::graph`]).
+    graphed: OnceCell<()>,
 }
 
 /// The head a look of a work read: none where the work has no head yet, and whether its worktree was there.
@@ -106,6 +113,7 @@ impl Known {
         main: &str,
         (work, place): (WorkNumber, &Place),
     ) -> Result<Option<Diffstat>, String> {
+        self.graph(&project.repo).await;
         let _turn = LOOKING.acquire().await;
         let Some(head) = self.head(&project.repo, work, place, true).await? else {
             return Ok(None);
@@ -124,6 +132,7 @@ impl Known {
         work: WorkNumber,
         place: &Place,
     ) -> Result<Option<Changes>, String> {
+        self.graph(&project.repo).await;
         let _turn = LOOKING.acquire().await;
         let Some(head) = self.head(&project.repo, work, place, false).await? else {
             return Ok(None);
@@ -171,6 +180,22 @@ impl Known {
             .and_then(|(_, number)| number.parse().ok());
         known(&self.pulls).insert(commit.to_string(), named);
         Ok(named)
+    }
+
+    /// Brings the commit-graph of the project's repository up to date, once in the life of the process: who asks while
+    /// it is written waits for it. A write that fails is said and not tried again; the looks are then made without it,
+    /// with the same answers, more slowly.
+    async fn graph(&self, repo: &Path) {
+        let write = || async {
+            let args = ["commit-graph", "write", "--reachable", "--split"];
+            if let Err(why) = git::git(Git::Change, repo, &args).await {
+                engine_log::say!(
+                    "The commit-graph of {} was not written, so looks at what works changed stay slow: {why}",
+                    repo.display()
+                );
+            }
+        };
+        self.graphed.get_or_init(write).await;
     }
 
     /// The work's latest head: its branch while its worktree is there; else the reference the engine keeps its head

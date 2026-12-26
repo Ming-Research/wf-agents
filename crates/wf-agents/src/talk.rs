@@ -835,6 +835,15 @@ mod tests {
         let bare = show(&work(0, 0, 0, 0, 0), &record(0, &[], 10), 3 * hour);
         assert!(bare.lines().any(|l| l == "Last happened: nothing yet."), "{bare}");
         assert!(bare.lines().any(|l| l == "Pull request: none."), "{bare}");
+
+        // Before the engine's first look at the work has ended, no pull request is not known, and not none.
+        let mut pending = work(0, 0, 0, 0, 0);
+        pending.summary.look_pending = true;
+        let said = show(&pending, &record(0, &[], 10), 3 * hour);
+        assert!(
+            (said.lines()).any(|l| l == "Pull request: not known yet, the engine is still looking."),
+            "{said}"
+        );
     }
 
     #[test]

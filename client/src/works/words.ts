@@ -3320,6 +3320,7 @@ export const ITEM_WINDOW_WORDS = {
   recommended: 'Recommended',
   messagesAbout: (n: number): string => (n === 1 ? '1 message about it' : `${n} messages about it`),
   gitUnreadable: (why: string): string => `git's account of this work cannot be read: ${why}`,
+  gitPending: 'Still reading from git what this work changed',
   filesChanged: 'Files changed',
   none: 'None',
   binary: 'binary',

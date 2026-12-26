@@ -15,7 +15,9 @@
 //!
 //! What git says of a work (the lines its work changed) is not worked out in a read. A read gives what the last look
 //! gave and, where that is old, starts one look off the loop and does not wait for it ([`ItemsCache::look`]); where it
-//! ends, the pages are told with a notice of the items. An item no look has ended for is waited for. What git says is
+//! ends, the pages are told with a notice of the items. An item no look has ended for is given at once too, saying so
+//! ([`Summary::look_pending`]): after a start every item is such a one, and a read that waited would answer nothing until
+//! the last look ended. What git says is
 //! old only where the work has had a record since the look was asked: time alone never makes it old, so the clock
 //! starts no git. A look that failed gives no lines, as a look that cannot be made always has, and is made again when
 //! the work has a record. The rule for when what git says is old is here and nowhere else.
@@ -134,11 +136,6 @@ struct Entry {
     rev: u64,
 }
 
-/// What a check of the cache against the driver found: the items no look has ended for.
-pub(crate) struct Checked {
-    never: Vec<u64>,
-}
-
 struct Inner {
     /// Told apart from every other process's, so that a cursor of an engine that was stopped gives everything.
     boot: String,
@@ -149,8 +146,6 @@ struct Inner {
     by_rev: BTreeMap<u64, u64>,
     /// Those with a time they are due at ([`Entry::due`]), by it.
     due: BTreeSet<(Time, u64)>,
-    /// Those no look has ended for.
-    never: BTreeSet<u64>,
     /// The works to look at once more though nothing of them changed: a look ended at what they had moved past.
     again: BTreeSet<WorkNumber>,
     /// The place of the latest change of a work a check looked at ([`Driver::works_to_look_at`]).
@@ -173,8 +168,6 @@ pub struct ItemsCache {
     levels: Box<dyn Fn() -> Arc<Levels> + Send + Sync>,
     bound: u64,
     inner: Mutex<Inner>,
-    /// Told each time a look ends.
-    looked: tokio::sync::Notify,
     /// How many summaries have been worked out.
     built: AtomicUsize,
     /// What the things for every planner were last gathered as, with what from.
@@ -214,7 +207,6 @@ impl ItemsCache {
                 entries: BTreeMap::new(),
                 by_rev: BTreeMap::new(),
                 due: BTreeSet::new(),
-                never: BTreeSet::new(),
                 again: BTreeSet::new(),
                 seen: 0,
                 outages: None,
@@ -222,7 +214,6 @@ impl ItemsCache {
                 waking: None,
                 levels: None,
             }),
-            looked: tokio::sync::Notify::new(),
             built: AtomicUsize::new(0),
             gathered: Mutex::new(None),
             gathers: AtomicUsize::new(0),
@@ -283,7 +274,7 @@ impl ItemsCache {
     /// each whose inputs changed, and starts the looks at the repositories that are due. It reads nothing but the
     /// driver and the cache, and runs on the loop. A look is marked as under way and started together, here, so that a
     /// read the page gave up after the loop ran this leaves no item marked with no look under way.
-    pub(crate) fn check(self: &Arc<Self>, driver: &Driver, now: Time, bar: Option<u64>) -> Result<Checked, Broken> {
+    pub(crate) fn check(self: &Arc<Self>, driver: &Driver, now: Time, bar: Option<u64>) -> Result<(), Broken> {
         let at_once = driver.at_once();
         let outages = Outages::of(&at_once);
         let mut inner = self.lock();
@@ -394,9 +385,6 @@ impl ItemsCache {
                 if let Some(due) = entry.due {
                     inner.due.insert((due, item));
                 }
-                if matches!(entry.looked, LastLook::Never) {
-                    inner.never.insert(item);
-                }
                 inner.entries.insert(item, entry);
             }
             let Some(entry) = inner.entries.get_mut(&item) else {
@@ -416,9 +404,6 @@ impl ItemsCache {
         }
         inner.seen = seen;
         inner.again.clear();
-        let checked = Checked {
-            never: inner.never.iter().copied().collect(),
-        };
         inner.outages = Some(outages);
         inner.levels = Some(levels);
         inner.architect_answers = architect_answers;
@@ -429,7 +414,7 @@ impl ItemsCache {
             inner.waking = Some(due);
             self.wake(due, due.0.saturating_sub(now.0));
         }
-        Ok(checked)
+        Ok(())
     }
 
     /// Tells the pages to read the items again once this many milliseconds have passed, at the time `due`, when an
@@ -493,7 +478,6 @@ impl ItemsCache {
                         inner.by_rev.insert(entry.rev, item);
                         entry.json = json;
                     }
-                    inner.never.remove(&item);
                     if moved {
                         inner.again.insert(entry.number);
                     }
@@ -504,53 +488,26 @@ impl ItemsCache {
                 // they make says the failure.
                 Err(_) => {
                     inner.by_rev.remove(&entry.rev);
-                    inner.never.remove(&item);
                     inner.again.insert(entry.number);
                     true
                 }
             };
             (changed, moved)
         };
-        self.looked.notify_waiters();
         if changed || moved {
             self.handle.items_changed();
         }
     }
 
-    /// Waits until a look has ended for each of these items.
-    pub(crate) async fn waited_for(&self, items: &[u64]) {
-        loop {
-            let notified = self.looked.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let waiting = {
-                let inner = self.lock();
-                items.iter().any(|item| {
-                    inner
-                        .entries
-                        .get(item)
-                        .is_some_and(|entry| matches!(entry.looked, LastLook::Never))
-                })
-            };
-            if !waiting {
-                return;
-            }
-            notified.await;
-        }
-    }
-
-    /// Checks the items against the driver on the loop, which starts the looks that are due, and waits for the first
-    /// look at each item that has had none.
+    /// Checks the items against the driver on the loop, which starts the looks that are due, and waits for none.
     async fn fresh(self: &Arc<Self>, bar: Option<u64>) -> Result<(), Failure> {
         let cache = self.clone();
-        let checked = (self
+        (self
             .handle
             .read_at(move |driver, now| cache.check(driver, now, bar))
             .await)
             .map_err(Failure::Refused)?
-            .map_err(Failure::Broken)?;
-        self.waited_for(&checked.never).await;
-        Ok(())
+            .map_err(Failure::Broken)
     }
 
     /// What the pages are given of the items: all of them, as a page that has read none is given them, or those that
@@ -592,8 +549,7 @@ impl ItemsCache {
         ))
     }
 
-    /// One item as the pages are given it, as the last check against the driver left it ([`ItemsCache::check`]), with no
-    /// wait for a look at a repository.
+    /// One item as the pages are given it, as the last check against the driver left it ([`ItemsCache::check`]).
     pub(crate) fn item(&self, item: u64) -> Option<Arc<Item>> {
         self.lock().entries.get(&item).map(|entry| entry.given.clone())
     }
@@ -608,10 +564,8 @@ impl ItemsCache {
         })
     }
 
-    /// The work of this item in brief, as the items give it, after the driver was checked ([`ItemsCache::check`]) and
-    /// the first look at the work, if none had ended, did.
-    pub(crate) async fn summary(&self, item: u64) -> Option<Summary> {
-        self.waited_for(&[item]).await;
+    /// The work of this item in brief, as the items give it, after the driver was checked ([`ItemsCache::check`]).
+    pub(crate) fn summary(&self, item: u64) -> Option<Summary> {
         let inner = self.lock();
         inner.entries.get(&item).map(|entry| entry.given.work.clone())
     }
@@ -627,17 +581,19 @@ fn as_worked_out(entry: &Entry) -> Item {
     item.work.pull = entry.pull.clone();
     item.work.changed = None;
     item.work.look_failed = None;
+    item.work.look_pending = false;
     item
 }
 
 /// The item as the pages are given it: as it was worked out, with the lines the last look found where it ended well,
-/// and why it could not where it failed.
+/// why it could not where it failed, and, where none has ended, that: the check that works an item out starts its first
+/// look.
 fn shown(entry: &Entry) -> Item {
     let mut item = as_worked_out(entry);
     match &entry.looked {
         LastLook::Looked { seen, .. } => item.work.saw(seen.clone()),
         LastLook::Failed { why, .. } => item.work.look_failed(why.clone()),
-        LastLook::Never => {}
+        LastLook::Never => item.work.look_pending = true,
     }
     item
 }

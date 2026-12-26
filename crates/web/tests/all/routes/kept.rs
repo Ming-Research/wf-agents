@@ -337,7 +337,6 @@ impl Page {
     /// against, and the two differ in that time alone.
     async fn is_whole(&mut self, router: &Router, handle: &service::Handle, at: &str) {
         self.read(router).await;
-        pass(50).await;
         let whole = web::interface::router(
             handle.clone(),
             levels(),
@@ -348,6 +347,13 @@ impl Page {
                 web::overseer_messages::OverseerMessages::none(),
             ),
         );
+        // A read starts the looks that are due and waits for none: the first read of a cache that has nothing starts
+        // every look. Once they ended, the page and that cache are read at one time: the second pass lets what a round
+        // does at the instant the first ends at reach the loop before either read, not between the two.
+        read(&whole, None).await;
+        pass(50).await;
+        pass(1).await;
+        self.read(router).await;
         let from_nothing = read(&whole, None).await;
         let mut wholly: BTreeMap<u64, Value> = BTreeMap::new();
         for item in from_nothing["items"].as_array().unwrap() {
@@ -885,7 +891,7 @@ fn trial_script_text() -> String {
 }
 
 // A read does not wait for what git says of a work whose lines it has: it gives them as they were, starts one look,
-// and the page is told, and given the new lines, once the look ends; a work no look has ended for is waited for.
+// and the page is told, and given the new lines, once the look ends.
 #[tokio::test(start_paused = true)]
 async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() {
     let (running, _, _, looking) = kept(trial_script(), BOUND_MS);
@@ -933,9 +939,11 @@ async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() 
     assert_eq!(found["items"][0]["work"]["changed"]["added"], 7);
 }
 
-// A work no look has ended for has no lines to give, and the read waits for the first.
+// A work no look has ended for is given at once, saying so and with no lines, on the list and on its own page; once
+// the look ends, both give the lines and no longer say it. Fails where a read waits for the look, as every read did
+// after a start for the look at every work.
 #[tokio::test(start_paused = true)]
-async fn a_read_waits_for_the_first_look_at_a_work_and_for_no_other() {
+async fn a_read_waits_for_no_look_and_says_which_has_not_ended() {
     let (running, _, _, looking) = kept(trial_script(), BOUND_MS);
     let router = &running.router;
     looking.waits.store(true, Ordering::SeqCst);
@@ -943,13 +951,23 @@ async fn a_read_waits_for_the_first_look_at_a_work_and_for_no_other() {
         add_item(router, &item("First", json!([]), "trial")).await.0,
         StatusCode::OK
     );
-    let waiting = tokio::time::timeout(Duration::from_secs(5), read(router, None)).await;
-    assert!(waiting.is_err(), "the read waits for the first look");
+    let looked = |work: &Value| (work["changed"]["added"].clone(), work["lookPending"].clone());
+    let held = tokio::time::timeout(Duration::from_secs(5), read(router, None))
+        .await
+        .expect("the read does not wait for the look");
+    assert_eq!(looked(&held["items"][1]["work"]), (Value::Null, json!(true)));
+    let page = tokio::time::timeout(Duration::from_secs(5), get_json(router, "/api/v1/works/2"))
+        .await
+        .expect("the work's page does not wait for the look");
+    assert_eq!(looked(&page["summary"]), (Value::Null, json!(true)));
     // The home's work and the item's each wait for a first look.
     looking.let_end.add_permits(2);
     pass(100).await;
-    let read = read(router, None).await;
-    assert_eq!(read["items"][1]["work"]["changed"]["added"], 3);
+    let after = read(router, Some(&cursor(&held))).await;
+    assert_eq!(numbers(&after), vec![1, 2]);
+    assert_eq!(looked(&after["items"][1]["work"]), (json!(3), Value::Null));
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(looked(&page["summary"]), (json!(3), Value::Null));
 }
 
 // A look that could not be made gives no lines, from the read on that follows it, and not those of what the work was:

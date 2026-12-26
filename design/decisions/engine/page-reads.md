@@ -86,3 +86,9 @@ Which versions are a cell's replies, which are the messages of its words and whi
 ### decision whether-a-message-is-read-is-read-from-what-bears-on-it
 Whether the owner has read a message reads its latest mark and the owner's latest words to its cell from the records' index, and what is new reads the card and replies the driver keeps.
 - replaced: Reading every mark and every later write of a reply's block for each message, and every version of the card's blocks and every reply for what is new, was on main; the owner changed it, because these are read at each change, and the work of a project's root never ends.
+
+### decision no-read-of-the-items-waits-for-what-a-work-changed
+What a work changed is held in memory alone, worked out again after a start once the engine has written the repository's commit-graph; no read of the items waits for it.
+- replaced: Each read of the items waiting for every item's first look was on main; the architect changed it for the owner, because after a restart the items page then answered nothing for about 8 minutes (data: `research/restart-looks-measured.md`).
+- rejected: an agent proposed keeping each work's change size in the database; the architect rejected it for the owner, because it is a new kind of data kept for good, which later changes of the computation must handle, to save about half a minute of git after a start.
+- rejected: an agent proposed leaving the project's repository unwritten and only keeping the results in the database; the architect rejected it for the owner, because the slow walk would stay and grow slower as main grows.

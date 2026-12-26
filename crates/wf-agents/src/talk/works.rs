@@ -712,6 +712,7 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
             "Pull request: {}.",
             match &summary.pull {
                 Some(pull) => format!("{}, {}", pull.number, pull.url),
+                None if summary.look_pending => "not known yet, the engine is still looking".to_string(),
                 None => "none".to_string(),
             }
         ),

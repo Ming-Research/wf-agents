@@ -3325,8 +3325,8 @@ function TalkBox({ address, offered, after, say, sent, quote, unquote, box }: {
 /// What the work changed, file by file, as git in its project's repository says: each file's path, and its lines added
 /// and removed or that it is binary; a press on a file's path opens its diff, drawn as a diff in a passage is. Read
 /// while the tab shows it, and again each time the work's count of what it changed changes, what was read standing
-/// meanwhile; nothing where the work has nothing to tell, as before its branch is made, and, where git could not say,
-/// the reason, in the look of a refusal.
+/// meanwhile; nothing where the work has nothing to tell, as before its branch is made; that git is still being read
+/// where the engine's first look has not ended; and, where git could not say, the reason, in the look of a refusal.
 function Changes({ w, reader }: { w: Summary; reader: Reader }) {
   // default: a work with no change counts says none.
   const changed = w.changed ?? null;
@@ -3346,6 +3346,9 @@ function Changes({ w, reader }: { w: Summary; reader: Reader }) {
   }, [reader, of]);
   if (w.lookFailed != null) {
     return <p className="failed small">{ITEM_WINDOW_WORDS.gitUnreadable(w.lookFailed)}</p>;
+  }
+  if (w.lookPending === true) {
+    return <p className="muted small">{ITEM_WINDOW_WORDS.gitPending}</p>;
   }
   if (changed === null) return null;
   return (

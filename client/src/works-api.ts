@@ -503,6 +503,9 @@ export interface Summary {
   /// Why git could not say what the work changed, where the engine's last look at its repository failed; none where the
   /// look ended well, or none has ended. Absent from made-up data, as none.
   lookFailed?: string | null;
+  /// Whether the engine's first look at the work's repository has not ended, so that `changed`, and a `pull` the look
+  /// would name, are not known yet rather than none. Absent once it has ended, and from made-up data.
+  lookPending?: boolean;
   /// Of a work whose flow never ends, as a project's architect's: what it spent over the last 24 hours, against what it
   /// usually spends in 24 hours, which the project's root card shows. Absent of any other work, which its budget holds.
   lately?: Lately | null;

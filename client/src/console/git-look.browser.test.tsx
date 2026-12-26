@@ -27,10 +27,11 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/// The window of an item whose look at git failed, or did not, drawn as the console draws it, on its Work tab.
-function draw(lookFailed: string | null): HTMLElement {
+/// The window of an item whose look at git failed, or did not, or has not ended, drawn as the console draws it, on its
+/// Work tab.
+function draw(lookFailed: string | null, lookPending = false): HTMLElement {
   const i = fixtureItems().items.find((x) => x.number === 2) as Item;
-  const item: Item = { ...i, work: { ...i.work, changed: null, lookFailed } };
+  const item: Item = { ...i, work: { ...i.work, changed: null, lookFailed, lookPending } };
   const page: WorkPage = {
     summary: item.work,
     title: item.title,
@@ -95,5 +96,18 @@ describe("the item window's account of what a work changed, where the look at gi
     unmount?.();
     document.body.innerHTML = '';
     expect(refusals(draw(null))).toEqual([]);
+  });
+
+  // Fails where a look not ended leaves the window with no word of it, as a work that changed nothing, and where a
+  // work that changed nothing is said to be still read.
+  it('says that git is still being read, seen in the window, while the first look has not ended, and not after', () => {
+    const pending = (host: HTMLElement) =>
+      [...host.querySelectorAll<HTMLElement>('p.muted.small')].filter(
+        (p) => p.textContent === 'Still reading from git what this work changed',
+      );
+    expect(pending(draw(null, true)).map((line) => line.getBoundingClientRect().height > 0)).toEqual([true]);
+    unmount?.();
+    document.body.innerHTML = '';
+    expect(pending(draw(null))).toEqual([]);
   });
 });

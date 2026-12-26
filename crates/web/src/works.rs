@@ -621,7 +621,8 @@ pub struct Summary {
     pub pull: Option<Pull>,
     /// What it changed: the files touched and the lines added and removed between where its branch left main and its
     /// latest head the engine looked at, as git in the project's repository says ([`Summary::saw`]). None where nothing
-    /// of it is there to tell, as before its branch is made, and where git could not say, which `look_failed` says.
+    /// of it is there to tell, as before its branch is made, where git could not say, which `look_failed` says, and
+    /// while it is not known yet, which `look_pending` says.
     #[serde(default)]
     pub changed: Option<Diffstat>,
     /// Why git could not say what the work changed, where the engine's last look at its repository failed: none where
@@ -629,6 +630,10 @@ pub struct Summary {
     /// says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_failed: Option<String>,
+    /// Whether the engine's first look at the work's repository has not ended, so that `changed`, and a `pull` the look
+    /// would name, are not known yet rather than none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub look_pending: bool,
     /// Of a work whose flow never ends, as a project's architect's: what it spent over the last 24 hours, against what
     /// it usually spends in 24 hours ([`Driver::spent_lately`]), which the project's root card shows. None of any other
     /// work, which its budget holds instead.
@@ -4245,6 +4250,7 @@ impl Summary {
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
             look_failed: None,
+            look_pending: false,
             unreadable: end.is_some() && tally.first_unreadable().is_some(),
             lately: driver.spent_lately(number, when).map(|lately| Lately::of(&lately)),
         })
@@ -4301,6 +4307,7 @@ impl Summary {
             pull: own_pull(work),
             changed: None,
             look_failed: None,
+            look_pending: false,
             lately: None,
         }
     }

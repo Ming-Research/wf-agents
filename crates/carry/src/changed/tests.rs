@@ -38,6 +38,36 @@ fn files(changes: &Changes) -> Vec<(&str, u64, u64, bool)> {
         .collect()
 }
 
+// The walks of a look open every commit the repository's commit-graph does not hold, so the first look writes it, over
+// every reference. Fails where a look leaves the repository with no graph.
+#[tokio::test]
+async fn the_first_look_writes_the_repository_s_commit_graph() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    let chain = r.join(".git/objects/info/commit-graphs/commit-graph-chain");
+    assert!(!chain.exists(), "no graph before a look");
+    looked(&Known::default(), &repo, &place).await;
+    assert!(chain.exists(), "the look wrote no commit-graph");
+    run(r, &["commit-graph", "verify"]);
+}
+
+// A graph that cannot be written leaves the looks as they were: the same numbers, more slowly.
+#[tokio::test]
+async fn a_look_gives_its_numbers_where_the_commit_graph_cannot_be_written() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    // A file where git would make the directory of the graph.
+    std::fs::write(r.join(".git/objects/info/commit-graphs"), "in the way\n").unwrap();
+    let stat = Diffstat {
+        files: 1,
+        added: 1,
+        removed: 0,
+    };
+    assert_eq!(looked(&Known::default(), &repo, &place).await, Some(stat));
+}
+
 #[tokio::test]
 async fn a_work_changed_what_its_head_holds_over_where_its_branch_left_main() {
     let (repo, place) = started().await;
@@ -641,9 +671,10 @@ async fn a_filter_the_configuration_names_is_not_run_by_a_look() {
 }
 
 // How often a look at what a work changed starts git, which the page asks for once for each new record of a work: the
-// first look at a head reads the head, works out where the branch left main and what the head changed; a look at the
+// first look of the process writes the repository's commit-graph, once, with the one start that changes it; the first
+// look at a head reads the head, works out where the branch left main and what the head changed; a look at the
 // same head again reads only the head. What the worktree holds, committed or not, adds no start, and the list of files
-// after a look starts none. Before, the first look started git 8 times and one at the same head 5.
+// after a look starts none. Before, the first look read with git 8 times and one at the same head 5.
 #[tokio::test]
 async fn the_look_at_what_a_work_changed_starts_git_this_often() {
     let (repo, place) = started().await;
@@ -654,7 +685,7 @@ async fn the_look_at_what_a_work_changed_starts_git_this_often() {
     let (first, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     first.expect("the work is looked at");
-    crate::git::tests::starts::made(&starts, &[("git read", 4)]);
+    crate::git::tests::starts::made(&starts, &[("git change", 1), ("git read", 4)]);
     let (again, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     again.expect("the work is looked at again");
@@ -666,10 +697,10 @@ async fn the_look_at_what_a_work_changed_starts_git_this_often() {
 }
 
 // Where main moved on after the work's branch left it, the base takes two starts of git, the look for the head's landing
-// and the query of the commits of main it holds: with the head's and the numbers' starts, a first look starts git four
-// times.
+// and the query of the commits of main it holds: with the head's and the numbers' starts, a first look reads with git
+// four times, after the process's one write of the commit-graph.
 #[tokio::test]
-async fn the_look_at_a_work_main_moved_on_from_starts_git_four_times() {
+async fn the_look_at_a_work_main_moved_on_from_reads_with_git_four_times() {
     let (repo, place) = started().await;
     commit(&place.dir, "farewell.txt", "Bye.\n");
     commit(&repo.project.repo, "elsewhere.txt", "Not the work's.\n");
@@ -677,5 +708,5 @@ async fn the_look_at_a_work_main_moved_on_from_starts_git_four_times() {
     let (first, starts) =
         crate::git::tests::starts::counted(&repo, known.stat(&repo.project, MAIN, (WORK, &place))).await;
     first.expect("the work is looked at");
-    crate::git::tests::starts::made(&starts, &[("git read", 4)]);
+    crate::git::tests::starts::made(&starts, &[("git change", 1), ("git read", 4)]);
 }
