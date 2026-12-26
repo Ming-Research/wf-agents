@@ -158,8 +158,10 @@ got in the way and what would have helped.
 
 ## 5. Dependencies
 
-- Depend on needed results, including studies. When splitting work, check for known interface breaks. Shared code,
-  preferred order and busy resources alone create no dependency.
+- Depend only on a result, a study's included, without which no step of the work can be done. Where research, a plan or
+  a part can go on, or the result stands checked on another work's branch, the work starts, building on that branch; the
+  dependency is added only as it is to merge. When splitting work, check for known interface breaks. Shared code, the
+  order of merges, preferred order, possible rework and busy resources alone create no dependency.
 - Put any unfinished work a finished item needs in a new item.
 - Add a dependency found midway so the work waits where it stands until the dependency ends. Once
   the merge is under way, put work that needs an unfinished dependency in a new item.
@@ -260,8 +262,8 @@ got in the way and what would have helped.
   write in `policy_change` what should change and why.
 - Work to be done each time something happens is written in the deliver item it belongs to, and an item is made each
   time it happens.
-- Two works that cannot run side by side, as two whose changes would touch the same code, are not joined for it: the
-  later one depends on the earlier, and its background says why.
+- Two works whose changes would touch the same code are not joined for it, and neither waits to start: the later one
+  builds on the earlier one's branch and merges after it, and its background says why.
 - Apart from a class that waits for now, an item not to start yet is put on hold, its reason and its background saying
   what it waits for, something whose coming can be seen: the owner's word or the overseer's answer. Where it waits for
   items to merge, it depends on them and needs no hold. Where it waits for the owner's word, ask the owner in its talk
