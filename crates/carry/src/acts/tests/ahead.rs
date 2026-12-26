@@ -289,7 +289,7 @@ async fn a_check_waits_only_for_a_run_of_what_it_checks_and_cancels_the_others()
         super::ahead::follow(
             &host,
             &repo.project,
-            &Mutex::new(()),
+            (&Mutex::new(()), &repo.place(WorkNumber(2))),
             (&commits, &main),
             std::slice::from_ref(&of),
             &mut stop,
@@ -412,28 +412,63 @@ async fn the_check_of_a_lot_cancels_an_early_run_of_something_else() {
     checks_a_lot_with_an_early_run(false).await;
 }
 
+// A branch that took main in since the early run started holds the work it ran: the check waits for it. One that got a
+// commit of the work's own does not. Fails where the run is cancelled for the merge, or waited for despite the commit.
+#[tokio::test]
+async fn the_check_takes_the_early_run_of_a_branch_that_took_main_in_since() {
+    checks_a_branch_that_took_main_in(true).await;
+}
+
+#[tokio::test]
+async fn the_check_cancels_the_early_run_of_a_branch_with_a_commit_since() {
+    checks_a_branch_that_took_main_in(false).await;
+}
+
+async fn checks_a_branch_that_took_main_in(applies: bool) {
+    let repo = Repo::new("true");
+    let (places, _) = started(&repo, &[(1, "a.txt", "a\n")]).await;
+    let heads = tips(&places);
+    let main = commit(&repo.project.repo, "c.txt", "x\n");
+    run(
+        &places[0].dir,
+        &["merge", "-q", "--no-ff", "-m", "Take main in", "main"],
+    );
+    if !applies {
+        commit(&places[0].dir, "d.txt", "x\n");
+    }
+    checks_after_an_early_run(&repo, &main, &heads, tree(&repo, &main), applies).await;
+}
+
+fn tips(places: &[git::Place]) -> Vec<String> {
+    (places.iter())
+        .map(|place| run(&place.dir, &["rev-parse", "HEAD"]))
+        .collect()
+}
+
 async fn checks_a_lot_with_an_early_run(applies: bool) {
     let repo = Repo::new("true");
     let (places, main) = started(&repo, &[(1, "a.txt", "a\n"), (2, "b.txt", "b\n")]).await;
-    let heads: Vec<String> = (places.iter())
-        .map(|place| run(&place.dir, &["rev-parse", "HEAD"]))
-        .collect();
-    let words = super::words().ahead.expect("the words of the act");
-    let works = [1, 2].map(|n| {
-        let work = format!("W{n}");
-        flow::agents::fill(&words.work, &[("work", &work), ("head", &heads[n - 1])])
-    });
     let base = if applies {
         tree(&repo, &main)
     } else {
         "another".to_string()
     };
+    checks_after_an_early_run(&repo, &main, &tips(&places), base, applies).await;
+}
+
+/// Checks the works at `heads` on `main`, one alone or the lot of the works 1 and 2, work 1 bringing an early run of them
+/// on the tree `base`, and holds that the run is waited for, or cancelled, as `applies` says.
+async fn checks_after_an_early_run(repo: &Repo, main: &str, heads: &[String], base: String, applies: bool) {
+    let words = super::words().ahead.expect("the words of the act");
+    let works: Vec<String> = (heads.iter().enumerate())
+        .map(|(n, head)| flow::agents::fill(&words.work, &[("work", &format!("W{}", n + 1)), ("head", head)]))
+        .collect();
     let runs = flow::agents::fill(&words.run, &[("workflow", "proof.yml"), ("call", "early-call")]);
     let brought = flow::agents::fill(
         &words.started,
         &[("works", &works.join(&words.between)), ("base", &base), ("runs", &runs)],
     );
-    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let acts = acts(repo, Fake::new(main).judges(Ok(Some(Verdict::default()))));
     let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
     let answering = tokio::spawn(async move {
         while let Some(message) = said.recv().await {
@@ -448,12 +483,19 @@ async fn checks_a_lot_with_an_early_run(applies: bool) {
         let mut stop = Stop::never().hosting(reply.hosting());
         acts.inner.act(&round, &reply.teller(), &mut stop).await
     };
-    let (first, last) = tokio::join!(
-        checked(check_round(1, &heads[0], Some(&brought))),
-        checked(check_round(2, &heads[1], None)),
-    );
-    first.expect("the first work is checked");
-    last.expect("the last work is checked");
+    let mut first = check_round(1, &heads[0], Some(&brought));
+    match heads.get(1) {
+        Some(second) => {
+            let (first, last) = tokio::join!(checked(first), checked(check_round(2, second, None)));
+            first.expect("the first work is checked");
+            last.expect("the last work is checked");
+        }
+        None => {
+            let alone = "Checked and merged together, in this order: W1.";
+            write_outside(Arc::make_mut(&mut first.kept), "lot", alone);
+            checked(first).await.expect("the work is checked");
+        }
+    }
     answering.abort();
     let call = applies.then(|| "early-call".to_string());
     assert_eq!(acts.inner.host.followed(), [call], "{applies}");

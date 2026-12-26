@@ -88,6 +88,24 @@ async fn under(dir: &Path, commit: &str, of: &str) -> Result<bool, String> {
     }
 }
 
+/// Whether `tip` is `head` with nothing on top of it but merges that bring only main's code ([`brings_only_mains`]):
+/// a branch now at `tip` then holds the work `head` holds. A commit of main is walked through too, as the tip of a
+/// branch that has landed is one; the walk ends where `head` is no longer under the commit, so that it does not go on
+/// down main's own history. Where the two are one commit, git is not started.
+pub(crate) async fn only_mains_above(dir: &Path, main: &str, head: &str, tip: &str) -> Result<bool, String> {
+    let mut at = tip.to_string();
+    while at != head {
+        if !under(dir, head, &at).await? {
+            return Ok(false);
+        }
+        match brings_only_mains(dir, main, &at).await? {
+            Some(side) => at = side,
+            None => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 /// The parent on the work's side of the commit, where the commit is a merge that brings only main's code: it has two
 /// parents, one of them on main, and its tree is the one git makes of a clean merge of the two with the attributes of
 /// the parent on main; the other parent is the work's side, the first where the second is on main. None where the

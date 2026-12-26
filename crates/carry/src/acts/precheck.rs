@@ -16,7 +16,7 @@ use store::WorkNumber;
 use tokio::sync::{Mutex, watch};
 use work::{Handed, Said};
 
-use super::ahead::{Making, commit_on};
+use super::ahead::{Asked, Making, commit_on};
 use super::{Checked, Done, Gate, Inner, Lotted, ReadsMain, check, lot, prose};
 use crate::git;
 use crate::held::Stop;
@@ -98,7 +98,7 @@ impl<H: Host> Inner<H> {
             .ok_or("the work's records hold no time for what asks for the run")?;
         // The commits are made on the head of main the ask names, which the check that may follow this run makes them on
         // again. The read fetches it.
-        host.main().await?;
+        let latest = host.main().await?;
         let making = Making {
             round,
             not_merging: &words.not_merging,
@@ -112,13 +112,15 @@ impl<H: Host> Inner<H> {
         let mut entries: Vec<LotEntry> = Vec::new();
         let works = asked.base.iter().cloned().chain([(round.work, asked.head.clone())]);
         for (number, head) in works {
-            let entry = match self.commit_ahead(&making, number, &before).await? {
+            let of = Asked {
+                head: &head,
+                main: &latest,
+                moved: &words.moved,
+            };
+            let entry = match self.commit_ahead(&making, number, Some(of), &before).await? {
                 Ok(entry) => entry,
                 Err(why) => return Ok(Some(Judged::none(why.why))),
             };
-            if entry.head != head {
-                return Ok(Some(Judged::none(fill(&words.moved, &[("work", &number.to_string())]))));
-            }
             before.clone_from(&entry.commit);
             entries.push(entry);
         }

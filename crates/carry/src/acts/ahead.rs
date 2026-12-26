@@ -95,12 +95,13 @@ fn read(words: &AheadWords, content: &str) -> Option<Early> {
 }
 
 /// Has the round's verdict on these commits, made on main at `main`, wait for the early run that is of them: one made on
-/// the tree of `main`, of works the commits begin with, each at the head its commit was made of. Every other early run
-/// these works brought is of what is checked no more, and is cancelled where it goes on.
+/// the tree of `main`, of works the commits begin with, each at the head its commit was made of, or with nothing but
+/// merges of main's code on top of it since ([`same_work`]). Every other early run these works brought is of what is
+/// checked no more, and is cancelled where it goes on.
 pub(super) async fn follow(
     host: &impl Host,
     project: &Project,
-    repository: &Mutex<()>,
+    (repository, place): (&Mutex<()>, &git::Place),
     (commits, main): (&[LotEntry], &str),
     early: &[Early],
     stop: &mut Stop,
@@ -114,10 +115,12 @@ pub(super) async fn follow(
     };
     let mut follows = Vec::new();
     for early in early {
-        let of_these = early.base == tree
-            && early.works.len() <= commits.len()
-            && (early.works.iter().zip(commits))
-                .all(|((work, head), commit)| work.0 == commit.work && *head == commit.head);
+        let mut of_these = early.base == tree && early.works.len() <= commits.len();
+        for ((work, head), commit) in early.works.iter().zip(commits) {
+            of_these = of_these
+                && work.0 == commit.work
+                && same_work(project, (repository, place), main, (head, &commit.head)).await;
+        }
         if of_these && follows.is_empty() {
             follows.clone_from(&early.runs);
         } else if !of_these && let Err(why) = host.cancel_ahead(&early.runs, false, stop).await {
@@ -126,6 +129,38 @@ pub(super) async fn follow(
     }
     stop.set_follows(follows);
     Ok(())
+}
+
+/// Whether the branch now at `tip` holds the work it held at `head` ([`crate::head::only_mains_above`]), main being at
+/// `main`. Where it cannot be read, it is not known to: the early run is then taken for one of something else.
+async fn same_work(
+    project: &Project,
+    (repository, place): (&Mutex<()>, &git::Place),
+    main: &str,
+    (head, tip): (&str, &str),
+) -> bool {
+    if head == tip {
+        return true;
+    }
+    let read = async {
+        let _held = repository.lock().await;
+        git::configuration(project, place).await?;
+        crate::head::only_mains_above(&project.repo, main, head, tip).await
+    };
+    // default: a branch that cannot be read is not known to hold the work, and its early run only saves time
+    read.await.unwrap_or_else(|why| {
+        engine_log::say!("whether {tip} holds only main's code above {head} was not read: {why}");
+        false
+    })
+}
+
+/// The head a check before a work's turn was asked of, which the work's commit is made of.
+pub(super) struct Asked<'a> {
+    pub(super) head: &'a str,
+    /// Main's head as last read, which a branch may have taken in since the ask.
+    pub(super) main: &'a str,
+    /// What is said where the branch no longer holds the work asked of, `{work}` the work's number.
+    pub(super) moved: &'a str,
 }
 
 /// What every commit of an early run is made with.
@@ -212,12 +247,12 @@ impl<H: Host> Inner<H> {
         };
         let mut before = making.main.clone();
         for number in &asked.turn {
-            before = self.commit_ahead(&making, *number, &before).await??.commit;
+            before = self.commit_ahead(&making, *number, None, &before).await??.commit;
         }
         let base = before.clone();
         let mut entries: Vec<LotEntry> = Vec::new();
         for number in &asked.next {
-            match self.commit_ahead(&making, *number, &before).await? {
+            match self.commit_ahead(&making, *number, None, &before).await? {
                 Ok(entry) => {
                     before.clone_from(&entry.commit);
                     entries.push(entry);
@@ -254,12 +289,15 @@ impl<H: Host> Inner<H> {
         Ok((early, started.failed))
     }
 
-    /// The commit of one work on `before`, as its check would make it, in words of its own; the inner error says why
-    /// this work's commit is not to be run: it does not merge, or changes a protected file the owner has not let merge.
+    /// The commit of one work on `before`, as its check would make it, in words of its own: of the head of its branch, or,
+    /// given what was `asked`, of that head, where the branch holds nothing above it but merges of main's code. The inner
+    /// error says why this work's commit is not to be run: its branch holds another work than asked, it does not merge,
+    /// or it changes a protected file the owner has not let merge.
     pub(super) async fn commit_ahead(
         &self,
         making: &Making<'_>,
         number: WorkNumber,
+        asked: Option<Asked<'_>>,
         before: &str,
     ) -> Result<Result<LotEntry, Failed>, Failed> {
         let project = &self.project;
@@ -269,9 +307,18 @@ impl<H: Host> Inner<H> {
         git::worktree(&place)?;
         let _held = self.repository.lock().await;
         git::configuration(project, &place).await?;
-        let head = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
+        let tip = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
         let named = number.to_string();
         let left = |why: &str| Ok(Err(Failed::from(fill(why, &[(WORK, &named)]))));
+        let head = match asked {
+            Some(asked) => {
+                if !crate::head::only_mains_above(&project.repo, asked.main, asked.head, &tip).await? {
+                    return left(asked.moved);
+                }
+                asked.head.to_string()
+            }
+            None => tip,
+        };
         // default: the inner error is a conflict with main, said as not merging
         let Ok(on_main) = merged_tree(project, &making.main, &head, &self.words.check).await? else {
             return left(making.not_merging);

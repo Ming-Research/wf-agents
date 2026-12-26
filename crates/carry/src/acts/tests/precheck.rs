@@ -258,6 +258,71 @@ async fn a_pass_a_failure_of_main_and_a_moved_head_send_nothing_back() {
     assert_eq!(acts.inner.host.asked(), [Asked::Main]);
 }
 
+// A commit of the work's own since the ask, under a merge of main, moves the head: nothing is judged. Fails where the run
+// gives a verdict.
+#[tokio::test]
+async fn a_commit_of_the_works_own_under_a_merge_of_main_gives_no_verdict() {
+    gives_no_verdict_after(|place| {
+        commit(&place.dir, "d.txt", "x\n");
+        take_main_in(place);
+    })
+    .await;
+}
+
+// So does a merge of main amended to hold a change of its own.
+#[tokio::test]
+async fn a_merge_of_main_amended_with_a_change_gives_no_verdict() {
+    gives_no_verdict_after(|place| {
+        take_main_in(place);
+        std::fs::write(place.dir.join("d.txt"), "x\n").expect("the file is written");
+        run(&place.dir, &["add", "d.txt"]);
+        run(&place.dir, &["commit", "-q", "--amend", "--no-edit"]);
+    })
+    .await;
+}
+
+/// Holds that a run of work 2 asked before `change` was made to its branch, main having moved, judges nothing.
+async fn gives_no_verdict_after(change: impl Fn(&git::Place)) {
+    let repo = Repo::new("true");
+    let (heads, _) = started(&repo).await;
+    let main = commit(&repo.project.repo, "c.txt", "x\n");
+    change(&repo.place(WorkNumber(2)));
+    let acts = acts(&repo, Fake::new(&main));
+    let handed = carried(&acts, &repo, &round(&asked_of(&heads, &main), None)).await;
+    assert_eq!(said(&handed), [("precheck_run", Some("none"))], "{handed:?}");
+    assert!(handed[0].2.contains("head of W2 has moved"), "{handed:?}");
+    assert_eq!(acts.inner.host.asked(), [Asked::Main]);
+}
+
+// A work beneath that landed on main after the ask, its worktree still there, its tip so on main, is judged all the
+// same. Fails where the run gives no verdict.
+#[tokio::test]
+async fn a_work_beneath_that_landed_since_the_ask_is_still_judged() {
+    judges_after_the_work_beneath_landed(false).await;
+}
+
+#[tokio::test]
+async fn a_work_beneath_that_took_main_in_and_landed_since_the_ask_is_still_judged() {
+    judges_after_the_work_beneath_landed(true).await;
+}
+
+async fn judges_after_the_work_beneath_landed(took_main_in: bool) {
+    let repo = Repo::new("true");
+    let (heads, main) = started(&repo).await;
+    if took_main_in {
+        main_taken_in(&repo, &[1]);
+    }
+    let place = repo.place(WorkNumber(1));
+    run(
+        &repo.project.repo,
+        &["merge", "-q", "--no-ff", "-m", "Land W1", &place.branch],
+    );
+    let landed = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&landed).judges(Ok(Some(Verdict::default()))));
+    let handed = carried(&acts, &repo, &round(&asked_of(&heads, &main), None)).await;
+    assert_eq!(said(&handed), [("precheck_run", Some("green"))], "{handed:?}");
+}
+
 // Asked to send the work back, the act judges nothing and says in the check what the run found; asked nothing, it hands
 // in nothing.
 #[tokio::test]
@@ -325,6 +390,48 @@ async fn the_commits_judged_before_a_turn_have_the_trees_the_check_lands() {
     assert_eq!(judged, landed.map(|commit| tree(&commit)));
 }
 
+/// Main moved by a file of its own, and merged into the branch of each of these works, as the engine does as a run of
+/// an agent starts; gives main's head.
+fn main_taken_in(repo: &Repo, works: &[u64]) -> String {
+    let main = commit(&repo.project.repo, "c.txt", "x\n");
+    for &n in works {
+        take_main_in(&repo.place(WorkNumber(n)));
+    }
+    main
+}
+
+fn take_main_in(place: &git::Place) {
+    run(&place.dir, &["merge", "-q", "--no-ff", "-m", "Take main in", "main"]);
+}
+
+// A merge of main on top of a branch is no change of the work: the run judges the works at the heads asked, in commits
+// with the trees the check of their branches makes, each the merge of the branch onto the commit before it. Fails where
+// the run gives no verdict, or a head or a tree differs.
+#[tokio::test]
+async fn a_merge_of_main_on_top_of_the_branches_is_no_move_of_their_heads() {
+    let repo = Repo::new("true");
+    let (heads, _) = started(&repo).await;
+    let main = main_taken_in(&repo, &[1, 2]);
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let handed = carried(&acts, &repo, &round(&asked_of(&heads, &main), None)).await;
+    assert_eq!(said(&handed), [("precheck_run", Some("green"))], "{handed:?}");
+    let judged = &acts.inner.host.manifests()[0].1;
+    let of: Vec<&str> = judged.iter().map(|entry| entry.head.as_str()).collect();
+    assert_eq!(of, [heads[0].as_str(), heads[1].as_str()]);
+    let mut before = main;
+    for entry in judged {
+        let branch = repo.place(WorkNumber(entry.work)).branch;
+        assert_eq!(
+            run(
+                &repo.project.repo,
+                &["rev-parse", &format!("{}^{{tree}}", entry.commit)]
+            ),
+            run(&repo.project.repo, &["merge-tree", "--write-tree", &before, &branch]),
+        );
+        before.clone_from(&entry.commit);
+    }
+}
+
 /// The commit a run before the turn of work 2 on work 1 judges, its ask written at `AT`.
 async fn judged_before_turn(repo: &Repo, heads: &[String], main: &str) -> String {
     let acts = acts(repo, Fake::new(main).judges(Ok(Some(Verdict::default()))));
@@ -361,12 +468,24 @@ fn following(heads: &[String], main: &str) -> Round {
 async fn a_followed_run_judges_the_commits_of_the_run_before_the_turn() {
     let repo = Repo::new("true");
     let (heads, main) = started(&repo).await;
-    let judged = judged_before_turn(&repo, &heads, &main).await;
+    follows_the_commits(&repo, &heads, &main).await;
+}
+
+#[tokio::test]
+async fn a_followed_run_judges_the_same_commits_of_branches_that_took_main_in() {
+    let repo = Repo::new("true");
+    let (heads, _) = started(&repo).await;
+    let main = main_taken_in(&repo, &[1, 2]);
+    follows_the_commits(&repo, &heads, &main).await;
+}
+
+async fn follows_the_commits(repo: &Repo, heads: &[String], main: &str) {
+    let judged = judged_before_turn(repo, heads, main).await;
     let acts = acts(
-        &repo,
-        Fake::new(&main).judges(Ok(Some(verdict(Some("the proof failed"), None)))),
+        repo,
+        Fake::new(main).judges(Ok(Some(verdict(Some("the proof failed"), None)))),
     );
-    let round = following(&heads, &main);
+    let round = following(heads, main);
     let followed = super::precheck::followed(&round)
         .expect("read")
         .expect("the run is followed");

@@ -1822,7 +1822,15 @@ pub(crate) async fn check(
         None => {
             let early: Vec<_> = early.into_iter().collect();
             let commits = std::slice::from_ref(&entry);
-            ahead::follow(host, project, repository, (commits, &checked.main), &early, stop).await?;
+            ahead::follow(
+                host,
+                project,
+                (repository, place),
+                (commits, &checked.main),
+                &early,
+                stop,
+            )
+            .await?;
             let judged = lot_verdict(
                 host,
                 branch,
@@ -1839,7 +1847,15 @@ pub(crate) async fn check(
             if lot.last() {
                 let entries: Vec<_> = lot.gather.read(|shared| shared.entries.values().cloned().collect());
                 let early: Vec<_> = lot.gather.read(|shared| shared.early.values().cloned().collect());
-                ahead::follow(host, project, repository, (&entries, &checked.main), &early, stop).await?;
+                ahead::follow(
+                    host,
+                    project,
+                    (repository, place),
+                    (&entries, &checked.main),
+                    &early,
+                    stop,
+                )
+                .await?;
                 let judged = lot_verdict(host, branch, &entries, &checked.main, (asking, repository), stop).await?;
                 if let Some(judged) = &judged {
                     lot.gather.set(|shared| {
