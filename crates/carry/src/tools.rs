@@ -1023,6 +1023,220 @@ pub(crate) mod tests {
         )
     }
 
+    pub(crate) const MIXED_REQUEST: &str =
+        r#"{"checks":["lint","all-rust-tests"],"tests":["tests::red","tests::green"],"workflows":["report.yml"]}"#;
+    pub(crate) const CHECK_CONCLUSION: &str = "1 of the 2 checks passed";
+    pub(crate) const WORKFLOW_REPORT: &str = "error: Example.lean:102:66: Application type mismatch";
+    pub(crate) const OMITTED_CHECK_DETAIL: &str = "the middle of the ordinary check output";
+
+    pub(crate) fn mixed_result(tool: &Tool) -> (String, String) {
+        let result = tool.result.as_ref().unwrap();
+        let output = |text: &str| fill(&result.output, &[("said", &flow::system::fenced(text))]);
+        let padding = "Ordinary check detail with the entire line available in the saved output.\n".repeat(140);
+        let detail = format!("{padding}{OMITTED_CHECK_DETAIL}\n{padding}");
+        let ordinary = format!(
+            "The fast workflow ran on the commit abc (https://github.example/actions/runs/41): {CHECK_CONCLUSION}.\n\n{}\n- all-rust-tests: passed\n\n\
+             The tests that did not pass:\n- tests::red: failed\n\nThe tests that passed:\n- tests::green: passed",
+            (0..6)
+                .map(|i| format!("- lint part {i}: failed (failure)\n{}", output(&detail)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let workflow = format!(
+            "The workflow report.yml ran on the commit abc (https://github.example/actions/runs/42): GitHub reports success.\n\
+             - report: passed\n  The step that began with the line Run ./report printed:\n{}\n\
+             - check-ref: passed\n  Its steps:\n    - Run actions/checkout@v7: passed in 2 s",
+            output(&format!("Running Lean\n{WORKFLOW_REPORT}"))
+        );
+        (ordinary, workflow)
+    }
+
+    #[tokio::test]
+    async fn a_long_ordinary_check_result_leaves_room_for_a_named_workflow_report() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut tools = bounded();
+        tools.get_mut(RUN_TESTS).unwrap().given.as_mut().unwrap().bound = 20_000;
+        let (ordinary, workflow) = mixed_result(&tools[RUN_TESTS]);
+        let result = format!("{ordinary}\n\n{workflow}");
+        let call = HaltId(1);
+        let mut work = work::Work::default();
+        work.results.insert(call, result.clone().into());
+        work.halts.insert(
+            call,
+            work::Halt::Asked(work::Ask::Tool {
+                name: RUN_TESTS.into(),
+                input: MIXED_REQUEST.into(),
+            }),
+        );
+        let shown = given(&work, &tools, &results_words(), temp.path(), [call]);
+        let shown = &shown[&call].full;
+        assert!(shown.contains(CHECK_CONCLUSION));
+        assert!(
+            shown.contains(WORKFLOW_REPORT),
+            "the ordinary output hid the diagnostic after the progress line"
+        );
+        let detail = shown.find("Ordinary check detail").expect("there is room for details");
+        for status in [
+            "- all-rust-tests: passed",
+            "    - Run actions/checkout@v7: passed in 2 s",
+        ] {
+            assert!(
+                shown.find(status).is_some_and(|at| at < detail),
+                "detail hid or preceded {status}"
+            );
+        }
+        let (body, notice) = shown.rsplit_once("\n\n").unwrap();
+        assert!(body.len() <= 20_000 && notice.contains("is in the file"));
+        keep_wholes(&work, &tools, temp.path(), [call]).await.unwrap();
+        assert_eq!(std::fs::read_to_string(temp.path().join("1.txt")).unwrap(), result);
+
+        let check_only = work_with(&ordinary, "{}");
+        let shown = given(&check_only, &tools, &results_words(), temp.path(), [call]);
+        let shown = &shown[&call].full;
+        let (body, _) = shown.rsplit_once("\n\n").unwrap();
+        let original = tools[RUN_TESTS].shortened(&ordinary);
+        assert_eq!(body, &original[..20_000]);
+    }
+
+    #[test]
+    fn a_mixed_request_keeps_the_diagnostic_when_its_log_tail_needs_a_wide_fence() {
+        let tools = bounded();
+        let tool = &tools[RUN_TESTS];
+        let (ordinary, workflow) = mixed_result(tool);
+        let report = format!("Running Lean\n{WORKFLOW_REPORT}");
+        for (tail, omitted) in [
+            ("`".repeat(10_000), "1 lines, 10001 bytes"),
+            (
+                format!("{}\n{}\n{}", "x".repeat(4_100), "y".repeat(1_900), "`".repeat(1_970)),
+                "3 lines, 7973 bytes",
+            ),
+        ] {
+            let wide = flow::system::fenced(&format!("{report}\n{tail}"));
+            let workflow = workflow.replace(&flow::system::fenced(&report), &wide);
+            let (shown, _) = tool.push_preview(&format!("{ordinary}\n\n{workflow}"), 20_000).unwrap();
+            assert!(shown.len() <= 20_000);
+            assert!(shown.contains(CHECK_CONCLUSION));
+            let detail = shown.find("Ordinary check detail").expect("there is room for details");
+            let expected = flow::system::fenced(&format!("{report}\n[{omitted} of what it said are left out]"));
+            assert!(
+                shown[..detail].contains(&expected),
+                "the wide tail displaced the named report's diagnostic ({omitted} expected)"
+            );
+        }
+    }
+
+    #[test]
+    fn long_workflow_logs_yield_room_for_each_complete_first_report() {
+        let tools = bounded();
+        let tool = &tools[RUN_TESTS];
+        let long = "More detail in the workflow report.\n".repeat(150);
+        let checkout = format!("##[error]{}repository not found", "remote location ".repeat(220));
+        let mut whole = (0..5).map(|i| format!(
+            "The workflow report-{i}.yml ran on the commit abc (https://github.example/actions/runs/{i}): GitHub reports success.\n\
+             - report: passed\n  The step that began with the line Run ./report printed:\n  What it said:\n\x60\x60\x60\nReport {i} is ready\n{long}\x60\x60\x60\n"
+        )).collect::<String>();
+        whole.push_str(&format!(
+            "The workflow checkout.yml ran on the commit abc (https://github.example/actions/runs/99): GitHub reports failure.\n\
+             - checkout: failed (failure)\n  The failed checkout step Run actions/checkout@v7 printed:\n  What it said:\n\x60\x60\x60\n{checkout}\n\x60\x60\x60"
+        ));
+        let (shown, _) = tool.push_preview(&whole, 20_000).unwrap();
+        assert!(shown.len() <= 20_000);
+        assert!((0..5).all(|i| shown.contains(&format!("Report {i} is ready"))));
+        assert!(
+            shown.contains(&checkout),
+            "long details crowded out a complete first diagnostic"
+        );
+    }
+
+    #[test]
+    fn one_workflow_step_shares_its_output_limit_across_the_excerpt() {
+        let tools = bounded();
+        let tool = &tools[RUN_TESTS];
+        let words = tool.result.as_ref().unwrap();
+        let log = |body: &str| fill(&words.output, &[("said", &flow::system::fenced(body))]);
+        let first_line = "!".repeat(3_000);
+        let more = "~".repeat(5_000);
+        let other = "Another step's output\n".repeat(250);
+        let whole = format!(
+            "The workflow report.yml ran on the commit abc (https://github.example/actions/runs/42): GitHub reports success.\n\
+             - report: passed\n  The step that began with the line Run ./report printed:\n{}\n{}",
+            log(&format!("{first_line}\n{more}")),
+            (0..5)
+                .map(|i| format!(
+                    "  The step that began with the line Run step-{i} printed:\n{}",
+                    log(&other)
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let (shown, _) = tool.push_preview(&whole, 20_000).unwrap();
+        assert!(shown.contains(&first_line));
+        let bytes = shown.bytes().filter(|byte| matches!(byte, b'!' | b'~')).count();
+        assert!(
+            bytes <= words.output_bytes,
+            "one step used {bytes} bytes of the excerpt"
+        );
+    }
+
+    #[test]
+    fn ordinary_test_results_keep_their_list_headings() {
+        let tools = bounded();
+        let tool = &tools[RUN_TESTS];
+        let (ordinary, workflow) = mixed_result(tool);
+        let (shown, _) = tool.push_preview(&format!("{ordinary}\n\n{workflow}"), 20_000).unwrap();
+        assert!(
+            shown.contains("The tests that did not pass:\n- tests::red: failed"),
+            "failed test lost its list heading"
+        );
+        assert!(
+            shown.contains("The tests that passed:\n- tests::green: passed"),
+            "passed test lost its list heading"
+        );
+    }
+
+    #[test]
+    fn a_first_report_uses_the_space_left_after_its_job_heading() {
+        let tools = bounded();
+        let tool = &tools[RUN_TESTS];
+        let name = "long workflow job name ".repeat(6);
+        let summary = format!(
+            "The workflow report.yml ran on the commit abc (https://github.example/actions/runs/42): GitHub reports success.\n\
+             - {name}: passed\n  Its steps:\n    - Run ./report: passed in 2 s\n\
+             The step that began with the line Run ./report printed:\n  What it said:\n\x60\x60\x60\nRunning Lean\n{WORKFLOW_REPORT}\n\x60\x60\x60\n"
+        ).replace("\nThe step", "\n  The step");
+        let whole = format!(
+            "{summary}  The step that began with the line Run ./more printed:\n  What it said:\n\x60\x60\x60\n{}\x60\x60\x60",
+            "More report detail\n".repeat(50)
+        );
+        let (shown, _) = tool.push_preview(&whole, summary.len()).unwrap();
+        assert_eq!(shown, summary, "the full first report and status fit together");
+    }
+
+    #[test]
+    fn a_log_or_step_status_is_omitted_if_its_job_heading_cannot_fit() {
+        let tools = bounded();
+        let tool = &tools[RUN_TESTS];
+        let name = "the longer job ".repeat(60);
+        let whole = format!(
+            "The fast workflow ran on the commit abc (https://github.example/actions/runs/41): {CHECK_CONCLUSION}.\n\
+             - lint: failed (failure)\n  What it said:\n\x60\x60\x60\na lint error\n\x60\x60\x60\n\
+             - {name}: passed\n  What it said:\n\x60\x60\x60\na different ordinary job's log\n\x60\x60\x60\n\n\
+             The workflow report.yml ran on the commit abc (https://github.example/actions/runs/42): GitHub reports success.\n\
+             - report: passed\n  The step that began with the line Run ./report printed:\n  What it said:\n\x60\x60\x60\n{WORKFLOW_REPORT}\n\x60\x60\x60\n\
+             - {name}: passed\n  Its steps:\n    - Run actions/checkout@v7: passed in 2 s"
+        );
+        let (shown, _) = tool.push_preview(&whole, 700).unwrap();
+        assert!(shown.contains(WORKFLOW_REPORT));
+        assert!(
+            !shown.contains("a different ordinary job's log"),
+            "an orphan log was shown: {shown}"
+        );
+        assert!(
+            !shown.contains("Run actions/checkout@v7: passed"),
+            "an orphan step was shown: {shown}"
+        );
+    }
+
     // What each test that failed said is given in the bytes the tool's words allow, so that one test does not take the
     // room of the others, and the whole is what the records hold. A result that the cuts bring under the bound of the
     // result is given with no cut at its bound, but with words saying that what a test said is cut and where the whole

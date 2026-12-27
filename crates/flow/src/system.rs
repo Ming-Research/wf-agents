@@ -838,10 +838,15 @@ pub fn as_written(pieces: &[Piece]) -> String {
 /// The text in a fenced block, so that nothing it holds reads as the structure of the words around it, a heading or a
 /// list: the fence is longer than any run of backquotes in it, and at least three.
 pub fn fenced(text: &str) -> String {
+    let fence = "`".repeat(fence_width(text));
+    format!("{fence}\n{text}\n{fence}")
+}
+
+/// How many backticks a fence needs to contain this text.
+pub(crate) fn fence_width(text: &str) -> usize {
     // default: a text with no run of backquotes has the longest run 0, and the fence is then the shortest allowed.
     let longest = (text.split(|c| c != '`')).map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest.max(2) + 1);
-    format!("{fence}\n{text}\n{fence}")
+    longest.max(2) + 1
 }
 
 /// A text in at most `budget` bytes: as it is where it is no longer, and otherwise its beginning and its end with

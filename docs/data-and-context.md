@@ -231,8 +231,11 @@ new session lacks it.
     longer than the model takes. A block whose file says it holds test results (`holds_test_results`) is filled with
     what each test said cut as well, to the bytes the words of the tool `run_tests` allow, so that one test does not
     take the room of the others, and is told, as any version cut, that `version` gives the whole; a result of that tool
-    is given the same way, with the file that holds the whole result. This also covers log sections from workflows
-    the tool names in `workflows` and the push starts. A block's file may set a smaller bound for its own versions
+    is given the same way, with the file that holds the whole result. If a request names workflows started by the
+    push, both views leave confirmed successful checkout output and recognized runner headers in the whole result.
+    When sections still exceed the bound, both views reserve room for ordinary check and measurement conclusions
+    and a first excerpt from each named workflow. A confirmed failed checkout gets priority within its workflow.
+    A block's file may set a smaller bound for its own versions
     (`given_bytes`). The records hold every version and the full output. A call of `run_tests` or `fork` whose result a
     datum holds (`test_runs`, `fork_runs`) keeps it there once, whole, in the datum's version: the call's record points
     at those bytes, and everything that reads the result reads them there. A work that has ended takes no version, so

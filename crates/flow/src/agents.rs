@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{InputKind, Listed};
 
+mod push_preview;
+
 /// The directory beside the flows that holds what the engine says to every agent.
 pub const AGENTS_DIR: &str = "agents";
 
@@ -3490,6 +3492,13 @@ impl Tool {
     /// says what a test said, with what each test said cut as [`ResultWords::given`] says; any other result as it is.
     /// The result of a call is given this way wherever it is given, a round and a datum alike.
     pub fn shortened<'a>(&self, result: &'a str) -> std::borrow::Cow<'a, str> {
+        if let Some((preview, _)) = self
+            .given
+            .as_ref()
+            .and_then(|given| self.push_preview(result, given.bound))
+        {
+            return std::borrow::Cow::Owned(preview);
+        }
         match &self.result {
             Some(words) => std::borrow::Cow::Owned(words.given(result)),
             None => std::borrow::Cow::Borrowed(result),
@@ -4019,6 +4028,12 @@ pub struct PushedWords {
     pub printed: String,
     /// What opens log lines whose step could not be identified.
     pub unassigned: String,
+    /// What opens a recognized runner header, with `{command}` as in `printed`.
+    pub step_header: Option<String>,
+    /// What opens the output of a confirmed successful checkout, with `{command}` as in `printed`.
+    pub checkout_passed: Option<String>,
+    /// What opens the output of a confirmed failed checkout, with `{command}` as in `printed`.
+    pub checkout_failed: Option<String>,
     /// Said after the jobs of a run the engine cancelled for taking too long while a job of it still waited for a
     /// runner: `{labels}` those the waiting jobs asked for, joined by a comma, or `labels_none` where GitHub gave none.
     pub queued: String,

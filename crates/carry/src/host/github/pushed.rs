@@ -53,7 +53,7 @@ enum Ended {
 }
 
 /// What a job's log said of each step of the workflow, or why the log could not be read.
-pub(super) type Printed = Result<Vec<(Option<String>, String)>, String>;
+pub(super) type Printed = Result<Vec<(log::SectionKind<String>, String)>, String>;
 
 /// A run, followed to its end: its jobs, how it ended, and what each job's log said.
 struct Followed {
@@ -479,7 +479,12 @@ fn missing_run(words: &PushedWords, pushing: &Pushing<'_>, workflow: &str, start
 
 /// What each step of a job's log printed, as `[pushed]` says it and as a failed test's output is, or why the log could
 /// not be read.
-pub(super) fn printed_said(words: &PushedWords, result: &ResultWords, printed: &Printed) -> Vec<String> {
+pub(super) fn printed_said(
+    words: &PushedWords,
+    result: &ResultWords,
+    printed: &Printed,
+    pushed_job: Option<&Check>,
+) -> Vec<String> {
     let steps = match printed {
         Ok(steps) => steps,
         Err(why) => {
@@ -488,10 +493,26 @@ pub(super) fn printed_said(words: &PushedWords, result: &ResultWords, printed: &
         }
     };
     let mut lines = Vec::new();
-    for (command, printed) in steps {
-        lines.push(match command {
-            Some(command) => fill(&words.printed, &[("command", command)]),
-            None => words.unassigned.clone(),
+    for (kind, printed) in steps {
+        lines.push(match kind {
+            log::SectionKind::Header(name) => match (pushed_job, &words.step_header) {
+                (Some(_), Some(header)) => fill(header, &[("command", name)]),
+                _ => words.unassigned.clone(),
+            },
+            log::SectionKind::Output { name, position } => {
+                let checkout = name
+                    .strip_prefix("Run actions/checkout@")
+                    .is_some_and(|reference| !reference.is_empty());
+                let step = position.and_then(|at| pushed_job.and_then(|job| job.steps.get(at)));
+                let heading = match (checkout, step.map(|step| &step.outcome)) {
+                    (true, Some(Outcome::Passed)) => words.checkout_passed.as_ref(),
+                    (true, Some(Outcome::Failed(_))) => words.checkout_failed.as_ref(),
+                    _ => None,
+                };
+                // default: only a confirmed checkout in a named workflow has a separate output heading.
+                fill(heading.unwrap_or(&words.printed), &[("command", name)])
+            }
+            log::SectionKind::Unassigned => words.unassigned.clone(),
         });
         lines.push(output::said(&result.output, printed));
     }
@@ -556,7 +577,7 @@ fn said(words: &PushedWords, result: &ResultWords, commit: &str, followed: &Foll
         lines.push(job_line(result, job));
         lines.extend(steps_said(result, job));
         if let Some((_, printed)) = followed.printed.iter().find(|(id, _)| *id == job.id) {
-            lines.extend(printed_said(words, result, printed));
+            lines.extend(printed_said(words, result, printed, Some(job)));
         }
     }
     if matches!(followed.ended, Ended::Unended | Ended::OverLimit)

@@ -337,10 +337,13 @@ fn results_given(
     flow: &flow::Compiled,
     work: &Work,
     cell: &flow::CellSpec,
-    tools: &BTreeMap<String, flow::agents::Tool>,
+    beside: &Beside,
     versions: &BTreeSet<(BlockId, Seq)>,
 ) -> (context::Changes, context::Added) {
-    let Some(words) = tools.get(crate::tools::RUN_TESTS).and_then(|tool| tool.result.as_ref()) else {
+    let Some(tool) = beside.tools.get(crate::tools::RUN_TESTS) else {
+        return Default::default();
+    };
+    let Some(words) = &tool.result else {
         return Default::default();
     };
     let tests = |block: &BlockId| {
@@ -352,7 +355,17 @@ fn results_given(
         let Some(content) = work.content(&version.0, version.1).ok().flatten() else {
             continue;
         };
-        let (shorter, added) = words.given_marked(&content);
+        let bound = beside.given.bound.content_bytes;
+        let bound = flow
+            .blocks
+            .get(&version.0)
+            .and_then(|block| block.given_bytes)
+            // default: a block with no bound of its own uses the message bound.
+            .map_or(bound, |own| bound.min(own.get()));
+        let (shorter, added) = tool
+            .push_preview(&content, bound)
+            // default: other test results keep the usual per-output shortening.
+            .unwrap_or_else(|| words.given_marked(&content));
         if *shorter != *content {
             given.insert(version.clone(), shorter);
             marked.insert(version.clone(), added);
@@ -1405,7 +1418,7 @@ impl Inner {
                 let mut given_as = entries_given(flow, work, round.run, round.number, &round.cell, &dir, of).await?;
                 // And in place of each version of what the CI found of the tests, that with what each test said cut,
                 // and where each cut put what it added.
-                let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools, &needs.versions);
+                let (cut, added) = results_given(flow, work, &round.cell, &of.beside, &needs.versions);
                 given_as.extend(cut);
                 // And after each version new to the cell that names an item, the item whole, as the loop worked it out
                 // as it handed the round out.
@@ -5327,7 +5340,7 @@ mod tests {
         };
         // Every version of the work, as a round may be given any of them.
         let every: BTreeSet<(BlockId, Seq)> = work.contents.keys().cloned().collect();
-        let (given, added) = results_given(&flow, &work, cell("I1"), &beside.tools, &every);
+        let (given, added) = results_given(&flow, &work, cell("I1"), &beside, &every);
         assert_eq!(
             given.keys().collect::<Vec<_>>(),
             [&("check".into(), Seq(5))],
@@ -5361,7 +5374,7 @@ mod tests {
             .filter(|c| c.given.iter().all(|g| g.block.as_str() != "check"))
         {
             assert!(
-                results_given(&flow, &work, other, &beside.tools, &every).0.is_empty(),
+                results_given(&flow, &work, other, &beside, &every).0.is_empty(),
                 "{:?}",
                 other.id
             );
@@ -5373,6 +5386,119 @@ mod tests {
                 .expect("the text is held"),
             *whole_long
         );
+    }
+
+    #[tokio::test]
+    async fn an_automatic_test_runs_entry_keeps_the_request_and_the_named_workflow_report() {
+        automatic_workflow_excerpt(&"élaboration details ".repeat(60), 0).await;
+    }
+
+    #[tokio::test]
+    async fn an_automatic_test_runs_entry_can_shorten_a_long_log_fence() {
+        let ticks = "`".repeat(10_000);
+        // The retained text needs a new fence. Both original 10,001-byte delimiters are omitted.
+        automatic_workflow_excerpt(&ticks, 2 * 10_001).await;
+    }
+
+    async fn automatic_workflow_excerpt(removed_line: &str, replaced_fence_bytes: usize) {
+        use crate::tools::tests::{CHECK_CONCLUSION, MIXED_REQUEST, OMITTED_CHECK_DETAIL, WORKFLOW_REPORT};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut agents, mut round) = given_round_of(dir.path(), Work::default());
+        let inner = Arc::get_mut(&mut agents.inner).unwrap();
+        inner.temp = dir.path().join("temp");
+        let mut settings = (*inner.settings.get()).clone();
+        // The carrier keeps the message before starting the program. This test needs no agent or service.
+        settings.agents.programs.get_mut("claude").unwrap().command =
+            dir.path().join("absent-agent").display().to_string();
+        inner.settings.set(settings);
+
+        let request = format!("Call 1 of `run_tests`, asked as {MIXED_REQUEST}. It gave:\n");
+        let check = format!(
+            "The fast workflow ran on the commit abc (https://github.example/actions/runs/41): {CHECK_CONCLUSION}.\n- lint: failed (failure)\n"
+        );
+        let report = |body: &str| {
+            format!(
+                "The workflow report.yml ran on the commit abc (https://github.example/actions/runs/42): GitHub reports success.\n\
+                 - report: passed\n  The step that began with the line Run ./report printed:\n  What it said:\n{}",
+                flow::system::fenced(body)
+            )
+        };
+        let lead = format!("Running Lean\n{WORKFLOW_REPORT}");
+        let tail = "Lean finished reporting after reading the requested sources.";
+        let removed = format!("\n{removed_line}\n");
+        let marker = format!("\n[1 lines, {} bytes of what it said are left out]\n", removed.len());
+        let full_report = report(&format!("{lead}{removed}{tail}"));
+        let excerpt = report(&format!("{lead}{marker}{tail}"));
+        let detail = "Ordinary check output for another révision of the work.\n".repeat(1_200);
+        let omitted = format!("  What it said:\n```\n{OMITTED_CHECK_DETAIL}\n{detail}```\n\n");
+        let entry = format!("{request}{check}{omitted}{full_report}");
+        let expected = format!("{request}{check}{excerpt}");
+        let block: BlockId = "test_runs".into();
+
+        let flow = Arc::make_mut(&mut round.flow);
+        // The section cutter reserves the head's final line break before replacing it with the marker's line break.
+        flow.blocks.get_mut(&block).unwrap().given_bytes = std::num::NonZeroUsize::new(expected.len() + 1);
+        round.cell = flow.cells.iter().find(|cell| cell.id == "T2".into()).unwrap().clone();
+        let mut work = Work::default();
+        engine::handle::write_version(&mut work, &block, decide::Outsider::Outside, entry.clone(), true, None);
+        let at = work.tick();
+        work.records.push_started(decide::Started {
+            run: round.run,
+            cell: round.cell.id.clone(),
+            at,
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+
+        let of = inner.of(&round.item).unwrap();
+        let input = r#"{"block":"test_runs","version":1}"#;
+        let result = tools::VersionWords::of(&of.beside)
+            .unwrap()
+            .unwrap()
+            .answer(flow, &work, round.run, input);
+        let call = HaltId(1);
+        work.halts.insert(
+            call,
+            work::Halt::Asked(work::Ask::Tool {
+                name: tools::VERSION.into(),
+                input: input.into(),
+            }),
+        );
+        work.results.insert(call, result.into());
+        round.given = work::Given::Results(vec![call]);
+        work.given.insert((round.run, round.number), round.given.clone());
+        round.kept = Arc::new(work);
+
+        let tag = git::tag(&inner.installation);
+        let place = git::place(&inner.data, &tag, round.work);
+        std::fs::create_dir_all(place.dir.join("design")).unwrap();
+        std::fs::write(place.dir.join("AGENTS.md"), "Project guide.\n").unwrap();
+        std::fs::write(place.dir.join("design/constitution.md"), "Project constitution.\n").unwrap();
+        let _ = carried(&agents, &round).await;
+        let kept = kept::at(&agents.inner.kept(&round), 1).0;
+        let message = std::fs::read_to_string(kept).expect("the carrier prepared the round's message");
+        let notice = format!(
+            "({} of the {} bytes of `test_runs`, version 1, are left out above. The tool `version` gives it whole.)",
+            omitted.len() + removed.len() + replaced_fence_bytes,
+            entry.len(),
+        );
+        let excerpt = flow::system::fenced(&expected);
+        assert!(
+            message.contains(&excerpt),
+            "the automatic entry lost the request or shortened report"
+        );
+        let summary = format!("{excerpt}\n\n{notice}");
+        assert!(
+            message.contains(&summary),
+            "the omission notice must count original bytes only: {notice}"
+        );
+
+        let files = tools::files_dir(&agents.inner.temp, &tag, round.work);
+        let full = files.join("1.txt");
+        assert!(message.contains(&format!("The whole is in the file {}.", full.display())));
+        let recovered = std::fs::read_to_string(full).expect("the file named by version holds the entry");
+        assert!(recovered.ends_with(&flow::system::fenced(&entry)));
     }
 
     /// The repository's own declaration, `wf-agents.toml` at its root, read as the engine reads a project's.

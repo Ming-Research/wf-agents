@@ -217,7 +217,9 @@ The result of a `run_tests` or `fork` call that a datum holds is kept once, whol
 - rejected: an agent proposed bounding these versions by the general bound of a message alone; the architect rejected it for the owner, because a test review could be given up to 64000 bytes of each of five results, and cost clearly more when results are large.
 
 ### decision a-checks-output-is-kept-whole-and-given-as-a-tests-output-is
-The engine keeps local check output, failed CI step output, the step a cancelled job was in and named push-run log sections whole in the result file, and gives them cut like failed test output.
+Check results stay whole, and push-run excerpts omit confirmed successful checkout logs and runner headers, prioritizing conclusions and first reports only when eligible output exceeds the bound.
+- rejected: an agent proposed excerpting successful checkout and runner headers where room remained; the architect rejected it for the owner, because step status is enough in the excerpt and the complete result gives the checkout details.
+- replaced: Giving named push-run sections in log order, cut like failed test output, was on main; the architect changed it for the owner, because successful checkout put the actual report too far into the reply.
 - replaced: Keeping only the last 4000 bytes of the step that failed a job with no failed test of its own was on main; the architect changed it for the owner, because a proof check with many long errors could not be read whole, and two extra runs were spent reading them in parts.
 - replaced: Keeping only the last 4000 bytes of the local check command's output in a verdict, with no file, was on main; the architect changed it for the owner, because a check with many long errors could not be read whole on the local host either.
 - replaced: Giving a round the first 20000 bytes of the local check command's output in `run_tests`, its end cut off, was on main; the architect changed it for the owner, because the errors are at the end of the output, and the same cut as GitHub's gives its beginning and its end.

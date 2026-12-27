@@ -38,10 +38,11 @@ properties = { tests = { type = "array", items = { type = "string" } }, checks =
 additionalProperties = false
 
 # How much of a result is given, after what each test, step or check command printed is cut as `[result]` says. The
-# engine keeps it whole in its records, and in a file in the temporary directory, and gives a round the first `bound`
-# bytes of it, then `cut`: `{given}` the bytes given, `{size}` the bytes the result is whole, `{file}` the file that
-# holds it whole. Where any such text was cut and the result is not cut at `bound`, it is followed by `cut_each`
-# instead, with `{size}` and `{file}` the same.
+# engine keeps it whole in its records and in a temporary file, and gives a round at most `bound` bytes of the
+# excerpt. For requests with named push workflows, conclusions and a first excerpt from each workflow share that
+# room before further details. `cut` says what the final prefix cut kept, with `{given}` the bytes given, `{size}`
+# the bytes of the full result and `{file}` its file. When the excerpt already fits but leaves something out,
+# `cut_each` gives its whole size and file.
 [given]
 bound = 20000
 cut = "(The result is cut here: {given} of its {size} bytes are given. The whole result is in the file {file}.)"
@@ -270,6 +271,9 @@ cancel_attempt_unknown = "the first attempt exceeded {limit}. The engine could n
 cancel_new_attempt = "the first attempt exceeded {limit}. GitHub reports a newer attempt, so the engine sent no cancellation. {status}"
 printed = "  The step that began with the line {command} printed:"
 unassigned = "  These log lines could not be assigned to a step:"
+step_header = "  The runner's header for the step {command}:"
+checkout_passed = "  The successful checkout step {command} printed:"
+checkout_failed = "  The failed checkout step {command} printed:"
 queued = "A job was still waiting for a runner when the engine cancelled the run; it asked for {labels}, and none of them may be online."
 labels_none = "no labels GitHub gave"
 no_run = "GitHub listed no run of the workflow {workflow} for the push of the commit {commit} to the branch {branch} after {waited}. The file must be in the commit, and its `on.push.branches` must match {pattern}."

@@ -45,46 +45,64 @@ const AFTER: [&str; 3] = [
     "Cleaning up orphan processes",
 ];
 
-/// What the workflow's steps printed. Headers and sections whose position in the job is uncertain are kept without a
-/// step name. Output before the first step is kept from its first error, where there is one. Timestamps and controls
-/// are removed as in [`failed_step`].
-pub(super) fn run_steps(log: &str, listed_steps: &[Step]) -> Vec<(Option<String>, String)> {
+/// What the job's log can identify about a section.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(super) enum SectionKind<S> {
+    Header(S),
+    Output { name: S, position: Option<usize> },
+    Unassigned,
+}
+
+/// What the workflow's steps printed. Output before the first step is kept from its first error, where there is one.
+/// Timestamps and controls are removed as in [`failed_step`].
+pub(super) fn run_steps(log: &str, listed_steps: &[Step]) -> Vec<(SectionKind<String>, String)> {
     let raw: Vec<_> = log.lines().collect();
     let lines: Vec<_> = raw.iter().map(|text| line(text)).collect();
     let mut headers = output_headers(&raw, &lines, listed_steps).into_iter().peekable();
     let mut steps = Vec::new();
-    let mut reading: Option<(Option<&str>, usize)> = None;
-    let mut close = |reading: &mut Option<(Option<&str>, usize)>, end| {
-        if let Some((title, from)) = reading.take() {
+    let mut reading = None;
+    let mut close = |reading: Option<(SectionKind<&str>, usize)>, end| {
+        if let Some((kind, from)) = reading {
             let printed = lines[from..end].join("\n");
             if !printed.trim().is_empty() {
-                steps.push((title.map(str::to_string), printed.trim_matches('\n').to_string()));
+                let kind = match kind {
+                    SectionKind::Header(name) => SectionKind::Header(name.to_string()),
+                    SectionKind::Output { name, position } => SectionKind::Output {
+                        name: name.to_string(),
+                        position,
+                    },
+                    SectionKind::Unassigned => SectionKind::Unassigned,
+                };
+                steps.push((kind, printed.trim_matches('\n').to_string()));
             }
         }
     };
     let mut index = 0;
     while let Some(text) = lines.get(index) {
         if text.starts_with(STEP) {
-            if let Some((_, end)) = headers.next_if(|(at, _)| *at == index) {
-                close(&mut reading, index);
-                close(&mut Some((None, index)), end + 1);
-                reading = Some((text.strip_prefix("##[group]"), end + 1));
+            if let Some(Header { end, position, .. }) = headers.next_if(|header| header.at == index) {
+                close(reading.take(), index);
+                let name = &text["##[group]".len()..];
+                close(Some((SectionKind::Header(name), index)), end + 1);
+                reading = Some((SectionKind::Output { name, position }, end + 1));
                 index = end + 1;
                 continue;
             }
-            if !matches!(reading, Some((None, _))) {
-                close(&mut reading, index);
-                reading = Some((None, index));
+            if !matches!(reading, Some((SectionKind::Unassigned, _))) {
+                close(reading.take(), index);
+                reading = Some((SectionKind::Unassigned, index));
             }
-        } else if matches!(reading, Some((Some(_), _))) && AFTER.iter().any(|after| text.starts_with(after)) {
-            close(&mut reading, index);
-            reading = Some((None, index));
+        } else if matches!(reading, Some((SectionKind::Output { .. }, _)))
+            && AFTER.iter().any(|after| text.starts_with(after))
+        {
+            close(reading.take(), index);
+            reading = Some((SectionKind::Unassigned, index));
         } else if reading.is_none() && text.starts_with(ERROR) {
-            reading = Some((None, index));
+            reading = Some((SectionKind::Unassigned, index));
         }
         index += 1;
     }
-    close(&mut reading, lines.len());
+    close(reading, lines.len());
     steps
 }
 
@@ -103,7 +121,7 @@ enum HeaderForm {
 
 /// The log boundaries whose output can be named. A detailed header can stand on its own. An empty action group needs
 /// a unique name in the job and log, the next position in the job, and independent timing evidence.
-fn output_headers(raw: &[&str], lines: &[String], listed_steps: &[Step]) -> Vec<(usize, usize)> {
+fn output_headers(raw: &[&str], lines: &[String], listed_steps: &[Step]) -> Vec<Header> {
     let mut positions = BTreeMap::new();
     for (position, step) in listed_steps.iter().enumerate() {
         if let Some(command) = step.name.strip_prefix("Run ") {
@@ -171,7 +189,7 @@ fn output_headers(raw: &[&str], lines: &[String], listed_steps: &[Step]) -> Vec<
             if let Some(position) = header.position {
                 next = next.max(position + 1);
             }
-            headers.push((header.at, header.end));
+            headers.push(header);
         }
     }
     headers
@@ -279,6 +297,16 @@ fn is_stamp(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run_steps(log: &str, listed_steps: &[Step]) -> Vec<(Option<String>, String)> {
+        super::run_steps(log, listed_steps)
+            .into_iter()
+            .map(|(kind, text)| match kind {
+                SectionKind::Output { name, .. } => (Some(name), text),
+                SectionKind::Header(_) | SectionKind::Unassigned => (None, text),
+            })
+            .collect()
+    }
 
     fn reported_time(start: i64, finish: i64) -> std::ops::RangeInclusive<i64> {
         let base = timestamp_second("2026-11-21T09:00:00Z").unwrap();
@@ -474,8 +502,8 @@ mod tests {
         );
     }
 
-    // The steps' output is given in order beside the apparent headers, which are kept without a step name. Job setup
-    // and cleanup are left out. A step keeps its error line, with timestamps and colour escapes taken out.
+    // Output follows its recognized headers in order. Early setup is left out, and cleanup after a step stands
+    // as unattributed output. A step keeps its error line, with timestamps and colour escapes taken out.
     // Microseconds; the test of the host holds a job's log read through the API, and this one the edges of it.
     #[test]
     fn a_job_log_keeps_step_output_and_unassigned_cleanup_lines_after_a_step() {
@@ -514,31 +542,37 @@ mod tests {
             .map(|(n, line)| format!("2026-11-21T09:00:{n:02}.0000000Z {line}\n"))
             .collect();
         assert_eq!(
-            run_steps(&log, &[]),
+            super::run_steps(&log, &[]),
             [
                 (
-                    None,
+                    SectionKind::Header("Run actions/checkout@3d3c42e5".to_string()),
                     "##[group]Run actions/checkout@3d3c42e5\nwith:\n  persist-credentials: false\n##[endgroup]"
                         .to_string(),
                 ),
                 (
-                    None,
+                    SectionKind::Header("Run ./bench.sh".to_string()),
                     "##[group]Run ./bench.sh\n./bench.sh\nshell: /usr/bin/bash -e {0}\n##[endgroup]".to_string(),
                 ),
                 (
-                    Some("Run ./bench.sh".to_string()),
+                    SectionKind::Output {
+                        name: "Run ./bench.sh".to_string(),
+                        position: None
+                    },
                     "install A: 41 ms\ninstall B: 57 ms".to_string()
                 ),
                 (
-                    None,
+                    SectionKind::Header("Run echo done".to_string()),
                     "##[group]Run echo done\necho done\nshell: /usr/bin/bash -e {0}\n##[endgroup]".to_string(),
                 ),
                 (
-                    Some("Run echo done".to_string()),
+                    SectionKind::Output {
+                        name: "Run echo done".to_string(),
+                        position: None
+                    },
                     "done\n##[error]Process completed with exit code 1.".to_string()
                 ),
                 (
-                    None,
+                    SectionKind::Unassigned,
                     "Cleaning up orphan processes in the fixture\nresult: 41 ms\n\
                      ##[group]Post Run actions/checkout@3d3c42e5\ngit config --unset-all\n\
                      ##[endgroup]\nPost job cleanup.\n[command]/usr/bin/git version\nCleaning up orphan processes"

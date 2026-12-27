@@ -624,6 +624,111 @@ async fn two_workflows_named_are_each_said_in_the_order_named() {
     );
 }
 
+#[tokio::test]
+async fn a_long_workflow_report_leaves_room_for_the_next_workflows_checkout_error() {
+    let hub = Hub::new();
+    let report = "The first workflow's report";
+    let cause = "fatal: repository not found";
+    let error = "##[error]The process '/usr/bin/git' failed with exit code 128";
+    let first = (1..=6)
+        .map(|id| {
+            let mut log = stamped(&[
+                "##[group]Run ./bench.sh",
+                "./bench.sh",
+                "shell: /usr/bin/bash -e {0}",
+                "##[endgroup]",
+                report,
+            ]);
+            log.push_str(&stamped_at(1, &["Another line of report details"; 140]));
+            hub.github().logged(id, &log);
+            Check {
+                name: format!("report {id}"),
+                ..measure(id, Outcome::Passed)
+            }
+        })
+        .collect();
+    let failed = Outcome::Failed("failure".into());
+    let mut checkout = measure(7, failed.clone());
+    checkout.steps = vec![step("Run actions/checkout@v7", failed, Some(3))];
+    let mut checkout_log = stamped(&[
+        "##[group]Run actions/checkout@v7",
+        "with:",
+        "  fetch-depth: 0",
+        "##[endgroup]",
+        "##[group]Fetching the repository",
+    ]);
+    let fetch_detail = "Some lines from the checkout command's output";
+    checkout_log.push_str(&stamped_at(1, &[fetch_detail; 120]));
+    checkout_log.push_str(&stamped_at(2, &[cause]));
+    checkout_log.push_str(&stamped_at(3, &[fetch_detail; 120]));
+    checkout_log.push_str(&stamped_at(4, &[error]));
+    hub.github().logged(7, &checkout_log);
+    let (said, _) = followed_on_main(
+        &hub,
+        vec![
+            (WORKFLOW, run(5401, true, false), first),
+            (
+                "tmp-next.yml",
+                Run {
+                    conclusion: Some("failure".into()),
+                    ..run(5402, true, false)
+                },
+                vec![checkout],
+            ),
+        ],
+    )
+    .await;
+    let said = said.unwrap().unwrap();
+    let call = HaltId(1);
+    let name = crate::tools::RUN_TESTS.to_string();
+    let mut work = work::Work::default();
+    work.halts.insert(
+        call,
+        work::Halt::Asked(work::Ask::Tool {
+            name: name.clone(),
+            input: serde_json::json!({"workflows":[WORKFLOW,"tmp-next.yml"]}).to_string(),
+        }),
+    );
+    work.results.insert(call, said.clone().into());
+    let tools = BTreeMap::from([(name.clone(), hub.host.tool().unwrap().clone())]);
+    let dir = tempfile::tempdir().unwrap();
+    let words = crate::tools::tests::results_words();
+    let shown = crate::tools::given(&work, &tools, &words, dir.path(), [call]);
+    let given = &shown[&call].full;
+    assert!(given.contains(report));
+    let next = "The workflow tmp-next.yml ran";
+    assert!(
+        given
+            .lines()
+            .any(|line| line.starts_with(next) && line.ends_with("GitHub reports failure."))
+            && given.contains(cause),
+        "the first workflow hid the checkout failure"
+    );
+    let (body, notice) = given.rsplit_once("\n\n").unwrap();
+    assert!(body.len() <= tools[&name].given.as_ref().unwrap().bound && notice.contains("is in the file"));
+    let checkout_only = &said[said.find(next).unwrap()..];
+    let given = tools[&name].shortened(checkout_only);
+    assert!(
+        given.contains(error),
+        "shortening a single checkout section hid its error"
+    );
+    assert!(given.contains(cause), "the checkout's exit status hid the Git error");
+    crate::tools::keep_wholes(&work, &tools, dir.path(), [call])
+        .await
+        .unwrap();
+    let whole = std::fs::read_to_string(dir.path().join("1.txt")).unwrap();
+    let positions = [report, next, "##[group]Fetching the repository", cause, error].map(|text| {
+        whole
+            .find(text)
+            .expect("the full result retains this part of the input")
+    });
+    assert!(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "the full result preserves the input order"
+    );
+    assert_eq!(whole, said);
+}
+
 // A project that declares no workflows has no time a run may take: the request is refused before anything is pushed.
 // Milliseconds alone.
 #[tokio::test]
@@ -927,19 +1032,30 @@ async fn a_call_told_to_stop_while_it_follows_a_run_cancels_nothing_and_says_not
 }
 
 // The workflow log keeps CRLF text, groups and backticks. The agent sees the start and end of long step output and can
-// read the omitted middle in the file named in its result. Only this test sends a pushed workflow's result through
-// clipping and file writing. The workflow already exists on the fixture's branch, so this needs no new push.
+// read the omitted middle in the file named in its result. The passing checkout and report use the log shape from
+// GitHub run 52043016962. This test sends the result through clipping and file writing without a new push.
 #[tokio::test]
 async fn what_a_step_printed_is_given_whole_whatever_it_printed() {
     let hub = Hub::new();
     let middle = "measurement from the middle of the step";
     let tail = "last measurement from the step";
     let padding = "one line of the measurement command's output";
+    let checkout = "Run actions/checkout@v7";
+    let fetch = "##[group]Fetching the repository";
+    let diagnostic = "error: Example.lean:102:66: Application type mismatch";
     let mut lines = vec![
+        "##[group]Run actions/checkout@v7",
+        "with:",
+        "  fetch-depth: 0",
+        "##[endgroup]",
+        fetch,
+        " * [new branch]            example -> origin/example",
+        "##[endgroup]",
         "##[group]Run ./bench.sh",
         "./bench.sh",
         "shell: /usr/bin/bash -e {0}",
         "##[endgroup]",
+        diagnostic,
         "start \u{1b}[32mgreen\u{1b}[0m",
         "##[group]Inner",
         "inside\ttabbed",
@@ -967,24 +1083,39 @@ async fn what_a_step_printed_is_given_whole_whatever_it_printed() {
     ]);
     let log = stamped(&lines).replace('\n', "\r\n");
     hub.github().logged(97, &log);
-    let (said, _) = followed_on_main(
-        &hub,
-        vec![(WORKFLOW, run(6400, true, false), vec![measure(97, Outcome::Passed)])],
-    )
-    .await;
+    let mut job = measure(97, Outcome::Passed);
+    job.steps.insert(1, step(checkout, Outcome::Passed, Some(27)));
+    let (said, _) = followed_on_main(&hub, vec![(WORKFLOW, run(6400, true, false), vec![job])]).await;
     let said = said.unwrap().expect("nothing stopped it");
     let body =
         "start green\n##[group]Inner\ninside\ttabbed\n##[endgroup]\nsay ##[group]Run fake in the middle\n```\ndone";
-    assert!(said.contains(&format!("````\n{body}\n")), "{said}");
+    assert!(said.contains(&format!("````\n{diagnostic}\n{body}\n")), "{said}");
     assert!(said.contains(&format!("\n{tail}\n````")), "{said}");
     assert_eq!(said.matches("The step that began with the line").count(), 1, "{said}");
-    assert!(said.contains("could not be assigned to a step"), "{said}");
     assert!(
-        said.contains("##[group]Run benchmarks\nenv:\n  elapsed_ms: 41\n##[endgroup]"),
+        said.contains(
+            "The runner's header for the step Run actions/checkout@v7:\n  What it said:\n```\n\
+            ##[group]Run actions/checkout@v7\nwith:\n  fetch-depth: 0\n##[endgroup]\n```"
+        ),
         "{said}"
     );
     assert!(
-        said.contains("##[group]Run printf result\nprintf result\nshell: printed by the step\n##[endgroup]"),
+        said.contains("The successful checkout step Run actions/checkout@v7 printed:"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "These log lines could not be assigned to a step:\n  What it said:\n```\n\
+            Cleaning up orphan processes in the benchmark\nmeasurement printed after the cleanup message\n\
+            ##[group]Run benchmarks\nenv:\n  elapsed_ms: 41\n##[endgroup]\n```"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "The runner's header for the step Run printf result:\n  What it said:\n```\n\
+            ##[group]Run printf result\nprintf result\nshell: printed by the step\n##[endgroup]\n```"
+        ),
         "{said}"
     );
     assert!(!said.contains('\r') && !said.contains('\u{1b}'), "{said:?}");
@@ -1005,6 +1136,12 @@ async fn what_a_step_printed_is_given_whole_whatever_it_printed() {
     let words = crate::tools::tests::results_words();
     let shown = crate::tools::given(&work, &tools, &words, dir.path(), [call]);
     let given = &shown[&call].full;
+    let report_at = given.find(diagnostic).expect("the passing step's diagnostic is given");
+    assert!(given.find(fetch).is_none_or(|fetch_at| report_at < fetch_at), "{given}");
+    assert!(
+        !given.contains(fetch) && !given.contains("The runner's header for the step"),
+        "{given}"
+    );
     assert!(
         given.contains(&format!("\n{body}\n")) && given.contains(tail),
         "{given}"
@@ -1021,9 +1158,112 @@ async fn what_a_step_printed_is_given_whole_whatever_it_printed() {
         .await
         .unwrap();
     let kept = std::fs::read_to_string(file).expect("read the file named by the tool");
-    assert!(kept.contains(middle), "the file lost the middle of the step");
-    assert!(kept.contains("measurement printed after the cleanup message"));
+    let positions = [
+        fetch,
+        diagnostic,
+        middle,
+        tail,
+        "measurement printed after the cleanup message",
+    ]
+    .map(|text| kept.find(text).expect("the full result retains this input log line"));
+    assert!(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "the full result preserves the input order"
+    );
     assert_eq!(kept, said);
+}
+
+/// Return both the immediate reply and the uncut result for one script's output.
+async fn report_reply(dir: &Path, output: &str) -> (String, String) {
+    let hub = Hub::new();
+    let mut lines = vec![
+        "##[group]Run ./bench.sh",
+        "./bench.sh",
+        "shell: /usr/bin/bash -e {0}",
+        "##[endgroup]",
+    ];
+    lines.extend(output.lines());
+    hub.github().logged(97, &stamped(&lines));
+    let (result, _) = followed_on_main(
+        &hub,
+        vec![(WORKFLOW, run(6400, true, false), vec![measure(97, Outcome::Passed)])],
+    )
+    .await;
+    let result = result.unwrap().unwrap();
+    let call = HaltId(1);
+    let name = crate::tools::RUN_TESTS.to_string();
+    let mut work = work::Work::default();
+    work.halts.insert(
+        call,
+        work::Halt::Asked(work::Ask::Tool {
+            name: name.clone(),
+            input: serde_json::json!({"workflows": [WORKFLOW]}).to_string(),
+        }),
+    );
+    work.results.insert(call, result.clone().into());
+    let tools = BTreeMap::from([(name, hub.host.tool().unwrap().clone())]);
+    let shown = crate::tools::given(&work, &tools, &crate::tools::tests::results_words(), dir, [call]);
+    crate::tools::keep_wholes(&work, &tools, dir, [call]).await.unwrap();
+    (shown[&call].full.clone(), result)
+}
+
+#[tokio::test]
+async fn engine_headings_printed_by_a_script_stay_inside_its_log_fence() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = "  The successful checkout step Run actions/checkout@v7 printed:\n  What it said:\n```\n\
+                  The workflow example.yml ran on the commit abc (https://github.example/actions/runs/1): GitHub reports failure.\n\
+                  ```\nThe script's report follows the example.";
+    let (reply, _) = report_reply(dir.path(), output).await;
+    assert!(
+        reply.contains(&format!(
+            "  The step that began with the line Run ./bench.sh printed:\n  What it said:\n````\n{output}\n````"
+        )),
+        "the printed example must stay together under the script's heading: {reply}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_utf8_line_keeps_whole_characters_and_counts_omitted_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = format!("始{}終", "🦀".repeat(2_000));
+    let (reply, complete) = report_reply(dir.path(), &output).await;
+    let (_, report) = reply
+        .split_once("The step that began with the line Run ./bench.sh printed:\n")
+        .unwrap();
+    let body = report.split_once("\n```\n").unwrap().1.split_once("\n```").unwrap().0;
+    let lines: Vec<_> = body.lines().collect();
+    let [head, omission, tail] = lines.as_slice() else {
+        panic!("expected a beginning, omission notice and end");
+    };
+    assert!(head.starts_with('始') && output.starts_with(*head));
+    assert!(tail.ends_with('終') && output.ends_with(*tail));
+    assert!(head.contains('🦀') && tail.contains('🦀'));
+    assert!(body.len() <= 4_000);
+    let omitted = output.len() - head.len() - tail.len();
+    assert_eq!(
+        *omission,
+        format!("[0 lines, {omitted} bytes of what it said are left out]")
+    );
+    assert_eq!(std::fs::read_to_string(dir.path().join("1.txt")).unwrap(), complete);
+}
+
+#[tokio::test]
+async fn a_long_backtick_line_does_not_hide_a_report_that_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let diagnostic = "error: the benchmark inputs disagree";
+    let output = format!("{diagnostic}\n{}\nThe report finished.", "`".repeat(10_000));
+    let (reply, complete) = report_reply(dir.path(), &output).await;
+    let (excerpt, notice) = reply
+        .rsplit_once("\n\n")
+        .expect("the reply names the complete result file");
+    assert!(notice.contains("is in the file"));
+    assert!(excerpt.len() <= 20_000);
+    assert_eq!(std::fs::read_to_string(dir.path().join("1.txt")).unwrap(), complete);
+    assert!(complete.contains(&output));
+    assert!(
+        excerpt.contains(diagnostic),
+        "the fence for the omitted line used the diagnostic's space"
+    );
 }
 
 /// A carrier with the records the call was given, and an engine that accepts or refuses new records.

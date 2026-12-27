@@ -3163,7 +3163,7 @@ impl<A: Api> GitHub<A> {
             lines.extend(steps_said(words, job));
             if pushed::ran(&job.outcome) {
                 let printed = self.printed_by(job).await?;
-                lines.extend(pushed::printed_said(pushed, words, &printed));
+                lines.extend(pushed::printed_said(pushed, words, &printed, None));
             }
         }
         Ok(lines.join("\n"))
