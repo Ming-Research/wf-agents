@@ -206,6 +206,8 @@ pub(super) struct Reds {
     settled: BTreeMap<usize, Settled>,
     /// The workflows whose wait has ended, however it ended.
     finished: BTreeSet<usize>,
+    /// The workflows whose runs had ended, and were not cancelled, as the waits began.
+    listed_ended: BTreeSet<usize>,
     /// The red workflows the early judging last judged the commit by and did not fail it.
     unsure: BTreeSet<usize>,
     /// The workflows whose runs are called off, the commit having failed by others.
@@ -224,14 +226,20 @@ impl Reds {
         self.called_off.remove(&part) || new
     }
 
-    /// The settled workflows that are red, where every one that has shown red is settled, they are not those judged
-    /// last, and there are some: what there is to judge early.
+    /// Whether there is something to judge early: there are settled red workflows, not those judged last, every one
+    /// that has shown red is settled, and the wait of every one whose run had ended as the waits began is over. The
+    /// verdict then holds every run that was there to read, as where the runs of a round before had all ended. Such a
+    /// wait is over however it ended: one whose read failed settles nothing, and must not keep a failure from being
+    /// judged.
     fn due(&self) -> bool {
         let red: BTreeSet<usize> = (self.settled.iter())
             .filter(|(_, one)| one.adopted().red())
             .map(|(part, _)| *part)
             .collect();
-        !red.is_empty() && red != self.unsure && self.shown.iter().all(|part| self.settled.contains_key(part))
+        !red.is_empty()
+            && red != self.unsure
+            && self.shown.iter().all(|part| self.settled.contains_key(part))
+            && self.listed_ended.is_subset(&self.finished)
     }
 
     /// Whether a workflow none of whose runs stands but cancelled ones may be asked for anew, the runs of the workflows
@@ -3521,6 +3529,9 @@ impl<A: Api> GitHub<A> {
                 }
             }
         }
+        if let Some(early) = early {
+            early.send_modify(|reds| reds.listed_ended.clone_from(&ended));
+        }
         let (placed, earlier, ended, cancelled) = (&placed, &earlier, &ended, &cancelled);
         let named = Self::fast_checks(request.given);
         let named = &named;
@@ -4764,11 +4775,12 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    /// Judges the commit while full workflows of it still run: each time every workflow that has shown red has ended, by
-    /// all that have ended, as [`GitHub::judge_ran`] judges. Where the commit fails, the runs of the workflows that have
-    /// shown no red are called off, and that verdict is given with the places of the red workflows it was judged by. None
-    /// where every wait ended first, a check the project runs first failed, which judges the commit its own way, or it
-    /// was told to stop.
+    /// Judges the commit while full workflows of it still run: each time there is something to judge early
+    /// ([`Reds::due`]), by all that have ended, as [`GitHub::judge_ran`] judges. Where the commit fails, the runs of the
+    /// workflows that have shown no red are called off, and that verdict is given with the places of the red workflows it
+    /// was judged by. None where every wait ended first (as where every run had ended before the waits began, so that the
+    /// commit is judged once, by all of them), where a check the project runs first failed, which judges the commit its
+    /// own way, or where it was told to stop.
     #[allow(clippy::too_many_arguments)]
     async fn judge_early(
         &self,
@@ -8839,5 +8851,75 @@ mod budgets {
         let failed = ran(job(Outcome::Failed("failure".to_string())), over, vec![row("gone")]);
         let said = budgets_of(check, &[failed]);
         assert_eq!((said.over.len(), said.unmatched.len()), (1, 0));
+    }
+}
+
+#[cfg(test)]
+mod early_judging {
+    use super::*;
+
+    // Two runs had ended as the waits began, and one of them, which failed, is read: there is nothing to judge early until
+    // the reading of the other is over, and there is once it is, though it gave no result, so that a cancelled run of a
+    // third workflow is then not asked for anew. Fails where the judging does not wait for the other reading, or waits
+    // for its result.
+    #[test]
+    fn a_red_run_is_judged_once_the_runs_that_had_ended_are_read_whether_or_not_a_read_failed() {
+        let job = Check {
+            id: 1,
+            name: "proof".to_string(),
+            outcome: Outcome::Failed("failure".to_string()),
+            url: None,
+            took: Some(60),
+            queued: Some(0),
+            labels: Vec::new(),
+            runner: None,
+            created: None,
+            failed_step: None,
+            unsettled: None,
+            steps: Vec::new(),
+            cut_after: None,
+        };
+        let first = Ran {
+            machine: "github".to_string(),
+            why: Why::Only,
+            run: Run {
+                id: 1,
+                title: "run".to_string(),
+                started: true,
+                completed: true,
+                conclusion: None,
+                url: "https://github.example/actions/runs/1".to_string(),
+                took: Some(90),
+                created: 0,
+                attempt: Some(1),
+            },
+            jobs: vec![job],
+            results: Ok(results::Run::default()),
+            steps: Vec::new(),
+            step_machine_problems: BTreeMap::new(),
+            unmatched: Vec::new(),
+            ends: Vec::new(),
+            runner_check_problem: None,
+            cut: Cut::Never,
+        };
+        let ended = BTreeSet::from([0, 1]);
+        let mut reds = Reds {
+            listed_ended: ended.clone(),
+            ..Reds::default()
+        };
+        reds.shows(0);
+        let settled = Settled {
+            first,
+            again: None,
+            done: None,
+            summing: None,
+            whole: true,
+        };
+        reds.settled.insert(0, settled);
+        reds.finished.insert(0);
+        assert!(!reds.due());
+        reds.finished.insert(1);
+        assert!(reds.due());
+        assert!(!reds.may_ask(2, &ended));
     }
 }

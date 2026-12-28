@@ -1629,6 +1629,19 @@ async fn completed(
     searched: Asking,
     stop: &mut Stop,
 ) -> Completion {
+    completed_by(hub, commits, last, before, searched, hub.round(), stop).await
+}
+
+/// [`completed`], asked for by the round `asking`.
+async fn completed_by(
+    hub: &Hub,
+    commits: &[String],
+    last: &Verdict,
+    before: &Verdict,
+    searched: Asking,
+    asking: Asking,
+    stop: &mut Stop,
+) -> Completion {
     let entries = entries_for(&commits[..2]);
     let (place, main) = (hub.place(), hub.main_on_github());
     let found = Found {
@@ -1642,7 +1655,7 @@ async fn completed(
             Manifest::new(&main, &entries).expect("a lot of two"),
             &hub.host.check_settings(),
             found,
-            hub.round(),
+            asking,
             &Mutex::new(()),
             stop,
         )
@@ -1731,6 +1744,104 @@ async fn the_works_before_a_red_workflow_run_only_the_other_workflows_on_their_l
     );
     let askings: BTreeSet<_> = full.iter().map(|r| r.asking.as_str()).collect();
     assert_eq!(askings.len(), 1, "{readings:?}");
+}
+
+// The verdict on a failed commit, asked for again once every run of it has ended, as after the engine started again,
+// with the jobs of `ci.yml` read after `slow.yml` has failed it, is the verdict of the first reading, the time of both
+// workflows in it, and the works before the failing one are judged by it. Fails where the verdict leaves out a workflow
+// that had ended because it was read after the one that failed.
+#[tokio::test]
+async fn a_verdict_read_again_holds_a_workflow_read_after_the_failing_one() {
+    let hub = Hub::new().with(super::again::two_full);
+    let commits = four(&hub).await;
+    let green = || Some(("test-results", fast::junit_green()));
+    for (at, commit) in commits[1..3].iter().enumerate() {
+        let ci = vec![
+            lasting("lint", Outcome::Passed, 60),
+            lasting("test", Outcome::Passed, 60),
+        ];
+        hub.github().of_workflow("ci.yml", commit, ci, green());
+        let came = if at == 0 { Outcome::Passed } else { red() };
+        let slow = vec![lasting("proof", came, 600)];
+        hub.github().of_workflow("slow.yml", commit, slow, green());
+    }
+    let main = hub.main_on_github();
+    hub.github()
+        .of_workflow("slow.yml", &main, vec![passed("proof")], green());
+    let asking = hub.round();
+    let first = lot_judged(&hub, &commits[2..3], asking).await;
+    hub.github().delay_next_jobs(Duration::from_millis(10));
+    let again = lot_judged(&hub, &commits[2..3], asking).await;
+    // Only the verdict's text may differ: the host that judged it first keeps what it read on main's head.
+    let of = |v: &Verdict| {
+        (
+            v.took.clone(),
+            v.by.clone(),
+            v.notes.clone(),
+            v.observations.clone(),
+            v.budgets.clone(),
+        )
+    };
+    assert_eq!(of(&again.last), of(&first.last));
+    let before = took(&[("slow.yml", 600_000)], None);
+    let completion = completed(&hub, &commits, &again.last, &before, asking, &mut Stop::never()).await;
+    assert!(matches!(completion, Completion::Judged(_)), "{completion:?}");
+}
+
+// The check of the works before the failing one, stopped once it has asked for a run and given again to the same round,
+// as after the engine started again, reads the runs asked for and passes. Fails where a workflow is asked for twice on
+// their last commit.
+#[tokio::test]
+async fn the_check_of_the_works_before_the_failing_one_given_again_asks_for_nothing_twice() {
+    let hub = Hub::new().with(super::again::two_full);
+    let commits = four(&hub).await;
+    for workflow in ["ci.yml", "slow.yml"] {
+        let green = Some(("test-results", fast::junit_green()));
+        hub.github()
+            .of_workflow(workflow, &commits[1], vec![passed("lint"), passed("test")], green);
+    }
+    hub.github().runs_go_on();
+    let last = took(&[("ci.yml", 60_000), ("slow.yml", 600_000)], slow_part());
+    let before = took(&[("slow.yml", 600_000)], None);
+    let (searched, asking) = (hub.round(), hub.round());
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(told);
+    let checking = completed_by(&hub, &commits, &last, &before, searched, asking, &mut stop);
+    let stopping = async {
+        while hub.dispatched().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        tell.send(true).expect("the check listens");
+    };
+    let both = async { tokio::join!(checking, stopping) };
+    let (first, ()) = tokio::time::timeout(Duration::from_secs(5), both)
+        .await
+        .expect("a run is asked for, and the stop ends the round");
+    assert_eq!(first, Completion::Stopped);
+    let mut unstopped = Stop::never();
+    let again = completed_by(&hub, &commits, &last, &before, searched, asking, &mut unstopped);
+    // Every run asked for ends, those of the stopped check and any asked for now, which the count below shows.
+    let finishing = async {
+        loop {
+            hub.github().finish_runs();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let again = async {
+        tokio::select! {
+            judged = again => judged,
+            () = finishing => unreachable!("the runs are finished until the check ends"),
+        }
+    };
+    let again = tokio::time::timeout(Duration::from_secs(5), again)
+        .await
+        .unwrap_or_else(|why| panic!("{why}: {:?}", counted(&hub)));
+    let Completion::Judged(verdict) = again else {
+        panic!("judged: {again:?}")
+    };
+    assert_eq!(verdict.failed, None, "{verdict:?}");
+    let runs = counted(&hub);
+    assert!(runs.values().all(|asked| *asked == 1), "{runs:?}");
 }
 
 // The whole check of the works before the failing one is not run where what is left of it would take as long as checking
