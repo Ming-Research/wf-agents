@@ -1033,7 +1033,8 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(r.merge_settled.tail_from(0), |e| e.at)
         && in_order(r.releases.tail_from(0), |at| *at)
         && in_order(r.gathered.tail_from(0), |e| e.at)
-        && in_order(r.slot_holds.tail_from(0), |e| e.at);
+        && in_order(r.slot_holds.tail_from(0), |e| e.at)
+        && in_order(r.lot_checks.tail_from(0), |e| e.at);
     lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
 }
 
@@ -1433,6 +1434,17 @@ impl<'a> RunsRead<'a> {
     /// The records read, whole: what is read before a place is told by the reads of the index, not by them.
     pub(crate) fn records(&self) -> &'a Records {
         self.records
+    }
+
+    /// Whether the run of a lot's check has its share of the verdict on its lot: a verdict recorded for it.
+    pub(crate) fn lot_judged(&self, started: &Started) -> bool {
+        let verdicts = &self.records.lot_checks;
+        // A run's verdict comes after the run started, and the records hold every entry from there on.
+        let since = verdicts.after(verdicts.partition_point_held(|c| c.at <= started.at));
+        (since
+            .iter()
+            .take_while(|c| self.before.is_none_or(|before| c.at < before)))
+        .any(|c| c.check.run == started.run)
     }
 
     /// How many entries it has given.

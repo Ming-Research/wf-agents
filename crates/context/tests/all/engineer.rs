@@ -3249,12 +3249,6 @@ fn an_editor_filled_after_a_pass_is_told_of_it_with_the_architects_request() {
         sim.hands_in(&round, blocks);
         round = sim.round().expect("a round is given");
     }
-    sim.take(Event::Talked {
-        who: work::talk::Who::Architect,
-        to: work::talk::Who::Line("engineer".into()),
-        after: 0,
-        text: "Keep the greeting short.".to_string(),
-    });
     sim.take(Event::LotChecked {
         check: work::LotCheck {
             run: round.run,
@@ -3264,6 +3258,12 @@ fn an_editor_filled_after_a_pass_is_told_of_it_with_the_architects_request() {
             outcome: work::LotOutcome::Passed,
             steps: 1,
         },
+    });
+    sim.take(Event::Talked {
+        who: work::talk::Who::Architect,
+        to: work::talk::Who::Line("engineer".into()),
+        after: 0,
+        text: "Keep the greeting short.".to_string(),
     });
     sim.hands_in(&round, &[("checked", "", Some("yes"))]);
     let editor = sim.round().expect("the editor is entered");

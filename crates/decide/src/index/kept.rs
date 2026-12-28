@@ -30,7 +30,7 @@ use crate::records::{
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
-const LISTS: usize = 29;
+const LISTS: usize = 30;
 const EXCHANGE_RELEASES: usize = 28;
 
 /// Of how many catch-ups of an index one is held to the index built anew, built with debug assertions: the first after
@@ -245,6 +245,7 @@ macro_rules! each_list {
             $each!(&$r.owner_wait_withdrawals, 26, |e| e.at),
             $each!(&$r.slot_holds, 27, |e| e.at),
             $each!(&$r.exchange_releases, EXCHANGE_RELEASES, |e| e.at),
+            $each!(&$r.lot_checks, 29, |e| e.at),
         ]
     };
 }

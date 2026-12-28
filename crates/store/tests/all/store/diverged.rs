@@ -293,9 +293,11 @@ fn changes() -> Vec<Change> {
             ("merges", Entry::At(m.at))
         },
         |w| {
-            let c = w.lot_checks.last_mut().expect("an entry");
-            c.check.steps += 1;
-            ("lot_checks", Entry::At(c.at))
+            w.records.change_in_place(|r| {
+                let c = r.lot_checks.last_mut().expect("an entry");
+                c.check.steps += 1;
+                ("lot_checks", Entry::At(c.at))
+            })
         },
         |w| {
             let (run, round) = change_last(&mut w.waited, |millis| *millis += 1);
@@ -435,7 +437,10 @@ fn removals() -> Vec<Change> {
         |w| ("ran", Entry::At(w.ran.pop().expect("a try").at)),
         |w| ("pulls", Entry::At(w.pulls.pop().expect("a pull").at)),
         |w| ("merges", Entry::At(w.merges.pop().expect("a merge").at)),
-        |w| ("lot_checks", Entry::At(w.lot_checks.pop().expect("a verdict").at)),
+        |w| {
+            w.records
+                .change_in_place(|r| ("lot_checks", Entry::At(r.lot_checks.pop().expect("a verdict").at)))
+        },
         |w| {
             let (run, round) = *w.waited.last_came().expect("a wait").0;
             w.waited.remove(&(run, round));

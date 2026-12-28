@@ -1,9 +1,13 @@
 //! The list of the works checked and merged together, a block a source outside the work writes whose new version stops
 //! the engine's acts (`decide::Outsiders::stops_acts`): a check or a merge under way is stopped where a new list is new to
 //! its cell or to a cell before it, and its cell runs again on the list; a check that left its lot and waits for a list
-//! of its own wants the project's turn, which the list comes with, and holds none.
+//! of its own wants the project's turn, which the list comes with, and holds none. And a message to a line of the work,
+//! a block whose new version stops a lot's check alone (`decide::Outsiders::stops_lot_check`): a check with no verdict
+//! yet is stopped by it, and nothing else is.
 
-use decide::{Test, TestKind, comes_to_turn, keeps_turn, keeps_wanting, waits_anew};
+use std::num::NonZeroU32;
+
+use decide::{LotCheck, LotChecked, LotOutcome, Test, TestKind, comes_to_turn, keeps_turn, keeps_wanting, waits_anew};
 
 use super::*;
 
@@ -136,4 +140,150 @@ fn a_check_waiting_for_a_list_still_waits_for_it_where_main_moved_and_runs_on_bo
         |name: &str| (because.iter()).any(|c| matches!(c, Cause::Changed { block, .. } if block.as_str() == name));
     assert!(changed("lot") && changed("main"), "{because:?}");
     assert!(!waits_anew(&w.flow, &w.records), "its list came");
+}
+
+/// [`listed`], the plan reading the messages of other agents too, one a round, its exchanges held to three. A new
+/// message stops a lot's check where `stopping` says so, as its block's file declares.
+fn heard(stopping: bool) -> World {
+    let mut w = listed();
+    let mut cells = w.flow.cells().to_vec();
+    cells[0].runs_on.push("messages".into());
+    cells[0].told_at_most = [("messages".into(), NonZeroU32::new(1).expect("one"))].into();
+    cells[0].limit = 3;
+    w.install(cells);
+    if stopping {
+        w.stopping_lot_checks("messages", "conversation");
+    } else {
+        w.written_outside("messages", "conversation");
+    }
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w
+}
+
+/// Keeps the run's share of the verdict on its lot, as the engine does as the check's round tells it.
+fn judged(w: &mut World, run: RunId) {
+    let at = w.tick();
+    let check = LotCheck {
+        run,
+        works: vec![1, 2],
+        commit: "0000".to_string(),
+        judged: "1111".to_string(),
+        outcome: LotOutcome::Failed { red: 1 },
+        steps: 1,
+    };
+    w.records.push_lot_checks(LotChecked { at, check });
+}
+
+/// What the walk says of the check's round where the plan's messages stop it.
+fn stopped_by_the_message() -> Abandoning {
+    Abandoning::Stopped {
+        cell: "plan".into(),
+        block: "messages".into(),
+    }
+}
+
+// A message to the line while the lot's check is under way and has no verdict: the work does not merge with this lot, so
+// the round is stopped, though the work has been put on hold meanwhile or not. A verdict kept of another run protects
+// none. Fails where the check goes on to its end, as the others of its lot then wait for it.
+#[test]
+fn a_lots_check_with_no_verdict_is_stopped_by_a_message_to_a_cell_before_it() {
+    for held in [false, true] {
+        let mut w = heard(true);
+        w.holding_rounds("running", "running");
+        w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+        let check = w.start("check");
+        // Another run's verdict, kept while this one's round is under way.
+        judged(&mut w, RunId(999));
+        assert_eq!(w.decide(), busy("check", check));
+        if held {
+            w.outside_sets("running", "on_hold");
+        }
+        w.architect_says("messages");
+        assert_eq!(
+            w.decide(),
+            abandon("check", check, stopped_by_the_message()),
+            "held: {held}"
+        );
+        assert_eq!(w.abandon(), stopped_by_the_message());
+        w.stopped(check);
+        let then = w.decide();
+        match held {
+            true => assert!(matches!(then, Decision::Stopped { .. }), "{then:?}"),
+            false => assert!(
+                matches!(&then, Decision::Run { cell, .. } if cell.as_str() == "plan"),
+                "{then:?}"
+            ),
+        }
+    }
+}
+
+// A message past its exchange's limit begins no round until a person lets it, but still keeps the work from merging, so
+// it stops the check as any does. Fails where the limit keeps the check going.
+#[test]
+fn a_message_at_its_exchanges_limit_still_stops_the_lots_check() {
+    let mut w = heard(true);
+    w.architect_says("messages");
+    for _ in 0..2 {
+        w.start("plan");
+        w.architect_says("messages");
+        w.finish_dealing("plan", &[], &[]);
+        w.start("plan");
+        w.finish_dealing("plan", &["messages"], &[]);
+    }
+    w.start("plan");
+    w.finish_dealing("plan", &["messages"], &[]);
+    let check = w.start("check");
+    w.architect_says("messages");
+    assert_eq!(w.abandon(), stopped_by_the_message());
+    w.stopped(check);
+    let waits = w.decide();
+    assert!(
+        matches!(
+            &waits,
+            Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Exchange { runs: 3, .. }])
+        ),
+        "{waits:?}"
+    );
+}
+
+// Once the run has its share of the verdict, the works before a failing one may be landing on it: the message waits for
+// the round to end. Fails where the round is stopped, as the list then changes and they are checked again.
+#[test]
+fn a_message_after_the_runs_verdict_stops_nothing() {
+    let mut w = heard(true);
+    let check = w.start("check");
+    judged(&mut w, check);
+    w.architect_says("messages");
+    assert_eq!(w.decide(), busy("check", check));
+}
+
+// No message stops a check where the block's file declares nothing, nor one the line has dealt with already, nor the
+// merge's round, which is no lot's check. Fails where the engine stops a round by knowing what a message is, or by a
+// message already read, or where every act is stopped.
+#[test]
+fn only_a_declared_new_message_stops_and_only_a_lots_check() {
+    let mut w = heard(false);
+    let check = w.start("check");
+    w.architect_says("messages");
+    assert_eq!(w.decide(), busy("check", check), "the block declares nothing");
+
+    // A second cell that reads the line's messages and never ran: what the plan dealt with is not new to it.
+    let mut w = heard(true);
+    let mut cells = w.flow.cells().to_vec();
+    let mut mend = cell("mend", &["messages"], &["mended"]);
+    mend.told_at_most = cells[0].told_at_most.clone();
+    cells.insert(1, mend);
+    w.install(cells);
+    w.flow = w.flow.clone().with_line_inputs(["messages".into()]);
+    w.architect_says("messages");
+    w.start("plan");
+    w.finish_dealing("plan", &["messages"], &[]);
+    let check = w.start("check");
+    assert_eq!(w.decide(), busy("check", check), "the message was dealt with");
+
+    let mut w = heard(true);
+    w.run("check", &[("checked", Value("yes"))]);
+    let merge = w.start("merge");
+    w.architect_says("messages");
+    assert_eq!(w.decide(), busy("merge", merge), "the merge is no lot's check");
 }

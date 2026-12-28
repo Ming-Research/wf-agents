@@ -784,6 +784,41 @@ fn only_a_datum_of_a_source_outside_the_work_stops_the_engines_acts() {
     );
 }
 
+// Such a datum may say instead that a new version of it stops only a lot's check with no verdict yet
+// (`stops_acts = "lot_check"`), and is compiled so; a block no source writes may not, and no other word is taken. Fails
+// where the value is read as stopping every act, or as none, or where a mistyped one is taken as saying nothing.
+#[test]
+fn a_datum_may_stop_only_a_lots_check() {
+    let main = format!("{}/main.toml", flow::DATA_DIR);
+    let datum = edit(
+        valid(),
+        &main,
+        "from = \"main\"",
+        "from = \"main\"\nstops_acts = \"lot_check\"",
+    );
+    let compiled = compiled(&datum);
+    assert!(compiled.flow.stops_lot_check(&"main".into()));
+    assert!(!compiled.flow.stops_acts(&"main".into()));
+    assert!(!compiled.flow.source_stops_acts("main"));
+    assert!(!compiled.flow.stops_lot_check(&"plan".into()));
+
+    let stopping = set(valid(), "blocks/plan.toml", "stops_acts = \"lot_check\"\n");
+    let what = KeyWithoutSource {
+        block: "plan".to_string(),
+        key: "stops_acts".to_string(),
+    };
+    assert_eq!(faults(&stopping), [at("blocks/plan.toml", "stops_acts", what)]);
+
+    let mistyped = edit(
+        valid(),
+        &main,
+        "from = \"main\"",
+        "from = \"main\"\nstops_acts = \"lot\"",
+    );
+    let refused = format!("{:?}", faults(&mistyped));
+    assert!(refused.contains("lot_check"), "{refused}");
+}
+
 // A choice a source outside the work writes may say that while its value is not its default the work's rounds are held
 // back (`holds_rounds`), and is compiled so, with no cell to read it, as the walk of the work reads it; a block no such
 // source writes may not, nor a choice with no default, which would have no value that says the work runs. Fails where

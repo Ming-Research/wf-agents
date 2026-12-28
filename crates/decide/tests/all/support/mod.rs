@@ -213,6 +213,18 @@ impl World {
         self.install(self.flow.cells().to_vec());
     }
 
+    /// Makes this source outside the work the writer of the block, each new version of which stops a lot's check that
+    /// has no verdict yet, and no other act: as a message to a line of the work.
+    pub fn stopping_lot_checks(&mut self, block: &str, source: &str) {
+        let outsiders = Outsiders {
+            outside: Some(source.to_string()),
+            stops_lot_check: true,
+            ..Outsiders::default()
+        };
+        self.outsiders.insert(block.into(), outsiders);
+        self.install(self.flow.cells().to_vec());
+    }
+
     /// Makes this source outside the work the writer of the block, a value of which other than its default holds back
     /// the work's rounds: as the item's standing in the running scope and on hold does.
     pub fn holding_rounds(&mut self, block: &str, source: &str) {

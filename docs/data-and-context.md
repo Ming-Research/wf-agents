@@ -497,6 +497,12 @@ new session lacks it.
     - Which data turn to the cells so their files say (`interrupts`): a cell's questions and a line's
       `{line}_owner_messages`, and no other. Which are put into a round under way (`put_in`): a line's
       `{line}_owner_messages`, `{line}_agent_messages` and `{line}_fyi_messages`, and the architect's `talks`.
+    - A new message in a line's `{line}_owner_messages` or `{line}_agent_messages` also stops a check of the work's lot
+      that has no verdict yet, as their files say (`stops_acts = "lot_check"`), also while the work is on hold or the
+      exchange is at its limit: the work does not merge before its line has read it, so the lot's other works are listed
+      and checked without it. Once a work's check has its share of the verdict, an agent's message waits for that
+      round to end, as the works before a failing one may be landing on it; the owner's message or answer stops it, as
+      it stops any round of an act.
 
 ## Dialogues between a maker and those who judge it
 

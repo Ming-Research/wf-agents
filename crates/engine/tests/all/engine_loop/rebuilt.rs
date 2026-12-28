@@ -40,7 +40,6 @@ fn rebuilt(work: &Work) -> Work {
         check_ci: work.check_ci.clone(),
         pulls: work.pulls.clone(),
         merges: work.merges.clone(),
-        lot_checks: work.lot_checks.clone(),
         why_cancelled: work.why_cancelled.clone(),
         why_reopened: work.why_reopened.clone(),
         flows: work.flows.clone(),

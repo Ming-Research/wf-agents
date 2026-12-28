@@ -426,6 +426,43 @@ pub struct LineFile {
 /// nothing a source outside writes.
 pub const OWNER: &str = "owner";
 
+/// Which of the engine's acts under way a new version of a block stops, as its file's `stops_acts` says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StopsActs {
+    /// None: the key is left out, or says `false`.
+    #[default]
+    None,
+    /// Every act (`true`).
+    Every,
+    /// A lot's check that has no verdict yet (`"lot_check"`).
+    LotCheck,
+}
+
+impl<'de> Deserialize<'de> for StopsActs {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Said;
+        impl serde::de::Visitor<'_> for Said {
+            type Value = StopsActs;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("true, false or \"lot_check\"")
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, every: bool) -> Result<StopsActs, E> {
+                Ok(if every { StopsActs::Every } else { StopsActs::None })
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<StopsActs, E> {
+                match value {
+                    "lot_check" => Ok(StopsActs::LotCheck),
+                    other => Err(E::invalid_value(serde::de::Unexpected::Str(other), &self)),
+                }
+            }
+        }
+        deserializer.deserialize_any(Said)
+    }
+}
+
 /// A block as the compiler holds it, from the file of its own or of the engine's own data.
 #[derive(Clone, Debug, Default)]
 pub struct BlockDef {
@@ -474,9 +511,8 @@ pub struct BlockDef {
     /// The most lines a version of the block holds, where its file says (`most_lines`): a return that writes it in
     /// more is sent back. Only a text, no choice and no block of a shape of its own, takes one.
     pub most_lines: Option<NonZeroUsize>,
-    /// Of a block a source outside the work writes, that a new version of it stops a round under way of an act of the
-    /// engine's at a cell it is new to, or at a cell after one it is new to, so that the act begins again on it.
-    pub stops_acts: bool,
+    /// Of a block a source outside the work writes, which of the engine's acts under way a new version of it stops.
+    pub stops_acts: StopsActs,
     /// Of a choice a source outside the work writes, that while its latest value is not its default the work begins no
     /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but to answer
     /// the owner's words to a cell that has run.
@@ -579,10 +615,11 @@ pub struct BlockFile {
     #[serde(default)]
     pub most_lines: Option<NonZeroUsize>,
     /// Of a block a source outside the work writes, that a new version of it stops a round under way of an act of the
-    /// engine's at a cell it is new to, or at a cell after one it is new to, so that the act begins again on it: what
-    /// the act was doing was for what the version before said.
+    /// engine's at a cell it is new to, or at a cell after one it is new to, so that the act begins again on it: of
+    /// every act (`true`), what the act was doing being for what the version before said, or only of a lot's check
+    /// with no verdict yet (`"lot_check"`), the work then not merging with that lot.
     #[serde(default)]
-    pub stops_acts: bool,
+    pub stops_acts: StopsActs,
     /// Of a choice a source outside the work writes, that while its latest value is not its default the work begins no
     /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but to answer
     /// the owner's words to a cell that has run: as the item's hold and the running scope hold a work back.

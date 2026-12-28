@@ -22,7 +22,7 @@ use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardFileEntry, CardPart, CellFile, ChangedBy, DATA_DIR,
     EveryAgentFile, FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL,
-    QuestionFile, RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file,
+    QuestionFile, RenumberingFile, Source, StopsActs, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file,
     rules_file, tree_file, waits_file,
 };
 
@@ -1168,7 +1168,8 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 interrupts: b.interrupts,
                 put_in: b.put_in,
                 words: b.outside.as_deref() == Some(CONVERSATION) && b.interrupts,
-                stops_acts: b.stops_acts && b.outside.is_some(),
+                stops_acts: b.stops_acts == StopsActs::Every && b.outside.is_some(),
+                stops_lot_check: b.stops_acts == StopsActs::LotCheck && b.outside.is_some(),
                 holds_rounds: b.holds_rounds && b.outside.is_some(),
                 entries: b.records_entries,
             };
@@ -2244,7 +2245,7 @@ impl<'a> Definition<'a> {
                 ("interrupts", block.interrupts),
                 ("put_in", block.put_in),
                 ("names_item", block.names_item),
-                ("stops_acts", block.stops_acts),
+                ("stops_acts", block.stops_acts != StopsActs::None),
                 ("holds_rounds", block.holds_rounds),
             ] {
                 if said && block.outside.is_none() {

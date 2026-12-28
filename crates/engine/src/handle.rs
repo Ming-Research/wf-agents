@@ -1543,11 +1543,11 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         Event::Merged { checked, commit } => keep_merge(work, checked, commit),
         Event::LotChecked { check } => {
             // Said again by a round tried again on the same verdict, it is kept once.
-            if work.lot_checks.iter().any(|kept| kept.check == check) {
+            if work.records.lot_checks.iter().any(|kept| kept.check == check) {
                 return Ok(());
             }
             let at = work.tick();
-            work.lot_checks.push(LotChecked { at, check });
+            work.records.push_lot_checks(LotChecked { at, check });
         }
         Event::CheckCi { run, round, operation } => {
             if work.records.run_unended(run) && work.records.rounds_of(run).0 == round {

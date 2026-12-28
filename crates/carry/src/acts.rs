@@ -1171,8 +1171,9 @@ impl<H: Host> Inner<H> {
                 // its check passed names, which are fewer than the list's where a later work of the lot failed it.
                 let listed = lot::list_of(&round.flow, &round.kept)?;
                 let list = listed.as_ref().map(|(_, list)| list.as_slice());
-                let verdict = (checked.as_deref())
-                    .and_then(|checked| (round.kept.lot_checks.iter()).rfind(|kept| kept.check.commit == checked));
+                let verdict = (checked.as_deref()).and_then(|checked| {
+                    (round.kept.records.lot_checks.iter()).rfind(|kept| kept.check.commit == checked)
+                });
                 let together: Option<Vec<WorkNumber>> =
                     verdict.map(|kept| kept.check.works.iter().map(|work| WorkNumber(*work)).collect());
                 // default: a check kept before its verdict was kept checked the works its list names.
@@ -1998,6 +1999,30 @@ pub(crate) async fn check(
     // Where another work's commit is the first that fails, the works before it land without being checked again where
     // the whole check passes their last commit, which the round of that work asks the host to judge.
     let red = judged.red.as_ref().map(|(at, _)| *at);
+    // Each round keeps its share of the verdict with its work: which works it was checked with, and how the lot came
+    // out. `together` counts the works before a failing one that the whole check passed alone.
+    let report = |stop: &Stop, judged_commit: &str, together: Option<usize>| {
+        if let Asking::Round(run, _) = asking {
+            let mut works: Vec<u64> = match lot {
+                Some(lot) => lot.list.iter().map(|work| work.0).collect(),
+                None => vec![branch.work.0],
+            };
+            // default: where no works before a failing one land, the lot's works are all those the verdict is of.
+            works.truncate(together.unwrap_or(works.len()));
+            let outcome = match together {
+                Some(_) => work::LotOutcome::Passed,
+                None => judged.outcome(&works),
+            };
+            stop.lot_checked(work::LotCheck {
+                run,
+                outcome,
+                works,
+                commit: checked.commit.clone(),
+                judged: judged_commit.to_string(),
+                steps: judged.steps,
+            });
+        }
+    };
     let mut completed = None;
     if let (Some(lot), Some(red @ 1..)) = (lot, red)
         && lot.at <= red
@@ -2029,6 +2054,11 @@ pub(crate) async fn check(
             };
             completing.0.set(|shared| shared.completed = Some(judged_red));
         }
+        // The failing work's share does not wait for that: its round stays open while the works before it land, and
+        // the share says that its check has its verdict, so that a message to it no longer stops the round.
+        if lot.at == red {
+            report(stop, &last_commit, None);
+        }
         let Some(said) = stop
             .waiting(lot.gather.when(stop, |shared| shared.completed.clone()))
             .await
@@ -2051,26 +2081,9 @@ pub(crate) async fn check(
         }
         _ => (last_commit.clone(), None),
     };
-    // Each round keeps its share of the verdict with its work: which works it was checked with, and how the lot came out.
-    if let Asking::Round(run, _) = asking {
-        let mut works: Vec<u64> = match lot {
-            Some(lot) => lot.list.iter().map(|work| work.0).collect(),
-            None => vec![branch.work.0],
-        };
-        // default: where no works before a failing one land, the lot's works are all those the verdict is of.
-        works.truncate(together.unwrap_or(works.len()));
-        let outcome = match together {
-            Some(_) => work::LotOutcome::Passed,
-            None => judged.outcome(&works),
-        };
-        stop.lot_checked(work::LotCheck {
-            run,
-            outcome,
-            works,
-            commit: checked.commit.clone(),
-            judged: judged_commit.clone(),
-            steps: judged.steps,
-        });
+    let red_reported = lot.zip(red).is_some_and(|(lot, red)| lot.at == red && red > 0);
+    if !red_reported {
+        report(stop, &judged_commit, together);
     }
     let last = lot.is_none_or(lot::InLot::last);
     // default: a work checked alone is the first and last of a lot of one.

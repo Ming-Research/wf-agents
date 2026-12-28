@@ -1624,7 +1624,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
             outcome,
             steps,
         };
-        out.lot_checks.push(LotChecked { at, check });
+        out.records.push_lot_checks(LotChecked { at, check });
     }
     out.records.extend_merge_sent(rows(
         db,
@@ -2356,7 +2356,7 @@ pub(crate) fn save(
     let paid = after("fork_paid", &held.paid, &given.paid, |p| p.at)?;
     let pulls = after("pulls", &held.pulls, &given.pulls, |p| p.at)?;
     let merges = after("merges", &held.merges, &given.merges, |m| m.at)?;
-    let lot_checks = after("lot_checks", &held.lot_checks, &given.lot_checks, |c| c.at)?;
+    let lot_checks = after("lot_checks", &h.lot_checks, &g.lot_checks, |c| c.at)?;
     let merge_sent = after("merge_sent", &h.merge_sent, &g.merge_sent, |m| m.at)?;
     let merge_settled = after("merge_settled", &h.merge_settled, &g.merge_settled, |m| m.at)?;
     let slot_holds = after("slot_holds", &h.slot_holds, &g.slot_holds, |s| s.at)?;

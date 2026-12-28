@@ -34,6 +34,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(r.gathered.iter().map(|e| e.at));
     places.extend(r.call_progress.iter().map(|e| e.at));
     places.extend(r.slot_holds.iter().map(|e| e.at));
+    places.extend(r.lot_checks.iter().map(|e| e.at));
     places.extend(r.cancels.iter().chain(&r.reopens).chain(&r.releases).copied());
     places.extend(part.contents.keys().map(|(_, at)| *at));
     places.extend(part.asked_at_finish.keys().copied());
@@ -64,7 +65,6 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.merges.iter().map(|e| e.at));
     places.extend(part.workflow_cancellations.in_order().map(|(_, e)| e.at));
     places.extend(part.check_ci.in_order().map(|(_, entry)| entry.at));
-    places.extend(part.lot_checks.iter().map(|e| e.at));
     places.extend(part.flows.iter().map(|e| e.at));
     places.extend(part.kept_time.iter().map(|e| e.at));
     places.extend(part.talked.iter().map(|e| e.at));
@@ -319,7 +319,7 @@ fn every_list() -> Work {
         commit: "beef".to_string(),
     });
     let place = at(&w);
-    w.lot_checks.push(work::LotChecked {
+    w.records.push_lot_checks(work::LotChecked {
         at: place,
         check: work::LotCheck {
             run,
@@ -637,7 +637,6 @@ fn put(made: &mut Work, part: Work) {
         merges,
         workflow_cancellations,
         check_ci,
-        lot_checks,
         waited,
         why_cancelled,
         why_reopened,
@@ -683,6 +682,7 @@ fn put(made: &mut Work, part: Work) {
         gathered,
         call_progress,
         slot_holds,
+        lot_checks,
     } = (*records).clone();
     let r = &mut made.records;
     r.extend_started(started);
@@ -714,6 +714,7 @@ fn put(made: &mut Work, part: Work) {
     r.extend_gathered(gathered);
     r.extend_call_progress(call_progress);
     r.extend_slot_holds(slot_holds);
+    r.extend_lot_checks(lot_checks);
     made.contents.extend(contents);
     for (key, value) in given.in_order() {
         if !made.given.contains_key(key) {
@@ -778,7 +779,6 @@ fn put(made: &mut Work, part: Work) {
     for (_, entry) in check_ci.in_order() {
         made.keep_check_ci(entry.clone());
     }
-    made.lot_checks.extend(lot_checks);
     for (key, value) in waited.in_order() {
         if !made.waited.contains_key(key) {
             made.waited.insert(*key, *value);
@@ -860,7 +860,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.pulls.len(),
         whole.merges.len(),
         whole.workflow_cancellations.len(),
-        whole.lot_checks.len(),
+        r.lot_checks.len(),
         whole.waited.len(),
         whole.kept_time.len(),
         whole.talked.len(),

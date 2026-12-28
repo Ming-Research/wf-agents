@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Cleared, Finished, Follow, FollowCause, Gathered, Halted, Heard, Held, Hurried, LetGo, Lists, MergeSent,
-    MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, SlotHold, Started,
+    Answered, Cleared, Finished, Follow, FollowCause, Gathered, Halted, Heard, Held, Hurried, LetGo, Lists, LotCheck,
+    LotChecked, LotOutcome, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach,
+    ReadMark, Records, SlotHold, Started,
 };
 
 use super::*;
@@ -87,6 +88,18 @@ pub(super) fn every_kind() -> Records {
         }]
         .into(),
         call_progress: Default::default(),
+        lot_checks: vec![LotChecked {
+            at: Seq(LAST - 9),
+            check: LotCheck {
+                run: RunId(1),
+                works: vec![1, 2],
+                commit: "0000".to_string(),
+                judged: "1111".to_string(),
+                outcome: LotOutcome::Passed,
+                steps: 0,
+            },
+        }]
+        .into(),
         slot_holds: vec![SlotHold {
             at: Seq(LAST - 8),
             holds: true,
@@ -265,7 +278,7 @@ pub(super) fn every_kind() -> Records {
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 35;
+const LAST: u64 = 36;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -300,6 +313,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("merge_settled", &r.merge_settled, |e| e.at))
         .chain(of("gathered", &r.gathered, |e| e.at))
         .chain(of("slot_holds", &r.slot_holds, |e| e.at))
+        .chain(of("lot_checks", &r.lot_checks, |e| e.at))
         .collect()
 }
 
@@ -341,6 +355,7 @@ pub(super) fn reversed(r: &Records) -> Records {
             gathered,
             call_progress,
             slot_holds,
+            lot_checks,
         } = lists;
         started.reverse();
         rounds.reverse();
@@ -374,6 +389,7 @@ pub(super) fn reversed(r: &Records) -> Records {
         gathered.reverse();
         call_progress.reverse();
         slot_holds.reverse();
+        lot_checks.reverse();
     });
     r
 }

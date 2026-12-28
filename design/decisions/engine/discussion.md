@@ -17,7 +17,7 @@ A line whose cells cease to apply while messages it accepted that ask for someth
 - rejected: an agent proposed no messages cell, the messages waiting until the line's own work applies again; the architect rejected it for the owner, because the messages a line accepted must be handled, or the owner may get no answer.
 
 ### decision words-are-put-into-a-round-under-way
-Every message to a line or the architect is put into a round under way that is given it, after its next tool use, as title, header and body; only the owner's hurries another cell's round.
+Every message to a line or the architect is put into a round under way that is given it, after its next tool use, as title, header and body; only the owner's hurries another agent cell's round.
 - rejected: an agent proposed that the words wait for the round to end, and the cell then run again for them; the owner rejected it, because when the owner speaks, the owner usually wants the work under way to change course now.
 - replaced: Putting in the owner's message alone, with a text telling the round to stop and hand in its answer, was on main; the owner changed it, because every message is to be delivered as early as possible, and its header, not a stop, says what to do with it.
 

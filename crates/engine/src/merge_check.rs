@@ -118,7 +118,7 @@ impl Check {
         }
         let records = &work.records;
         let finish = records.finish_of(self.run).expect("the recorded run finished");
-        let verdicts = &work.lot_checks;
+        let verdicts = &work.records.lot_checks;
         let Some(verdict) = verdicts
             .partition_point_held(|verdict| verdict.at < finish.at)
             .checked_sub(1)

@@ -1502,7 +1502,11 @@ pub struct BarLot {
 /// verdict was taken after the list was written, which gives the lot as a verdict.
 fn lot_now(work: &Work, own: &Option<driver::OwnLot>) -> Option<driver::OwnLot> {
     let own = own.as_ref()?;
-    let judged = work.lot_checks.last().is_some_and(|checked| checked.at > own.at);
+    let judged = work
+        .records
+        .lot_checks
+        .last()
+        .is_some_and(|checked| checked.at > own.at);
     (!judged).then(|| own.clone())
 }
 
@@ -1530,7 +1534,7 @@ impl BarLot {
         let cell = |time: u64| ((time.clamp(from, until) - from) * BAR_CELLS / span).min(BAR_CELLS - 1);
         let mut lots = Vec::new();
         let starts = &tally.detail().started;
-        for checked in (work.lot_checks.back()).take_while(|checked| {
+        for checked in (work.records.lot_checks.back()).take_while(|checked| {
             // The verdicts back from the latest, as far as one whose time is before the cells.
             work.time_of(checked.at).is_none_or(|time| time.0 >= from)
         }) {
@@ -13887,8 +13891,8 @@ pub(crate) mod tests {
             because: Vec::new(),
             basis: BTreeMap::new(),
         });
-        work.lot_checks
-            .push(verdict(1, 25, work::LotOutcome::Failed { red: 6 }, 2));
+        work.records
+            .push_lot_checks(verdict(1, 25, work::LotOutcome::Failed { red: 6 }, 2));
         work
     }
 
@@ -13953,7 +13957,8 @@ pub(crate) mod tests {
                     because: Vec::new(),
                     basis: BTreeMap::new(),
                 });
-                work.lot_checks.push(verdict(n, 2 * n, work::LotOutcome::Passed, 0));
+                work.records
+                    .push_lot_checks(verdict(n, 2 * n, work::LotOutcome::Passed, 0));
             }
             work.moments.push(work::Moment {
                 from: Seq(2000),
@@ -13968,7 +13973,8 @@ pub(crate) mod tests {
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            work.lot_checks.push(verdict(900, 2002, work::LotOutcome::Passed, 0));
+            work.records
+                .push_lot_checks(verdict(900, 2002, work::LotOutcome::Passed, 0));
             if fault {
                 work.records.push_rounds(decide::Round {
                     run: RunId(901),
@@ -14000,7 +14006,9 @@ pub(crate) mod tests {
     #[test]
     fn a_verdict_the_records_give_no_time_or_whose_run_never_started_is_refused() {
         let mut untimed = Work::default();
-        untimed.lot_checks.push(verdict(1, 4, work::LotOutcome::Passed, 0));
+        untimed
+            .records
+            .push_lot_checks(verdict(1, 4, work::LotOutcome::Passed, 0));
         let Broken(said) = BarLot::all(&untimed, &Tally::default(), None, (0, 2000)).expect_err("a verdict has a time");
         assert!(said.contains("has no time"), "{said}");
         let mut unstarted = Work::default();
@@ -14010,7 +14018,9 @@ pub(crate) mod tests {
             launch: None,
             applied: None,
         });
-        unstarted.lot_checks.push(verdict(7, 4, work::LotOutcome::Passed, 0));
+        unstarted
+            .records
+            .push_lot_checks(verdict(7, 4, work::LotOutcome::Passed, 0));
         let Broken(said) = BarLot::all(&unstarted, &Tally::default(), None, (0, 2000)).expect_err("a run has a start");
         assert!(said.contains("run 7 never started"), "{said}");
     }

@@ -24,7 +24,6 @@ pub mod flows;
 pub mod fork_tree;
 pub mod gave;
 pub mod keyed;
-pub mod lots;
 pub mod made_again;
 pub mod measure_cancelled;
 pub mod measured;
@@ -40,12 +39,12 @@ pub mod timed;
 
 pub use began_on::BeganOn;
 pub use conflicts::MainConflict;
+pub use decide::{LotCheck, LotChecked, LotOutcome};
 pub use end_asked::EndAsked;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{FORK, FORK_RUNS, Gave, RUN_TESTS, TEST_RUNS, VERSION};
 pub use keyed::Keyed;
-pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
 pub use measure_cancelled::MeasureCancelled;
 pub use measured::{
@@ -176,9 +175,6 @@ pub struct Work {
     /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
     /// landed, in order.
     pub merges: List<Merged>,
-    /// Each verdict on the lot the work was checked in, as a round of its check took its share of it, in order (module
-    /// [`lots`]).
-    pub lot_checks: List<LotChecked>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
     pub why_cancelled: Map<Seq, String>,
@@ -336,7 +332,6 @@ macro_rules! own_lists {
             $w.short_of_time,
             $w.pulls,
             $w.merges,
-            $w.lot_checks,
             $w.flows,
             $w.kept_time,
             $w.talked,
@@ -431,7 +426,6 @@ impl Work {
             short_of_time,
             pulls,
             merges,
-            lot_checks,
             why_cancelled,
             why_reopened,
             flows,
@@ -483,7 +477,6 @@ impl Work {
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
             merges: merges.clone(),
-            lot_checks: lot_checks.clone(),
             why_cancelled: why_cancelled.clone(),
             why_reopened: why_reopened.clone(),
             flows: flows.clone(),
@@ -546,7 +539,6 @@ impl Work {
         hold(&mut self.short_of_time, place, |e| e.at);
         hold(&mut self.pulls, place, |e| e.at);
         hold(&mut self.merges, place, |e| e.at);
-        hold(&mut self.lot_checks, place, |e| e.at);
         hold(&mut self.flows, place, |e| e.at);
         hold(&mut self.readings, place, |e| e.at);
         hold(&mut self.kept_time, place, |e| e.at);
@@ -591,7 +583,6 @@ impl Work {
             && self.short_of_time.held_from() == 0
             && self.pulls.held_from() == 0
             && self.merges.held_from() == 0
-            && self.lot_checks.held_from() == 0
             && self.flows.held_from() == 0
             && self.readings.held_from() == 0
             && self.kept_time.held_from() == 0
@@ -692,6 +683,7 @@ impl Work {
             .chain(read.of(&r.gathered).iter().map(|e| e.at))
             .chain(read.of(&r.call_progress).iter().map(|e| e.at))
             .chain(read.of(&r.slot_holds).iter().map(|e| e.at))
+            .chain(read.of(&r.lot_checks).iter().map(|e| e.at))
     }
 
     /// The place of each entry the work keeps beside its records, kind by kind, read as far as `read` says.

@@ -102,6 +102,10 @@ pub struct Outsiders {
     /// one it is new to, and the act begins again on it: what the act was doing was for what the version before said,
     /// as a check and a merge are for the works the list of a lot names.
     pub stops_acts: bool,
+    /// A new version of it stops a round under way of a lot's check that has no verdict yet ([`crate::checks_a_lot`]),
+    /// at a cell after one it is new to, and no other act: the work then does not merge with that lot, as where a
+    /// message to one of its lines is to be read first.
+    pub stops_lot_check: bool,
     /// While its latest value is not the value it counts as before anyone writes it (its default), the work begins no
     /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but for the
     /// owner's words to a cell that has run: as the item's hold and the running scope hold
@@ -321,6 +325,11 @@ impl Flow {
     /// Whether a new version of the block stops an act of the engine's under way ([`Outsiders::stops_acts`]).
     pub fn stops_acts(&self, block: &BlockId) -> bool {
         self.outsiders.get(block).is_some_and(|o| o.stops_acts)
+    }
+
+    /// Whether a new version of the block stops a lot's check that has no verdict yet ([`Outsiders::stops_lot_check`]).
+    pub fn stops_lot_check(&self, block: &BlockId) -> bool {
+        self.outsiders.get(block).is_some_and(|o| o.stops_lot_check)
     }
 
     /// The block whose latest value, where it is not its default, holds back the work's rounds

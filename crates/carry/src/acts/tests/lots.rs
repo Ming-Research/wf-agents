@@ -1408,6 +1408,63 @@ async fn the_works_before_the_first_failing_one_land_and_the_failing_one_hands_i
     }
 }
 
+// The failing work's round says its share of the verdict as soon as the verdict names it, while the works before it are
+// still being completed: the walk reads that share to let a message to that work wait, as a stopped round would list
+// the lot anew and have those works checked again. Fails where the share is said only once they are completed.
+#[tokio::test]
+async fn the_failing_works_share_is_told_while_the_works_before_it_are_still_being_completed() {
+    let repo = Repo::new("true");
+    let works = [(1, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
+    let (list, places, main) = started(&repo, &works).await;
+    let completion = Arc::new(Notify::new());
+    let host = Fake::new(&main)
+        .judges(Ok(Some(failing("the last fails"))))
+        .judges(Ok(Some(Verdict::default())))
+        .holding_completion(completion.clone());
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(list[1], RunId(list[1].0), to);
+    let (mut s1, mut s2) = (Stop::never(), Stop::never().hosting(reply.hosting()));
+    let lands = async {
+        let one = checked(&repo, &host, &places[0], (&lots, &list, list[0]), &repository, &mut s1).await;
+        let one = one.expect("the work is checked").expect("nothing stopped it");
+        let landed = merged_before_red(
+            &host,
+            &places[0],
+            (&lots, &list, &list[..1], 0),
+            &one.commit,
+            &repository,
+        );
+        landed.await.expect("it lands");
+    };
+    let share = async {
+        let told = async {
+            loop {
+                let message = said.recv().await.expect("the round listens");
+                if let service::Message::Happened {
+                    event: engine::Event::LotChecked { check },
+                    ..
+                } = message
+                {
+                    break check;
+                }
+            }
+        };
+        let told = tokio::time::timeout(std::time::Duration::from_secs(10), told).await;
+        let told = told.expect("the share is told before the completion ends");
+        completion.notify_one();
+        told
+    };
+    let (share, (), red) = tokio::join!(
+        share,
+        lands,
+        checked(&repo, &host, &places[1], (&lots, &list, list[1]), &repository, &mut s2),
+    );
+    red.expect("the work is checked").expect("nothing stopped it");
+    assert_eq!(share.outcome, work::LotOutcome::Failed { red: list[1].0 });
+    assert_eq!(share.works, [1, 2]);
+}
+
 // Where the second work's commit is the first that fails, the one before it lands alone, by the merge of a work checked
 // by itself. Fails where a lot of one work before the failing one is left to be checked again.
 #[tokio::test]

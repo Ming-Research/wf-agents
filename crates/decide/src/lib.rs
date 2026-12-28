@@ -27,6 +27,7 @@
 pub mod flow;
 mod index;
 mod list;
+pub mod lots;
 mod meaning;
 pub mod questions;
 pub mod reading;
@@ -44,6 +45,7 @@ pub use flow::{
 pub use index::uncounted;
 pub use index::{KeptIndex, alike_but_nothing, entries_read, indexes_built};
 pub use list::{List, Map, count_read};
+pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use reading::Reading;
 pub use records::{
     Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Exchange, ExchangeRelease, ExchangeWait,

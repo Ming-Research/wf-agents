@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::flow::{BlockId, CellId};
 use crate::index::{Indexed, KeptIndex};
 use crate::list::List;
+use crate::lots::LotChecked;
 use crate::run::Failure;
 
 /// Whether a version holds nothing: it has no value, and its content is empty, or only whitespace. The engine records
@@ -145,6 +146,10 @@ pub struct Lists {
     /// slots to works have none, and read so.
     #[serde(default)]
     pub slot_holds: List<SlotHold>,
+    /// The verdicts on the lots the work was checked in, in order. Records kept before the engine checked lots have
+    /// none, and read so.
+    #[serde(default)]
+    pub lot_checks: List<LotChecked>,
 }
 
 /// Records are read as their lists. No `DerefMut`: a list is changed only by the methods of [`Records`].
@@ -220,6 +225,7 @@ adding! {
     gathered: Gathered => push_gathered, extend_gathered;
     call_progress: CallProgress => push_call_progress, extend_call_progress;
     slot_holds: SlotHold => push_slot_holds, extend_slot_holds;
+    lot_checks: LotChecked => push_lot_checks, extend_lot_checks;
 }
 
 impl Records {
@@ -289,6 +295,7 @@ impl Records {
         hold(&mut l.gathered, place, |e| e.at);
         hold(&mut l.call_progress, place, |e| e.at);
         hold(&mut l.slot_holds, place, |e| e.at);
+        hold(&mut l.lot_checks, place, |e| e.at);
         true
     }
 
@@ -325,6 +332,7 @@ impl Records {
             && l.gathered.held_from() == 0
             && l.call_progress.held_from() == 0
             && l.slot_holds.held_from() == 0
+            && l.lot_checks.held_from() == 0
     }
 
     /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
@@ -428,6 +436,7 @@ impl Records {
             gathered: kept(&self.gathered, |e| e.at, place),
             call_progress: kept(&self.call_progress, |e| e.at, place),
             slot_holds: kept(&self.slot_holds, |e| e.at, place),
+            lot_checks: kept(&self.lot_checks, |e| e.at, place),
         })
     }
 
@@ -463,6 +472,7 @@ impl Records {
             .chain(self.owner_wait_withdrawals.tail_from(0).iter().map(|e| e.at))
             .chain(self.slot_holds.tail_from(0).iter().map(|e| e.at))
             .chain(self.exchange_releases.tail_from(0).iter().map(|e| e.at))
+            .chain(self.lot_checks.tail_from(0).iter().map(|e| e.at))
     }
 
     /// The place the next entry would take: one after the latest of every entry's, every entry counted as read.

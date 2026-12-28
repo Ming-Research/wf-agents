@@ -2,12 +2,14 @@
 //! made on the one before it in the lot's order, the first on main, and the full workflows run on the last alone (crate
 //! `driver`, module `lot`). A work checked alone is a lot of one.
 
-use decide::{RunId, Seq};
 use serde::{Deserialize, Serialize};
+
+use crate::records::{RunId, Seq};
 
 /// A verdict on the lot a work was checked in, as the work's round of the check took its share of it, at a place of its
 /// own in the order of what happened to the work: what the page and the measurement of lots read of which works were
-/// checked together, which of them failed first, and how many steps found it.
+/// checked together, which of them failed first, and how many steps found it. The walk reads of it whether a run of
+/// the check has its share of the verdict.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LotChecked {
     /// The place of the entry in the order of what happened to the work.

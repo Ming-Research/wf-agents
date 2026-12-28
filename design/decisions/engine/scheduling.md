@@ -80,6 +80,11 @@ A project checks and merges up to `lot_most` works, those put first by hand, the
 - rejected: the owner proposed that a work whose checked commit cannot land give up the turn and go back to the check; the owner rejected it, because the work would queue again each time it is sent back, a second behaviour beside the single hold through a check made again.
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.
 
+### decision a-message-that-holds-a-merge-stops-the-works-lot-check
+A new message holding a work's merge stops its lot's check, and the others are checked anew; once the check has its verdict, an agent's message waits for it to end and the owner's does not.
+- replaced: An agent's message waiting for the work's check to end, the work staying in its lot, was on main; the architect changed it for the owner, because the lot's other works waited for a check that could no longer merge it.
+- rejected: an agent proposed the owner's words waiting for a judged check round to end; the architect rejected it for the owner, because the owner usually wants the work under way to turn at once, and the records show no merge held by it.
+
 ### decision a-work-put-first-by-hand-leads-the-next-lot
 The owner or the overseer may put an item's work first in the queue by command: the next lot lists it first, ahead of a work that leads, and a lot being checked goes on.
 - rejected: an agent proposed that the work put first be checked alone, as a work merging first then was; the architect rejected it for the owner, because the other waiting works would then wait one whole check more.

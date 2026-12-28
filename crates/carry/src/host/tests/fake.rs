@@ -46,6 +46,8 @@ pub(crate) struct Fake {
     meeting: Option<(String, Arc<Barrier>)>,
     /// The commits whose verdicts wait until they are let go.
     held_of: Option<(Vec<String>, Arc<Notify>)>,
+    /// What each verdict on the works before a lot's first failing one waits at, until it is let go.
+    completion_held: Option<Arc<Notify>>,
     /// How long the verdict on each of these commits takes, unless it is told to stop before.
     taking: BTreeMap<String, Duration>,
     /// How long each verdict by the whole check takes, unless it is told to stop before.
@@ -208,6 +210,7 @@ impl Fake {
             noting_runs: false,
             meeting: None,
             held_of: None,
+            completion_held: None,
             taking: BTreeMap::new(),
             taking_whole: None,
             taking_before_turn: None,
@@ -370,6 +373,12 @@ impl Fake {
     /// judge them.
     pub(crate) fn completes(self, verdict: Verdict) -> Fake {
         lock(&self.completions).push_back(Ok(verdict));
+        self
+    }
+
+    /// Judges the works before a lot's first failing one only once `until` lets it go.
+    pub(crate) fn holding_completion(mut self, until: Arc<Notify>) -> Fake {
+        self.completion_held = Some(until);
         self
     }
 
@@ -673,6 +682,9 @@ impl Host for Fake {
     ) -> Result<Completion, Failed> {
         let asked = Asked::Complete(manifest.tail().to_string(), branch.work.0, asking);
         lock(&self.asked).push(asked);
+        if let Some(until) = &self.completion_held {
+            until.notified().await;
+        }
         let whole = matches!(found.last.part, None | Some(Part::Whole));
         Ok(match lock(&self.completions).pop_front() {
             Some(verdict) => Completion::Judged(Box::new(verdict?)),

@@ -62,7 +62,7 @@ use crate::records::{
     CallsLine, Cause, Finished, HaltId, Halted, Pause, Pauser, Questioned, RecordFault, Records, RunId, Seq, Started,
     Who, Write, cancelled_of, merge_landed_of, merged_outside_of,
 };
-use crate::room::{Room, Stay, TurnWait, stays_before};
+use crate::room::{Room, Stay, TurnWait, checks_a_lot, stays_before};
 use crate::run::{Asking, Hold, Standing, Told};
 use crate::shared::Part;
 
@@ -195,7 +195,9 @@ pub enum Abandoning {
     /// be told to hand in what it has (design document `data-and-context`, 35), as where its cell is an act of the
     /// engine's, which has nothing to hand in, or one that ends the work, whose finish would end it with no later run;
     /// or the round is an act of the engine's and the block stops such acts ([`crate::Outsiders::stops_acts`]), new to
-    /// the run's own cell or to one before it: what the act was doing was for the version before.
+    /// the run's own cell or to one before it: what the act was doing was for the version before; or the round is a
+    /// lot's check with no verdict yet and the block stops such checks ([`crate::Outsiders::stops_lot_check`]), new
+    /// to a cell before it: the work will not merge with that lot.
     Stopped { cell: CellId, block: BlockId },
 }
 
@@ -2924,7 +2926,11 @@ impl<'a> Walk<'a> {
     /// Where the run's round under way is an act of the engine's, the cell and the block by which it is to begin again
     /// ([`Abandoning::Stopped`]): its own cell, where a block that stops acts and that it watches has a version later
     /// than the one its round was told of, which it did not write; else the first cell before it that applies to which
-    /// such a block is new. None of an agent's round, which is told to hand in what it has instead.
+    /// such a block is new. A lot's check that has no verdict yet is stopped also by a block that stops only such
+    /// checks ([`Flow::stops_lot_check`]), new to a cell before it: the work will not merge with this lot, and the
+    /// others of it are not to wait for this check. Once the run has its share of the verdict, the works before a
+    /// failing one may be landing on it, so that such a block waits for the round to end. None of an agent's round,
+    /// which is told to hand in what it has instead.
     fn restarting(&self, run: &RunView<'a>) -> Option<(CellId, BlockId)> {
         let place = self.flow.place(&run.started.cell)?;
         let cells = self.flow.cells();
@@ -2944,9 +2950,11 @@ impl<'a> Walk<'a> {
         if let Some(block) = later {
             return Some((own.id.clone(), block.clone()));
         }
+        let judging = checks_a_lot(self.flow, &own.id) && !self.ix().lot_judged(run.started);
+        let stops = |block: &BlockId| self.flow.stops_acts(block) || (judging && self.flow.stops_lot_check(block));
         (0..place).filter(|&j| self.applies(j)).find_map(|j| {
             let block = self.needs(j).into_iter().find_map(|cause| match cause {
-                Cause::Changed { block, .. } if self.flow.stops_acts(&block) => Some(block),
+                Cause::Changed { block, .. } if stops(&block) => Some(block),
                 _ => None,
             })?;
             Some((cells[j].id.clone(), block))

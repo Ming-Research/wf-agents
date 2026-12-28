@@ -1,13 +1,15 @@
 # The owner's messages to the line. Each version is a reference to a message of the item's conversation, and only the
 # line it is addressed to receives it. It turns to the line at once: it is put into a round of the line under way, also
 # while the work is held back, tells a round of another cell to hand in what it has, and is answered while the work is
-# held back: paused by the engine, on hold or outside the running scope.
+# held back: paused by the engine, on hold or outside the running scope. A new one also stops a check of the work's lot
+# that has no verdict yet: the others of the lot are not to wait for a work that does not merge with them.
 name = "{line}_owner_messages"
 from = "conversation"
 what = "New messages from the owner to {line}."
 records_entries = true
 interrupts = true
 put_in = true
+stops_acts = "lot_check"
 
 # How a message is given, in a round or put into one: `{message}` its number, `{sender}` who sent it, `{words}` what it
 # says, and `{header}` what to do with it, which ends the title line. The header is `replied` where the line's replies to the owner cover the

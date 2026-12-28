@@ -40,6 +40,23 @@ fn checking() -> W {
     w
 }
 
+/// Keeps the verdict of the check's round under way, a pass, as the engine does before the round hands in: a request
+/// sent from then on leaves the round to end.
+fn judged(w: &mut W, commit: &str) {
+    let (run, cell) = w.round();
+    assert_eq!(cell, "M5");
+    w.on(Event::LotChecked {
+        check: work::LotCheck {
+            run,
+            works: vec![1],
+            commit: commit.into(),
+            judged: commit.into(),
+            outcome: work::LotOutcome::Passed,
+            steps: 1,
+        },
+    });
+}
+
 fn holds_the_turn(w: &W) -> bool {
     decide::keeps_turn(&w.flow.flow, &w.work.records)
 }
@@ -62,12 +79,13 @@ fn a_message_that_asks_for_nothing_leaves_a_checked_work_to_its_merge() {
 #[test]
 fn a_message_not_marked_is_still_taken_before_the_merge() {
     let mut w = checking();
+    judged(&mut w, "c0ffee");
     w.on(asks(Who::Architect, "engineer"));
     w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
     assert_eq!(w.round().1, "I1", "{:?}", w.decision());
 }
 
-/// An architect's request to `to`, sent while the check runs, is given to the run of `cell` with what passed. The work
+/// An architect's request to `to`, sent while the check's round runs, its verdict kept, is given to the run of `cell` with what passed. The work
 /// has the testing its test review asks for where `tested`.
 fn a_request_after_a_prefix_pass_says_what_passed(to: &str, cell_given: &str, tested: bool) {
     let mut w = W::planned();
@@ -99,19 +117,8 @@ fn a_request_after_a_prefix_pass_says_what_passed(to: &str, cell_given: &str, te
     } else {
         w.reviews_pass();
     }
-    let (run, cell) = w.round();
-    assert_eq!(cell, "M5");
+    judged(&mut w, "passing-prefix");
     w.on(asks(Who::Architect, to));
-    w.on(Event::LotChecked {
-        check: work::LotCheck {
-            run,
-            works: vec![1],
-            commit: "passing-prefix".into(),
-            judged: "passing-prefix".into(),
-            outcome: work::LotOutcome::Passed,
-            steps: 1,
-        },
-    });
     w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
     let (editor, cell) = w.round();
     assert_eq!(cell, cell_given);
@@ -247,6 +254,7 @@ fn a_flow_with_no_words_for_the_merge_check_gives_a_request_as_it_did() {
     let mut w = W::planned_on(compiled(&source));
     w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
+    judged(&mut w, "c0ffee");
     w.on(asks(Who::Architect, "engineer"));
     w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
     let (editor, cell) = w.round();

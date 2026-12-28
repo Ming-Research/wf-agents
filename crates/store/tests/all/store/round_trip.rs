@@ -1439,7 +1439,7 @@ fn the_verdicts_on_a_works_lots_and_the_time_a_round_waited_for_its_lot_load_bac
     d.on(checked(&[4, 2, 9], work::LotOutcome::Passed, 0));
     d.on(checked(&[4, 2], work::LotOutcome::Held, 1));
     d.on(checked(&[4, 2, 9], work::LotOutcome::Failed { red: 9 }, 2));
-    let kept: Vec<(Vec<u64>, work::LotOutcome, u32)> = (d.work.lot_checks.iter())
+    let kept: Vec<(Vec<u64>, work::LotOutcome, u32)> = (d.work.records.lot_checks.iter())
         .map(|c| (c.check.works.clone(), c.check.outcome, c.check.steps))
         .collect();
     assert_eq!(
@@ -1490,7 +1490,7 @@ fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_ver
     store.save(WorkNumber(1), &d.work).expect("the work is saved");
     let kept = old.open().load(WorkNumber(1)).expect("the work loads");
     assert_eq!(kept, d.work);
-    assert_eq!((kept.lot_checks.len(), kept.waited.len()), (1, 1));
+    assert_eq!((kept.records.lot_checks.len(), kept.waited.len()), (1, 1));
 }
 
 #[test]
