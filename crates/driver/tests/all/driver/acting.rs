@@ -25,7 +25,7 @@ use super::*;
 
 /// The flow of a project's root: one agent's cell, which keeps the items and asks for calls, on a flow whose items
 /// stand at a root and that has no cell that ends its work, which runs while the root is open in the running scope.
-fn keeper() -> Compiled {
+pub(super) fn keeper() -> Compiled {
     keeper_with_slot(true)
 }
 
@@ -129,7 +129,7 @@ fn harness() -> H {
 }
 
 /// The project's root, let on: its keeper's round is under way.
-fn root(h: &mut H) -> (ItemNumber, WorkNumber) {
+pub(super) fn root(h: &mut H) -> (ItemNumber, WorkNumber) {
     let (item, work) = h.add(NewItem {
         root: true,
         ..new_item("Keep the project", &[], "keeper")
@@ -144,7 +144,7 @@ fn asks(h: &mut H, root: WorkNumber) -> HaltId {
 }
 
 /// The root's round asks for this many batches in one return: their calls, in the order asked.
-fn asks_many(h: &mut H, root: WorkNumber, many: usize) -> Vec<HaltId> {
+pub(super) fn asks_many(h: &mut H, root: WorkNumber, many: usize) -> Vec<HaltId> {
     let ask = Ask::Tool {
         name: driver::batch::ACT.to_string(),
         input: "{\"why\": \"the test's\", \"acts\": []}".to_string(),
@@ -3857,6 +3857,50 @@ fn send(h: &mut H, keeper: WorkNumber, item: ItemNumber, n: u32) {
         }],
     );
     assert!(batch.made(), "{batch:?}");
+}
+
+#[test]
+fn a_message_rechecks_the_read_position_and_a_line_that_was_available() {
+    let mut h = H::with(vec![keeper(), super::starting::speaking(true)]);
+    // The assertions inspect each batch; compare the stored history once after the sequence.
+    h.checking = false;
+    let (top, keeper) = root(&mut h);
+    let (item, work) = h.add_let_on(NewItem {
+        under: vec![top],
+        writes: vec![first_write("request", None)],
+        ..new_item("Check the greeting", &[], "spoken")
+    });
+    let line = work::talk::Who::Line("main".into());
+    let roles = |h: &H| driver::conversation::recipients(h.d().work(work).unwrap(), &work::talk::Who::Architect);
+    assert!(roles(&h).contains(&line));
+    let tell = |h: &mut H, after| {
+        let call = asks(h, keeper);
+        h.act_batch(
+            keeper,
+            call,
+            "Check the greeting.",
+            vec![BatchAct::Talk {
+                item: Named::Item(item),
+                to: line.clone(),
+                after,
+                text: "Check it.".into(),
+                wait: None,
+            }],
+        )
+    };
+    assert!(!tell(&mut h, 1).made(), "no message 1 has been read or written");
+    assert!(tell(&mut h, 0).made());
+    assert!(
+        tell(&mut h, 0).made(),
+        "a newer message does not invalidate a previously read position"
+    );
+    assert_eq!(work::talk::latest(h.d().work(work).unwrap().work), 2);
+    h.on(work, Event::Cancelled { why: None });
+    assert!(!roles(&h).contains(&line));
+    assert!(!tell(&mut h, 0).made(), "the line no longer accepts messages");
+    assert_eq!(work::talk::latest(h.d().work(work).unwrap().work), 2);
+    h.checking = true;
+    h.check();
 }
 
 // The architect's message that asks for nothing is made as one: it begins no round of the line it is told to, and is

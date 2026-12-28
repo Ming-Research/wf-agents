@@ -2337,6 +2337,58 @@ fn architect_control_texts_are_required_by_the_tools_that_declare_the_controls()
     assert!(earlier.is_ok(), "{:?}", earlier.unwrap_err());
 }
 
+#[test]
+fn old_architect_tools_read_and_new_message_features_require_their_texts() {
+    let dir = copy("architect_message_texts");
+    let act = dir.join("agents/tools/act.toml");
+    let look = dir.join("agents/tools/look.toml");
+    let old_act = fs::read_to_string(&act).unwrap();
+    let old_look = fs::read_to_string(&look).unwrap();
+    let without = |text: &str, prefixes: &[&str]| {
+        text.lines()
+            .filter(|line| !prefixes.iter().any(|prefix| line.starts_with(prefix)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let without_insert = without(&old_act, &["invalid_insert = ", "insert_"]);
+    let without_messages = without(
+        &old_look,
+        &["numbered_", "recipients", "messages_", "view_too_small = "],
+    );
+    fs::write(&act, &without_insert).unwrap();
+    let missing_insert = agents::read(&dir).unwrap_err();
+    assert!(missing_insert.contains("invalid_insert"), "{missing_insert}");
+    let mut legacy_act: toml::Value = toml::from_str(&without_insert).unwrap();
+    legacy_act["request"]["properties"]["acts"]["items"]["properties"]
+        .as_table_mut()
+        .unwrap()
+        .remove("insert");
+    fs::write(&act, toml::to_string(&legacy_act).unwrap()).unwrap();
+    fs::write(&look, &without_messages).unwrap();
+    let missing_look = agents::read(&dir).unwrap_err();
+    for key in ["messages_next", "recipients_empty", "numbered_line"] {
+        assert!(missing_look.contains(key), "{missing_look}");
+    }
+    let mut legacy_look: toml::Value = toml::from_str(&without_messages).unwrap();
+    let properties = legacy_look["request"]["items"]["properties"].as_table_mut().unwrap();
+    for key in [
+        "messages",
+        "sender",
+        "recipient",
+        "since",
+        "after_item",
+        "after_message",
+        "numbered",
+    ] {
+        properties.remove(key);
+    }
+    properties["part"].as_table_mut().unwrap().remove("enum");
+    fs::write(&look, toml::to_string(&legacy_look).unwrap()).unwrap();
+    let read = agents::read(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    read.expect("archived definitions without these capabilities still read");
+}
+
 // No act of the architect names an account: the owner decides which account a work runs under. Fails where the act
 // tool declares an `account` property, or lacks the words its refusal says.
 #[test]

@@ -134,6 +134,7 @@ pub use overseer_messages::{
 };
 pub use samples::{KindSample, RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
+pub use talks::{MessageAddress, MessageCursor, MessageFilter, MessagePage};
 
 /// How a measurement's turn on a machine ended, as the table `machine_holds` says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1096,6 +1097,9 @@ pub trait Storage {
     /// The number and the text of each message of the item's talk, in their order: what a search of the talks reads of
     /// a work whose records are not held.
     fn talk_texts(&self, item: ItemNumber) -> Result<Vec<(u64, String)>, Fault>;
+
+    /// A bounded part of the project's recorded message addresses, including ended items.
+    fn message_page(&self, project: &str, start: MessageCursor, filter: &MessageFilter) -> Result<MessagePage, Fault>;
 
     /// Every number the slots of a project were set to, in the order they were kept, those kept while every project
     /// shared one number with no project; none in a store that never kept one.
@@ -2408,6 +2412,10 @@ impl Storage for Store {
         let mut query = cached(&self.db, "SELECT n, text FROM item_talk WHERE item = ?1 ORDER BY n")?;
         let rows = query.query_map([item.0], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn message_page(&self, project: &str, start: MessageCursor, filter: &MessageFilter) -> Result<MessagePage, Fault> {
+        talks::message_page(&self.db, project, start, filter)
     }
 
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {

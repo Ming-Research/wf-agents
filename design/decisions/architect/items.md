@@ -2,6 +2,10 @@
 
 How the architect arranges the items: the tree they make, their dependencies, their size and how they are joined, what becomes an item, how one is written and which starts first.
 
+### decision an-architect-inserts-text-at-a-line-of-the-current-version
+An architect can insert after a numbered line of a writable block in a batch that is refused if the version is stale, its text unreadable or the line missing.
+- rejected: an agent proposed accepting a version check with a full replacement; the architect rejected it for the owner, because it would still require copying long backgrounds and could alter unrelated text.
+
 ### decision a-parent-delivers-one-thing
 From the top down, items are related by dependency, never by class: a parent waits for its children and delivers one thing; more than `items.children_warn` open side by side are wrongly arranged.
 - rejected: an agent proposed parents that name a class of work, such as a part of the code; the owner rejected it, because a parent waits for its children, so it must deliver one thing of its own.

@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use driver::{Asked, TextsLeft};
+use decide::BlockId;
+use driver::{Asked, NewItem, TextsLeft};
 use engine::Ask;
 use store::Storage;
 use work::{TextKey, TextSource};
@@ -105,6 +106,88 @@ fn request(n: usize) -> Event {
         *content = format!("request {n}");
     }
     said
+}
+
+#[test]
+fn a_missing_or_unreadable_insertion_target_refuses_each_batch_without_its_earlier_write() {
+    use driver::batch::{BatchAct, BatchRefused, Named, OutOfReach, Refusal};
+
+    let mut h = H::with(vec![super::acting::keeper(), writing()]);
+    // This test checks the persisted versions itself after each refused batch.
+    h.checking = false;
+    let (root, architect) = super::acting::root(&mut h);
+    let add = |h: &mut H, title, written| {
+        h.add(NewItem {
+            under: vec![root],
+            writes: if written {
+                vec![first_write("request", None)]
+            } else {
+                vec![]
+            },
+            ..new_item(title, &[], "writing")
+        })
+    };
+    let (good, good_work) = add(&mut h, "Keep this text", true);
+    let (missing, missing_work) = add(&mut h, "No version", false);
+    let (lost, lost_work) = add(&mut h, "First version lost", true);
+    let calls = super::acting::asks_many(&mut h, architect, 2);
+    h.driver = None;
+    let (mut driver, watch) = open_watched(&h.db, &h.flows, h.clock + 1000, Some(policy()));
+    *watch.lost.lock().unwrap() = Some((lost_work.0, "request"));
+    let block = BlockId::from("request");
+    for (i, call) in calls.into_iter().enumerate() {
+        let (item, reason) = if i == 0 {
+            (missing, OutOfReach::InsertMissing(block.clone()))
+        } else {
+            (lost, OutOfReach::InsertUnreadable(block.clone()))
+        };
+        let contents = vec![
+            BatchAct::Write {
+                item: Named::Item(good),
+                block: block.clone(),
+                content: "Provisional text".into(),
+            },
+            BatchAct::Insert {
+                item: Named::Item(item),
+                block: block.clone(),
+                version: 1,
+                after_line: 1,
+                text: "More.".into(),
+            },
+        ];
+        let (batch, _) = driver
+            .act_batch(
+                Time(h.clock + 2000 + i as u64),
+                (architect, call),
+                "Add a detail.",
+                contents,
+                &Default::default(),
+                |result| format!("{result:?}"),
+            )
+            .unwrap();
+        assert_eq!(
+            batch.refused,
+            [Refusal {
+                at: Some(1),
+                why: BatchRefused::OutOfReach(reason)
+            }]
+        );
+        let stored = h.reader.load(good_work).unwrap();
+        assert_eq!(stored.records.next_number(&block), 2);
+        let at = stored.records.place(&block, 1).unwrap();
+        assert_eq!(
+            &*stored.content(&block, at).unwrap().unwrap(),
+            "request, as first written"
+        );
+    }
+    assert_eq!(h.reader.load(missing_work).unwrap().records.next_number(&block), 1);
+    let stored = h.reader.load(lost_work).unwrap();
+    assert_eq!(stored.records.next_number(&block), 2);
+    let at = stored.records.place(&block, 1).unwrap();
+    assert_eq!(
+        &*stored.content(&block, at).unwrap().unwrap(),
+        "request, as first written"
+    );
 }
 
 /// A result longer than the store holds, of the call of this number.

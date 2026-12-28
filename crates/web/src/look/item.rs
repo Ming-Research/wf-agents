@@ -113,6 +113,48 @@ pub(super) fn view(
     }
 }
 
+pub(super) fn recipients(
+    driver: &Driver,
+    said: &Said<'_>,
+    item: store::ItemNumber,
+    (room, alone): (usize, impl FnOnce() -> usize),
+) -> String {
+    let unavailable = || said.text("recipients_unavailable", &[]);
+    let Some(project) = said.project else {
+        return unavailable();
+    };
+    if driver.project_of_item(item).flatten().as_deref() != Some(project) {
+        return unavailable();
+    }
+    let Some(work) = driver.work_of_item(item) else {
+        return unavailable();
+    };
+    let kept = match driver.work_or_why(work) {
+        Ok(kept) => kept,
+        Err(failed) => return said.text("refused", &[("why", &service::failed_words(&failed))]),
+    };
+    let roles = driver::conversation::recipients(kept, &work::talk::Who::Architect);
+    let names = roles.iter().map(work::talk::Who::name).collect::<Vec<_>>().join(", ");
+    let latest = match work::talk::latest(kept.work) {
+        0 => said.text("recipients_empty", &[]),
+        n => said.text("recipients_latest", &[("n", &n.to_string())]),
+    };
+    let result = said.text("recipients", &[("roles", &names), ("latest", &latest)]);
+    if result.len() <= room {
+        return result;
+    }
+    let alone = alone();
+    if result.len() > alone {
+        let ask = json!({"item": item.0, "before": 0});
+        return said.text(
+            "recipients_bound",
+            &[("bytes", &alone.to_string()), ("ask", &ask.to_string())],
+        );
+    }
+    let ask = json!({"item": item.0, "part": "recipients"});
+    said.text("recipients_incomplete", &[("ask", &ask.to_string())])
+}
+
 /// The view that gives the part of the item from this byte on, read before the time the part was read before, where it
 /// was.
 fn ask(item: u64, part: &Part, from: usize) -> Value {

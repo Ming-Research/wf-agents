@@ -138,6 +138,76 @@ fn calls_of(work: &Work, tool: &str) -> Vec<(HaltId, Option<String>)> {
         .collect()
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_insert_reads_saved_text_and_the_next_insert_reads_the_trial_version() {
+    let batch = concat!(
+        r##"{"why":"Fill in the request.","acts":["##,
+        r##"{"change":"#2","insert":{"block":"request","version":1,"after_line":2,"text":"追加"}},"##,
+        r##"{"change":"#2","insert":{"block":"request","version":2,"after_line":4,"text":"Last"}}]}"##,
+    );
+    let mut trial = trial(script_asking(&act(batch)), None);
+    let root = add_root(&mut trial);
+    let block = decide::BlockId::from("request");
+    let (item, target) = trial.add_placed(NewItem {
+        under: vec![ItemNumber(1)],
+        writes: vec![driver::FirstWrite {
+            block: block.clone(),
+            content: "Intro\r\n\r\nEnd".to_owned(),
+            value: None,
+        }],
+        ..new_item("Greet the user", &[])
+    });
+    assert_eq!(item, ItemNumber(2));
+    trial.let_on(root);
+    assert_eq!(until_acted(&mut trial, root, 1).await, ["Every act was made."]);
+    trial.restart();
+    let target = trial.work(target);
+    assert_eq!(target.records.next_number(&block), 4);
+    let at = target.records.place(&block, 3).unwrap();
+    assert_eq!(
+        &*target.content(&block, at).unwrap().unwrap(),
+        "Intro\r\n\r\n追加\r\nEnd\r\nLast"
+    );
+    let actor = target.acted_for(at).expect("the write has a maker");
+    assert!(matches!(actor.by, work::Actor::Architect { .. }));
+    assert_eq!(actor.why.as_deref(), Some("Fill in the request."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_insert_refuses_the_whole_batch_after_an_earlier_full_write() {
+    let batch = concat!(
+        r##"{"why":"Fill in the request.","acts":[{"change":"#2","write":{"request":"First"}},"##,
+        r##"{"change":"#2","insert":{"block":"request","version":1,"after_line":1,"text":"More"}},"##,
+        r##"{"change":"#2","insert":{"block":"request","version":2,"after_line":2,"text":"More"}},"##,
+        r##"{"change":"#2","insert":{"block":"plan","version":1,"after_line":1,"text":"More"}}]}"##,
+    );
+    let mut trial = trial(script_asking(&act(batch)), None);
+    let root = add_root(&mut trial);
+    let block = decide::BlockId::from("request");
+    let (item, target) = trial.add_placed(NewItem {
+        under: vec![ItemNumber(1)],
+        writes: vec![driver::FirstWrite {
+            block: block.clone(),
+            content: "Original".to_owned(),
+            value: None,
+        }],
+        ..new_item("Greet the user", &[])
+    });
+    assert_eq!(item, ItemNumber(2));
+    trial.let_on(root);
+    let result = until_acted(&mut trial, root, 1).await.remove(0);
+    assert!(
+        result.contains("`request` is now version 2; the insert named version 1"),
+        "{result}"
+    );
+    assert!(result.contains("`request` has no line 2"), "{result}");
+    assert!(result.contains("`plan` is not written by you"), "{result}");
+    let work = trial.work(target);
+    assert_eq!(work.records.next_number(&block), 2);
+    let at = work.records.place(&block, 1).unwrap();
+    assert_eq!(&*work.content(&block, at).unwrap().unwrap(), "Original");
+}
+
 /// Takes what comes until each of the work's first calls of the tool `act` has its result, letting the work's runs go
 /// on at their limits; gives their results.
 async fn until_acted(trial: &mut Trial, work: WorkNumber, calls: usize) -> Vec<String> {

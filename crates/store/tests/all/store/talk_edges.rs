@@ -362,6 +362,56 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
             .map(|t| first.work.time_of(t.at).expect("a time"))
             .collect();
         assert_eq!(times, kept, "a message's time was changed");
+        // These messages predate recipient and actor records. The two roles still survive a paged read.
+        let latest = talks.part(ItemNumber(1), None, 1).unwrap().unwrap();
+        let reply = &latest.messages[0];
+        assert_eq!((reply.n, &reply.who, &reply.to), (2, &Who::Architect, &Who::Owner));
+        assert_eq!(reply.actor, None);
+        let earlier = talks.part(ItemNumber(1), Some(reply.n), 1).unwrap().unwrap();
+        let question = &earlier.messages[0];
+        assert_eq!(
+            (question.n, &question.who, &question.to),
+            (1, &Who::Owner, &Who::Architect)
+        );
+        assert_eq!(question.actor, None);
+
+        if minute == "202611281510" {
+            let ended = talks.part(ItemNumber(3), None, 1).unwrap().unwrap();
+            let message = &ended.messages[0];
+            assert_eq!(
+                (message.n, &message.who, &message.to),
+                (1, &Who::Architect, &Who::Owner)
+            );
+            assert_eq!(message.actor, None);
+            let directory = store
+                .message_page(
+                    "one",
+                    store::MessageCursor {
+                        item: ItemNumber(3),
+                        after: 0,
+                    },
+                    &store::MessageFilter {
+                        sender: Some(Who::Architect),
+                        recipient: Some(Who::Owner),
+                        since: None,
+                        before: None,
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                directory.messages,
+                [store::MessageAddress {
+                    cursor: store::MessageCursor {
+                        item: ItemNumber(3),
+                        after: 1
+                    },
+                    at: message.at,
+                    from: Who::Architect,
+                    to: Who::Owner,
+                }]
+            );
+            assert_eq!(directory.next, None);
+        }
     }
 }
 

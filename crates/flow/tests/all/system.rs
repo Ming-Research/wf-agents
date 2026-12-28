@@ -533,13 +533,9 @@ fn the_architects_prompt_says_each_tools_limit_and_gives_look_as_one_request_of_
         agents.tools["item_text"].requests,
     );
     assert!(tools.starts_with(&introduction), "{tools}");
-    let opening = "`look`: reads current item views. One request holds at most ten views. For example,";
-    let (_, after) = tools.split_once(opening).expect("look opens with its example");
-    let (example, _) = after
-        .trim_start()
-        .strip_prefix('`')
-        .and_then(|rest| rest.split_once('`'))
-        .expect("the example is in backquotes");
+    let (_, look) = tools.split_once("`look`:").expect("the look instructions are sent");
+    let (_, example) = look.split_once("Example: `").expect("look opens with its example");
+    let (example, _) = example.split_once('`').expect("the example is in backquotes");
     let returned: serde_json::Value = serde_json::from_str(example).expect("the example is a return");
     let requests = returned["tools"]["look"]
         .as_array()

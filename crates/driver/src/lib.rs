@@ -8131,6 +8131,16 @@ impl Driver {
         self.store.talk_texts(item)
     }
 
+    /// A bounded read of recorded message addresses for the calling project's own items.
+    pub fn message_page(
+        &self,
+        project: &str,
+        start: store::MessageCursor,
+        filter: &store::MessageFilter,
+    ) -> Result<store::MessagePage, store::Fault> {
+        self.store.message_page(project, start, filter)
+    }
+
     /// The works whose summaries a reader that last looked after the place `after` of the changes of works may find
     /// otherwise, and the place of the latest change: those not settled, those changed since, and the works of the
     /// items that depend on a changed work's item, as what they say they wait for may have changed. What a settled

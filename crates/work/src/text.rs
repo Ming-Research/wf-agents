@@ -229,3 +229,7 @@ impl<'de> Deserialize<'de> for Text {
         String::deserialize(deserializer).map(Text::from)
     }
 }
+/// Physical lines, with their LF or CRLF delimiters where present and no empty line after the last delimiter.
+pub fn physical_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split_inclusive('\n')
+}

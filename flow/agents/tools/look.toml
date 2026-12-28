@@ -4,16 +4,18 @@
 # the page and the agent read the same. A view gives the moment it was worked out, writes a time as a moment with how
 # long ago it was, writes an item as `#n "title"`, and says what the engine does not know as not known.
 words = '''
-`look`: reads current item views. One request holds at most ten views. For example,
-  `{"tools":{"look":[[{"item":721},{"items":0}]]}}`. Each object in the inner list names one view:
-  - `{"item": n}`: the item #n: its head, what its work does now, its talk, its card, its other blocks, what it
-    depends on and what depends on it, its open questions, its course, its pull request and its latest runs. Talks and
-    remarks are given of your own project's items only.
+`look`: up to ten views per request, one per object.
+  Example: `{"tools":{"look":[[{"item":721},{"items":0}]]}}`.
+  - `{"item": n}`: item details, with talk and question remarks for your project only.
+    `{"item": n, "part": "recipients"}` gives current recipients and the latest message number, which conveys no read position.
+  - `{"messages": 0, "sender": "architect", "recipient": "owner", "before": 1797593760000}`: recorded roles and message
+    numbers for all your project's items. Optional roles and UTC milliseconds (`since` inclusive, `before` exclusive).
+    Copy the next request even on empty pages.
   - `{"items": 0}`: the tree of your project's items not ended, one line an item, each under the item that waits for
     it; `{"items": n}`, the tree under #n. An item several wait for is drawn once, and pointed to elsewhere.
-  - `{"text": n, "block": "name"}`: the latest version of a block of #n whole; `version` asks another version.
-  - `{"recent": 0}`: what happened to your project's items in the last seven days, newest first; `{"recent": d}`, in
-    the last d days.
+  - `{"text": n, "block": "name"}`: read a block; `version` selects an earlier one. Use `"numbered": true` to locate an
+    insertion by line, counting blank lines. Copy the next request to continue the same version.
+  - `{"recent": d}`: your project's item events in the last d days, newest first; 0 takes seven days.
   - `{"order": 0}`: your project's items not ended, in the order its free slots go to them, each with how it stands,
     and its slots.
   - `{"layer": n}`: the items #n depends on, in their order, each with its flow, level and how it stands; those that
@@ -33,9 +35,8 @@ words = '''
     by and the works waiting for main; and each nightly workflow's latest run.
   - `{"accounts": 0}`: the registered accounts of every program, which is in use, which are at a usage limit and
     until when, their usage windows and whether the engine may move to each at a limit; no credential.
-  A view of one item gives at most 32 KB, each datum of its card 4 KB, a tree or a text 48 KB, what happened 24 KB,
-  the others 16 KB, and one request 96 KB: a view past that is not run, and is named. What is cut says how much is
-  left and the view to ask for the rest.'''
+  Limits in KB: item 32, card datum 4, tree or text 48, recent 24, others 16, request 96. The reply names skipped views
+  and how to continue cut views.'''
 # A result worked out from the engine's own records alone is not kept: the records keep that the call was answered and
 # when, and the round given the result holds it in its message; a call whose result a stop of the engine lost is made
 # again before a round is given it, and is worked out again then, at the moment it says. A call whose views read the
@@ -64,6 +65,7 @@ total = 98304
 item = 32768
 items = 49152
 text = 49152
+messages = 16384
 datum = 4096
 pulls = 16384
 main = 16384
@@ -335,6 +337,30 @@ folded = "{indent}  ({count} items under it folded: ask `{ask}`.)"
 tree_left = "({count} more lines not given: ask the tree under an item, as `{\"items\": 721}`.)"
 # A text: `text_head` before it, `{block}`, `{version}` and `{count}` its versions, `{by}` who wrote it, `{bytes}` its
 # size; `no_text` where the item has no such version, `no_versions` where the block has none.
+# Numbered text and its original byte offset.
+numbered_line = "{line} | "
+numbered_continued = "{line} (continued) | "
+numbered_offset = "Use a UTF-8 boundary that does not split a CRLF."
+numbered_needs_version = "A numbered byte offset needs the version from the preceding page."
+numbered_no_room = "Numbered text incomplete: ask `{ask}` by itself."
+view_too_small = "Incomplete."
+# Current recipient lookup and historical addresses.
+recipients_no_position = "The recipients part takes no position."
+recipients_unavailable = "Talk unavailable to this caller."
+recipients_empty = "No messages (latest: 0)."
+recipients_latest = "Latest message: {n}."
+recipients = "Available recipients: {roles}. {latest}"
+recipients_incomplete = "Recipients incomplete: ask `{ask}` by itself."
+recipients_bound = "Recipients incomplete: the list exceeds the {bytes}-byte limit even when asked for by itself. Use `conversation` with `{ask}` for the full list."
+messages_cursor = "Copy both after_item and after_message from the next request."
+messages_time = "The inclusive start must be at or before the exclusive end."
+messages_unreadable = "Message directory unreadable. Retry `{ask}`."
+messages_filters_too_long = "Message filters leave no room for a continuation. Shorten the role filters or ask for this view by itself."
+messages_no_room = "Message directory incomplete: ask `{ask}` by itself."
+messages_next = "Message directory incomplete. Next: ask `{ask}`."
+messages_complete = "Message directory complete."
+messages_empty = "Message directory complete. No matching messages on this page."
+messages_line = "{item} message {n} at {at}: {sender} to {recipient}"
 text_head = "`{block}` of {named}, version {version} of {count}, by {by} at {at}, {bytes} bytes:"
 no_text = "{named} has no version {version} of `{block}`; it has {count}."
 no_versions = "{named} has no version of `{block}`."
@@ -584,4 +610,4 @@ accounts_cannot_run = "; the program cannot run under the account"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, count = { type = "integer" }, after_branch = { type = "string" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { messages = { type = "integer" }, sender = { type = "string" }, recipient = { type = "string" }, since = { type = "integer" }, after_item = { type = "integer" }, after_message = { type = "integer" }, numbered = { type = "boolean" }, item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string", enum = ["head", "now", "talk", "card", "blocks", "dependencies", "questions", "course", "pull", "runs", "recipients"] }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, count = { type = "integer" }, after_branch = { type = "string" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

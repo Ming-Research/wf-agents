@@ -60,6 +60,48 @@ fn comment(words: &str) -> String {
     said(&acting().tool, "comment", &[("comment", words)])
 }
 
+#[test]
+fn a_change_accepts_only_a_well_formed_unambiguous_insert() {
+    let insert = r#""insert":{"block":"background","version":1,"after_line":2,"text":"More."}"#;
+    assert_eq!(acts(&request(&format!(r##"{{"change":"#3",{insert}}}"##))).len(), 1);
+    let invalid = "insert needs a block, a positive version and line number, and nonblank text";
+    for (bad, why) in [
+        (insert.replace("\"after_line\":2", "\"after_line\":0"), invalid),
+        (insert.replace("\"version\":1", "\"version\":1,\"unknown\":1"), invalid),
+        (insert.replace("More.", "  "), invalid),
+        (
+            format!(r#"{insert},"write":{{"background":"Other."}}"#),
+            "write and insert both name `background`",
+        ),
+    ] {
+        let result = refused(&request(&format!(r##"{{"change":"#3",{bad}}}"##)));
+        assert!(result.contains(why), "{result}");
+    }
+    let result = refused(&request(&format!(
+        r##"{{"add":"Greeting","flow":"engineer","under":["#1"],{insert}}}"##
+    )));
+    assert!(result.contains("`add` takes no `insert`"), "{result}");
+}
+
+#[test]
+fn an_archived_act_definition_does_not_accept_insert() {
+    let mut acting = acting();
+    acting.tool.request["properties"]["acts"]["items"]["properties"]
+        .as_table_mut()
+        .unwrap()
+        .remove("insert");
+    acting
+        .tool
+        .texts
+        .retain(|key, _| !key.starts_with("insert_") && key != "invalid_insert");
+    let input =
+        request(r##"{"change":"#3","insert":{"block":"background","version":1,"after_line":1,"text":"More."}}"##);
+    let refused = read(&acting, &input, ENGINE)
+        .err()
+        .expect("an archived act cannot insert");
+    assert!(refused.contains("`change` takes no `insert`"), "{refused}");
+}
+
 // An add reads every key it takes into the item it adds, followed for the owner: its title, level, flow, the items it
 // stands under, what is written for it, its tags and what it continues. An add that gives no level is at the levels'
 // default. An act after an add names its item by the add's `as`, as the place of the add among the batch's adds. Fails

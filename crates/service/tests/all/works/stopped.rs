@@ -275,6 +275,15 @@ impl Storage for Failing {
         self.store.talk_texts(item)
     }
 
+    fn message_page(
+        &self,
+        project: &str,
+        start: store::MessageCursor,
+        filter: &store::MessageFilter,
+    ) -> Result<store::MessagePage, store::Fault> {
+        self.store.message_page(project, start, filter)
+    }
+
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
         self.store.slots_set()
     }

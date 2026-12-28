@@ -28,6 +28,7 @@ pub(super) enum MissingWorkData {
     Times,
     TimesBefore(Time),
     RemarkTime,
+    MessageDirectory,
     /// The works are given whole until the test says that this one is given no more, and then not at all.
     Refused(Arc<Refusing>),
 }
@@ -116,7 +117,7 @@ impl Storage for Unreadable {
                     // Put only the remark outside the times the work keeps.
                     loaded.remarks[0].at = decide::Seq(loaded.moments[0].from.0 - 1);
                 }
-                MissingWorkData::Refused(_) => {}
+                MissingWorkData::Refused(_) | MissingWorkData::MessageDirectory => {}
             }
         }
         Ok(loaded)
@@ -261,6 +262,18 @@ impl Storage for Unreadable {
 
     fn talk_texts(&self, item: store::ItemNumber) -> Result<Vec<(u64, String)>, store::Fault> {
         self.store.talk_texts(item)
+    }
+
+    fn message_page(
+        &self,
+        project: &str,
+        start: store::MessageCursor,
+        filter: &store::MessageFilter,
+    ) -> Result<store::MessagePage, store::Fault> {
+        if matches!(self.missing, MissingWorkData::MessageDirectory) {
+            return Err(Fault::Database("the message directory could not be read".into()));
+        }
+        self.store.message_page(project, start, filter)
     }
 
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, Fault> {
@@ -1065,6 +1078,56 @@ impl work::TextSource for NoRequests {
             _ => self.0.read(key),
         }
     }
+}
+
+#[test]
+fn an_unreadable_numbered_text_has_no_line_numbers_and_keeps_the_other_views() {
+    let dir = super::look::in_memory_dir();
+    let path = dir.path().join("store.sqlite");
+    drop(kept(&path));
+    let mut store = Store::open(path).unwrap();
+    store.read_texts_through(|inner| Arc::new(NoRequests(inner)));
+    let store = Unreadable {
+        store,
+        missing: MissingWorkData::MessageDirectory,
+    };
+    let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
+    let (driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        crate::routes::project_slots(2),
+        None,
+        Time(START),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let result = super::look::look(
+        &driver,
+        &super::look::looking(|_| {}),
+        START,
+        "trial",
+        r#"[
+        {"text":4,"block":"request","numbered":true},
+        {"messages":0,"after_item":2,"after_message":3,"since":10,"before":20,"sender":"owner","recipient":"architect"},
+        {"item":4,"part":"recipients"}
+    ]"#,
+    );
+    assert!(result.contains("Available recipients: owner. No messages"), "{result}");
+    assert!(
+        result.contains("cannot be read: the test lost it") && !result.contains("1 |"),
+        "{result}"
+    );
+    assert!(
+        result.contains("Message directory unreadable") && !result.contains("Message directory complete"),
+        "{result}"
+    );
+    let retry = result.split_once("Retry `").unwrap().1.split_once('`').unwrap().0;
+    assert_eq!(
+        serde_json::from_str::<Value>(retry).unwrap(),
+        json!(
+            {"messages":0,"after_item":2,"after_message":3,"since":10,"before":20,"sender":"owner","recipient":"architect"}
+        )
+    );
 }
 
 // Where a stored text cannot be read, the page of its version and the search of the plan say that it cannot, and the

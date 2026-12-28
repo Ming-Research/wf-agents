@@ -67,6 +67,36 @@ pub struct Message {
     pub withdrawn: Option<String>,
 }
 
+/// The next item to examine and the last message already examined within that item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MessageCursor {
+    pub item: ItemNumber,
+    pub after: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageFilter {
+    pub sender: Option<Who>,
+    pub recipient: Option<Who>,
+    pub since: Option<u64>,
+    pub before: Option<u64>,
+}
+
+/// A recorded message's address and roles, without its content or actor.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MessageAddress {
+    pub cursor: MessageCursor,
+    pub at: Time,
+    pub from: Who,
+    pub to: Who,
+}
+
+#[derive(Debug)]
+pub struct MessagePage {
+    pub messages: Vec<MessageAddress>,
+    pub next: Option<MessageCursor>,
+}
+
 /// What one side has said that the other has not answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unanswered {
@@ -185,6 +215,80 @@ fn actor_at(query: &mut Statement<'_>, work: WorkNumber, place: u64) -> Result<O
 
 /// What the item's message of this number says.
 const MESSAGE: &str = "SELECT text FROM item_talk WHERE item = ?1 AND n = ?2";
+
+const ITEM_RANGE: &str = "SELECT number FROM items WHERE number BETWEEN ?1 AND ?2 AND project = ?3 ORDER BY number";
+const MESSAGE_SUFFIX: &str =
+    "SELECT n, at, who, recipient FROM item_talk WHERE item = ?1 AND n > ?2 ORDER BY n LIMIT ?3";
+const PAIR_SUFFIX: &str = "SELECT n, at, who, recipient FROM item_talk
+    WHERE item = ?1 AND n > ?2 AND who = ?4 AND recipient = ?5 ORDER BY n LIMIT ?3";
+const ITEM_SPAN: u64 = 128;
+const CANDIDATES: u64 = 128;
+
+/// Read one numerically bounded range of items and at most one page of message candidates. The caller's project is
+/// checked before its items can supply any messages. Reuse a transaction already open on the store connection.
+pub(crate) fn message_page(
+    db: &Connection,
+    project: &str,
+    start: MessageCursor,
+    filter: &MessageFilter,
+) -> Result<MessagePage, Fault> {
+    let transaction = db.is_autocommit().then(|| db.unchecked_transaction()).transpose()?;
+    // default: an already open store scope gives all of these reads the same transaction.
+    let db = transaction.as_deref().unwrap_or(db);
+    let mut page = MessagePage {
+        messages: Vec::new(),
+        next: None,
+    };
+    let last: u64 = db.query_row("SELECT coalesce(max(number), 0) FROM items", [], |row| row.get(0))?;
+    let first = start.item.0.max(1);
+    if first > last {
+        return Ok(page);
+    }
+    let end = (((first - 1) / ITEM_SPAN + 1) * ITEM_SPAN).min(last);
+    let mut items = db.prepare_cached(ITEM_RANGE)?;
+    let mut items = items.query(params![sql(first), sql(end), project])?;
+    let pair = filter.sender.as_ref().zip(filter.recipient.as_ref());
+    let mut messages = db.prepare_cached(if pair.is_some() { PAIR_SUFFIX } else { MESSAGE_SUFFIX })?;
+    let mut left = CANDIDATES;
+    while let Some(row) = items.next()? {
+        let item = ItemNumber(row.get(0)?);
+        let after = if item == start.item { start.after } else { 0 };
+        let mut rows = match pair {
+            Some((sender, recipient)) => {
+                messages.query(params![item.0, sql(after), left, kept(sender), kept(recipient)])?
+            }
+            None => messages.query(params![item.0, sql(after), left])?,
+        };
+        while let Some(row) = rows.next()? {
+            let cursor = MessageCursor {
+                item,
+                after: row.get(0)?,
+            };
+            let at = Time(row.get(1)?);
+            let from = who_of(&row.get::<_, String>(2)?)?;
+            let to = who_of(&row.get::<_, String>(3)?)?;
+            if filter.since.is_none_or(|since| at.0 >= since)
+                && filter.before.is_none_or(|before| at.0 < before)
+                && filter.sender.as_ref().is_none_or(|role| *role == from)
+                && filter.recipient.as_ref().is_none_or(|role| *role == to)
+            {
+                page.messages.push(MessageAddress { cursor, at, from, to });
+            }
+            left -= 1;
+            if left == 0 {
+                page.next = Some(cursor);
+                return Ok(page);
+            }
+        }
+    }
+    if end < last {
+        page.next = Some(MessageCursor {
+            item: ItemNumber(end + 1),
+            after: 0,
+        });
+    }
+    Ok(page)
+}
 
 /// A number as SQLite takes it: one past the largest SQLite holds is taken as that largest, which no message's number
 /// reaches.
@@ -474,6 +578,149 @@ mod tests {
             "only the unanswered suffix should be read: {:?}",
             plan(AFTER)
         );
+    }
+
+    #[test]
+    fn a_message_directory_seeks_only_the_item_range_and_message_suffix() {
+        let items = plan(ITEM_RANGE);
+        assert!(
+            items
+                .iter()
+                .any(|step| step.contains("SEARCH items USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)")),
+            "{items:?}"
+        );
+        for (query, index) in [
+            (MESSAGE_SUFFIX, "sqlite_autoindex_item_talk_1"),
+            (PAIR_SUFFIX, "item_talk_sent"),
+        ] {
+            let steps = plan(query);
+            assert!(
+                steps
+                    .iter()
+                    .any(|step| step.starts_with("SEARCH item_talk") && step.contains(index) && step.contains("n>?")),
+                "{steps:?}"
+            );
+            assert!(
+                !steps.iter().any(|step| step.contains("SCAN") || step.contains("TEMP")),
+                "{steps:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn message_pages_match_original_rows_across_empty_ranges_and_candidate_cuts() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(crate::SCHEMA).unwrap();
+        db.execute_batch(
+            "INSERT INTO items (number, title, added, project) VALUES
+                (2, 'old', 0, 'trial'), (3, 'tied', 0, 'trial'),
+                (130, 'other', 0, 'foreign'), (260, 'new', 0, 'trial');
+             WITH RECURSIVE seq(n) AS (VALUES (1) UNION ALL SELECT n+1 FROM seq WHERE n<128)
+             INSERT INTO item_talk (item,n,at,who,recipient,after,text,place)
+                SELECT 2,n,9,'Architect','Owner',0,'earlier',n FROM seq;
+             INSERT INTO item_talk (item,n,at,who,recipient,after,text,place) VALUES
+                (2,129,10,'Architect','Owner',0,'first',129),
+                (2,130,10,'Owner','Architect',0,'reverse',130),
+                (2,131,10,'Architect','Line:engineer',0,'line',131),
+                (2,132,20,'Architect','Owner',0,'upper bound',132),
+                (3,1,10,'Architect','Owner',0,'same instant',1),
+                (130,1,10,'Architect','Owner',0,'foreign',1),
+                (260,1,19,'Architect','Owner',0,'late',1);",
+        )
+        .unwrap();
+        let start = MessageCursor {
+            item: ItemNumber(1),
+            after: 0,
+        };
+        let cut = MessageCursor {
+            item: ItemNumber(2),
+            after: 128,
+        };
+        for (sender, recipient) in [(None, None), (Some(Who::Architect), Some(Who::Owner))] {
+            let filter = MessageFilter {
+                sender,
+                recipient,
+                since: Some(10),
+                before: Some(20),
+            };
+            let first = message_page(&db, "trial", start, &filter).unwrap();
+            // Every candidate in the first page precedes the time filter. The range has more rows.
+            assert!(first.messages.is_empty(), "{first:?}");
+            assert_eq!(first.next, Some(cut));
+            assert_eq!(
+                message_page(&db, "trial", cut, &filter).unwrap().messages[0]
+                    .cursor
+                    .after,
+                129
+            );
+        }
+        for (sender, recipient) in [
+            (None, None),
+            (Some(Who::Architect), None),
+            (None, Some(Who::Owner)),
+            (Some(Who::Architect), Some(Who::Owner)),
+            (Some(Who::Owner), Some(Who::Architect)),
+            (None, Some(Who::Line("engineer".into()))),
+        ] {
+            let filter = MessageFilter {
+                sender,
+                recipient,
+                since: Some(10),
+                before: Some(20),
+            };
+            let mut original = db
+                .prepare(
+                    "SELECT t.item,t.n,t.at,t.who,t.recipient FROM item_talk t JOIN items i ON i.number=t.item
+                    WHERE i.project='trial' AND t.at>=10 AND t.at<20
+                    AND (?1 IS NULL OR t.who=?1) AND (?2 IS NULL OR t.recipient=?2)
+                    ORDER BY t.item,t.n",
+                )
+                .unwrap();
+            let expected = original
+                .query_map(
+                    params![filter.sender.as_ref().map(kept), filter.recipient.as_ref().map(kept)],
+                    |row| {
+                        Ok((
+                            row.get::<_, u64>(0)?,
+                            row.get::<_, u64>(1)?,
+                            row.get::<_, u64>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, String>(4)?,
+                        ))
+                    },
+                )
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            let mut cursor = MessageCursor {
+                item: ItemNumber(1),
+                after: 0,
+            };
+            let mut actual = Vec::new();
+            let mut complete = false;
+            let mut empty_intermediate = false;
+            for _ in 0..5 {
+                let page = message_page(&db, "trial", cursor, &filter).unwrap();
+                empty_intermediate |= page.messages.is_empty() && page.next.is_some();
+                actual.extend(page.messages.into_iter().map(|m| {
+                    (
+                        m.cursor.item.0,
+                        m.cursor.after,
+                        m.at.0,
+                        kept(&m.from).into_owned(),
+                        kept(&m.to).into_owned(),
+                    )
+                }));
+                let Some(next) = page.next else {
+                    complete = true;
+                    break;
+                };
+                assert!((next.item, next.after) > (cursor.item, cursor.after));
+                cursor = next;
+            }
+            assert!(complete && empty_intermediate, "{filter:?}");
+            assert_eq!(actual, expected, "{filter:?}");
+        }
     }
 
     // The work a page's messages belong to is found by the index of works by item, not by reading the works through.

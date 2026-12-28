@@ -173,6 +173,13 @@ pub enum BatchAct {
         block: BlockId,
         content: String,
     },
+    Insert {
+        item: Named,
+        block: BlockId,
+        version: u64,
+        after_line: u64,
+        text: String,
+    },
     /// Lifts the engine's pause of the item's work, as the owner does, while the owner has switched on that the
     /// architects answer; before that only the owner does.
     Resume {
@@ -377,6 +384,17 @@ pub enum OutOfReach {
     /// The block is not one the architect writes (`flow::Block::architect_writes`): people do not write it, or it
     /// has a list of values, which a write without a value cannot give.
     NotYours(BlockId),
+    InsertMissing(BlockId),
+    InsertUnreadable(BlockId),
+    InsertStale {
+        block: BlockId,
+        version: u64,
+        latest: u64,
+    },
+    InsertLine {
+        block: BlockId,
+        line: u64,
+    },
     /// The named failure is not currently confirmed on the architect’s project.
     MainFailureNotCurrent,
 }
@@ -1118,6 +1136,62 @@ fn of_the_store(observation: u64, why: store::Refusal) -> BatchRefused {
     }
 }
 
+/// Apply a line insertion to the exact latest version in the batch's trial copy.
+fn insert_in(work: &Work, block: &BlockId, version: u64, after_line: u64, text: &str) -> Result<String, OutOfReach> {
+    let latest = work.records.next_number(block) - 1;
+    if latest == 0 {
+        return Err(OutOfReach::InsertMissing(block.clone()));
+    }
+    if version != latest {
+        return Err(OutOfReach::InsertStale {
+            block: block.clone(),
+            version,
+            latest,
+        });
+    }
+    let at = work
+        .records
+        .place(block, version)
+        .ok_or_else(|| OutOfReach::InsertMissing(block.clone()))?;
+    let content = work
+        .content(block, at)
+        .map_err(|_| OutOfReach::InsertUnreadable(block.clone()))?
+        .ok_or_else(|| OutOfReach::InsertMissing(block.clone()))?;
+    let mut end = 0;
+    let mut lines = work::text::physical_lines(&content);
+    let missing_line = || OutOfReach::InsertLine {
+        block: block.clone(),
+        line: after_line,
+    };
+    let index = after_line.checked_sub(1).ok_or_else(missing_line)?;
+    let index = usize::try_from(index).map_err(|_| missing_line())?;
+    let target = lines
+        .by_ref()
+        .inspect(|line| end += line.len())
+        .nth(index)
+        .ok_or_else(missing_line)?;
+    let terminated = target.ends_with('\n');
+    let separator = if content[..end]
+        .rfind('\n')
+        .is_some_and(|lf| lf > 0 && content.as_bytes()[lf - 1] == b'\r')
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut out = String::with_capacity(content.len() + text.len() + separator.len());
+    out.push_str(&content[..end]);
+    if !terminated {
+        out.push_str(separator);
+    }
+    out.push_str(text);
+    if terminated && !text.ends_with('\n') {
+        out.push_str(separator);
+    }
+    out.push_str(&content[end..]);
+    Ok(out)
+}
+
 /// What a batch made that the store keeps: the work that asked for it and its call (`asking`); the items its adds make,
 /// in the order of the adds; the changes of items, in the order made; the works its acts reached, the work that asked
 /// among them, with the entries it tells other projects' architects; the observations it adds and the changes of
@@ -1351,6 +1425,7 @@ impl OnCopies<'_> {
             | BatchAct::GoOn { item }
             | BatchAct::Resume { item }
             | BatchAct::Write { item, .. }
+            | BatchAct::Insert { item, .. }
             | BatchAct::Remark { item, .. }
             | BatchAct::Talk {
                 item,
@@ -1386,9 +1461,10 @@ impl OnCopies<'_> {
                     }
                     (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
                     | (BatchAct::Resume { .. }, Ends::Resume) => Disposition::Cleared,
-                    (BatchAct::Write { block, .. }, Ends::Write { block: waited, .. }) if block == waited => {
-                        Disposition::Cleared
-                    }
+                    (
+                        BatchAct::Write { block, .. } | BatchAct::Insert { block, .. },
+                        Ends::Write { block: waited, .. },
+                    ) if block == waited => Disposition::Cleared,
                     (
                         BatchAct::Remark {
                             question,
@@ -1545,17 +1621,34 @@ impl OnCopies<'_> {
                     copies,
                 )
             }
-            BatchAct::Write { item, block, content } => {
+            BatchAct::Write { item, ref block, .. } | BatchAct::Insert { item, ref block, .. } => {
                 let item = self.reached(copies, adds, item)?;
                 // Only a block the architect writes is its to write: one a source outside the work writes, the
                 // overseer's too, is not, and a choice is not, whoever else may write it. An undeclared block is
                 // refused by the engine as it takes the write.
-                let mine = (self.held_of(copies, item))
-                    .and_then(|held| held.flow.blocks.get(&block))
+                let held = self.held_of(copies, item);
+                let mine = held
+                    .and_then(|held| held.flow.blocks.get(block))
                     .is_none_or(flow::Block::architect_writes);
                 if !mine {
-                    return Err(BatchRefused::OutOfReach(OutOfReach::NotYours(block)));
+                    return Err(BatchRefused::OutOfReach(OutOfReach::NotYours(block.clone())));
                 }
+                let (block, content) = match act {
+                    BatchAct::Write { block, content, .. } => (block, content),
+                    BatchAct::Insert {
+                        block,
+                        version,
+                        after_line,
+                        text,
+                        ..
+                    } => {
+                        let held = held.ok_or(BatchRefused::Failed(Failed::NoSuchItem(item)))?;
+                        let content = insert_in(&held.work, &block, version, after_line, &text)
+                            .map_err(BatchRefused::OutOfReach)?;
+                        (block, content)
+                    }
+                    _ => unreachable!("only writes and inserts reach this arm"),
+                };
                 let wrote = Event::Wrote {
                     block,
                     by: Outsider::Person,
@@ -2532,5 +2625,53 @@ impl OnCopies<'_> {
                 }),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod insert_tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    struct LostText;
+
+    impl work::TextSource for LostText {
+        fn read(&self, _: &work::TextKey) -> Result<Arc<str>, String> {
+            Err("the stored text cannot be read".into())
+        }
+    }
+
+    #[test]
+    fn an_insert_refuses_an_absent_version_and_unreadable_current_text() {
+        let mut work = Work::default();
+        let block = BlockId::from("request");
+        assert_eq!(
+            insert_in(&work, &block, 1, 1, "new"),
+            Err(OutOfReach::InsertMissing(block.clone()))
+        );
+        let at = work.tick();
+        work.records.push_written(decide::Written {
+            block: block.clone(),
+            at,
+            by: Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            exchange: None,
+        });
+        let key = work::TextKey::Version {
+            work: 1,
+            block: block.clone(),
+            at,
+        };
+        work.contents
+            .insert((block.clone(), at), work::Text::stored(key, 10, Arc::new(LostText)));
+        assert_eq!(
+            insert_in(&work, &block, 1, 1, "new"),
+            Err(OutOfReach::InsertUnreadable(block.clone()))
+        );
+        assert_eq!(work.records.next_number(&block), 2);
     }
 }

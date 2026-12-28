@@ -47,11 +47,31 @@ pub fn version<'a>(kept: Kept<'a>, block: &BlockId, number: u64) -> Option<Text<
 
 fn text_at<'a>(kept: Kept<'a>, block: &BlockId, at: Seq) -> Option<Text<'a>> {
     let work = kept.work;
-    let records = &work.records;
     let body = match work.content(block, at) {
         Ok(content) => content?,
         Err(why) => why.to_string().into(),
     };
+    Some(with_writer(kept, block, at, body))
+}
+
+/// Read a version without treating an error message as its text.
+pub fn readable_version<'a>(
+    kept: Kept<'a>,
+    block: &BlockId,
+    number: u64,
+) -> Result<Option<Text<'a>>, work::Unreadable> {
+    let Some(at) = kept.work.records.place(block, number) else {
+        return Ok(None);
+    };
+    Ok(kept
+        .work
+        .content(block, at)?
+        .map(|body| with_writer(kept, block, at, body)))
+}
+
+fn with_writer<'a>(kept: Kept<'a>, block: &BlockId, at: Seq, body: Arc<str>) -> Text<'a> {
+    let work = kept.work;
+    let records = &work.records;
     let by = match decide::version_writer(records, block, at) {
         Some(RecordedWriter::Person) => Writer::Person(work.acted_for(at).map(|acted| &acted.by)),
         Some(RecordedWriter::Outside) => Writer::Outside,
@@ -64,11 +84,11 @@ fn text_at<'a>(kept: Kept<'a>, block: &BlockId, at: Seq) -> Option<Text<'a>> {
         },
         None => Writer::Unknown,
     };
-    Some(Text {
+    Text {
         body,
         at: work.time_of(at),
         by,
-    })
+    }
 }
 
 /// Cut at a UTF-8 boundary, preferring the last line if it uses at least half the room.

@@ -15,6 +15,7 @@ mod item;
 mod items;
 mod layer;
 mod main;
+mod messages;
 mod observations;
 mod order;
 mod owner;
@@ -42,7 +43,7 @@ use crate::works::{Failure, Halt, Maker, Now, Obstacle, Outages, Pauser, Summary
 const LEAST_ROOM: usize = 2048;
 
 /// The views a request may name, each by its key.
-const VIEWS: [&str; 12] = [
+const VIEWS: [&str; 13] = [
     "item",
     "items",
     "text",
@@ -55,6 +56,7 @@ const VIEWS: [&str; 12] = [
     "pulls",
     "main",
     "accounts",
+    "messages",
 ];
 
 /// The views of the tool `look`, in the words of its file, as the engine's loop asks for them.
@@ -97,6 +99,7 @@ enum View {
         item: u64,
         part: Option<item::Asked>,
     },
+    Recipients(ItemNumber),
     /// The tree of the asking work's project, or the tree under the item of this number.
     Items {
         under: Option<u64>,
@@ -107,6 +110,11 @@ enum View {
         block: String,
         version: Option<u64>,
         from: usize,
+        numbered: bool,
+    },
+    Messages {
+        start: store::MessageCursor,
+        filter: store::MessageFilter,
     },
     /// What happened to the project's items in the last days of this number, none naming the bound's, up to a moment,
     /// in milliseconds since 1970, where one is named.
@@ -238,7 +246,18 @@ impl Looking {
             }
             Err(e) => return (said.text("unreadable", &[("error", &e.to_string())]), Vec::new()),
         };
-        let names: Vec<String> = asked.iter().map(Value::to_string).collect();
+        let names: Vec<String> = asked
+            .iter()
+            .map(|view| {
+                let name = view.to_string();
+                if view.get("messages").is_some() && name.len() > LEAST_ROOM {
+                    // A long filter must leave room for the refusal, even though it is echoed in the heading.
+                    format!("{}…", &name[..name.floor_char_boundary(LEAST_ROOM)])
+                } else {
+                    name
+                }
+            })
+            .collect();
         let most = self.bounds.views.min(names.len());
         let past_count = (names.len() > most).then(|| {
             let views = names[most..].join(", ");
@@ -304,13 +323,28 @@ impl Looking {
         match read(said, view) {
             Err(why) => said.text("refused", &[("why", &why)]),
             Ok(View::Item { item, part }) => item::view(driver, levels, said, (item, part), left.min(self.bounds.item)),
+            Ok(View::Recipients(item)) => {
+                let room = left.min(self.bounds.item);
+                let result = item::recipients(driver, said, item, (room, || alone().min(self.bounds.item)));
+                said.bounded(result, room)
+            }
             Ok(View::Items { under }) => items::view(driver, levels, said, under, left.min(self.bounds.items)),
             Ok(View::Text {
                 item,
                 block,
                 version,
                 from,
-            }) => text::view(driver, said, (item, &block, version, from), left.min(self.bounds.text)),
+                numbered,
+            }) => {
+                let room = left.min(self.bounds.text);
+                let view = text::view(driver, said, (item, &block, version, from, numbered), room);
+                if numbered { said.bounded(view, room) } else { view }
+            }
+            Ok(View::Messages { start, filter }) => {
+                // default: older tool files have only the item bound for a talk view.
+                let room = left.min(self.bounds.messages.unwrap_or(self.bounds.item));
+                said.bounded(messages::view(driver, said, start, &filter, room), room)
+            }
             Ok(View::Recent { days, to }) => recent::view(driver, said, (days, to), left.min(self.bounds.recent)),
             Ok(View::Order) => order::view(driver, levels, said, left.min(self.bounds.order)),
             Ok(View::Layer { parent }) => layer::view(driver, levels, said, parent, left.min(self.bounds.layer)),
@@ -393,11 +427,14 @@ impl Looking {
 
 /// The view a request names, or why it cannot be read, in the words of the tool's file.
 fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
-    let no_view = || said.text("no_view", &[("views", &ticked(&VIEWS))]);
+    let views = VIEWS
+        .into_iter()
+        .filter(|&name| name != "messages" || said.tool.look_property(name));
+    let no_view = || said.text("no_view", &[("views", &ticked(&views.clone().collect::<Vec<_>>()))]);
     let Some(object) = view.as_object() else {
         return Err(no_view());
     };
-    let named: Vec<&str> = VIEWS.into_iter().filter(|name| object.contains_key(*name)).collect();
+    let named: Vec<&str> = views.clone().filter(|name| object.contains_key(*name)).collect();
     let name = match named.as_slice() {
         [] => return Err(no_view()),
         [one] => *one,
@@ -405,7 +442,8 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
     };
     let takes: &[&str] = match name {
         "item" => &["part", "from", "before"],
-        "text" => &["block", "version", "from"],
+        "text" => &["block", "version", "from", "numbered"],
+        "messages" => &["sender", "recipient", "since", "before", "after_item", "after_message"],
         "recent" => &["to"],
         "search" => &["ended", "project"],
         "owner" => &["wait", "reserved", "after_reservation"],
@@ -414,7 +452,7 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         _ => &[],
     };
     let more: Vec<&str> = (object.keys().map(String::as_str))
-        .filter(|key| *key != name && !takes.contains(key))
+        .filter(|key| *key != name && (!takes.contains(key) || *key == "numbered" && !said.tool.look_property(key)))
         .collect();
     if !more.is_empty() {
         return Err(said.text("not_taken", &[("view", name), ("keys", &ticked(&more))]));
@@ -451,6 +489,12 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
                 Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
             }
             (None, false, None) => Ok(View::Item { item: own, part: None }),
+            (Some(part), has_from, before) if part == "recipients" && said.tool.look_part(&part) => {
+                if has_from || before.is_some() {
+                    return Err(said.text("recipients_no_position", &[]));
+                }
+                Ok(View::Recipients(ItemNumber(own)))
+            }
             (Some(part), ..) if !item::PARTS.contains(&part.as_str()) => {
                 Err(said.text("no_part", &[("part", &part), ("parts", &ticked(&item::PARTS))]))
             }
@@ -475,6 +519,46 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         "items" => Ok(View::Items {
             under: (own != 0).then_some(own),
         }),
+        "messages" => {
+            if own != 0 {
+                return Err(not_a_value(said, name, &object[name]));
+            }
+            let start = match (whole("after_item")?, whole("after_message")?) {
+                (None, None) => store::MessageCursor {
+                    item: ItemNumber(1),
+                    after: 0,
+                },
+                (Some(item), Some(after)) if item > 0 && item <= i64::MAX as u64 && after <= i64::MAX as u64 => {
+                    store::MessageCursor {
+                        item: ItemNumber(item),
+                        after,
+                    }
+                }
+                _ => return Err(said.text("messages_cursor", &[])),
+            };
+            let role = |key| {
+                named_by(key)?
+                    .map(|name| {
+                        work::talk::Who::named(&name)
+                            .filter(|_| !name.chars().any(char::is_control))
+                            .ok_or_else(|| not_a_value(said, key, &object[key]))
+                    })
+                    .transpose()
+            };
+            let (since, before) = (whole("since")?, whole("before")?);
+            if since.zip(before).is_some_and(|(since, before)| since > before) {
+                return Err(said.text("messages_time", &[]));
+            }
+            Ok(View::Messages {
+                start,
+                filter: store::MessageFilter {
+                    sender: role("sender")?,
+                    recipient: role("recipient")?,
+                    since,
+                    before,
+                },
+            })
+        }
         "recent" => Ok(View::Recent {
             days: own,
             to: whole("to")?,
@@ -577,12 +661,25 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         },
         _ => match named_by("block")? {
             None => Err(said.text("no_block", &[])),
-            Some(block) => Ok(View::Text {
-                item: own,
-                block,
-                version: whole("version")?,
-                from: from("from")?,
-            }),
+            Some(block) => {
+                let numbered = match object.get("numbered") {
+                    None => false,
+                    Some(Value::Bool(numbered)) => *numbered,
+                    Some(other) => return Err(not_a_value(said, "numbered", other)),
+                };
+                let version = whole("version")?;
+                let from = from("from")?;
+                if numbered && from > 0 && version.is_none() {
+                    return Err(said.text("numbered_needs_version", &[]));
+                }
+                Ok(View::Text {
+                    item: own,
+                    block,
+                    version,
+                    from,
+                    numbered,
+                })
+            }
         },
     }
 }
@@ -723,6 +820,15 @@ impl Said<'_> {
         // the engine refused.
         let text = self.tool.texts.get(name).map(String::as_str).unwrap_or_default();
         fill(text, places)
+    }
+
+    fn bounded(&self, result: String, room: usize) -> String {
+        if result.len() <= room {
+            return result;
+        }
+        let mut incomplete = self.text("view_too_small", &[]);
+        incomplete.truncate(incomplete.floor_char_boundary(room.min(incomplete.len())));
+        incomplete
     }
 
     fn unchecked_wait(&self, reference: &str, reason: UncheckedWait, now: Option<&Now>) -> String {

@@ -22,6 +22,8 @@ words = '''
     `repairs_main` to one current failure ID from `look main`, including a nightly failure. Its measurements get
     priority across projects on a shared machine while the engine confirms that failure. Slices already sent to CI
     keep running. The priority ends when the failure clears. Use `""` to remove the link.
+    `"insert":{"block":"background","version":2,"after_line":3,"text":"..."}` adds text after a line from numbered
+    `look text`. A changed version, missing line or unreadable text refuses the batch.
   - With `answering` on, `change` takes `hold_before_merge` (true or false).
     Set or clear the item's hold before its work's first merge check starts. Clear only holds your project's architect set.
     Your own hold's question is yours to answer; any other hold's is the owner's.
@@ -47,10 +49,9 @@ words = '''
     party writes to you, or item n ends or a line of it writes to you: the wait then counts as dealt with, and is
     given to you again at such a message, whatever it says, to answer or mark again.
   - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: your message in the item's talk to one role:
-    `"owner"`, or a line of that item that `conversation` lists now. `after` is the latest message you read. Give
-    `"wait": "reference"` only on a message to the owner that explains why that delivered wait needs them. On a
-    message to a line that asks for nothing, not even on a condition, give `"fyi": true`: it starts no round and holds
-    no merge, and only a round that runs anyway reads it. Unsure, leave it out.
+    owner or a line listed by the `recipients` part of `look item`. Set `after` to the latest message you read.
+    Use `"wait": "reference"` only to explain a delivered wait to the owner. Use `"fyi": true` for a line message
+    asking for nothing, even conditionally. It starts no round and holds no merge. Only a round that runs anyway reads it. Unsure, omit it.
   - `{"ask_item": "#n", "choice": {"ask": "...", "options": [{"does": "...", "follows": "..."}, ...],
     "recommends": n, "why": "..."}}`: asks the owner in the item's talk. Number the recommended option from one
     and give its reason. Each option must give you a complete decision from the selection alone.
@@ -66,8 +67,7 @@ words = '''
   - `{"observations": ["O12"], "take_into": "#n"}` (any project's item) or
     `{"observations": ["O12"], "delete": true}`: of observations no item has taken in.
   - `{"close_pull": 12, "comment": "..."}`: closes the pull request, saying `comment` on it, or else the batch's `why`.
-  The result gives the number each `as` got, and what the host did of each `close_pull`; or every refusal, nothing
-  being done. One batch a return.'''
+  The result gives numbers for each `as` and host outcomes for each `close_pull`, or all refusals.'''
 
 # What the result says, each text filled where it is said. `{item}` is an item written as items are (#721), or, in a
 # batch refused, an item an add would have made, as `new_labelled` (`{label}` the add's `as`) or `new_unlabelled`
@@ -189,6 +189,12 @@ pull_of_work = "PR{pull} is the pull request of {item}, which has not ended: the
 other_observation = "O{observation} is no observation of your project, or it is deleted"
 taken_in = "O{observation} is taken in by {item} already"
 cancelled = "{item} is cancelled, and an observation it took in would be lost with it"
+invalid_insert = "insert needs a block, a positive version and line number, and nonblank text"
+insert_with_write = "write and insert both name `{block}`"
+insert_missing = "`{block}` has no text to insert into"
+insert_unreadable = "the current text of `{block}` could not be read"
+insert_stale = "`{block}` is now version {latest}; the insert named version {version}"
+insert_line = "`{block}` has no line {line}"
 not_yours = "`{block}` is not written by you: only the overseer and the owner write it"
 pull_twice = "an earlier act closes PR{pull} already"
 observation_twice = "an earlier act changes O{observation} already"
@@ -276,6 +282,12 @@ comment = { type = "string" }
 engine = { type = "boolean" }
 take_into = { type = "string" }
 delete = { type = "boolean" }
+
+[request.properties.acts.items.properties.insert]
+type = "object"
+additionalProperties = false
+required = ["block", "version", "after_line", "text"]
+properties = { block = {type = "string"}, version = {type = "integer"}, after_line = {type = "integer"}, text = {type = "string"} }
 
 [request.properties.acts.items.properties.choice]
 type = "object"

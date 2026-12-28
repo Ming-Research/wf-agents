@@ -46,6 +46,7 @@ pub const ACTS: [(&str, &[&str]); 21] = [
             "title",
             "level",
             "write",
+            "insert",
             "tags",
             "untags",
             "depends_on",
@@ -104,6 +105,16 @@ struct ItemChoice {
     options: Vec<work::talk::ItemOption>,
     recommends: u64,
     why: String,
+    #[serde(flatten)]
+    unknown: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct Insertion {
+    block: String,
+    version: u64,
+    after_line: u64,
+    text: String,
     #[serde(flatten)]
     unknown: Map<String, Value>,
 }
@@ -274,7 +285,8 @@ impl Reader<'_> {
             .filter(|key| {
                 let key = key.as_str();
                 key != name
-                    && (!takes.contains(&key) || key == "hold_before_merge" && !self.acting.tool.act_property(key))
+                    && (!takes.contains(&key)
+                        || matches!(key, "hold_before_merge" | "insert") && !self.acting.tool.act_property(key))
             })
             .map(|key| format!("`{key}`"))
             .collect();
@@ -402,6 +414,32 @@ impl Reader<'_> {
                     change(Changing::RepairsMain((!failure.is_empty()).then_some(failure)));
                 }
                 let writes = self.writes(faults);
+                if let Some(value) = self.act.get("insert") {
+                    match Insertion::deserialize(value) {
+                        Ok(insert)
+                            if insert.unknown.is_empty()
+                                && !insert.block.trim().is_empty()
+                                && insert.version > 0
+                                && insert.after_line > 0
+                                && !insert.text.trim().is_empty() =>
+                        {
+                            let block = BlockId(insert.block);
+                            if writes.iter().any(|(written, _)| written == &block) {
+                                faults.push(self.said("insert_with_write", &[("block", block.as_str())]));
+                            } else {
+                                acts.push(BatchAct::Insert {
+                                    item,
+                                    block,
+                                    version: insert.version,
+                                    after_line: insert.after_line,
+                                    text: insert.text,
+                                });
+                            }
+                        }
+                        // default: both malformed objects and invalid values get the request's required shape.
+                        _ => faults.push(self.said("invalid_insert", &[])),
+                    }
+                }
                 let merged = self.number(name, "merged_outside", false, faults);
                 // The texts are written before the item ends outside the engine, which takes no text after it.
                 acts.extend(
@@ -1075,6 +1113,19 @@ impl Words<'_> {
             OutOfReach::Cancelled(item) => at_item("cancelled", item),
             OutOfReach::MainFailureNotCurrent => self.said("main_failure_not_current", &[]),
             OutOfReach::NotYours(block) => self.said("not_yours", &[("block", block.as_str())]),
+            OutOfReach::InsertMissing(block) => self.said("insert_missing", &[("block", block.as_str())]),
+            OutOfReach::InsertUnreadable(block) => self.said("insert_unreadable", &[("block", block.as_str())]),
+            OutOfReach::InsertStale { block, version, latest } => self.said(
+                "insert_stale",
+                &[
+                    ("block", block.as_str()),
+                    ("version", &version.to_string()),
+                    ("latest", &latest.to_string()),
+                ],
+            ),
+            OutOfReach::InsertLine { block, line } => {
+                self.said("insert_line", &[("block", block.as_str()), ("line", &line.to_string())])
+            }
             OutOfReach::NoSuchAdd(k) | OutOfReach::AddRefused(k) => {
                 let text = match out {
                     OutOfReach::NoSuchAdd(_) => "no_such_add",

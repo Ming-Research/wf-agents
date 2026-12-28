@@ -90,6 +90,10 @@ pub(super) fn opened_with(with: impl FnOnce(Store) -> Store) -> (tempfile::TempD
 }
 
 pub(super) fn driver_over(store: Store) -> driver::Driver {
+    driver_over_with(store, [])
+}
+
+fn driver_over_with(store: Store, extra: impl IntoIterator<Item = flow::Compiled>) -> driver::Driver {
     let mut source = flow::read(&trial_dir().join("flow")).unwrap();
     source.flow = source.flow.replacen("order = [", "card = [\"request\"]\norder = [", 1);
     let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
@@ -104,7 +108,10 @@ pub(super) fn driver_over(store: Store) -> driver::Driver {
     };
     let (driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        [flow, repo_flows::home(), repo_flows::deliver()]
+            .into_iter()
+            .chain(extra)
+            .collect(),
         project_slots(10),
         Some(policy),
         work::Time(START),
@@ -220,6 +227,657 @@ pub(super) fn asked_in(text: &str) -> Option<String> {
 /// The view of the request, as the result names it.
 fn named(view: &str) -> String {
     serde_json::from_str::<Value>(view).unwrap().to_string()
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_recipient_view_matches_the_architects_conversation_and_the_stored_latest_number() {
+    use service::{Message, ScopeAct, Scripted, Service, TokioClock};
+    use work::talk::Who;
+
+    let mut source = crate::routes::trial_flow();
+    // A long role can fit on its own while exceeding the space left by another view.
+    let engineer = "engineer".repeat(300);
+    for cell in source.cells.values_mut() {
+        *cell = cell.replace("line = \"engineer\"", &format!("line = \"{engineer}\""));
+    }
+    let line = source.files.remove("lines/engineer.toml").unwrap();
+    source.files.insert(format!("lines/{engineer}.toml"), line);
+    let plan = source.cells.get_mut("plan").unwrap();
+    *plan = plan
+        .replace(
+            "watches = [\"request\"]",
+            &format!("watches = [\"request\", \"{engineer}_agent_messages\"]\nreads = [\"{engineer}_fyi_messages\"]"),
+        )
+        .replace(
+            "[kinds]",
+            &format!(
+                "[kinds]\n{engineer}_agent_messages = {{ new_entries = 3 }}\n{engineer}_fyi_messages = {{ latest_entries = 3 }}"
+            ),
+        );
+    source.files.extend(test_support::texts(&[
+        (
+            "../data/of_a_line/agent_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+        ),
+        (
+            "../data/of_a_line/fyi_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/fyi_messages.toml"),
+        ),
+    ]));
+    let trial = flow::compile(&source, &crate::routes::trial_has_with_messages(&source)).unwrap();
+    let store = crate::routes::with_account_in_use(Store::in_memory().unwrap(), "claude");
+    let mut carriers = Scripted::new(crate::routes::trial_script()).carriers(&projects());
+    carriers.conversation_tool = Some(repo_flows::beside().tools.remove("conversation").unwrap());
+    let (mut service, _inbox) = Service::open(
+        Box::new(store),
+        vec![trial, keeper_flow()],
+        carriers,
+        std::sync::Arc::new(TokioClock::new(work::Time(START))),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let add = |service: &mut Service, title: &str, project: &str, under: Option<ItemNumber>| {
+        let root = under.is_none();
+        let (reply, mut result) = tokio::sync::oneshot::channel();
+        service
+            .take(Message::Add {
+                item: driver::NewItem {
+                    title: title.into(),
+                    project: project.into(),
+                    default_level: "2".into(),
+                    root,
+                    follow: !root,
+                    under: under.into_iter().collect(),
+                    flow: if root { "keeper" } else { "trial" }.into(),
+                    writes: if root {
+                        vec![]
+                    } else {
+                        vec![driver::FirstWrite {
+                            block: "request".into(),
+                            content: "Check it.\n".repeat(300),
+                            value: None,
+                        }]
+                    },
+                    ..driver::NewItem::default()
+                },
+                by: work::Actor::Owner,
+                reply,
+            })
+            .unwrap();
+        let (item, work, _) = result.try_recv().unwrap().unwrap();
+        (item, work)
+    };
+    let open = |service: &mut Service, item| {
+        let (reply, mut result) = tokio::sync::oneshot::channel();
+        service
+            .take(Message::Scope {
+                act: ScopeAct::Open(item),
+                by: work::Actor::Owner,
+                reply,
+            })
+            .unwrap();
+        result.try_recv().unwrap().unwrap();
+    };
+    let event = |service: &mut Service, work, event| service.take(Message::Happened { work, event }).unwrap();
+    let (root, architect) = add(&mut service, "Keeper", "trial", None);
+    let (active, working) = add(&mut service, "Active", "trial", Some(root));
+    let (foreign, foreign_work) = add(&mut service, "Other", "other", None);
+    open(&mut service, active);
+    for (work, text) in [
+        (working, "Visible own message."),
+        (foreign_work, "Hidden foreign message."),
+    ] {
+        event(
+            &mut service,
+            work,
+            engine::Event::Talked {
+                who: Who::Architect,
+                to: Who::Owner,
+                after: 0,
+                text: text.into(),
+            },
+        );
+    }
+    let (reply, mut marked) = tokio::sync::oneshot::channel();
+    service
+        .take(Message::Act {
+            work: working,
+            act: service::Act::Mark {
+                of: decide::Heard::Talk { n: 1 },
+                read: true,
+            },
+            by: work::Actor::Owner,
+            reply,
+        })
+        .unwrap();
+    marked.try_recv().unwrap().unwrap();
+    let marks = |service: &Service| {
+        service
+            .driver()
+            .work(working)
+            .unwrap()
+            .work
+            .records
+            .read_marks
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let before = marks(&service);
+    assert_eq!(before.len(), 1);
+    open(&mut service, root);
+    let item_bound = 2300;
+    let query = serde_json::json!([{"item":active.0,"part":"recipients"}]).to_string();
+    let limited = looking(|bounds| bounds.item = item_bound);
+    let result = look(service.driver(), &limited, START, "trial", &query);
+    let body = first_view(&result);
+    assert!(body.len() <= item_bound, "{result}");
+    let (notice, fallback) = body
+        .split_once(" Use `conversation` with `")
+        .expect("the limit notice gives a conversation request");
+    assert_eq!(
+        notice,
+        "Recipients incomplete: the list exceeds the 2300-byte limit even when asked for by itself."
+    );
+    let fallback = fallback.strip_suffix("` for the full list.").unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(fallback).unwrap(),
+        serde_json::json!({"item":active.0,"before":0})
+    );
+    assert_eq!(asked_in(body), None, "{result}");
+    let run = service
+        .driver()
+        .pending()
+        .into_iter()
+        .find_map(|todo| match todo.effect {
+            engine::Effect::Round { run, .. } if todo.work == architect => Some(run),
+            _ => None,
+        })
+        .unwrap();
+    // Feed both calls to the handler before another agent round can change the items.
+    let requests = [
+        fallback.to_string(),
+        serde_json::json!({"item":root.0,"before":0}).to_string(),
+    ]
+    .map(|input| work::Ask::Tool {
+        name: "conversation".into(),
+        input,
+    });
+    event(
+        &mut service,
+        architect,
+        engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: opus(),
+        },
+    );
+    event(
+        &mut service,
+        architect,
+        engine::Event::Returned {
+            run,
+            came: engine::Came::asks(requests.into()),
+            spent: engine::Spent::NOTHING,
+        },
+    );
+    let kept = service.driver().work(architect).unwrap();
+    let replies = kept
+        .work
+        .records
+        .halted
+        .iter()
+        .map(|halted| kept.work.results[&halted.halt].read().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    let comparisons = [(active, working), (root, architect)]
+        .into_iter()
+        .zip(replies)
+        .map(|((item, work), reply)| {
+            let prefix = format!("Conversation of {item}. Available recipients: ");
+            let roles = reply
+                .lines()
+                .next()
+                .unwrap()
+                .strip_prefix(&prefix)
+                .expect("the reply is for this item");
+            (
+                roles.to_string(),
+                work::talk::latest(service.driver().work(work).unwrap().work),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(marks(&service), before);
+    assert_eq!(comparisons, [(format!("owner, {engineer}."), 1), ("owner.".into(), 0)]);
+    let views = [active.0, root.0, foreign.0, 999].map(|item| serde_json::json!({"item":item,"part":"recipients"}));
+    let result = look(
+        service.driver(),
+        &looking(|_| {}),
+        START,
+        "trial",
+        &serde_json::to_string(&views).unwrap(),
+    );
+    let bodies: Vec<_> = result
+        .split("\n## ")
+        .skip(1)
+        .map(|view| view.split_once('\n').unwrap().1.trim_end())
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            format!(
+                "Available recipients: {} Latest message: {}.",
+                comparisons[0].0, comparisons[0].1
+            ),
+            format!(
+                "Available recipients: {} No messages (latest: {}).",
+                comparisons[1].0, comparisons[1].1
+            ),
+            "Talk unavailable to this caller.".into(),
+            "Talk unavailable to this caller.".into(),
+        ]
+    );
+    assert_eq!(marks(&service), before);
+    let directory = look(
+        service.driver(),
+        &looking(|_| {}),
+        START,
+        "trial",
+        r#"[{"messages":0,"sender":"architect","recipient":"owner"}]"#,
+    );
+    assert!(directory.contains(&format!("{active} message 1")), "{directory}");
+    assert!(!directory.contains(&format!("{foreign} message 1")), "{directory}");
+    assert_eq!(marks(&service), before);
+    let cut = looking(|bounds| {
+        bounds.total = 3300;
+        bounds.text = 1000;
+    });
+    let mixed = serde_json::json!([{"text":active.0,"block":"request"}, views[0]]);
+    let result = look(service.driver(), &cut, START, "trial", &mixed.to_string());
+    let (_, recipients) = result.rsplit_once("\n## ").expect("the recipient view ran");
+    let (_, body) = recipients.split_once('\n').unwrap();
+    assert_eq!(
+        body,
+        format!("Recipients incomplete: ask `{}` by itself.", views[0]),
+        "{result}"
+    );
+    let retry = asked_in(body).expect("a copyable request for the complete role list");
+    let complete = look(service.driver(), &cut, START, "trial", &retry);
+    assert_eq!(first_view(&complete), bodies[0]);
+    assert_eq!(marks(&service), before);
+
+    assert!(bodies[0].len() > item_bound);
+    let limited = looking(|bounds| bounds.total = 2500);
+    let result = look(service.driver(), &limited, START, "trial", &retry);
+    let body = first_view(&result);
+    assert!(
+        body.ends_with(&format!(" Use `conversation` with `{fallback}` for the full list.")),
+        "{result}"
+    );
+    assert_eq!(asked_in(body), None, "{result}");
+}
+
+#[test]
+fn an_architect_looks_up_recipients_and_lists_recorded_roles() {
+    let (_dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let other = home(&mut driver, "other");
+    let (item, work) = add(&mut driver, ("Own item", "trial", "Check it."), &[root], &[]);
+    let (foreign, _) = add(&mut driver, ("Foreign item", "other", "Check it."), &[other], &[]);
+    happened(
+        &mut driver,
+        START + S,
+        work,
+        engine::Event::Talked {
+            who: work::talk::Who::Owner,
+            to: work::talk::Who::Architect,
+            after: 0,
+            text: "Omit the body from the directory.".to_string(),
+        },
+    );
+    let before = driver.work(work).unwrap().work.records.read_marks.len();
+    let views = serde_json::json!([
+        {"item": item.0, "part": "recipients"},
+        {"item": root.0, "part": "recipients"},
+        {"item": foreign.0, "part": "recipients"},
+        {"messages": 0, "sender": "owner", "recipient": "architect"}
+    ]);
+    let result = look(&driver, &looking(|_| {}), START + 2 * S, "trial", &views.to_string());
+    assert!(result.contains("Available recipients: owner"), "{result}");
+    assert!(result.contains("Latest message: 1"), "{result}");
+    assert!(result.contains("No messages"), "{result}");
+    assert!(result.contains("unavailable"), "{result}");
+    assert!(result.contains(&format!("#{} message 1", item.0)), "{result}");
+    assert!(result.contains("owner to architect"), "{result}");
+    assert!(result.contains("Message directory complete"), "{result}");
+    assert!(!result.contains("Omit the body"), "{result}");
+    assert_eq!(driver.work(work).unwrap().work.records.read_marks.len(), before);
+
+    for _ in 0..5 {
+        happened(
+            &mut driver,
+            START + 3 * S,
+            work,
+            engine::Event::Talked {
+                who: work::talk::Who::Owner,
+                to: work::talk::Who::Architect,
+                after: 0,
+                text: "Omit this body too.".into(),
+            },
+        );
+    }
+    happened(
+        &mut driver,
+        START + 4 * S,
+        work,
+        engine::Event::Talked {
+            who: work::talk::Who::Owner,
+            to: work::talk::Who::Architect,
+            after: 0,
+            text: "Outside the directory interval.".into(),
+        },
+    );
+    let bound = 290;
+    let looking = looking(|bounds| bounds.messages = Some(bound));
+    let since = START + S;
+    let end = START + 4 * S;
+    let mut request = serde_json::json!([{"messages": 0, "sender": "owner", "recipient": "architect", "since": since, "before": end}]).to_string();
+    let mut numbers = Vec::new();
+    let mut pages = 0;
+    let mut complete = false;
+    for _ in 0..6 {
+        let result = look(&driver, &looking, START + 3 * S, "trial", &request);
+        let view = first_view(&result);
+        assert!(view.len() <= bound && !view.contains("Omit"), "{result}");
+        pages += 1;
+        for line in view.lines().filter(|line| line.starts_with('#')) {
+            let (address, _) = line.split_once(" at ").unwrap();
+            let (given_item, number) = address.split_once(" message ").unwrap();
+            assert_eq!(given_item, item.to_string());
+            numbers.push(number.parse::<u64>().unwrap());
+        }
+        let Some(next) = asked_in(view) else {
+            complete = view.contains("Message directory complete");
+            break;
+        };
+        let cursor: Value = serde_json::from_str(&next).unwrap();
+        assert_eq!(cursor[0]["sender"], "owner");
+        assert_eq!(cursor[0]["recipient"], "architect");
+        assert_eq!(cursor[0]["since"], since);
+        assert_eq!(cursor[0]["before"], end);
+        request = next;
+    }
+    assert!(pages > 1 && complete, "{numbers:?}");
+    assert_eq!(numbers, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(driver.work(work).unwrap().work.records.read_marks.len(), before);
+    let no_project = looking.look(&driver, work::Time(START), (WorkNumber(1), None), &request, None);
+    assert!(
+        no_project.contains("unavailable") && !no_project.contains("message 1"),
+        "{no_project}"
+    );
+}
+
+#[test]
+fn numbered_text_labels_blank_lines_and_keeps_the_exact_version() {
+    let (_dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let (item, _) = add(&mut driver, ("Own item", "trial", "One\r\n\r\n三"), &[root], &[]);
+    let views = serde_json::json!([{"text": item.0, "block": "request", "numbered": true}]);
+    let result = look(&driver, &looking(|_| {}), START, "trial", &views.to_string());
+    for expected in ["version 1", "1 | One", "2 | ", "3 | 三"] {
+        assert!(result.contains(expected), "{expected:?}: {result}");
+    }
+}
+
+#[test]
+fn message_filters_that_cannot_fit_in_a_continuation_are_refused() {
+    use store::Storage;
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let work = driver.work_of_item(root).unwrap();
+    drop(driver);
+    let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut kept = store.load(work).unwrap();
+    let flow = repo_flows::home();
+    for n in 1..=129 {
+        engine::handle(
+            &flow,
+            &mut kept,
+            work::Time(START + n).into(),
+            engine::Event::Talked {
+                who: work::talk::Who::Owner,
+                to: work::talk::Who::Architect,
+                after: 0,
+                text: "Recorded message.".into(),
+            },
+        )
+        .unwrap();
+    }
+    store.save(work, &kept).unwrap();
+    let driver = driver_over(store);
+    let looking = looking(|_| {});
+    let small = look(
+        &driver,
+        &looking,
+        START + S,
+        "trial",
+        r#"[{"messages":0,"sender":"a different line"}]"#,
+    );
+    assert!(
+        first_view(&small).starts_with("Message directory incomplete. Next:"),
+        "{small}"
+    );
+    let input = serde_json::json!([{"messages": 0, "sender": "x".repeat(16_384)}]).to_string();
+    let result = look(&driver, &looking, START + S, "trial", &input);
+    assert!(result.contains("Shorten the role filters"), "{}", first_view(&result));
+}
+
+fn keeper_flow() -> flow::Compiled {
+    let source = flow::Source {
+        flow: "name = 'keeper'\nroot = true\norder = ['keep']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3"
+            .into(),
+        files: test_support::texts(&[
+            ("lines/keeper.toml", ""),
+            ("blocks/start.toml", "from = 'start'\nwrites = { text = 'Started.' }"),
+        ]),
+        cells: test_support::texts(&[(
+            "keep",
+            "title = 'Keep'\nkind = 'agent'\nline = 'keeper'\ntask = 'Keep the items.'\nwatches = ['start']\n[kinds]\nstart = 'last_and_latest'",
+        )]),
+    };
+    flow::compile(&source, &trial_has(&source)).unwrap()
+}
+
+#[test]
+fn a_numbered_continuation_guides_an_attributed_insert_and_can_still_read_the_old_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::routes::with_account_in_use(Store::open(dir.path().join("store.sqlite")).unwrap(), "claude");
+    let mut driver = driver_over_with(store, [keeper_flow()]);
+    let (root, architect, _, _) = driver
+        .add(
+            work::Time(START),
+            driver::NewItem {
+                title: "Keep the project".into(),
+                project: "trial".into(),
+                flow: "keeper".into(),
+                default_level: "2".into(),
+                root: true,
+                ..driver::NewItem::default()
+            },
+            &work::Actor::Owner,
+        )
+        .unwrap();
+    let text = format!("First\r\n\r\n{}锚\r\nLast", "长".repeat(60));
+    let (item, work) = add(&mut driver, ("Own item", "trial", &text), &[root], &[]);
+    let bound = 250;
+    let numbered_view = looking(|bounds| bounds.text = bound);
+    let request =
+        |numbered| serde_json::json!([{"text": item.0, "block": "request", "numbered": numbered}]).to_string();
+    let first = look(&driver, &numbered_view, START, "trial", &request(true));
+    assert!(first.contains("1 | First\r\n2 | \r\n"), "{first}");
+    assert!(!first.contains("锚"), "{first}");
+    let old_page = asked_in(first_view(&first)).expect("the first page is cut");
+    let mut page = first;
+    let mut saw_continued = false;
+    let mut target = None;
+    let mut reconstructed = String::new();
+    let mut completed = false;
+    for _ in 0..10 {
+        let view = first_view(&page);
+        assert!(view.len() <= bound, "{view}");
+        assert!(view.contains("version 1 of"), "{view}");
+        saw_continued |= view.contains("3 (continued) | ");
+        if view.contains("锚") {
+            let found = view.lines().find(|line| line.ends_with("锚")).unwrap();
+            let line = found.split_once(" (continued) | ").unwrap().0.parse::<u64>().unwrap();
+            let version = view
+                .split_once("version ")
+                .unwrap()
+                .1
+                .split_once(" of ")
+                .unwrap()
+                .0
+                .parse::<u64>()
+                .unwrap();
+            target = Some((version, line));
+        }
+        let next = asked_in(view);
+        let displayed = view.split_once('\n').unwrap().1.split("(Cut here,").next().unwrap();
+        let mut bytes = displayed
+            .split_inclusive('\n')
+            .map(|line| line.split_once(" | ").expect("each fragment has a line number").1)
+            .collect::<String>();
+        let Some(next) = next else {
+            reconstructed.push_str(&bytes);
+            completed = true;
+            break;
+        };
+        let request: Value = serde_json::from_str(&next).unwrap();
+        let from = request[0]["from"].as_u64().unwrap() as usize;
+        assert!(text.is_char_boundary(from));
+        assert_ne!(
+            text.as_bytes().get(from.saturating_sub(1)..=from),
+            Some(b"\r\n".as_slice())
+        );
+        assert_eq!(request[0]["numbered"], true);
+        assert_eq!(request[0]["version"], 1);
+        if !text[..from].ends_with('\n') {
+            assert_eq!(
+                bytes.pop(),
+                Some('\n'),
+                "a partial displayed line ends before the cut notice"
+            );
+        }
+        assert_eq!(from, reconstructed.len() + bytes.len(), "{view}");
+        assert_eq!(bytes, text[reconstructed.len()..from], "{view}");
+        reconstructed.push_str(&bytes);
+        page = look(&driver, &numbered_view, START + S, "trial", &next);
+    }
+    assert!(saw_continued, "{page}");
+    assert!(completed, "{page}");
+    assert_eq!(reconstructed, text);
+    let total = 3300;
+    let (large, _) = add(
+        &mut driver,
+        ("Full text for another item", "trial", &"Another line.\n".repeat(320)),
+        &[root],
+        &[],
+    );
+    let mixed = serde_json::json!([
+        {"text":item.0,"block":"request","numbered":true},
+        {"item":item.0,"part":"recipients"},
+        {"item":large.0,"part":"card"}
+    ]);
+    let combined = look(
+        &driver,
+        &looking(|bounds| {
+            bounds.total = total;
+            bounds.text = bound
+        }),
+        START,
+        "trial",
+        &mixed.to_string(),
+    );
+    let card = combined.split("\n## ").nth(3).expect("the card view has room to run");
+    assert!(
+        combined.len() <= total
+            && combined.contains("1 | First")
+            && combined.contains("Available recipients:")
+            && card.contains("Another line.")
+            && asked_in(card).is_some(),
+        "{combined}"
+    );
+    let (version, line) = target.expect("the target was found");
+    assert_eq!((version, line), (1, 3));
+    let input = serde_json::json!({"why":"Complete the request.","acts":[{
+        "change":item.to_string(), "insert":{"block":"request", "version":version, "after_line":line, "text":"追加"}
+    }]})
+    .to_string();
+    crate::routes::open_work(&mut driver, work::Time(START + 2 * S), architect);
+    let run = driver
+        .pending()
+        .into_iter()
+        .find_map(|todo| match todo.effect {
+            engine::Effect::Round { run, .. } if todo.work == architect => Some(run),
+            _ => None,
+        })
+        .expect("the architect has a round");
+    happened(
+        &mut driver,
+        START + 2 * S,
+        architect,
+        engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: opus(),
+        },
+    );
+    happened(
+        &mut driver,
+        START + 2 * S,
+        architect,
+        engine::Event::Returned {
+            run,
+            came: engine::Came::asks(vec![work::Ask::Tool {
+                name: "act".into(),
+                input: input.clone(),
+            }]),
+            spent: engine::Spent::NOTHING,
+        },
+    );
+    let call = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
+    let acting = service::Acting {
+        tool: repo_flows::beside().tools.remove("act").unwrap(),
+        levels: levels(),
+    };
+    let read = service::act_tool::read(&acting, &input, "trial").unwrap();
+    let (batched, _) = driver
+        .act_batch(
+            work::Time(START + 2 * S),
+            (architect, call),
+            &read.why,
+            read.acts.clone(),
+            &Default::default(),
+            |result| service::act_tool::result(&acting, &read, result),
+        )
+        .unwrap();
+    assert!(batched.made(), "{batched:?}");
+    let kept = driver.work(work).unwrap();
+    let block = decide::BlockId::from("request");
+    let at = kept.work.records.place(&block, 2).unwrap();
+    let expected = format!("First\r\n\r\n{}锚\r\n追加\r\nLast", "长".repeat(60));
+    assert_eq!(&*kept.work.content(&block, at).unwrap().unwrap(), expected);
+    assert!(matches!(
+        kept.work.acted_for(at).unwrap().by,
+        work::Actor::Architect { .. }
+    ));
+    let raw = look(&driver, &looking(|_| {}), START + 2 * S, "trial", &request(false));
+    assert!(raw.contains("version 2 of 2") && raw.ends_with(&expected), "{raw}");
+    let pinned = look(&driver, &numbered_view, START + 2 * S, "trial", &old_page);
+    assert!(
+        pinned.contains("version 1 of 2") && !pinned.contains("追加"),
+        "{pinned}"
+    );
 }
 
 // A question the architect took back is read with that and the reason, not as one the owner still owes an answer.

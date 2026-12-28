@@ -179,6 +179,12 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "taken_in",
             "cancelled",
             "not_yours",
+            "invalid_insert",
+            "insert_with_write",
+            "insert_missing",
+            "insert_unreadable",
+            "insert_stale",
+            "insert_line",
             "pull_twice",
             "observation_twice",
             "comment",
@@ -534,6 +540,28 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "folded",
             "tree_left",
             "text_head",
+            "numbered_line",
+            "numbered_continued",
+            "numbered_offset",
+            "numbered_needs_version",
+            "numbered_no_room",
+            "view_too_small",
+            "recipients_no_position",
+            "recipients_unavailable",
+            "recipients_empty",
+            "recipients_latest",
+            "recipients",
+            "recipients_incomplete",
+            "recipients_bound",
+            "messages_cursor",
+            "messages_time",
+            "messages_unreadable",
+            "messages_next",
+            "messages_complete",
+            "messages_empty",
+            "messages_line",
+            "messages_no_room",
+            "messages_filters_too_long",
             "no_text",
             "no_versions",
             "not_with",
@@ -3488,6 +3516,23 @@ impl Tool {
             .is_some()
     }
 
+    fn look_field(&self, name: &str) -> Option<&toml::Value> {
+        self.request.get("items")?.get("properties")?.get(name)
+    }
+
+    /// Whether this version of `look` declares a request property.
+    pub fn look_property(&self, name: &str) -> bool {
+        self.look_field(name).is_some()
+    }
+
+    /// Whether this version of `look` explicitly declares the named item part.
+    pub fn look_part(&self, name: &str) -> bool {
+        self.look_field("part")
+            .and_then(|part| part.get("enum"))
+            .and_then(toml::Value::as_array)
+            .is_some_and(|parts| parts.iter().any(|part| part.as_str() == Some(name)))
+    }
+
     /// A result of the tool as a round is given it before it is cut at the bound of its `given`: where the tool's file
     /// says what a test said, with what each test said cut as [`ResultWords::given`] says; any other result as it is.
     /// The result of a call is given this way wherever it is given, a round and a datum alike.
@@ -3520,6 +3565,8 @@ pub struct ViewBounds {
     pub items: usize,
     /// The most bytes a piece of one version of a block gives.
     pub text: usize,
+    /// The most bytes a page of the message directory gives; older definitions use the item bound.
+    pub messages: Option<usize>,
     /// The most bytes the view of the project's open pull requests and branches on its host gives.
     pub pulls: usize,
     /// The most bytes the view of the project's main gives.
@@ -5197,7 +5244,19 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
             ("act", "bad_item_choice" | "no_question_bound" | "question_too_long") => act_has("ask_item"),
             ("act", "controls_off") => ["hold_before_merge", "new_session"].into_iter().any(act_has),
             ("act", "merge_check_started" | "hold_set_by_someone_else") => act_has("hold_before_merge"),
+            (
+                "act",
+                "invalid_insert" | "insert_with_write" | "insert_missing" | "insert_unreadable" | "insert_stale"
+                | "insert_line",
+            ) => act_has("insert"),
             ("look", "course_new_session") => act_has("new_session"),
+            ("look", key) if key.starts_with("numbered_") => tool.look_property("numbered"),
+            ("look", "recipients_unavailable") => tool.look_part("recipients") || tool.look_property("messages"),
+            ("look", key) if key == "recipients" || key.starts_with("recipients_") => tool.look_part("recipients"),
+            ("look", key) if key.starts_with("messages_") => tool.look_property("messages"),
+            ("look", "view_too_small") => {
+                tool.look_part("recipients") || tool.look_property("numbered") || tool.look_property("messages")
+            }
             _ => true,
         };
         let lacks: Vec<&str> = known

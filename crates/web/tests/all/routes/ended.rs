@@ -676,7 +676,7 @@ async fn a_page_of_an_ended_work_the_store_gives_no_more_says_so_and_every_other
         loads: AtomicUsize::new(0),
     });
     let missing = MissingWorkData::Refused(refusing.clone());
-    let (running, _) = served(copy_of(&path), Some(missing), Some(web::pages()));
+    let (running, handle) = served(copy_of(&path), Some(missing), Some(web::pages()));
     let router = &running.router;
     let mut others: Vec<String> = OF_MANY.map(str::to_string).into();
     others.extend(of_one(works.cancelled));
@@ -685,6 +685,20 @@ async fn a_page_of_an_ended_work_the_store_gives_no_more_says_so_and_every_other
         before.push(answer(router, path).await);
     }
     refusing.refuses.store(true, Ordering::Relaxed);
+    let sibling = works.going.0;
+    let recipients = serde_json::json!([
+        {"item": item.0, "part": "recipients"},
+        {"item": sibling.0, "part": "recipients"}
+    ])
+    .to_string();
+    let result = handle
+        .read(move |driver| super::look::look(driver, &looking(|_| {}), START, "trial", &recipients))
+        .await
+        .unwrap();
+    let views: Vec<_> = result.split("\n## ").skip(1).collect();
+    assert_eq!(views.len(), 2, "{result}");
+    assert!(views[0].contains("the disk gives no more of it"), "{result}");
+    assert!(views[1].contains("Available recipients: owner"), "{result}");
     let named: Vec<String> = (["", "/steps", "/did", "/record", "/usage", "/runs/1", "/runs/1/rounds/1"].iter())
         .map(|part| format!("/api/v1/works/{}{part}", work.0))
         .chain(["plan", "merged"].map(|block| format!("/api/v1/works/{}/blocks/{block}/versions", work.0)))
