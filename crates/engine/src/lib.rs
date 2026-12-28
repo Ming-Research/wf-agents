@@ -41,6 +41,7 @@ pub mod gathering;
 pub mod handed_in;
 pub mod handle;
 pub mod held;
+pub mod merge_check;
 pub mod remark;
 pub mod spoken;
 

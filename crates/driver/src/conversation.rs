@@ -10,6 +10,24 @@ use work::talk::Who;
 
 use crate::Kept;
 
+/// The same notice beside the architect's current item and recipient reads.
+pub fn merge_notice(kept: Kept<'_>) -> Result<Option<String>, work::Unreadable> {
+    use engine::merge_check::{Status, current, lot_block};
+
+    let Some((_, lot)) = lot_block(kept.flow) else {
+        return Ok(None);
+    };
+    let Some(action) = lot.writes.get("notice_request") else {
+        return Ok(None);
+    };
+    let state = match current(kept.flow, kept.work, &kept.decision())? {
+        Some(Status::Running) => lot.writes.get("notice_running"),
+        Some(Status::Passed) => lot.writes.get("notice_passed"),
+        None => return Ok(None),
+    };
+    Ok(state.map(|state| format!("{state} {action}")))
+}
+
 #[derive(Clone, Debug)]
 pub enum Source {
     Message {

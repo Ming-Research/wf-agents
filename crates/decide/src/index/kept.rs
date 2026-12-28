@@ -454,8 +454,17 @@ impl Records {
     /// Of the runs of these cells, the one that started latest, with whether it was abandoned and whether it finished,
     /// as the index kept of the records finds them: none where no run of them started.
     pub fn latest_run_of<'c>(&self, cells: impl IntoIterator<Item = &'c CellId>) -> Option<(RunId, bool, bool)> {
+        self.latest_run_of_before(cells, None)
+    }
+
+    /// The latest run of these cells as the records stood before `before`.
+    pub fn latest_run_of_before<'c>(
+        &self,
+        cells: impl IntoIterator<Item = &'c CellId>,
+        before: Option<Seq>,
+    ) -> Option<(RunId, bool, bool)> {
         self.with_index(|index, _, _| {
-            let runs = super::RunsRead::new(self, index);
+            let runs = super::RunsRead::through(self, index, before);
             (cells.into_iter())
                 .filter_map(|cell| runs.runs_of(cell).next_back())
                 .max_by_key(|run| run.started.at)
@@ -481,11 +490,19 @@ impl Records {
     /// The latest version of the block the run was told of: the one its first start began from, or one put in to it
     /// since ([`Records::told`]), as the index kept of the records finds them.
     pub fn run_told(&self, run: RunId, block: &BlockId) -> Option<Seq> {
+        self.run_told_before(run, block, None)
+    }
+
+    /// The latest version the run was told before this place.
+    pub fn run_told_before(&self, run: RunId, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
         self.with_index(|index, checked, _| {
             let started = self.first_start(index, checked, run)?;
+            if before.is_some_and(|before| started.at >= before) {
+                return None;
+            }
             // default: a run no version put in names was given none.
             let put_in = index.did.get(&run).map_or(Part::none(), |d| d.put_in.all());
-            told_of(self, started, put_in, block, None)
+            told_of(self, started, put_in, block, before)
         })
     }
 

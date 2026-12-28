@@ -67,6 +67,198 @@ fn a_message_not_marked_is_still_taken_before_the_merge() {
     assert_eq!(w.round().1, "I1", "{:?}", w.decision());
 }
 
+/// An architect's request to `to`, sent while the check runs, is given to the run of `cell` with what passed. The work
+/// has the testing its test review asks for where `tested`.
+fn a_request_after_a_prefix_pass_says_what_passed(to: &str, cell_given: &str, tested: bool) {
+    let mut w = W::planned();
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
+    w.on(Event::Wrote {
+        block: "lot".into(),
+        by: decide::Outsider::Outside,
+        content: "Checked and merged together, in this order: W1, W2.".into(),
+        matters: true,
+        value: None,
+    });
+    if tested {
+        w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
+        w.hands_in(
+            "T2",
+            &[("test_ok", Some("yes")), ("needs_testing", Some("yes"))],
+            Vec::new(),
+        );
+        w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
+        w.hands_in("T4", &[("tests", None), ("testing_ok", Some("yes"))], Vec::new());
+        // The tester's tests are a change, which the reviews read before the check.
+        w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
+        w.hands_in(
+            "T2",
+            &[("test_ok", Some("yes")), ("needs_testing", Some("yes"))],
+            Vec::new(),
+        );
+        w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
+    } else {
+        w.reviews_pass();
+    }
+    let (run, cell) = w.round();
+    assert_eq!(cell, "M5");
+    w.on(asks(Who::Architect, to));
+    w.on(Event::LotChecked {
+        check: work::LotCheck {
+            run,
+            works: vec![1],
+            commit: "passing-prefix".into(),
+            judged: "passing-prefix".into(),
+            outcome: work::LotOutcome::Passed,
+            steps: 1,
+        },
+    });
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    let (editor, cell) = w.round();
+    assert_eq!(cell, cell_given);
+    let started = w.work.records.started_of(editor).unwrap();
+    let block = format!("{to}_agent_messages").as_str().into();
+    let message = started.basis[&block].unwrap();
+    let rendered = engine::spoken::render(&w.flow, &w.work, &block, message, Some(started.at)).unwrap();
+    assert!(
+        rendered.contains("Merge check passed. Request blocks merge. Edits need rechecking."),
+        "{rendered}"
+    );
+    assert!(rendered.ends_with("Rename it before it merges."), "{rendered}");
+}
+
+#[test]
+fn an_architects_request_delivered_after_a_prefix_pass_tells_the_editor_what_passed() {
+    a_request_after_a_prefix_pass_says_what_passed("engineer", "I1", false);
+}
+
+// The tester's line changes the project's tests, so its commit needs a new check too.
+#[test]
+fn an_architects_request_to_the_tester_after_a_pass_tells_it_what_passed() {
+    a_request_after_a_prefix_pass_says_what_passed("tester", "T4", true);
+}
+
+// Fails where a commit made after the check passed lands on that pass, or the pass is still noticed for it.
+#[test]
+fn a_new_commit_after_the_check_passed_is_reviewed_again_before_any_merge() {
+    let mut w = W::planned();
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
+    w.on(Event::Wrote {
+        block: "lot".into(),
+        by: decide::Outsider::Outside,
+        content: "Checked and merged together, in this order: W1.".into(),
+        matters: true,
+        value: None,
+    });
+    w.reviews_pass();
+    let (run, cell) = w.round();
+    assert_eq!(cell, "M5");
+    w.on(Event::LotChecked {
+        check: work::LotCheck {
+            run,
+            works: vec![1],
+            commit: "c0ffee".into(),
+            judged: "c0ffee".into(),
+            outcome: work::LotOutcome::Passed,
+            steps: 1,
+        },
+    });
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    assert_eq!(w.round().1, "M6");
+    w.on(Event::Wrote {
+        block: "head".into(),
+        by: decide::Outsider::Outside,
+        content: "A new commit.".into(),
+        matters: true,
+        value: None,
+    });
+    let notice = engine::merge_check::current(&w.flow, &w.work, &w.decision()).expect("the records are read");
+    assert_eq!(notice, None);
+    w.hands_in("M6", &[], Vec::new());
+    // The new commit is looked over as any change is: whether it merges, then its reviews.
+    w.looks();
+    assert_eq!(w.round().1, "T1", "{:?}", w.decision());
+}
+
+// Fails where a pass is still noticed once the list of the works checked together has changed since.
+#[test]
+fn a_new_list_after_the_pass_leaves_no_merge_notice() {
+    let mut w = W::planned();
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
+    let list = |works: &str| Event::Wrote {
+        block: "lot".into(),
+        by: decide::Outsider::Outside,
+        content: format!("Checked and merged together, in this order: {works}."),
+        matters: true,
+        value: None,
+    };
+    w.on(list("W1"));
+    w.reviews_pass();
+    let (run, cell) = w.round();
+    assert_eq!(cell, "M5");
+    w.on(Event::LotChecked {
+        check: work::LotCheck {
+            run,
+            works: vec![1],
+            commit: "c0ffee".into(),
+            judged: "c0ffee".into(),
+            outcome: work::LotOutcome::Passed,
+            steps: 1,
+        },
+    });
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    let notice = |w: &W| engine::merge_check::current(&w.flow, &w.work, &w.decision()).expect("the records are read");
+    assert_eq!(notice(&w), Some(engine::merge_check::Status::Passed));
+    w.on(list("W1, W2"));
+    assert_eq!(notice(&w), None, "{:?}", w.decision());
+}
+
+// Fails where a request is taken while the work's merge is under way or may have landed.
+#[test]
+fn an_ending_or_unsettled_merge_refuses_a_request_to_a_line() {
+    let mut w = checking();
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M6", &[], Vec::new());
+    assert_eq!(w.round().1, "M7");
+    assert_eq!(
+        refused(&mut w, asks(Who::Architect, "engineer")),
+        Refused::NoOneSpokenTo(NoOne::Ending)
+    );
+    w.on(Event::MergeSent {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+    });
+    assert_eq!(
+        refused(&mut w, asks(Who::Architect, "engineer")),
+        Refused::NoOneSpokenTo(NoOne::MergeInDoubt)
+    );
+}
+
+// Fails where a flow installed before the notice, which has no words for it, can no longer give a request sent during
+// a check.
+#[test]
+fn a_flow_with_no_words_for_the_merge_check_gives_a_request_as_it_did() {
+    let mut source = engineer_source();
+    for text in source.files.values_mut() {
+        *text = (text.lines())
+            .filter(|line| !line.starts_with("merge_check"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+    }
+    let mut w = W::planned_on(compiled(&source));
+    w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
+    w.reviews_pass();
+    w.on(asks(Who::Architect, "engineer"));
+    w.hands_in("M5", &[("checked", Some("yes"))], Vec::new());
+    let (editor, cell) = w.round();
+    assert_eq!(cell, "I1");
+    let started = w.work.records.started_of(editor).unwrap();
+    let block = "engineer_agent_messages".into();
+    let message = started.basis[&block].unwrap();
+    let rendered = engine::spoken::render(&w.flow, &w.work, &block, message, Some(started.at)).unwrap();
+    assert!(rendered.contains("Act on it."), "{rendered}");
+    assert!(!rendered.contains("Merge check"), "{rendered}");
+}
+
 /// The work waiting at I1 for the answer to its question `naming`, the test review having failed the change.
 fn waiting() -> W {
     let mut w = W::passed_plan();

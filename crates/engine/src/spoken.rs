@@ -359,8 +359,22 @@ pub(crate) fn fyi(
 /// run, as the tool `version` gives it. Of the owner's messages, the header is `replied` where the line's replies cover
 /// the version already, else `held_back` where that run began while what holds the work back now held it, the engine's
 /// pause, the item's hold or the running scope ([`decide::began_while_held_back`]), else `header`: a run begun before
-/// finishes the work it began. Of an agent's, `header`.
+/// finishes the work it began. Of an agent's, `header`, except of the architect's to a line that commits to the branch,
+/// given to a run, where the block has the words: `merge_checked` where the check running, or passed and awaiting merge,
+/// when it was sent has passed by the time it is given, else `merge_checking` where that check was running when it was
+/// sent ([`crate::merge_check`]).
 pub fn render(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, began: Option<Seq>) -> Result<String, String> {
+    render_for_delivery(flow, work, block, at, began, began)
+}
+
+fn render_for_delivery(
+    flow: &Compiled,
+    work: &Work,
+    block: &BlockId,
+    at: Seq,
+    began: Option<Seq>,
+    delivery: Option<Seq>,
+) -> Result<String, String> {
     let writes = &flow.blocks[block].writes;
     let owner = flow.flow.is_words(block);
     let line = line_of(flow, block).ok_or_else(|| format!("{block} is the input of no line"))?;
@@ -376,11 +390,23 @@ pub fn render(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, began: Opt
         }
     };
     let held_back = |began| decide::began_while_held_back(decide::held_back_since(&flow.flow, &work.records), began);
-    let key = match owner {
+    let mut key = match owner {
         true if replied_through(work, block, line) >= Some(at) => REPLIED,
         true if began.is_some_and(held_back) => HELD_BACK,
         _ => HEADER,
     };
+    if sender == Who::Architect
+        && writes.get("merge_checked").is_some()
+        && let Some(delivery) = delivery
+        && (flow.cells.iter()).any(|cell| cell.line.as_deref() == Some(line) && !cell.reads_only && !cell.follows_main)
+    {
+        use crate::merge_check::Status;
+        key = match crate::merge_check::before_edit(flow, work, at, delivery).map_err(|why| why.to_string())? {
+            Some(Status::Running) => "merge_checking",
+            Some(Status::Passed) => "merge_checked",
+            None => key,
+        };
+    }
     let header = writes
         .get(key)
         .ok_or_else(|| format!("{block} gives no text `{key}`"))?;
@@ -462,7 +488,8 @@ pub(crate) fn put_in(
         }
         let line = flow.flow.receivers(block).is_some();
         let entry = match line {
-            true => render(flow, work, block, at, Some(started.at)).map_err(Refused::Unreadable)?,
+            true => render_for_delivery(flow, work, block, at, Some(started.at), Some(work.tick()))
+                .map_err(Refused::Unreadable)?,
             false => written_content(work, block, at)?,
         };
         effects.push(tell(run, block, number, entry, at));

@@ -16,3 +16,6 @@ shown = true
 [writes]
 text = "Checked and merged together, in this order: {works}."
 between = ", "
+notice_running = "Merge check running."
+notice_passed = "Merge check passed, awaiting merge."
+notice_request = "Requests can interrupt merging. Edits need rechecking. Send required fixes now. Put later work in an item now, so this work can land first."

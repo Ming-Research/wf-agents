@@ -82,6 +82,11 @@ fn page(
     }
     let roles = conversation::recipients(kept, sender);
     let names = roles.iter().map(Who::name).collect::<Vec<_>>().join(", ");
+    if sender == &Who::Architect
+        && let Some(notice) = conversation::merge_notice(kept).map_err(|why| why.to_string())?
+    {
+        messages.insert(0, notice);
+    }
     Ok(fill(
         &tool.texts["page"],
         &[

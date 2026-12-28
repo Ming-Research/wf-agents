@@ -672,6 +672,182 @@ fn message_filters_that_cannot_fit_in_a_continuation_are_refused() {
     assert!(result.contains("Shorten the role filters"), "{}", first_view(&result));
 }
 
+/// A flow whose editing line takes agents' messages, with a check of the lot, a look and a merge after it, the lot's
+/// block in the words of the repository.
+fn checked_flow() -> flow::Compiled {
+    let engine = |act: &str, watches: &str, outputs: &str| {
+        format!("title = '{act}'\nkind = 'engine'\nact = '{act}'\nwatches = {watches}\noutputs = {outputs}\n")
+    };
+    let check = engine("check", "['mended', 'lot', 'looked']", "['verdict']") + "takes_turn = true";
+    let look = engine("landable", "['verdict']", "['looked']") + "requires = { verdict = 'yes' }";
+    let land = engine("merge", "['verdict']", "['merged']") + "takes_turn = true\nrequires = { verdict = 'yes' }";
+    let source = flow::Source {
+        flow: "name = 'checked'\norder = ['mend', 'check', 'look', 'land']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3"
+            .into(),
+        files: test_support::texts(&[
+            ("lines/engineer.toml", ""),
+            ("blocks/start.toml", "from = 'start'\nwrites = { text = 'Started.' }"),
+            ("blocks/mended.toml", ""),
+            ("blocks/lot.toml", include_str!("../../../../../flow/data/lot.toml")),
+            ("blocks/verdict.toml", "values = ['yes', 'held']"),
+            ("blocks/looked.toml", ""),
+            ("blocks/merged.toml", "shown = true"),
+            ("../agents/acts/merge.toml", "ends_work = true"),
+            (
+                "../data/of_a_line/agent_messages.toml",
+                include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+            ),
+        ]),
+        cells: test_support::texts(&[
+            (
+                "mend",
+                "title = 'Mend'\nkind = 'agent'\nline = 'engineer'\ntask = 'Mend it.'\nwatches = ['start', 'engineer_agent_messages']\noutputs = ['mended']\n[kinds]\nstart = 'last_and_latest'\nengineer_agent_messages = { new_entries = 3 }",
+            ),
+            ("check", &check),
+            ("look", &look),
+            ("land", &land),
+        ]),
+    };
+    let mut has = crate::routes::trial_has_with_messages(&source);
+    has.sources.insert(driver::lot::LOT.to_string());
+    has.acts.extend(["check".to_string(), "landable".to_string()]);
+    flow::compile(&source, &has).expect("the flow compiles")
+}
+
+// Fails where the architect is shown no merge check, or the wrong one, beside an item of its project: in the item's
+// view, in its recipients, or in the item's conversation.
+#[tokio::test(start_paused = true)]
+async fn an_architect_is_shown_a_running_and_a_passed_merge_check_wherever_it_looks_before_asking_for_work() {
+    use service::{Message, ScopeAct, Scripted, Service, TokioClock};
+
+    let store = crate::routes::with_account_in_use(Store::in_memory().unwrap(), "claude");
+    let mut carriers = Scripted::new(crate::routes::trial_script()).carriers(&projects());
+    carriers.conversation_tool = Some(repo_flows::beside().tools.remove("conversation").unwrap());
+    let (mut service, _inbox) = Service::open(
+        Box::new(store),
+        vec![checked_flow(), keeper_flow()],
+        carriers,
+        std::sync::Arc::new(TokioClock::new(work::Time(START))),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let add = |service: &mut Service, flow: &str, under: Option<ItemNumber>| {
+        let (reply, mut result) = tokio::sync::oneshot::channel();
+        service
+            .take(Message::Add {
+                item: driver::NewItem {
+                    title: flow.into(),
+                    project: "trial".into(),
+                    default_level: "2".into(),
+                    root: under.is_none(),
+                    under: under.into_iter().collect(),
+                    flow: flow.into(),
+                    ..driver::NewItem::default()
+                },
+                by: work::Actor::Owner,
+                reply,
+            })
+            .unwrap();
+        let (item, work, _) = result.try_recv().unwrap().unwrap();
+        (item, work)
+    };
+    let (root, architect) = add(&mut service, "keeper", None);
+    let (item, work) = add(&mut service, "checked", Some(root));
+    for open in [item, root] {
+        let (reply, mut result) = tokio::sync::oneshot::channel();
+        service
+            .take(Message::Scope {
+                act: ScopeAct::Open(open),
+                by: work::Actor::Owner,
+                reply,
+            })
+            .unwrap();
+        result.try_recv().unwrap().unwrap();
+    }
+    let event = |service: &mut Service, work, event| service.take(Message::Happened { work, event }).unwrap();
+    let round = |service: &Service, work| {
+        (service.driver().pending().into_iter())
+            .find_map(|todo| match todo.effect {
+                engine::Effect::Round { run, .. } if todo.work == work => Some(run),
+                _ => None,
+            })
+            .expect("a round is under way")
+    };
+    let returns = |service: &mut Service, work, came| {
+        let run = round(service, work);
+        let spent = engine::Spent::NOTHING;
+        event(service, work, engine::Event::Returned { run, came, spent });
+    };
+    let hands_in = |block: &str, value: Option<&str>| {
+        engine::Came::hands_in(vec![engine::Handed {
+            block: block.into(),
+            content: "Done.".to_string(),
+            matters: true,
+            value: value.map(str::to_string),
+        }])
+    };
+    // What each of the four gives now: the item's view, its recipients, the conversation the architect asks for, and
+    // the view that comes by itself with a message about the item.
+    let shown = |service: &mut Service| {
+        let views = [
+            serde_json::json!([{"item": item.0}]),
+            serde_json::json!([{"item": item.0, "part": "recipients"}]),
+        ]
+        .map(|views| look(service.driver(), &looking(|_| {}), START, "trial", &views.to_string()));
+        let ask = work::Ask::Tool {
+            name: "conversation".into(),
+            input: serde_json::json!({"item": item.0, "before": 0}).to_string(),
+        };
+        returns(service, architect, engine::Came::asks(vec![ask]));
+        let kept = service.driver().work(architect).unwrap();
+        let halted = kept.work.records.halted.iter().next_back().expect("the call is kept");
+        let conversation = kept.work.results[&halted.halt].read().unwrap().to_string();
+        let [asked, recipients] = views;
+        let asking = (WorkNumber(1), Some("trial"));
+        let attached = looking(|_| {}).item(service.driver(), work::Time(START), asking, item);
+        [asked, recipients, conversation, attached]
+    };
+    let then = " Requests can interrupt merging. Edits need rechecking. Send required fixes now. Put later work in an \
+                item now, so this work can land first.";
+
+    returns(&mut service, work, hands_in("mended", None));
+    let running = format!("Merge check running.{then}");
+    for view in shown(&mut service) {
+        assert_eq!(view.matches(&running).count(), 1, "{view}");
+    }
+    let views = serde_json::json!([{"item": item.0}, {"item": item.0, "part": "recipients"}]);
+    let other = look(service.driver(), &looking(|_| {}), START, "other", &views.to_string());
+    assert!(!other.contains("Merge check"), "{other}");
+
+    let run = round(&service, work);
+    let check = work::LotCheck {
+        run,
+        works: vec![work.0],
+        commit: "c0ffee".to_string(),
+        judged: "c0ffee".to_string(),
+        outcome: work::LotOutcome::Passed,
+        steps: 1,
+    };
+    event(&mut service, work, engine::Event::LotChecked { check });
+    returns(&mut service, work, hands_in("verdict", Some("yes")));
+    let passed = format!("Merge check passed, awaiting merge.{then}");
+    for view in shown(&mut service) {
+        assert_eq!(view.matches(&passed).count(), 1, "{view}");
+    }
+
+    // The merge under way takes no request, and nothing is said of the check.
+    returns(&mut service, work, engine::Came::hands_in(Vec::new()));
+    let ran = engine::Event::Ran {
+        run: round(&service, work),
+        attempt: 1,
+        on: opus(),
+    };
+    event(&mut service, work, ran);
+    for view in shown(&mut service) {
+        assert!(!view.contains("Merge check"), "{view}");
+    }
+}
+
 fn keeper_flow() -> flow::Compiled {
     let source = flow::Source {
         flow: "name = 'keeper'\nroot = true\norder = ['keep']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3"

@@ -442,7 +442,9 @@ new session lacks it.
       the work and a report of its result; where the line's replies cover it already, it says so and asks only for the
       work and its result; where the run it is given to began while the work was held back, it asks for a reply and
       says to change nothing. Of an agent's, it says to act on it, and to reply only where it asks for an answer or the line
-      objects or cannot. No cell's task says how to handle a message.
+      objects or cannot. An architect's request to a branch editor, sent while the merge check ran or its pass awaited
+      the merge, also says that the check was running when sent or that it passed by delivery. This refers to the checked candidate. The request takes precedence over
+      the merge and branch edits require a new check. No cell's task says how to handle a message.
     - The owner's message is replied to by a message of the line to the owner, sent with `conversation`. The reply
       covers the owner's messages its run was given before it sent it, and no later one (decision
       the-owner-speaks-to-a-line). The line names the owner's messages dealt with once it has done what they ask; a

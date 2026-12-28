@@ -1323,3 +1323,449 @@ fn a_work_put_on_hold_while_it_waits_for_the_turn_keeps_its_place() {
     assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
     assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), [(b, "check")]);
 }
+
+/// The line of the cell of [`noticing_flow`] that changes the work.
+const EDITS: &str = "main";
+
+/// As [`mending_flow`], where the agent's cell takes agents' messages, the lot's block holds the words of the notice
+/// (shortened), and a look stands between the check and the merge, as in the engineer's flow.
+fn noticing_flow() -> Compiled {
+    let flow = r#"
+        name = "lots"
+        order = ["mend", "check", "look", "land"]
+        [limits]
+        runs = 3
+        returns = 8
+        calls = 3
+        leaves = 3
+    "#;
+    let mend = r#"
+        title = "Mend"
+        kind = "agent"
+        line = "main"
+        task = "Mend what was asked."
+        watches = ["note", "main_agent_messages"]
+        outputs = ["mended"]
+
+        [kinds]
+        note = "last_and_latest"
+        main_agent_messages = { new_entries = 3 }
+    "#;
+    let check = r#"
+        title = "Check"
+        kind = "engine"
+        act = "check"
+        takes_turn = true
+        watches = ["main", "lot", "mended", "looked"]
+        outputs = ["verdict"]
+    "#;
+    let look = r#"
+        title = "Look"
+        kind = "engine"
+        act = "landable"
+        requires = { verdict = "yes" }
+        watches = ["verdict"]
+        outputs = ["looked"]
+    "#;
+    let land = r#"
+        title = "Land"
+        kind = "engine"
+        act = "merge"
+        takes_turn = true
+        requires = { verdict = "yes" }
+        watches = ["verdict"]
+        outputs = ["merged"]
+    "#;
+    let lot = "from = \"lot\"\nstops_acts = true\n[writes]\ntext = \"Together: {works}.\"\nbetween = \", \"\n\
+               notice_running = \"Running.\"\nnotice_passed = \"Passed.\"\nnotice_request = \"A request blocks it.\"\n";
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/note.toml", "from = \"owner\"\n"),
+        ("blocks/mended.toml", ""),
+        ("blocks/main.toml", "from = \"main\"\n"),
+        ("blocks/lot.toml", lot),
+        ("blocks/verdict.toml", "values = [\"yes\", \"held\"]\n"),
+        ("blocks/looked.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        (
+            "../data/of_a_line/agent_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+        ),
+        RUNNING_BLOCK,
+    ];
+    let cells = [("mend", mend), ("check", check), ("look", look), ("land", land)];
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&cells),
+        files: beside_with(&parts),
+    };
+    let mut has = has();
+    has.sources.insert(driver::lot::LOT.to_string());
+    has.sources.insert(flow::CONVERSATION.to_string());
+    has.acts.insert("check".to_string());
+    has.acts.insert("landable".to_string());
+    compile(&source, &has).expect("the flow compiles")
+}
+
+/// A driver with the flows of this test whose project lets `most` works be in a lot. It does not read every work back
+/// after each event, which the cases here do not check.
+fn noticing(most: usize) -> H {
+    let flows = vec![noticing_flow(), super::acting::keeper(), deliver()];
+    let mut h = H::with_slots(flows, 8);
+    h.checking = false;
+    declare(&mut h, most);
+    h
+}
+
+/// A work let on whose editing cell has run once, as a request to its line needs; its check is not yet given.
+fn edited(h: &mut H, title: &str) -> (ItemNumber, WorkNumber) {
+    let (item, work) = h.add_let_on(new_item(title, &[], "lots"));
+    h.on(work, support::wrote("note", Outsider::Person, None));
+    h.hands_in(work, &[("mended", None)]);
+    (item, work)
+}
+
+/// A driver with one such work, alone in its lot, its check under way.
+fn checking_one() -> (H, WorkNumber) {
+    let mut h = noticing(1);
+    let (_, work) = edited(&mut h, "checked");
+    assert_eq!(check_runs(&h, work).len(), 1);
+    (h, work)
+}
+
+fn notice(h: &H, work: WorkNumber) -> Option<String> {
+    driver::conversation::merge_notice(h.d().work(work).expect("the work is held")).expect("the notice is read")
+}
+
+const RUNNING_NOTICE: &str = "Running. A request blocks it.";
+const PASSED_NOTICE: &str = "Passed. A request blocks it.";
+
+/// The verdict of the work's check as the engine records it, before the check hands it in.
+fn verdict(h: &mut H, work: WorkNumber, outcome: work::LotOutcome) {
+    let run = *check_runs(h, work).last().expect("the check has begun");
+    let check = work::LotCheck {
+        run,
+        works: vec![work.0],
+        commit: "c0ffee".to_string(),
+        judged: "c0ffee".to_string(),
+        outcome,
+        steps: 1,
+    };
+    h.on(work, Event::LotChecked { check });
+}
+
+/// The work's check passes: its verdict is recorded and handed in.
+fn passes(h: &mut H, work: WorkNumber) -> Vec<Todo> {
+    verdict(h, work, work::LotOutcome::Passed);
+    checked(h, work, "yes", None)
+}
+
+/// The architect asks the work's editing line for a change.
+fn requests(h: &mut H, work: WorkNumber) -> Vec<Todo> {
+    let request = Event::Talked {
+        who: work::talk::Who::Architect,
+        to: work::talk::Who::Line(EDITS.to_string()),
+        after: 0,
+        text: "Rename it before it merges.".to_string(),
+    };
+    h.on(work, request)
+}
+
+/// The message of this number among those to the editing line, as the latest run of the editing cell is given it.
+fn given_to_the_editor(h: &H, work: WorkNumber, message: usize) -> String {
+    let kept = h.d().work(work).expect("the work is held");
+    let block: BlockId = "main_agent_messages".into();
+    let records = &kept.work.records;
+    let started = (records.started.iter())
+        .rev()
+        .find(|started| started.cell.0 == "mend")
+        .expect("the editor has run");
+    let at = (records.written.iter())
+        .filter(|written| written.block == block)
+        .nth(message)
+        .expect("the message is kept")
+        .at;
+    engine::spoken::render(kept.flow, kept.work, &block, at, Some(started.at)).expect("the message is rendered")
+}
+
+// Fails where no notice is given while a check runs or between its pass and its merge, or one is given once the merge
+// is under way.
+#[test]
+fn a_merge_notice_says_a_check_running_then_passed_and_nothing_once_the_merge_is_under_way() {
+    let (mut h, work) = checking_one();
+    assert_eq!(notice(&h, work).as_deref(), Some(RUNNING_NOTICE));
+    // The verdict is recorded and not handed in: nothing has passed yet.
+    verdict(&mut h, work, work::LotOutcome::Passed);
+    assert_eq!(notice(&h, work).as_deref(), Some(RUNNING_NOTICE));
+    assert_eq!(begun(&checked(&mut h, work, "yes", None)), [(work, "look")]);
+    assert_eq!(notice(&h, work).as_deref(), Some(PASSED_NOTICE));
+    // The merge is under way: no request is taken any more.
+    assert_eq!(begun(&h.hands_in(work, &[])), [(work, "land")]);
+    assert_eq!(notice(&h, work), None);
+}
+
+/// A check whose verdict is recorded as `outcome`, where one is, and handed in as `handed`, gives no notice.
+fn no_notice_after(outcome: Option<work::LotOutcome>, handed: &str) {
+    let (mut h, work) = checking_one();
+    if let Some(outcome) = outcome {
+        verdict(&mut h, work, outcome);
+    }
+    checked(&mut h, work, handed, None);
+    assert_eq!(notice(&h, work), None, "{outcome:?} handed in {handed}");
+}
+
+// The two below fail where a check that did not pass, or whose pass is not both recorded and handed in, is said to
+// have passed.
+#[test]
+fn a_held_or_failed_verdict_gives_no_merge_notice() {
+    no_notice_after(Some(work::LotOutcome::Held), "held");
+    no_notice_after(Some(work::LotOutcome::Failed { red: 1 }), "held");
+}
+
+#[test]
+fn a_pass_handed_in_as_held_or_a_hand_in_with_no_verdict_gives_no_merge_notice() {
+    no_notice_after(Some(work::LotOutcome::Passed), "held");
+    no_notice_after(None, "yes");
+}
+
+// Fails where a pass of a candidate main has moved past, or a paused work's check, is noticed.
+#[test]
+fn a_pass_main_moved_past_and_a_paused_check_give_no_merge_notice() {
+    let (mut h, work) = checking_one();
+    passes(&mut h, work);
+    h.outside("main", "Main is at 2.");
+    assert_eq!(notice(&h, work), None, "main moved past the candidate");
+
+    let (mut h, work) = checking_one();
+    pauses(&mut h, work);
+    assert_eq!(notice(&h, work), None, "paused");
+}
+
+// Fails where a work whose own commit passed before a later work of its lot failed is not told so, or the failing
+// work is.
+#[test]
+fn a_passing_prefix_is_noticed_for_its_own_work_and_not_for_the_one_that_failed() {
+    // Another work holds the turn while the two come to want it, so that they are then checked in one lot.
+    let mut h = noticing(2);
+    let (_, first) = h.add_let_on(new_item("first", &[], "lots"));
+    h.outside("main", "Main is at 1.");
+    let (_, a) = edited(&mut h, "a");
+    let (_, b) = edited(&mut h, "b");
+    passes(&mut h, first);
+    h.hands_in(first, &[]);
+    h.hands_in(first, &[("merged", None)]);
+    assert_eq!(lists(&h, a).last(), Some(&listed(&[a, b])));
+    // The lot's verdict: the first work's commit passed and the second's is the first that fails.
+    verdict(&mut h, a, work::LotOutcome::Passed);
+    verdict(&mut h, b, work::LotOutcome::Failed { red: b.0 });
+    checked(&mut h, a, "yes", None);
+    assert_eq!(notice(&h, a).as_deref(), Some(PASSED_NOTICE));
+    // The work whose commit was the first to fail hands that in, and has no pass to be told.
+    checked(&mut h, b, "held", None);
+    assert_eq!(notice(&h, b), None);
+}
+
+// Fails where a request sent while the editor is at work is given the pass an earlier request displaced, or where the
+// records read again from the store give the first request otherwise.
+#[test]
+fn a_request_to_an_editor_at_work_is_given_no_old_pass_and_the_first_reads_the_same_after_a_restart() {
+    let (mut h, work) = checking_one();
+    passes(&mut h, work);
+    requests(&mut h, work);
+    assert_eq!(begun(&h.hands_in(work, &[])), [(work, "mend")]);
+    let first = given_to_the_editor(&h, work, 0);
+    assert!(first.contains("Merge check passed."), "{first}");
+
+    requests(&mut h, work);
+    let second = given_to_the_editor(&h, work, 1);
+    assert!(
+        second.contains("Act on it.") && !second.contains("Merge check"),
+        "{second}"
+    );
+
+    h.restart();
+    assert_eq!(given_to_the_editor(&h, work, 0), first);
+}
+
+// Fails where the verdict of a check run before is taken for that of the run that handed in.
+#[test]
+fn a_check_run_again_that_records_no_verdict_is_not_noticed_by_the_verdict_before() {
+    let (mut h, work) = checking_one();
+    // The first run records a pass and hands it in as held, so no merge begins.
+    verdict(&mut h, work, work::LotOutcome::Passed);
+    checked(&mut h, work, "held", None);
+    h.on(work, support::wrote("note", Outsider::Person, None));
+    assert_eq!(begun(&h.hands_in(work, &[("mended", None)])), [(work, "check")]);
+    assert_eq!(begun(&checked(&mut h, work, "yes", None)), [(work, "look")]);
+    assert_eq!(check_runs(&h, work).len(), 2);
+    assert_eq!(notice(&h, work), None);
+}
+
+// Fails where a check stopped as main moved under it is still said to run or to have passed.
+#[test]
+fn an_abandoned_check_gives_no_merge_notice() {
+    let (mut h, work) = checking_one();
+    h.outside("main", "Main is at 2.");
+    assert!(stopped(&adopt_main(&mut h, work, "Main is at 1.")).contains(&work));
+    assert_eq!(notice(&h, work), None);
+}
+
+// Fails where a request sent during a check whose pass main then moved past is told the check passed.
+#[test]
+fn a_request_delivered_after_main_moved_past_the_pass_says_only_that_the_check_was_running() {
+    let (mut h, work) = checking_one();
+    requests(&mut h, work);
+    verdict(&mut h, work, work::LotOutcome::Passed);
+    h.outside("main", "Main is at 2.");
+    assert_eq!(begun(&checked(&mut h, work, "yes", None)), [(work, "mend")]);
+    let given = given_to_the_editor(&h, work, 0);
+    assert!(given.contains("Merge check running when sent."), "{given}");
+}
+
+// Fails where a request delivered after its check failed is said to have passed, or a check that passed later changes
+// what the message said as it was given.
+#[test]
+fn a_request_sent_during_a_check_that_then_fails_says_only_that_it_was_running() {
+    let (mut h, work) = checking_one();
+    requests(&mut h, work);
+    verdict(&mut h, work, work::LotOutcome::Failed { red: work.0 });
+    assert_eq!(begun(&checked(&mut h, work, "held", None)), [(work, "mend")]);
+    let running = "Merge check running when sent. Request blocks merge.";
+    let given = given_to_the_editor(&h, work, 0);
+    assert!(given.contains(running), "{given}");
+    assert_eq!(begun(&h.hands_in(work, &[("mended", None)])), [(work, "check")]);
+    passes(&mut h, work);
+    assert_eq!(given_to_the_editor(&h, work, 0), given);
+}
+
+/// What became of the checked work before the follow-up was looked at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Outcome {
+    Landed,
+    FailedThenCancelled,
+}
+
+// The architect tracks an example that needs the checked work's result by its batch, during the check or after its
+// pass: under the deliverable that needs it, depending on the checked work. Fails where either change holds the checked
+// work back, has it checked again, or the follow-up is lost, doubled or said to the ended work when that work lands,
+// fails and is then cancelled, and the driver is opened again.
+fn a_follow_up_is_tracked(after_pass: bool, outcome: Outcome) {
+    let mut h = noticing(1);
+    let (root, architect) = super::acting::root(&mut h);
+    let (item, work) = h.add_let_on(NewItem {
+        under: vec![root],
+        ..new_item("checked", &[], "lots")
+    });
+    // The deliverable is made of the checked work, so it waits for it.
+    let (deliverable, _) = h.add(NewItem {
+        under: vec![root],
+        ..new_item("deliver", &[item], "deliver")
+    });
+    h.outside("main", "Main is at 1.");
+    let case = format!("after the pass: {after_pass}, {outcome:?}");
+    assert_eq!(check_runs(&h, work).len(), 1, "{case}");
+    if after_pass {
+        passes(&mut h, work);
+    }
+
+    let call = super::acting::asks_many(&mut h, architect, 1)[0];
+    let add = driver::batch::BatchAct::Add(driver::batch::Adding {
+        title: "Example".to_string(),
+        level: "1".to_string(),
+        flow: "deliver".to_string(),
+        under: vec![driver::batch::Named::Item(deliverable)],
+        ..Default::default()
+    });
+    let depend = driver::batch::BatchAct::Change {
+        item: driver::batch::Named::Added(0),
+        change: driver::batch::Changing::DependsOn(driver::batch::Named::Item(item)),
+    };
+    let batched = h.act_batch(architect, call, "Track the example apart.", vec![add, depend]);
+    assert!(batched.made(), "{case}: {batched:?}");
+    let follow_up = |h: &H| {
+        let found: Vec<store::Item> = (h.d().works())
+            .filter(|kept| kept.item.title == "Example")
+            .map(|kept| kept.item.clone())
+            .collect();
+        assert_eq!(found.len(), 1, "{case}");
+        found[0].clone()
+    };
+    let added = follow_up(&h).number;
+    assert_eq!(follow_up(&h).depends_on, [item], "{case}");
+    let depends_on = |h: &H, of: ItemNumber| {
+        let found = h.d().works().find(|kept| kept.item.number == of);
+        found.expect("the item has a work").item.depends_on.clone()
+    };
+    assert_eq!(depends_on(&h, item), [], "{case}");
+    assert!(depends_on(&h, deliverable).contains(&added), "{case}");
+
+    match outcome {
+        Outcome::Landed => {
+            if !after_pass {
+                passes(&mut h, work);
+            }
+            h.hands_in(work, &[]);
+            h.hands_in(work, &[("merged", None)]);
+            assert_eq!(h.decision(work), Decision::Ended(End::Merged), "{case}");
+        }
+        Outcome::FailedThenCancelled => {
+            checked(&mut h, work, "held", None);
+            assert_eq!(follow_up(&h).depends_on, [item], "{case}: after the failed check");
+            h.changes(vec![(item, Asked::Cancel)]).expect("the cancel is taken");
+            assert_eq!(h.decision(work), Decision::Ended(End::Cancelled), "{case}");
+        }
+    }
+    assert_eq!(check_runs(&h, work).len(), 1, "{case}: the check it had");
+    h.restart();
+    assert_eq!(follow_up(&h).number, added, "{case}");
+    assert_eq!(follow_up(&h).depends_on, [item], "{case}");
+    let talked = h.d().work(work).expect("the work is held").work.talked.len();
+    assert_eq!(talked, 0, "{case}: nothing is said to the work");
+}
+
+#[test]
+fn a_follow_up_tracked_during_a_check_leaves_the_checked_work_to_land() {
+    a_follow_up_is_tracked(false, Outcome::Landed);
+}
+
+#[test]
+fn a_follow_up_tracked_after_a_pass_leaves_the_checked_work_to_land() {
+    a_follow_up_is_tracked(true, Outcome::Landed);
+}
+
+#[test]
+fn a_follow_up_outlasts_a_failed_check_and_the_works_cancel() {
+    a_follow_up_is_tracked(false, Outcome::FailedThenCancelled);
+}
+
+// The order of the incident on a real work: two works are checked in one lot, a request reaches each while the check
+// runs, the first work's commit passes and the second's is the first that fails. The first hands its pass in and goes
+// to its editor, which makes the list anew and stops the second's check before it hands in. Fails where the first
+// work's editor is not told that its check passed, or the second's is told so.
+#[test]
+fn requests_during_a_lot_whose_second_work_fails_tell_each_editor_its_own_result() {
+    let mut h = noticing(2);
+    let (_, first) = h.add_let_on(new_item("first", &[], "lots"));
+    h.outside("main", "Main is at 1.");
+    let (_, a) = edited(&mut h, "a");
+    let (_, b) = edited(&mut h, "b");
+    passes(&mut h, first);
+    h.hands_in(first, &[]);
+    h.hands_in(first, &[("merged", None)]);
+    assert_eq!(lists(&h, a).last(), Some(&listed(&[a, b])));
+    requests(&mut h, a);
+    requests(&mut h, b);
+    verdict(&mut h, a, work::LotOutcome::Passed);
+    verdict(&mut h, b, work::LotOutcome::Failed { red: b.0 });
+    let todos = checked(&mut h, a, "yes", None);
+    assert!(begun(&todos).contains(&(a, "mend")));
+    assert!(stopped(&todos).contains(&b));
+    let passed = given_to_the_editor(&h, a, 0);
+    assert!(passed.contains("Merge check passed. Request blocks merge."), "{passed}");
+    assert!(begun(&h.stops(b)).contains(&(b, "mend")));
+    let failed = given_to_the_editor(&h, b, 0);
+    assert!(
+        failed.contains("Merge check running when sent. Request blocks merge."),
+        "{failed}"
+    );
+}

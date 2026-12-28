@@ -390,6 +390,24 @@
                 "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
               }
             ]
+          ],
+          [
+            "merge_checking",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check running when sent. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+              }
+            ]
+          ],
+          [
+            "merge_checked",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check passed. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+              }
+            ]
           ]
         ],
         "writtenBy": {
@@ -987,6 +1005,24 @@
                 "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
               }
             ]
+          ],
+          [
+            "merge_checking",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check running when sent. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+              }
+            ]
+          ],
+          [
+            "merge_checked",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check passed. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+              }
+            ]
           ]
         ],
         "writtenBy": {
@@ -1396,6 +1432,24 @@
               {
                 "piece": "text",
                 "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ],
+          [
+            "merge_checking",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check running when sent. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+              }
+            ]
+          ],
+          [
+            "merge_checked",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check passed. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
               }
             ]
           ]
@@ -2064,6 +2118,33 @@
                 "text": ", "
               }
             ]
+          ],
+          [
+            "notice_running",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check running."
+              }
+            ]
+          ],
+          [
+            "notice_passed",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check passed, awaiting merge."
+              }
+            ]
+          ],
+          [
+            "notice_request",
+            [
+              {
+                "piece": "text",
+                "text": "Requests can interrupt merging. Edits need rechecking. Send required fixes now. Put later work in an item now, so this work can land first."
+              }
+            ]
           ]
         ],
         "writtenBy": {
@@ -2490,6 +2571,24 @@
               {
                 "piece": "text",
                 "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ],
+          [
+            "merge_checking",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check running when sent. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+              }
+            ]
+          ],
+          [
+            "merge_checked",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check passed. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
               }
             ]
           ]
@@ -4173,6 +4272,24 @@
               {
                 "piece": "text",
                 "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ],
+          [
+            "merge_checking",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check running when sent. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+              }
+            ]
+          ],
+          [
+            "merge_checked",
+            [
+              {
+                "piece": "text",
+                "text": "Merge check passed. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
               }
             ]
           ]

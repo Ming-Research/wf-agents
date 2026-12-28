@@ -48,10 +48,10 @@ words = '''
     On a `remark`, give `"awaits": "overseer"`, another project's name or `"#n"` where you can answer only once that
     party writes to you, or item n ends or a line of it writes to you: the wait then counts as dealt with, and is
     given to you again at such a message, whatever it says, to answer or mark again.
-  - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: your message in the item's talk to one role:
-    owner or a line listed by the `recipients` part of `look item`. Set `after` to the latest message you read.
-    Use `"wait": "reference"` only to explain a delivered wait to the owner. Use `"fyi": true` for a line message
-    asking for nothing, even conditionally. It starts no round and holds no merge. Only a round that runs anyway reads it. Unsure, omit it.
+  - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: message the owner or a line in `look item`'s `recipients`.
+    Check current merge status before requesting work. `after` names the latest message you read.
+    `"wait": "reference"` only explains a delivered wait to the owner. `"fyi": true` marks a line message asking
+    nothing, even conditionally. Such a message holds no merge and only a round already due reads it. Unsure, omit it.
   - `{"ask_item": "#n", "choice": {"ask": "...", "options": [{"does": "...", "follows": "..."}, ...],
     "recommends": n, "why": "..."}}`: asks the owner in the item's talk. Number the recommended option from one
     and give its reason. Each option must give you a complete decision from the selection alone.

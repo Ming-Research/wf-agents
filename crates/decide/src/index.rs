@@ -1413,12 +1413,16 @@ pub(crate) struct RunsRead<'a> {
 impl<'a> RunsRead<'a> {
     /// These records with where their runs are, and whether they are in order, from the index built from them.
     pub(crate) fn new(records: &'a Records, index: &'a Index) -> Self {
+        Self::through(records, index, None)
+    }
+
+    pub(crate) fn through(records: &'a Records, index: &'a Index, before: Option<Seq>) -> Self {
         Self {
             records,
             runs: &index.runs,
             orderly: index.orderly,
             landed: index.landed,
-            before: None,
+            before,
             supposed: None,
             open: OnceCell::new(),
             unended: OnceCell::new(),

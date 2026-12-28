@@ -9,6 +9,7 @@
 //! which hold it once.
 
 use decide::{BlockId, Decision, RunId, Seq, Waited};
+use engine::merge_check;
 use flow::Compiled;
 use store::WorkNumber;
 use work::{Time, Unreadable, Work};
@@ -17,14 +18,14 @@ use crate::turn::Stood;
 
 /// The source of the block the driver writes as a work is given its project's turn with the works checked and merged
 /// together with it, and again as that list changes: the works of the lot, in order.
-pub const LOT: &str = "lot";
+pub use merge_check::LOT;
 
 /// The place in the text of a block of [`LOT`] that the list fills.
 pub const WORKS: &str = "works";
 
 /// The block of the flow whose source is [`LOT`], with its definition, where the flow has one.
 pub fn block_of(flow: &Compiled) -> Option<(&decide::BlockId, &flow::Block)> {
-    (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(LOT))
+    merge_check::lot_block(flow)
 }
 
 /// The two parts of the text of the block around the place the list fills, where the text holds that place once.
@@ -192,11 +193,8 @@ pub(crate) fn checking(flow: &Compiled, work: &Work, decision: &Decision) -> Opt
     }
     let r = &work.records;
     let latest = decide::latest_version(r, block, None)?;
-    let checks = (flow.flow.cells().iter())
-        .filter(|cell| of_check(&cell.id))
-        .map(|cell| &cell.id);
     // The latest run of the check, with whether it was abandoned and whether it finished.
-    let last = r.latest_run_of(checks);
+    let last = merge_check::latest_run(flow, work, None);
     // The version of the list the run was told: the one it began from, or one put in to it later.
     let told = |run| r.run_told(run, block);
     let new = last.is_none_or(|(run, _, _)| told(run).is_none_or(|at| at < latest));

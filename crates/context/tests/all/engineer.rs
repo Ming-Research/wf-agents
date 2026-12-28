@@ -3219,3 +3219,61 @@ fn a_second_senders_message_begins_a_run_that_is_given_the_first_senders_too() {
     let other = sim.round().expect("the review of the plan against the tree goes on");
     assert_eq!(other.cell.as_str(), "P2");
 }
+
+// Fails where the message an editor is filled with, after the check it was sent during has passed, leaves out that the
+// check passed, that the request blocks the merge or that the change is to be checked again.
+#[test]
+fn an_editor_filled_after_a_pass_is_told_of_it_with_the_architects_request() {
+    let (mut sim, mut round) = until("I1");
+    sim.wrote(
+        "lot",
+        "Checked and merged together, in this order: W1.",
+        None,
+        Outsider::Outside,
+    );
+    loop {
+        let blocks: &[(&str, &str, Option<&str>)] = match round.cell.as_str() {
+            "I1" => &[
+                ("code", "abc", None),
+                ("title", "Add the name", None),
+                ("evidence", "It shows.", None),
+            ],
+            "I2" => &[],
+            "T1" => &[("review_ok", "", Some("yes"))],
+            "T2" => &[("test_ok", "", Some("yes")), ("needs_testing", "", Some("no"))],
+            "T3" => &[("design_ok", "", Some("yes"))],
+            "M5" => break,
+            other => panic!("{other} is entered before the check"),
+        };
+        tried(&mut sim, &round);
+        sim.hands_in(&round, blocks);
+        round = sim.round().expect("a round is given");
+    }
+    sim.take(Event::Talked {
+        who: work::talk::Who::Architect,
+        to: work::talk::Who::Line("engineer".into()),
+        after: 0,
+        text: "Keep the greeting short.".to_string(),
+    });
+    sim.take(Event::LotChecked {
+        check: work::LotCheck {
+            run: round.run,
+            works: vec![1],
+            commit: "c0ffee".to_string(),
+            judged: "c0ffee".to_string(),
+            outcome: work::LotOutcome::Passed,
+            steps: 1,
+        },
+    });
+    sim.hands_in(&round, &[("checked", "", Some("yes"))]);
+    let editor = sim.round().expect("the editor is entered");
+    assert_eq!(editor.cell.as_str(), "I1");
+    let entered = sim.enter(&editor, sim.begins(&editor));
+    assert!(
+        entered
+            .text
+            .contains("Merge check passed. Request blocks merge. Edits need rechecking."),
+        "{}",
+        test_support::cut(&entered.text, 4_000)
+    );
+}

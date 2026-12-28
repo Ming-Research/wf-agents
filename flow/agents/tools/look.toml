@@ -6,7 +6,7 @@
 words = '''
 `look`: up to ten views per request, one per object.
   Example: `{"tools":{"look":[[{"item":721},{"items":0}]]}}`.
-  - `{"item": n}`: item details, with talk and question remarks for your project only.
+  - `{"item": n}`: item details. Your project's items include talk, question remarks and any current merge check notice.
     `{"item": n, "part": "recipients"}` gives current recipients and the latest message number, which conveys no read position.
   - `{"messages": 0, "sender": "architect", "recipient": "owner", "before": 1797593760000}`: recorded roles and message
     numbers for all your project's items. Optional roles and UTC milliseconds (`since` inclusive, `before` exclusive).

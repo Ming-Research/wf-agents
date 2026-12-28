@@ -139,7 +139,15 @@ pub(super) fn recipients(
         0 => said.text("recipients_empty", &[]),
         n => said.text("recipients_latest", &[("n", &n.to_string())]),
     };
-    let result = said.text("recipients", &[("roles", &names), ("latest", &latest)]);
+    let mut result = said.text("recipients", &[("roles", &names), ("latest", &latest)]);
+    match merge_notice(said, kept) {
+        Ok(Some(notice)) => {
+            result.push('\n');
+            result.push_str(&notice);
+        }
+        Ok(None) => {}
+        Err(why) => return said.text("refused", &[("why", &why.0)]),
+    }
     if result.len() <= room {
         return result;
     }
@@ -296,7 +304,11 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, befo
         Err(fault) => return broken(head, fault),
     };
     let own = said.own(kept.item.project.as_deref());
-    let mut parts = vec![head, now(said, kept, &page)];
+    let notice = match merge_notice(said, kept) {
+        Ok(notice) => notice,
+        Err(fault) => return broken(head, fault),
+    };
+    let mut parts = vec![head, now(said, kept, &page, notice)];
     if !said.automatic || !own {
         parts.push(talk(said, kept, own));
     }
@@ -345,13 +357,26 @@ fn head(said: &Said<'_>, kept: Kept<'_>) -> Part {
     Part::whole("head", text, Vec::new())
 }
 
+/// The merge check said beside what the item's work does now, of an item of the asking project: in every view of it,
+/// the one that comes by itself with a message too.
+fn merge_notice(said: &Said<'_>, kept: Kept<'_>) -> Result<Option<String>, Broken> {
+    if said.project.is_none() || !said.own(kept.item.project.as_deref()) {
+        return Ok(None);
+    }
+    driver::conversation::merge_notice(kept).map_err(|why| Broken(why.to_string()))
+}
+
 /// What its work does now, and what it waits on the owner for.
-fn now(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
+fn now(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage, notice: Option<String>) -> Part {
     let summary = &page.summary;
-    let head = format!(
+    let mut head = format!(
         "{}\n",
         said.text("now", &[("now", &said.doing(&Shown::Whole(kept), summary, false))])
     );
+    if let Some(notice) = notice {
+        head.push_str(&notice);
+        head.push('\n');
+    }
     let mut entries = Vec::new();
     if !summary.waits.is_empty() {
         entries.push(format!("{}\n", said.text("waits_on_owner", &[])));

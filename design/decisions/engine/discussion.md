@@ -27,5 +27,5 @@ A message an agent marks `fyi` goes into a datum its line reads and does not wat
 - rejected: an agent proposed that a message hold no merge unless marked as asking to; the architect rejected it for the owner, because a forgotten mark loses a request to change something.
 
 ### decision a-message-says-what-to-do-with-it
-Each message to a line or the architect has a header saying what to do with it, chosen by its sender, its `fyi` mark, a reply to it and a run begun held back; no task says it.
+Each message to a line or the architect has a header saying what to do with it, chosen by its sender, its `fyi` mark, a reply to it, a run begun held back and the merge check; no task says it.
 - replaced: An instruction in each cell's task for each input of messages it watches was on main; the owner changed it, because one way is general and simple: every message is sent alike, whatever cell gets it, with a short header saying what to do, and no prompt says how to treat anyone's words.

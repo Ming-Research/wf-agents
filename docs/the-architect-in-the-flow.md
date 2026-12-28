@@ -451,6 +451,12 @@ numbered block text. The earlier `look` text view uses the same block reader.
 | `owner` | What in the project waits on the owner, from the one list the page counts: questions, works the engine paused, protected changes, cells at their limits. The item's `now` part gives its reference when the project list is cut. Given `wait`, checks a delivered reference. It says whether that reference still stands or ended, with the current work state. Only a delivered reference counts as progress for the calling run. | 16 KB |
 | `accounts` | The accounts the agents' programs run under, of every program and every project. Each account shows its name, program, whether it is in use or open to moves, its current limit and when it ends, and the provider's measurements and resets. The reading identifies a hold caused by an owner's ceiling. A program that says no usage is said so. The head names the account in use and whether the engine may move at a limit. The reading shares the Settings view's account data and includes no credential information. | 16 KB |
 
+The item's current view, recipient lookup and conversation show a notice while its merge check is running or its
+passing candidate awaits merge. Read the current state before requesting work. Send a correction required for this
+merge as an ordinary request. If the work can land first, track the rest in an item that covers it and leaves the
+checked work free to land. Put the follow-up under a deliverable that needs it and make the follow-up depend on the
+checked work if it uses that result. An item placed under the checked work would make the checked work wait.
+
 For a `change`, `insert` supplies a writable block, its current version number, the physical line after which to add
 text, and the addition. Use the version and line shown by numbered `look text`. The engine checks the version and
 line against the batch's current copy and saves the resulting whole text as a new attributed version. An invalid or

@@ -13,3 +13,5 @@ put_in = true
 [writes]
 text = "Message {message}, from {sender} to {line}. {header}\n\n{words}"
 header = "Act on it. Reply only if it asks for an answer, or you object or cannot."
+merge_checking = "Merge check running when sent. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
+merge_checked = "Merge check passed. Request blocks merge. Edits need rechecking. Act now. Reply if asked, opposed or blocked."
