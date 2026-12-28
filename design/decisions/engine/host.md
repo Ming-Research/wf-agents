@@ -95,6 +95,8 @@ Waiting works run the named workflows on the lot checked, as many as declared; a
 - rejected: an agent proposed that a work whose run is unfinished wait for it before it joins a lot; the architect rejected it for the owner, because it would delay the many works that have no fault.
 - rejected: an agent proposed checking each waiting work on current main alone; the architect rejected it for the owner, because the next lot is chosen as main moves, so its works are seldom checked in time (data: `research/queued-works-against-new-main.md`).
 - rejected: an agent proposed only having the next lot's early run find and send back the failing work; the architect rejected it for the owner, because it covers only the next lot, not the other waiting works.
+- rejected: an agent proposed letting only works whose run passed into a lot, where any has; the architect rejected it for the owner, because it would have avoided 1 of 18 failed lots, and a model gives -7% to +4% merges an hour (data: `research/checked-works-first-replayed.md`).
+- rejected: an agent proposed letting a run end though a work beneath did not land; the architect rejected it for the owner, because all 14 runs that ended on a lot the same workflow failed had failed too (data: `research/checked-works-first-replayed.md`).
 
 ### decision a-run-is-found-by-the-time-its-call-began
 The engine finds the run it dispatched among the latest runs of the workflow, else among those made since its call began, follows it by its number, and fails and says so where the list cannot show it.
