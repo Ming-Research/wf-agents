@@ -1088,6 +1088,8 @@ struct Checks {
     tested: Option<timed::Tested>,
     /// The suites of each machine that the check before a merge judges by ([`timed::History::suites`]).
     suites: Option<timed::Suites>,
+    /// How long each workflow of those merged checks usually takes ([`timed::History::workflow_times`]).
+    workflow_times: Option<Arc<BTreeMap<String, u64>>>,
 }
 
 /// What the check of a merged work is made from ([`timed::Merge::of`]): how many merges and how many readings of runs
@@ -3537,6 +3539,7 @@ impl Driver {
                 CHECKS_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
                 kept.tested = None;
                 kept.suites = None;
+                kept.workflow_times = None;
             }
             kept
         })
@@ -5627,6 +5630,7 @@ impl Driver {
             lines.act_time = self.act_time(work, &cell.id);
             lines.test_time = self.test_time(work);
             lines.suites = self.suites(work);
+            lines.workflow_times = self.workflow_times(work);
             lines.on_main = self.known_on_main(work);
             lines.built_on = self.built_on(work);
         }
@@ -5675,6 +5679,23 @@ impl Driver {
                 let suites = checks.history.suites();
                 checks.suites = Some(suites.clone());
                 suites
+            }
+        }
+    }
+
+    /// How long each workflow usually takes by the merged checks of the work's project
+    /// ([`timed::History::workflow_times`]); none where the work is not held. Worked out again only where the suites are.
+    pub fn workflow_times(&self, work: WorkNumber) -> Arc<BTreeMap<String, u64>> {
+        let Some(held) = self.works.get(&work) else {
+            return Arc::default();
+        };
+        let mut checks = self.checks(held.item.project.as_deref());
+        match &checks.workflow_times {
+            Some(times) => times.clone(),
+            None => {
+                let times = Arc::new(checks.history.workflow_times());
+                checks.workflow_times = Some(times.clone());
+                times
             }
         }
     }
@@ -11698,6 +11719,66 @@ mod tests {
         assert_eq!(driver.tested(), Vec::new(), "no merged check of the project");
     }
 
+    // The driver gives the engine's rounds how long each workflow usually takes by the project's merged checks: the
+    // median of its spans in the latest samples checks, worked out again once another work merges. Fails where the
+    // round is given none, older checks count, or a new merge changes nothing.
+    #[test]
+    fn an_engine_round_is_given_how_long_each_workflow_of_the_merged_checks_usually_takes() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 1,
+            program: Some("claude".to_string()),
+            model_of: Box::new(|_, model| model.to_string()),
+            new_session_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
+            changed: None,
+            warm: Default::default(),
+        };
+        let (mut driver, _) = Driver::open(
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
+            vec![flow(), repo_flows::home(), repo_flows::deliver()],
+            [("small".to_string(), 10)].into(),
+            Some(policy),
+            now,
+            Launch::new("test", &["claude"]),
+        )
+        .expect("the driver opens");
+        let merges = |driver: &mut Driver, now: &mut Time, millis: u64| {
+            let work = written(driver, now);
+            let Event::Timed { mut reading } = reading(work, &format!("run/{}", work.0), work::Source::Full) else {
+                unreachable!("a reading is of a run")
+            };
+            reading.workflow = "gate.yml".to_string();
+            reading.jobs = vec![work::timed::Job {
+                name: "walk".to_string(),
+                millis: Some(millis),
+                queued_millis: Some(5),
+                passed: Some(true),
+                named_check: false,
+                machine: None,
+                runner: None,
+                created_at: Some(1_000),
+                failed_step: None,
+                cut_off: false,
+                stopped_step: None,
+            }];
+            (driver.happened(*now, work, Event::Timed { reading })).expect("the reading is taken");
+            hands_in(driver, now, work, "merged");
+        };
+        merges(&mut driver, &mut now, 100);
+        let going = written(&mut driver, &mut now);
+        assert_eq!(driver.workflow_times(going).get("gate.yml"), Some(&105));
+        merges(&mut driver, &mut now, 200);
+        assert_eq!(driver.workflow_times(going).get("gate.yml"), Some(&205));
+        let delivers = repo_flows::deliver();
+        let cell = (delivers.cells.iter())
+            .find(|cell| cell.kind == flow::Kind::Engine)
+            .expect("an engine cell");
+        assert_eq!(driver.lines(going, cell).workflow_times, driver.workflow_times(going));
+    }
+
     // The driver gives the check before a merge the merged checks of the work's project by machine: each machine's
     // latest samples + 1 checks with each test's times in them. Fails where a machine is left out, or a test's times
     // are not those of those checks, the earliest first.
@@ -12144,6 +12225,7 @@ mod tests {
                 test_time: lines.test_time,
                 act_time: lines.act_time,
                 suites: lines.suites.clone(),
+                workflow_times: lines.workflow_times.clone(),
                 on_main: lines.on_main.clone(),
                 built_on: lines.built_on.clone(),
                 ..history::Lines::of(&samples, &cell.id, "opus", 1)

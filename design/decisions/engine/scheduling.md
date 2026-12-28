@@ -97,6 +97,7 @@ The driver writes each lot work the list as the datum `lot`; a new list stops th
 ### decision a-failed-lot-lands-the-works-before-its-first-failing-one
 The works before a lot's first red one land if the check passes their last commit; on GitHub it runs only what the search did not, never again for test time, and only where that is shorter.
 - replaced: Checking every other work of a failed lot again was on main; the architect changed it for the owner, because works already passing the slowest part waited for another whole check (data: `research/lot-prefix-landing.md`).
+- replaced: Checking the works before again wherever another full workflow was cancelled with no result was on main; the architect changed it for the owner, because a check likely shorter was then never run.
 
 ### decision a-work-that-does-not-merge-onto-its-lot-waits-for-a-list-of-its-own
 A work whose branch merges into main but not onto the works before it in its lot leaves the lot and waits for a new list, given once no work of the list it left holds the turn.

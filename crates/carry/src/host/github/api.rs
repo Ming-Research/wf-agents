@@ -204,6 +204,9 @@ pub struct Run {
     /// and `updated_at`): only for a run that completed and was not cancelled, and none where GitHub gives no usable
     /// times.
     pub took: Option<u64>,
+    /// How long it had run when it ended cancelled, in whole seconds, from `run_started_at` to `updated_at`: only for a
+    /// run that ended so, and none where GitHub gives no usable times.
+    pub cancelled_after: Option<u64>,
     /// When GitHub made it, in milliseconds since 1970, to the second.
     pub created: u64,
     /// Which attempt of the run GitHub says this is (`run_attempt`): 1 for the first, and each rerun of the same run is

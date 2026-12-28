@@ -19,6 +19,7 @@ fn history_of(machine: &str, checks: u64) -> driver::timed::Suites {
             work: store::WorkNumber(n),
             time: None,
             jobs: BTreeMap::new(),
+            workflows: Default::default(),
             tests: BTreeMap::from([(key, 100)]),
             machines: BTreeMap::from([(key, work::timed::MachineName::of(machine))]),
         })

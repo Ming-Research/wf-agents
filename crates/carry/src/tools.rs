@@ -2116,6 +2116,7 @@ pub(crate) mod tests {
                 red_tests: vec![test],
                 red_checks: vec![check],
                 built_on: Some("nuc".to_string()),
+                workflow_times: Default::default(),
                 turns_without_end: vec![turn],
             }]
         );

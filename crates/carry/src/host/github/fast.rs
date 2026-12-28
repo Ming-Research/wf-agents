@@ -57,7 +57,7 @@ use std::time::Duration;
 use driver::load::{RunnersSeen, Seen as OfMachine, UnreadableLayer};
 use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
-use driver::timed::{Judged, Merge, slower};
+use driver::timed::{Judged, Merge, slower, span};
 use flow::agents::{
     Ci, CiFast, CiFull, Measurement, MeasurementWords, Resolution, ResultWords, RunWords, Slice, Tool, fill,
 };
@@ -1012,20 +1012,15 @@ impl Judgment {
     }
 }
 
-/// How long each workflow's run in `ran` took, in milliseconds from its first job created to its last job ended, where
-/// its jobs say both.
+/// How long the run took, as a merged check keeps it ([`span`]).
+fn run_span(one: &Ran) -> Option<u64> {
+    span(&jobs_read(&one.jobs, &one.machine, &[]))
+}
+
+/// How long each workflow's run in `ran` took, where its jobs say it ([`run_span`]).
 fn took(workflows: &[String], ran: &[Ran]) -> BTreeMap<String, u64> {
     (workflows.iter().zip(ran))
-        .filter_map(|(workflow, one)| {
-            let began = one.jobs.iter().filter_map(|job| job.created).min()?;
-            let ended = (one.jobs.iter())
-                .filter_map(|job| {
-                    // default: a job whose wait GitHub does not say started as it was created.
-                    Some(job.created? + (job.queued.unwrap_or(0) + job.took?) * 1000)
-                })
-                .max()?;
-            Some((workflow.clone(), ended.saturating_sub(began)))
-        })
+        .filter_map(|(workflow, one)| Some((workflow.clone(), run_span(one)?)))
         .collect()
 }
 
@@ -4537,6 +4532,11 @@ impl<A: Api> GitHub<A> {
                 red: &red,
             },
         };
+        // The runs started early that the full runs' waits follow: each wait lets go of the one it has followed, and runs
+        // asked for anew are not told of it.
+        let followed: Vec<EarlyRun> = (full.workflows.iter())
+            .filter_map(|workflow| stop.follows(workflow))
+            .collect();
         let (first_ran, full_ran) = tokio::join!(
             self.execute_fast(fast, first, named, None, Some(beside), stop),
             self.run_checks(full, full, request, main, Some(&seen), Vec::new(), None, stop),
@@ -4650,9 +4650,14 @@ impl<A: Api> GitHub<A> {
                         self.judge_ran(full, anew, main, ran, None, stop).await?
                     }
                 };
-                let Some(judged) = judged else {
+                let Some(mut judged) = judged else {
                     return Ok(None);
                 };
+                // The runs cancelled for the check that failed first ran on the commit as well.
+                let counted = self.note_ran_at_least(&mut judged.verdict, &full.workflows, &followed, request, stop);
+                if counted.await?.is_none() {
+                    return Ok(None);
+                }
                 judged
             }
             (failed, held) => Judgment::alone(Verdict {
@@ -4688,6 +4693,10 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<Came>, Failed> {
         let early = Early::default();
         let count = run.workflows.len();
+        // The runs started early that the waits follow, which each wait lets go of once it has followed one.
+        let followed: Vec<EarlyRun> = (run.workflows.iter())
+            .filter_map(|workflow| stop.follows(workflow))
+            .collect();
         let running = self.execute_full(run, request, main, beside_first, Some(&early), from, stop);
         let judging = async {
             let judged = self
@@ -4714,11 +4723,15 @@ impl<A: Api> GitHub<A> {
             return Ok(Some(Came::Ran(ran)));
         };
         let mut unjudged = Vec::new();
+        let mut ended: Vec<(&String, u64)> = Vec::new();
         for (part, one) in ran.iter_mut().enumerate() {
             // Cancelled for this verdict, or by a check run first that failed meanwhile: either way it has no result.
             if one.as_ref().is_none_or(|one| one.adopted().cut == Cut::CalledOff) {
                 *one = None;
                 unjudged.push(run.workflows[part].as_str());
+            }
+            if let Some(took) = one.as_ref().and_then(|one| run_span(one.adopted())) {
+                ended.push((&run.workflows[part], took));
             }
         }
         let now: BTreeSet<usize> = (ran.iter().enumerate())
@@ -4738,6 +4751,14 @@ impl<A: Api> GitHub<A> {
                 self.add_new(&mut judged.verdict, again.verdict)?;
             }
         }
+        // A run that ended after the early judging looked, and was not cancelled, has its own time.
+        for (workflow, took) in ended {
+            judged.verdict.took.entry(workflow.clone()).or_insert(took);
+        }
+        let counted = self.note_ran_at_least(&mut judged.verdict, &run.workflows, &followed, request, stop);
+        if counted.await?.is_none() {
+            return Ok(None);
+        }
         if !unjudged.is_empty() {
             let check = (self.config.check.as_ref())
                 .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
@@ -4751,6 +4772,61 @@ impl<A: Api> GitHub<A> {
             judged.verdict.notes.push(fill(&check.called_off, &slots));
         }
         Ok(Some(Came::Sure(Box::new(judged))))
+    }
+
+    /// Keeps in `verdict`, for each of the workflows it holds no time of, how long a run of it on the request's commit had
+    /// run ([`GitHub::ran_at_least`]), where that is longer than what it holds. None where it was told to stop.
+    async fn note_ran_at_least(
+        &self,
+        verdict: &mut Verdict,
+        workflows: &[String],
+        followed: &[EarlyRun],
+        request: Request<'_>,
+        stop: &Stop,
+    ) -> Result<Option<()>, Failed> {
+        for workflow in workflows {
+            if verdict.took.contains_key(workflow) {
+                continue;
+            }
+            let Some(ran) = self.ran_at_least(workflow, followed, request, stop).await? else {
+                return Ok(None);
+            };
+            if let Some(ran) = ran {
+                let longest = verdict.ran_at_least.entry(workflow.clone()).or_insert(ran);
+                *longest = (*longest).max(ran);
+            }
+        }
+        Ok(Some(()))
+    }
+
+    /// How long the longest of the workflow's runs on the request's commit had run, in milliseconds: those of the
+    /// check's own call and of the run started early that the round followed (`followed`), cancelled ones included, read
+    /// from the list of runs, so that a round given again reads the same. A run that goes on has run since it was made.
+    /// None within where no such run is listed; none where it was told to stop.
+    async fn ran_at_least(
+        &self,
+        workflow: &str,
+        followed: &[EarlyRun],
+        request: Request<'_>,
+        stop: &Stop,
+    ) -> Result<Option<Option<u64>>, Failed> {
+        let own = self.call(request, workflow);
+        let early = followed.iter().filter(|early| early.workflow == workflow);
+        let mut longest = None;
+        for call in std::iter::once(&own).chain(early.map(|early| &early.call)) {
+            let found = self.runs_for(workflow, call, Duration::ZERO, Seeking::Earlier, stop);
+            let Some((runs, _, _)) = found.await? else {
+                return Ok(None);
+            };
+            for run in runs {
+                let ran = match run.completed {
+                    true => run.took.or(run.cancelled_after).map(|seconds| seconds * 1000),
+                    false => Some(self.config.machines.now()?.0.saturating_sub(run.created)),
+                };
+                longest = longest.max(ran);
+            }
+        }
+        Ok(Some(longest))
     }
 
     /// Adds to `verdict` what a later judging of the same runs and more says and it does not yet: each note and
@@ -8431,6 +8507,7 @@ mod machines {
             conclusion: None,
             url: "https://github.example/actions/runs/1".to_string(),
             took: Some(90),
+            cancelled_after: None,
             created: 0,
             attempt: Some(1),
         };
@@ -8509,6 +8586,7 @@ mod machines {
                 conclusion: None,
                 url: "https://github.example/actions/runs/1".to_string(),
                 took: Some(90),
+                cancelled_after: None,
                 created: 0,
                 attempt: Some(1),
             },
@@ -8769,6 +8847,7 @@ mod budgets {
                 conclusion: None,
                 url: "https://github.example/actions/runs/1".to_string(),
                 took: Some(90),
+                cancelled_after: None,
                 created: 0,
                 attempt: Some(1),
             },
@@ -8890,6 +8969,7 @@ mod early_judging {
                 conclusion: None,
                 url: "https://github.example/actions/runs/1".to_string(),
                 took: Some(90),
+                cancelled_after: None,
                 created: 0,
                 attempt: Some(1),
             },

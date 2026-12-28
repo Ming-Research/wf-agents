@@ -507,6 +507,7 @@ async fn the_host_is_asked_by_the_checks_round_and_given_the_name_of_the_works_m
         budgets: Default::default(),
         part: None,
         took: Default::default(),
+        ran_at_least: Default::default(),
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
     let code = format!("Greets the user, in commit {head}.");
@@ -640,6 +641,7 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
         budgets: Default::default(),
         part: None,
         took: Default::default(),
+        ran_at_least: Default::default(),
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(passes))));
     let code = format!("Greets the user, in commit {head}.");
@@ -984,7 +986,8 @@ async fn a_check_hands_in_what_the_host_found_of_the_budgets_as_its_observations
     );
 }
 
-// What the records knew of the heads of main when the check's round began (`Round.lines.on_main`) reaches the host's
+// How long each workflow usually takes (`Round.lines.workflow_times`) and what the records knew of the heads of main
+// when the check's round began (`Round.lines.on_main`) reach the host's
 // verdict, in what the host is told of the head of main the check judges on and of no other head: the route from the
 // round to the host's stop, which the host reads to find a test or a check that main's head has run before. Fails where
 // the stop is built without it, or keeps it for another head. Well under a second alone: a repository on disk and the
@@ -1007,6 +1010,8 @@ async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_ju
     let code = format!("Greets the user, in commit {head}.");
     let mut round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
     round.lines.on_main = vec![known("an-earlier-head", true), known(&main, false)];
+    let usual: std::collections::BTreeMap<String, u64> = [("ci.yml".to_string(), 7)].into();
+    round.lines.workflow_times = std::sync::Arc::new(usual.clone());
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
     acts.give(round, RoundReply::new(WORK, RunId(4), to));
     loop {
@@ -1026,6 +1031,7 @@ async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_ju
             red_tests: Vec::new(),
             red_checks: Vec::new(),
             built_on: None,
+            workflow_times: usual,
             turns_without_end: Vec::new(),
         }]
     );

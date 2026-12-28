@@ -177,6 +177,7 @@ pub(super) fn history_of_m(checks: u64) -> Vec<driver::timed::Merge> {
             work: store::WorkNumber(n),
             time: None,
             jobs: std::collections::BTreeMap::new(),
+            workflows: Default::default(),
             tests: std::collections::BTreeMap::from([(key, 100)]),
             machines: std::collections::BTreeMap::from([(key, MachineName::of("m"))]),
         })
@@ -1040,6 +1041,7 @@ async fn the_check_names_each_machine_whose_tests_took_longer_than_its_own_histo
                 work: store::WorkNumber(n),
                 time: None,
                 jobs: std::collections::BTreeMap::new(),
+                workflows: Default::default(),
                 tests: std::collections::BTreeMap::new(),
                 machines: std::collections::BTreeMap::new(),
             };

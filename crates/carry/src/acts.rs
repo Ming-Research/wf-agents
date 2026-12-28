@@ -625,6 +625,7 @@ impl<H: Host> Rounds for Acts<H> {
             .test_time(round.lines.test_time)
             .known_tests(round.known_tests.clone())
             .suites(round.lines.suites.clone())
+            .workflow_times(round.lines.workflow_times.clone())
             .known_on_main(round.lines.on_main.clone())
             .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
@@ -3331,6 +3332,7 @@ pub(crate) mod tests {
             budgets: Default::default(),
             part: None,
             took: Default::default(),
+            ran_at_least: Default::default(),
         }
     }
 
@@ -4176,6 +4178,7 @@ pub(crate) mod tests {
             budgets: Default::default(),
             part: None,
             took: Default::default(),
+            ran_at_least: Default::default(),
         };
         let host = Fake::new(&main).judges(Ok(Some(verdict)));
         let checked = check_with(&repo, &host, &mut Stop::never()).await.unwrap().unwrap();

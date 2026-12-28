@@ -34,7 +34,7 @@ use std::sync::Arc;
 use flow::Texts;
 use flow::agents::{ObservedWords, fill};
 use store::WorkNumber;
-use work::timed::{MachineName, NamedTest, Reading, Source, Status, Step, each_run_once};
+use work::timed::{Job, MachineName, NamedTest, Reading, Source, Status, Step, each_run_once};
 use work::{Time, Work};
 
 use crate::history::{HISTORY_SAMPLES, Sorted, line, line_of_sorted, median};
@@ -80,6 +80,8 @@ pub struct Merge {
     pub time: Option<Time>,
     /// Each job's time, by the name of the job under the workflow it ran in.
     pub jobs: BTreeMap<String, u64>,
+    /// How long each workflow's run took ([`span`]), in milliseconds, by the workflow's file.
+    pub workflows: BTreeMap<String, u64>,
     /// Each test's time; one that more than one workflow ran is at its slowest.
     pub tests: BTreeMap<NamedTest, u64>,
     /// The machine each of those tests ran on, where its run said; the machine of the slowest run of a test that more
@@ -95,6 +97,19 @@ pub fn job_name(workflow: &str, job: &str) -> String {
     } else {
         format!("{workflow}:{job}")
     }
+}
+
+/// How long a run of a workflow took, in milliseconds, from the first of its jobs created to the last ended: a job cut
+/// off has no length, so it is left out, and so is one that says no time; none where no job says when it was created and
+/// how long it took.
+pub fn span(jobs: &[Job]) -> Option<u64> {
+    let whole = || jobs.iter().filter(|job| !job.cut_off);
+    let began = whole().filter_map(|job| job.created_at).min()?;
+    let ended = whole()
+        // default: a job whose wait the host does not say started as it was created.
+        .filter_map(|job| Some(job.created_at? + job.queued_millis.unwrap_or(0) + job.millis?))
+        .max()?;
+    Some(ended.saturating_sub(began))
 }
 
 impl Merge {
@@ -140,9 +155,13 @@ impl Merge {
     /// each test that passed at its slowest and with the machine it ran on then.
     pub fn of_runs<'a>(number: WorkNumber, time: Option<Time>, runs: impl Iterator<Item = &'a Reading>) -> Merge {
         let mut jobs = BTreeMap::new();
+        let mut workflows = BTreeMap::new();
         let mut tests: BTreeMap<NamedTest, u64> = BTreeMap::new();
         let mut machines: BTreeMap<NamedTest, MachineName> = BTreeMap::new();
         for reading in runs {
+            if let Some(took) = span(&reading.jobs) {
+                workflows.insert(reading.workflow.clone(), took);
+            }
             // A job or a test the run gave no time for is no time, and the time of a cut-off job is no length of it.
             for job in &reading.jobs {
                 if let Some(millis) = job.millis.filter(|_| !job.cut_off) {
@@ -171,6 +190,7 @@ impl Merge {
             work: number,
             time,
             jobs,
+            workflows,
             tests,
             machines,
         }
@@ -208,6 +228,7 @@ struct Past {
     work: WorkNumber,
     time: Option<Time>,
     jobs: BTreeMap<String, u64>,
+    workflows: BTreeMap<String, u64>,
     /// The machines its tests ran on.
     machines: BTreeSet<MachineName>,
     /// What its slowest test took, and what all its tests took together.
@@ -230,6 +251,7 @@ impl Past {
             work: merge.work,
             time: merge.time,
             jobs: merge.jobs,
+            workflows: merge.workflows,
             machines: merge.machines.values().copied().collect(),
             slowest: merge.tests.values().max().copied(),
             millis: merge.tests.values().sum(),
@@ -473,6 +495,26 @@ impl History {
             }
         }
         by
+    }
+
+    /// How long each workflow usually takes, in milliseconds, by its file: the median of its times in the latest
+    /// `samples` merged checks that have one. None for a workflow fewer have, and none at all for a history judged by no
+    /// number of values.
+    pub fn workflow_times(&self) -> BTreeMap<String, u64> {
+        let samples = self.samples;
+        let mut values: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+        for past in self.checks.iter().rev() {
+            for (workflow, millis) in &past.workflows {
+                let of = values.entry(workflow).or_default();
+                if of.len() < samples {
+                    of.push(*millis as f64);
+                }
+            }
+        }
+        (values.into_iter())
+            .filter(|(_, of)| of.len() == samples)
+            .filter_map(|(workflow, of)| Some((workflow.to_string(), median(&of)? as u64)))
+            .collect()
     }
 
     /// The suite of each machine of the merged checks, from its latest `samples + 1` checks; none for a history judged
@@ -1784,13 +1826,14 @@ mod tests {
     }
     use decide::Seq;
     use work::Timed;
-    use work::timed::{Job, Reading, Test};
+    use work::timed::{Reading, Test};
 
     fn merge(work: u64, tests: &[(&str, u64)], jobs: &[(&str, u64)]) -> Merge {
         Merge {
             work: WorkNumber(work),
             time: Some(Time(work)),
             jobs: jobs.iter().map(|(n, m)| (n.to_string(), *m)).collect(),
+            workflows: BTreeMap::new(),
             tests: (tests.iter()).map(|(n, m)| (NamedTest::of("unit", n), *m)).collect(),
             machines: BTreeMap::new(),
         }
@@ -1810,6 +1853,49 @@ mod tests {
         (1..=merges)
             .map(|w| on(machine, w, &[("a", 100), ("b", 200), ("c", 300)]))
             .collect()
+    }
+
+    // A workflow usually takes the median of its spans in the latest merged checks that have it, as many as the history
+    // is judged by, and none where fewer have it. A span runs from the first job created to the last ended, a cut-off
+    // job left out. Taking a check out or adding one gives what a history built anew gives. Fails where an older check or
+    // a cut-off job counts, or a short history gives a time.
+    #[test]
+    fn a_workflow_usually_takes_the_median_of_its_spans_in_the_latest_merged_checks() {
+        let job = |created: u64, millis: u64, cut_off: bool| Job {
+            name: "j".to_string(),
+            millis: Some(millis),
+            queued_millis: Some(5),
+            passed: (!cut_off).then_some(true),
+            named_check: false,
+            machine: None,
+            runner: None,
+            created_at: Some(created),
+            failed_step: None,
+            cut_off,
+            stopped_step: None,
+        };
+        let jobs = [job(100, 10, false), job(120, 40, false), job(10, 900, true)];
+        assert_eq!(span(&jobs), Some(65));
+        assert_eq!(span(&jobs[2..]), None);
+        let check = |work: u64, millis: u64| {
+            let mut check = merge(work, &[], &[]);
+            check.workflows.insert("gate.yml".to_string(), millis);
+            check
+        };
+        let checks: Vec<Merge> = [9_000, 300, 100, 200]
+            .into_iter()
+            .zip(1..)
+            .map(|(m, w)| check(w, m))
+            .collect();
+        let mut history = History::of(3, checks.clone());
+        let gate = |history: &History| history.workflow_times().get("gate.yml").copied();
+        assert_eq!(gate(&history), Some(200));
+        assert_eq!(gate(&History::of(5, checks.clone())), None, "fewer than asked for");
+        assert_eq!(gate(&History::of(0, checks.clone())), None);
+        history.take_out(&checks[3]);
+        assert_eq!(gate(&history), gate(&History::of(3, checks[..3].to_vec())));
+        history.add(check(5, 50));
+        assert_eq!(gate(&history), Some(100));
     }
 
     #[test]

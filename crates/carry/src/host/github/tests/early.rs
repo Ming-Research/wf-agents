@@ -155,7 +155,13 @@ async fn a_commit_that_fails_already_cancels_the_full_run_that_has_shown_nothing
     assert!(verdict.took.contains_key("ci.yml"), "{:?}", verdict.took);
     assert!(!verdict.took.contains_key("slow.yml"), "{:?}", verdict.took);
     let both = ["ci.yml".to_string(), "slow.yml".to_string()];
-    assert!(!super::super::rest_is_shorter(&both, &both[..1], &verdict, &verdict));
+    assert!(!super::super::rest_is_shorter(
+        &both,
+        &both[..1],
+        &verdict,
+        &verdict,
+        &Default::default()
+    ));
 }
 
 // A round asked again after it cancelled a run gives the same verdict, asks GitHub for nothing and cancels nothing more.
@@ -678,4 +684,268 @@ async fn a_later_judging_that_does_not_fail_the_commit_says_nothing_twice() {
     assert_eq!(lists.count(), 1, "{:?}", verdict.notes);
     let flaky = (verdict.observations.iter()).any(|said| said.contains("The job `docs`"));
     assert!(flaky, "{:?}", verdict.observations);
+}
+
+/// Whether the works before are judged by this verdict where `ci.yml`, which failed the commit, took `step` milliseconds
+/// on the step's commit, and `slow.yml` usually takes a second.
+fn shorter_than(verdict: &Verdict, step: u64) -> bool {
+    let both = ["ci.yml".to_string(), "slow.yml".to_string()];
+    let mut before = verdict.clone();
+    before.took = [("ci.yml".to_string(), step)].into();
+    let usual = [("slow.yml".to_string(), 1_000)].into();
+    super::super::rest_is_shorter(&both, &both[..1], verdict, &before, &usual)
+}
+
+// The run of `slow.yml` the check asked for is cancelled once `ci.yml` has failed the commit: the verdict says how long
+// it had run, and the verdict read again, asking for nothing, says the same. Fails where the cancelled run's time is
+// lost, at the first reading or the next.
+#[tokio::test]
+async fn a_cancelled_full_run_is_said_to_have_run_as_long_as_it_did_at_each_reading() {
+    let (hub, head, _) = red_by_ci().await;
+    hub.github().cancelled_runs_had_run(700);
+    let round = hub.round();
+    let first = judged_once_ci_ends(&hub, &head, round).await;
+    let asked = hub.dispatched().len();
+    let again = judged_while(&hub, &head, round, async {}).await;
+    assert_eq!(hub.dispatched().len(), asked, "{:?}", hub.dispatched());
+    for verdict in [first, again] {
+        assert_eq!(verdict.ran_at_least.get("slow.yml"), Some(&700_000), "{verdict:?}");
+        assert!(!verdict.took.contains_key("slow.yml"), "{:?}", verdict.took);
+        assert!(!shorter_than(&verdict, 600_000), "{verdict:?}");
+        assert!(shorter_than(&verdict, 800_000), "{verdict:?}");
+    }
+}
+
+// The run of `slow.yml` started early is cancelled while the check follows it, so that the check asks for no run of its
+// own: the verdict says how long the early run had run. Fails where only the runs of the check's own call are read.
+#[tokio::test]
+async fn a_cancelled_early_run_is_said_to_have_run_as_long_as_it_did() {
+    let hub = Hub::new().with(slow_ahead);
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    gives(&hub, "ci.yml", &head, red(), false, true);
+    gives(&hub, "fast.yml", &head, red(), false, true);
+    gives(&hub, "fast.yml", &main, Outcome::Passed, true, true);
+    hub.github().runs_go_on();
+    hub.github().cancelled_runs_had_run(700);
+    let given = hub.host.check_settings();
+    let early = (hub.host.start_ahead(WORK, &head, None, &given, &Stop::never()).await)
+        .expect("the run is started")
+        .runs;
+    let (place, repository) = (hub.place(), Mutex::new(()));
+    let on_branch = branch(&place);
+    let round = hub.round();
+    let mut stop = Stop::never();
+    stop.set_follows(early);
+    let driving = async {
+        asked_for(&hub, 2).await;
+        hub.github().finish_workflow("ci.yml");
+        loop {
+            hub.github().finish_workflow("fast.yml");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let judging = hub
+        .host
+        .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop);
+    let verdict = tokio::select! {
+        verdict = tokio::time::timeout(Duration::from_secs(30), judging) => verdict.expect("still waits"),
+        () = driving => unreachable!("the driving never ends"),
+    };
+    let verdict = verdict.expect("checked").expect("judged");
+    assert_eq!(verdict.ran_at_least.get("slow.yml"), Some(&700_000), "{verdict:?}");
+    assert_eq!(numbers_of(&hub, "slow.yml").len(), 1, "only the early run");
+    assert!(!shorter_than(&verdict, 600_000), "{verdict:?}");
+    assert!(shorter_than(&verdict, 800_000), "{verdict:?}");
+}
+
+// `slow.yml` ends green though its cancel was asked for, after the commit was judged failed without it: it is compared
+// by what it took. Fails where the verdict keeps no time of it.
+#[tokio::test]
+async fn a_workflow_that_ends_after_the_early_judging_is_timed_by_its_run() {
+    let (hub, head, _) = red_by_ci().await;
+    let jobs = vec![timed("test", Outcome::Passed, 30)];
+    (hub.github()).of_workflow("slow.yml", &head, jobs, Some(("test-results", results(true, true))));
+    hub.github().hold_cancels();
+    let verdict = judged_while(&hub, &head, hub.round(), async {
+        asked_for(&hub, 2).await;
+        hub.github().finish_workflow("ci.yml");
+        fast_until(&hub, 4).await;
+        until("the run of slow.yml is cancelled", || !cancelled(&hub).is_empty()).await;
+        hub.github().finish_workflow("slow.yml");
+    })
+    .await;
+    assert!(verdict.failed.is_some(), "{verdict:?}");
+    assert_eq!(verdict.took.get("slow.yml"), Some(&30_000), "{verdict:?}");
+}
+
+// The lint, run first, fails and passes when run again, so that the full runs it cancelled after 700 seconds are asked
+// for anew; `ci.yml` then fails the commit and the new run of `slow.yml` is cancelled after 100. The verdict, and the
+// one read again, say `slow.yml` had run 700 seconds. Fails where only the runs asked for anew are read.
+#[tokio::test]
+async fn a_full_run_cancelled_for_a_flaky_first_check_counts_in_how_long_the_workflow_had_run() {
+    let hub = Hub::new().with(two_full).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.full.first_checks = vec!["lint".to_string()];
+    });
+    let head = hub.committed().await;
+    gives(&hub, "ci.yml", &head, red(), false, true);
+    gives(&hub, "slow.yml", &head, Outcome::Passed, true, true);
+    let turns = vec![
+        (vec![check("lint", red())], None),
+        (vec![passed("lint")], None),
+        (
+            vec![check("test", red())],
+            Some(("test-results", results(false, false))),
+        ),
+    ];
+    hub.github().of_workflow_in_turn("fast.yml", &head, turns);
+    gives(&hub, "fast.yml", &hub.main_on_github(), Outcome::Passed, true, true);
+    hub.github().runs_go_on();
+    hub.github().cancelled_runs_had_run(700);
+    let round = hub.round();
+    let first = judged_while(&hub, &head, round, async {
+        until("the full runs are cancelled", || {
+            hub.github().finish_workflow("fast.yml");
+            cancelled(&hub).len() >= 2
+        })
+        .await;
+        hub.github().cancelled_runs_had_run(100);
+        until("the full runs are asked for anew", || {
+            hub.github().finish_workflow("fast.yml");
+            numbers_of(&hub, "ci.yml").len() == 2 && numbers_of(&hub, "slow.yml").len() == 2
+        })
+        .await;
+        hub.github().finish_workflow("ci.yml");
+    })
+    .await;
+    let again = judged_while(&hub, &head, round, async {}).await;
+    assert!(
+        cancelled(&hub).contains(&numbers_of(&hub, "slow.yml")[1]),
+        "{:?}",
+        cancelled(&hub)
+    );
+    for verdict in [first, again] {
+        assert!(verdict.failed.is_some(), "{verdict:?}");
+        assert_eq!(verdict.ran_at_least.get("slow.yml"), Some(&700_000), "{verdict:?}");
+    }
+}
+
+// The cancel of the run of `slow.yml` started early takes no effect yet, so that it goes on while the verdict is given:
+// it is said to have run since GitHub made it, on the clock of the machine, and that decides. Fails where only an ended
+// run's time counts.
+#[tokio::test]
+async fn an_early_run_that_goes_on_after_its_cancel_has_run_since_it_was_made() {
+    struct At(u64);
+
+    impl service::Clock for At {
+        fn now(&self) -> Result<work::Time, String> {
+            Ok(work::Time(self.0))
+        }
+    }
+
+    let clock = Arc::new(At(CLOCK_START + 800_000));
+    let hub = Hub::new()
+        .with(slow_ahead)
+        .with(move |config| config.machines = Arc::new(Machines::new(clock.clone())));
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    gives(&hub, "ci.yml", &head, red(), false, true);
+    gives(&hub, "fast.yml", &head, red(), false, true);
+    gives(&hub, "fast.yml", &main, Outcome::Passed, true, true);
+    hub.github().runs_go_on();
+    hub.github().hold_cancels();
+    let given = hub.host.check_settings();
+    let early = (hub.host.start_ahead(WORK, &head, None, &given, &Stop::never()).await)
+        .expect("the run is started")
+        .runs;
+    let (place, repository) = (hub.place(), Mutex::new(()));
+    let on_branch = branch(&place);
+    let round = hub.round();
+    let mut stop = Stop::never();
+    stop.set_follows(early);
+    let driving = async {
+        asked_for(&hub, 2).await;
+        hub.github().finish_workflow("ci.yml");
+        loop {
+            hub.github().finish_workflow("fast.yml");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let judging = hub
+        .host
+        .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop);
+    let verdict = tokio::select! {
+        verdict = tokio::time::timeout(Duration::from_secs(30), judging) => verdict.expect("still waits"),
+        () = driving => unreachable!("the driving never ends"),
+    };
+    let verdict = verdict.expect("checked").expect("judged");
+    assert_eq!(verdict.ran_at_least.get("slow.yml"), Some(&800_000), "{verdict:?}");
+    assert!(!shorter_than(&verdict, 700_000), "{verdict:?}");
+    assert!(shorter_than(&verdict, 900_000), "{verdict:?}");
+}
+
+// The run of `slow.yml` started early ended cancelled after 700 seconds, the check followed it and asked for its own,
+// and the lint, run first, then failed and passed when run again: the runs asked for anew are not told of the early run,
+// and the verdict still says `slow.yml` had run 700 seconds. Fails where only the runs the last call follows are read.
+#[tokio::test]
+async fn an_early_run_followed_before_a_flaky_first_check_counts_in_how_long_the_workflow_had_run() {
+    let hub = Hub::new().with(slow_ahead).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.full.first_checks = vec!["lint".to_string()];
+    });
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    gives(&hub, "ci.yml", &head, red(), false, true);
+    gives(&hub, "slow.yml", &head, Outcome::Passed, true, true);
+    let turns = vec![
+        (vec![check("lint", red())], None),
+        (vec![passed("lint")], None),
+        (
+            vec![check("test", red())],
+            Some(("test-results", results(false, false))),
+        ),
+    ];
+    hub.github().of_workflow_in_turn("fast.yml", &head, turns);
+    gives(&hub, "fast.yml", &main, Outcome::Passed, true, true);
+    hub.github().runs_go_on();
+    let given = hub.host.check_settings();
+    let early = (hub.host.start_ahead(WORK, &head, None, &given, &Stop::never()).await)
+        .expect("the run is started")
+        .runs;
+    hub.github().cancelled_runs_had_run(700);
+    hub.github().cancel_runs();
+    hub.github().cancelled_runs_had_run(100);
+    let (place, repository) = (hub.place(), Mutex::new(()));
+    let on_branch = branch(&place);
+    let round = hub.round();
+    let mut stop = Stop::never();
+    stop.set_follows(early);
+    let driving = async {
+        // The early run, and the check's own run of each full workflow: the early run has been followed.
+        until("the full runs are asked for", || {
+            numbers_of(&hub, "ci.yml").len() == 1 && numbers_of(&hub, "slow.yml").len() == 2
+        })
+        .await;
+        until("the full runs are asked for anew", || {
+            hub.github().finish_workflow("fast.yml");
+            numbers_of(&hub, "ci.yml").len() == 2 && numbers_of(&hub, "slow.yml").len() == 3
+        })
+        .await;
+        hub.github().finish_workflow("ci.yml");
+        loop {
+            hub.github().finish_workflow("fast.yml");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let judging = hub
+        .host
+        .verdict_at(&on_branch, &head, &main, round, &repository, &mut stop);
+    let verdict = tokio::select! {
+        verdict = tokio::time::timeout(Duration::from_secs(30), judging) => verdict.expect("still waits"),
+        () = driving => unreachable!("the driving never ends"),
+    };
+    let verdict = verdict.expect("checked").expect("judged");
+    assert!(verdict.failed.is_some(), "{verdict:?}");
+    assert_eq!(verdict.ran_at_least.get("slow.yml"), Some(&700_000), "{verdict:?}");
 }

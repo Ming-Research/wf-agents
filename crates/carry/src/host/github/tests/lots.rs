@@ -1663,6 +1663,53 @@ async fn completed_by(
         .expect("the host answers")
 }
 
+// The search failed the lot's last commit by `slow.yml`, and `ci.yml` came to no result there, as one cancelled: the
+// works before are judged where what `ci.yml` usually takes, with nothing known of what it had run, is less than what
+// `slow.yml` took on the step. Fails where the cancelled workflow is taken as never shorter.
+#[tokio::test]
+async fn a_workflow_with_no_result_is_taken_for_its_usual_time() {
+    let hub = Hub::new().with(super::again::two_full);
+    let commits = four(&hub).await;
+    for workflow in ["ci.yml", "slow.yml"] {
+        let green = Some(("test-results", fast::junit_green()));
+        hub.github()
+            .of_workflow(workflow, &commits[1], vec![passed("lint"), passed("test")], green);
+    }
+    let last = took(&[("slow.yml", 600_000)], slow_part());
+    let before = took(&[("slow.yml", 600_000)], None);
+    let mut stop = usually(Some(60_000));
+    let completion = completed(&hub, &commits, &last, &before, hub.round(), &mut stop).await;
+    assert!(matches!(completion, Completion::Judged(_)), "{completion:?}");
+}
+
+// Where `ci.yml` came to no result, the works before are not judged where what it usually takes, or what a run of it had
+// run there, is not less than what `slow.yml` took on the step, or where it has no usual time: nothing is asked of GitHub.
+// Fails where a workflow that had run longer is taken for its usual time, or one with no usual time for a short one.
+#[tokio::test]
+async fn a_workflow_with_no_result_that_may_take_as_long_leaves_the_works_before_unchecked() {
+    let hub = Hub::new().with(super::again::two_full);
+    let commits = four(&hub).await;
+    let before = took(&[("slow.yml", 600_000)], None);
+    let cases = [
+        (Some(600_000), Some(1_000)),
+        (Some(60_000), Some(600_000)),
+        (None, Some(1_000)),
+    ];
+    for (usual, ran) in cases {
+        let mut last = took(&[("slow.yml", 600_000)], slow_part());
+        last.ran_at_least = ran.iter().map(|ran| ("ci.yml".to_string(), *ran)).collect();
+        let completion = completed(&hub, &commits, &last, &before, hub.round(), &mut usually(usual)).await;
+        assert_eq!(completion, Completion::Unrun, "usual {usual:?}, ran {ran:?}");
+    }
+    assert!(hub.dispatched().is_empty(), "{:?}", hub.dispatched());
+}
+
+/// A stop that tells the host what `ci.yml` usually takes, in milliseconds, where it has a usual time.
+fn usually(millis: Option<u64>) -> Stop {
+    let times = millis.iter().map(|millis| ("ci.yml".to_string(), *millis)).collect();
+    Stop::never().workflow_times(std::sync::Arc::new(times))
+}
+
 /// A verdict whose full workflows took these milliseconds, failed by the part where one is given.
 fn took(times: &[(&str, u64)], part: Option<Part>) -> Verdict {
     Verdict {
@@ -1954,4 +2001,19 @@ async fn a_red_workflow_the_search_did_not_run_fails_the_whole_check_of_the_work
     };
     assert!(verdict.failed.is_some(), "{verdict:?}");
     assert!(hub.github().check_runs_made().is_empty());
+}
+
+// `ci.yml` has both a time on the lot's last commit and a usual time, one shorter and one longer than what `slow.yml`
+// took on the step: the time on the last commit decides. Fails where the usual time is taken first, or the longer of the
+// two.
+#[test]
+fn a_workflow_with_a_time_on_the_last_commit_is_compared_by_it_and_not_by_its_usual_time() {
+    let both = ["ci.yml".to_string(), "slow.yml".to_string()];
+    let before = took(&[("slow.yml", 600_000)], None);
+    for (on_last, usual, shorter) in [(700_000, 60_000, false), (60_000, 700_000, true)] {
+        let last = took(&[("ci.yml", on_last), ("slow.yml", 600_000)], slow_part());
+        let usual = [("ci.yml".to_string(), usual)].into();
+        let judged = super::super::rest_is_shorter(&both, &both[1..], &last, &before, &usual);
+        assert_eq!(judged, shorter, "took {on_last}, usual {usual:?}");
+    }
 }

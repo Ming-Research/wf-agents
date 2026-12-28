@@ -331,6 +331,9 @@ pub struct Verdict {
     /// How long each full workflow the verdict was judged by took, in milliseconds from its first job created to its
     /// last job ended, by the workflow's file; none for a workflow no run of which says it.
     pub took: std::collections::BTreeMap<String, u64>,
+    /// How long a run of each full workflow with no time in `took` had run on the commit, in milliseconds, the longest of
+    /// them, those cancelled included; none for a workflow no run of which is listed.
+    pub ran_at_least: std::collections::BTreeMap<String, u64>,
 }
 
 /// What the verdict on a lot whose last commit failed says to the judging of the works before the first that fails

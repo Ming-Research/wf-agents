@@ -133,6 +133,8 @@ pub(crate) struct Told {
     pub(crate) red_checks: Vec<RedCheck>,
     /// The machine of the work's build, which the check is placed by.
     pub(crate) built_on: Option<String>,
+    /// How long each workflow of the project usually takes, which a cancelled one is estimated by.
+    pub(crate) workflow_times: BTreeMap<String, u64>,
     /// The turns that measurements of the call took and no end was kept for, which the host takes the turn of a slice
     /// whose run it finds on a machine already from.
     pub(crate) turns_without_end: Vec<store::TurnTaken>,
@@ -145,6 +147,7 @@ impl Told {
             red_tests: stop.red_tests().to_vec(),
             red_checks: stop.red_checks().to_vec(),
             built_on: stop.built_on().map(str::to_string),
+            workflow_times: stop.usual_workflow_times().clone(),
             turns_without_end: stop.turns_given().to_vec(),
         }
     }

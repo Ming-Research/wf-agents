@@ -147,6 +147,8 @@ struct Kept {
     /// The jobs GitHub lists of a run by hand that was cancelled, where they are given: each as the cancel left it, a job
     /// a runner took with the steps it was in. Where none are given, a cancelled run lists one job no runner took.
     cancelled_jobs: Option<Vec<Check>>,
+    /// How long, in whole seconds, GitHub says each run it ends cancelled had run; none where it gives no times.
+    cancelled_after: Option<u64>,
     cancel_conflict: Option<&'static str>,
     cancellation_refusal: Option<&'static str>,
     cancellation_limit: Option<decide::Retry>,
@@ -615,6 +617,7 @@ impl Fake {
                 conclusion: None,
                 url: format!("https://github.example/actions/runs/{id}"),
                 took: None,
+                cancelled_after: None,
                 created: created(id),
                 attempt: Some(1),
             },
@@ -839,6 +842,11 @@ impl Fake {
         self.kept().cancelled_jobs = Some(jobs);
     }
 
+    /// Has each run cancelled from now on say it had run this many seconds.
+    pub(crate) fn cancelled_runs_had_run(&self, seconds: u64) {
+        self.kept().cancelled_after = Some(seconds);
+    }
+
     /// Has a cancel of a run take no effect when it is asked, as GitHub's does not at once: the run is asked to be
     /// cancelled and goes on, its jobs as they stand, until [`Fake::finish_runs`] or [`Fake::cancel_runs`] ends it.
     pub(crate) fn hold_cancels(&self) {
@@ -893,6 +901,7 @@ impl Fake {
                     conclusion: None,
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: Some(*took),
+                    cancelled_after: None,
                     created: created(id),
                     attempt: Some(1),
                 },
@@ -953,17 +962,23 @@ impl Fake {
     /// Cancels every run by hand that is under way, as a person may: it completes cancelled, with nothing uploaded and
     /// its jobs cancelled.
     pub(crate) fn cancel_runs(&self) {
-        for asked in (self.kept().runs.iter_mut()).filter(|d| !d.run.completed) {
+        let mut kept = self.kept();
+        let lasted = kept.cancelled_after;
+        for asked in (kept.runs.iter_mut()).filter(|d| !d.run.completed) {
             asked.run.completed = true;
             asked.run.conclusion = Some("cancelled".to_string());
+            asked.run.cancelled_after = lasted;
         }
     }
 
     /// Ends every run by hand on this commit that is under way as cancelled, as a person's cancel on GitHub does.
     pub(crate) fn cancel_commit(&self, commit: &str) {
-        for asked in (self.kept().runs.iter_mut()).filter(|d| d.commit == commit && !d.run.completed) {
+        let mut kept = self.kept();
+        let lasted = kept.cancelled_after;
+        for asked in (kept.runs.iter_mut()).filter(|d| d.commit == commit && !d.run.completed) {
             asked.run.completed = true;
             asked.run.conclusion = Some("cancelled".to_string());
+            asked.run.cancelled_after = lasted;
         }
     }
 
@@ -1854,6 +1869,7 @@ impl Api for Fake {
                     conclusion: None,
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: None,
+                    cancelled_after: None,
                     created: created(id),
                     attempt,
                 },
@@ -1898,9 +1914,11 @@ impl Api for Fake {
             }
             return Ok(super::api::CancelReply::Accepted);
         }
+        let lasted = kept.cancelled_after;
         for asked in (kept.runs.iter_mut()).filter(|d| d.run.id == run && !d.run.completed) {
             asked.run.completed = true;
             asked.run.conclusion = Some("cancelled".to_string());
+            asked.run.cancelled_after = lasted;
         }
         for started in (kept.pushed.iter_mut()).filter(|s| s.run.id == run && !s.run.completed) {
             started.run.completed = true;

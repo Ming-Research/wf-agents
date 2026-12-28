@@ -533,17 +533,22 @@ A check stopped because its lot's list now names other works cancels the runs of
 does one that fails its work on a followed run. One stopped for any other reason, as by an engine that stops, keeps them
 for the round given again.
 
-The works before it in the list land without being checked again where the whole check passes the last of their
-commits. On GitHub the engine asks for that check only where full workflows failed the lot's last commit, so that the
-search ran them on that commit, and each other full workflow took less on the lot's last commit than the longest of
-those that failed took on that commit: it runs the first checks and the other full workflows, reading the search's runs, and runs none of them again for the time
-its tests took. Where a full workflow was cancelled with no result on the lot's last commit, there is no time of it to
-compare, so the works before are checked again. A local repository ran its whole command on the commit already. The failing work hands in once their
-merge is on main, and the works after it, or all the others where nothing lands, are checked again in a new list,
-written once no merge of the old one is under way. A work whose branch merges into main but not onto the works before it leaves the
-lot and waits for a list of its own. The works of a lot are checked together: where one work's check is to run again
-while another work of the lot is past its own, the engine writes the same list into each work again, which checks every
-work of the lot again.
+The works before it in the list land without being checked again where the whole check passes the last of their commits.
+On GitHub the engine asks for that check only where full workflows failed the lot's last commit, so that the search ran
+them on that commit, and each other full workflow took less on the lot's last commit than the longest of those that
+failed took on that commit: it runs the first checks and the other full workflows, reading the search's runs, and runs
+none of them again for the time its tests took. A full workflow with no result on the lot's last commit, as one
+cancelled once the lot had failed, is taken for the longer of what it usually takes, the median of its times in the
+project's latest merged checks, as many as a history is judged by, and what a run of it had run there, a run started
+early included; where fewer merged checks have it, the works before are checked again. The works behind wait as long as
+the check of the works before takes, which the engine does not limit: longer than estimated where its runs are slower,
+or where those works made a workflow slower and it had not run as long as what failed when it was cancelled, and for
+nothing where that check does not pass and the works are then checked again. A local repository ran its whole command on
+the commit already. The failing work hands in once their merge is on main, and the works after it, or all the others
+where nothing lands, are checked again in a new list, written once no merge of the old one is under way. A work whose
+branch merges into main but not onto the works before it leaves the lot and waits for a list of its own. The works of a
+lot are checked together: where one work's check is to run again while another work of the lot is past its own, the
+engine writes the same list into each work again, which checks every work of the lot again.
 
 Where the flow has a `[merge_first]` table, a work that main keeps sending back leads the merge queue: once its content
 is done and main has failed to merge into its branch the table's number of times, it heads the next lot it waits for,

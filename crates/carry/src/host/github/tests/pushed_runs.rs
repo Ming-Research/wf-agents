@@ -31,6 +31,7 @@ fn run(id: u64, completed: bool, cancelled: bool) -> Run {
         conclusion: completed.then(|| if cancelled { "cancelled" } else { "success" }.to_string()),
         url: format!("https://github.example/actions/runs/{id}"),
         took: None,
+        cancelled_after: None,
         created: CLOCK_START,
         attempt: Some(1),
     }

@@ -439,6 +439,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             conclusion: None,
             url: "https://github.com/o/r/actions/runs/43658592831".to_string(),
             took: None,
+            cancelled_after: None,
             created: 1_795_661_998_000,
             attempt: None,
         }
@@ -480,7 +481,8 @@ fn a_run_is_read_with_the_attempt_github_gives_and_none_where_it_gives_none() {
 }
 
 // A run that completed and was not cancelled took the time from its start to its last change, as GitHub records them;
-// one under way, one cancelled and one whose times are not in GitHub's form took none. Milliseconds.
+// one under way, one cancelled and one whose times are not in GitHub's form took none. Only the cancelled one says how
+// long it had run when it was cancelled. Milliseconds.
 #[test]
 fn a_run_that_completed_and_judged_took_from_its_start_to_its_last_change() {
     let run = |status: &str, conclusion: Option<&str>, updated: &str| {
@@ -490,14 +492,21 @@ fn a_run_that_completed_and_judged_took_from_its_start_to_its_last_change() {
             "run_started_at": "2026-11-26T12:00:00Z", "updated_at": updated,
         }))
         .expect("a run")
-        .took
     };
-    assert_eq!(run("completed", Some("success"), "2026-11-26T12:03:20Z"), Some(200));
-    assert_eq!(run("completed", Some("failure"), "2026-11-26T12:00:41Z"), Some(41));
-    assert_eq!(run("in_progress", None, "2026-11-26T12:03:20Z"), None);
-    assert_eq!(run("completed", Some("cancelled"), "2026-11-26T12:03:20Z"), None);
-    assert_eq!(run("completed", Some("success"), "2026-11-26 12:03:20"), None);
-    assert_eq!(run("completed", Some("success"), "2026-11-26T11:59:00Z"), None);
+    let took = |status, conclusion, updated| run(status, conclusion, updated).took;
+    assert_eq!(took("completed", Some("success"), "2026-11-26T12:03:20Z"), Some(200));
+    assert_eq!(took("completed", Some("failure"), "2026-11-26T12:00:41Z"), Some(41));
+    assert_eq!(took("in_progress", None, "2026-11-26T12:03:20Z"), None);
+    assert_eq!(took("completed", Some("cancelled"), "2026-11-26T12:03:20Z"), None);
+    assert_eq!(took("completed", Some("success"), "2026-11-26 12:03:20"), None);
+    assert_eq!(took("completed", Some("success"), "2026-11-26T11:59:00Z"), None);
+    let cancelled = |status, conclusion, updated| run(status, conclusion, updated).cancelled_after;
+    assert_eq!(
+        cancelled("completed", Some("cancelled"), "2026-11-26T12:03:20Z"),
+        Some(200)
+    );
+    assert_eq!(cancelled("completed", Some("success"), "2026-11-26T12:03:20Z"), None);
+    assert_eq!(cancelled("in_progress", None, "2026-11-26T12:03:20Z"), None);
 }
 
 // A job GitHub lists as `in_progress` that also gives a conclusion and the time it completed at has ended, by that
@@ -965,6 +974,7 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         conclusion: None,
         url: "https://github.com/o/r/actions/runs/11".to_string(),
         took: None,
+        cancelled_after: None,
         created: 1_795_661_998_000,
         attempt: Some(1),
     };

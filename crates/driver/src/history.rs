@@ -17,6 +17,7 @@
 //! history.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use decide::run::Failure;
 use decide::{CellId, RunId};
@@ -2595,6 +2596,9 @@ pub struct Lines {
     /// For the engine's own rounds: the merged checks of the project by machine, which the check before a merge judges
     /// the tests' times in by ([`crate::timed::slower`]).
     pub suites: Suites,
+    /// For the engine's own rounds: how long each full workflow usually takes by the project's merged checks
+    /// ([`crate::timed::History::workflow_times`]), which the check before a merge estimates by a workflow it cancelled.
+    pub workflow_times: Arc<BTreeMap<String, u64>>,
     /// For the engine's own rounds: what the readings on the heads of main say of each test and each named check of the
     /// project, which the check before a merge reads before it runs anything on main ([`crate::red_main::Known`]).
     pub on_main: Vec<crate::red_main::Known>,
@@ -2640,6 +2644,7 @@ impl Lines {
             test_time: None,
             act_time: None,
             suites: Suites::default(),
+            workflow_times: Arc::default(),
             on_main: Vec::new(),
             built_on: None,
         }

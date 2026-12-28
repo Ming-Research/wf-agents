@@ -83,6 +83,7 @@ pub(crate) struct Stop {
     test_time: Option<f64>,
     /// The merged checks of the work's project by machine, which the check before a merge judges what its tests took by.
     suites: Suites,
+    workflow_times: Arc<BTreeMap<String, u64>>,
     /// The median of each test's times in the project's earlier fast runs, in milliseconds, by its name; empty where
     /// none was given.
     fast_medians: Arc<BTreeMap<String, f64>>,
@@ -279,6 +280,7 @@ impl Stop {
             hosting: None,
             test_time: None,
             suites: Suites::default(),
+            workflow_times: Arc::default(),
             fast_medians: Arc::default(),
             fast_usual: Arc::default(),
             queue_lines: Arc::default(),
@@ -324,6 +326,7 @@ impl Stop {
             check_round: self.check_round,
             test_time: self.test_time,
             suites: self.suites.clone(),
+            workflow_times: self.workflow_times.clone(),
             fast_medians: self.fast_medians.clone(),
             fast_usual: self.fast_usual.clone(),
             queue_lines: self.queue_lines.clone(),
@@ -512,6 +515,17 @@ impl Stop {
     pub(crate) fn suites(mut self, suites: Suites) -> Stop {
         self.suites = suites;
         self
+    }
+
+    /// The stop, which gives the host how long each workflow of the work's project usually takes, in milliseconds.
+    pub(crate) fn workflow_times(mut self, times: Arc<BTreeMap<String, u64>>) -> Stop {
+        self.workflow_times = times;
+        self
+    }
+
+    /// How long each workflow of the work's project usually takes, in milliseconds, by its file.
+    pub(crate) fn usual_workflow_times(&self) -> &BTreeMap<String, u64> {
+        &self.workflow_times
     }
 
     /// The merged checks of the work's project by machine.

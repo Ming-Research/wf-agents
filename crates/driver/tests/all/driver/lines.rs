@@ -111,6 +111,7 @@ fn merge(work: u64, tests: &[u64]) -> Merge {
         work: WorkNumber(work),
         time: Some(work::Time(work)),
         jobs: BTreeMap::new(),
+        workflows: BTreeMap::new(),
         tests: (tests.iter().enumerate())
             .map(|(n, millis)| (work::timed::NamedTest::of("unit", &format!("t{n}")), *millis))
             .collect(),

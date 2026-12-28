@@ -25,6 +25,7 @@ fn check(work: u64, rows: &[(&str, Option<&str>, u64)]) -> Merge {
         work: WorkNumber(work),
         time: None,
         jobs: BTreeMap::new(),
+        workflows: BTreeMap::new(),
         tests,
         machines,
     }

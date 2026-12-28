@@ -1159,11 +1159,13 @@ fn run(run: &Value) -> Option<Run> {
     }
     let completed = status == "completed";
     let conclusion = run["conclusion"].as_str().filter(|_| completed);
-    let took = match completed && conclusion != Some("cancelled") {
-        true => (run["run_started_at"].as_str())
-            .zip(run["updated_at"].as_str())
-            .and_then(|(from, to)| seconds_between(from, to)),
-        false => None,
+    let lasted = (run["run_started_at"].as_str())
+        .zip(run["updated_at"].as_str())
+        .and_then(|(from, to)| seconds_between(from, to))
+        .filter(|_| completed);
+    let (took, cancelled_after) = match conclusion {
+        Some("cancelled") => (None, lasted),
+        _ => (lasted, None),
     };
     Some(Run {
         id: run["id"].as_u64()?,
@@ -1173,6 +1175,7 @@ fn run(run: &Value) -> Option<Run> {
         conclusion: conclusion.map(str::to_string),
         url: run["html_url"].as_str()?.to_string(),
         took,
+        cancelled_after,
         created: millis(run["created_at"].as_str()?)?,
         attempt: run["run_attempt"].as_u64(),
     })

@@ -1005,15 +1005,31 @@ impl<A: Api> GitHub<A> {
 }
 
 /// Whether the search ran each full workflow that failed the last commit (`red`) on the step's commit, and each other
-/// declared one took less on the last commit than the longest of those took on the step.
-fn rest_is_shorter(declared: &[String], red: &[String], last: &Verdict, before: &Verdict) -> bool {
+/// declared one takes less than the longest of those took on the step: what it took on the last commit, or, where it
+/// came to no result there, as one cancelled, the longer of what it usually takes (`usual`) and what a run of it had
+/// run there. One with neither a result nor a usual time is not known to be shorter.
+fn rest_is_shorter(
+    declared: &[String],
+    red: &[String],
+    last: &Verdict,
+    before: &Verdict,
+    usual: &BTreeMap<String, u64>,
+) -> bool {
+    let takes = |workflow: &String| {
+        last.took.get(workflow).copied().or_else(|| {
+            let usual = *usual.get(workflow)?;
+            (last.ran_at_least.get(workflow).copied().into_iter())
+                .chain([usual])
+                .max()
+        })
+    };
     // What the step took and not what the last commit did, where a job that failed it may have been run again, so that
     // its time runs from the first attempt's start to the last's end.
     let longest = red.iter().filter_map(|workflow| before.took.get(workflow)).max();
     red.iter().all(|workflow| before.took.contains_key(workflow))
         && (declared.iter())
             .filter(|workflow| !red.contains(workflow))
-            .all(|workflow| (last.took.get(workflow)).is_some_and(|took| Some(took) < longest))
+            .all(|workflow| takes(workflow).is_some_and(|takes| Some(&takes) < longest))
 }
 
 impl<A: Api> Host for GitHub<A> {
@@ -1196,7 +1212,7 @@ impl<A: Api> Host for GitHub<A> {
 
     /// Where full workflows alone failed the lot's last commit, the search ran them whole on the commit before the first
     /// failing one, so the whole check of that commit needs only the others: it is judged as a lot's last commit is,
-    /// reading the search's runs, where each of the others took less on the lot's last commit than the longest of those
+    /// reading the search's runs, where each of the others takes less ([`rest_is_shorter`]) than the longest of those
     /// that failed it took on the step, which is about what checking the works again would take. Where only
     /// tests and checks run by name failed, no full workflow is known to have passed on the commit; and where the whole
     /// check failed, as by the time its tests took, nothing of it is left out: neither is judged here.
@@ -1217,7 +1233,8 @@ impl<A: Api> Host for GitHub<A> {
         let Ok(full) = self.full_role(given.ci.as_ref())? else {
             return Ok(Completion::Unrun);
         };
-        if !rest_is_shorter(&full.workflows, red, found.last, found.before) {
+        let usual = stop.usual_workflow_times();
+        if !rest_is_shorter(&full.workflows, red, found.last, found.before, usual) {
             return Ok(Completion::Unrun);
         }
         let (work, searched) = found.searched;

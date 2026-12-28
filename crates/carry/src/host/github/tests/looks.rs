@@ -181,6 +181,7 @@ fn took(seconds: Option<u64>) -> Run {
         conclusion: None,
         url: "https://github.example/actions/runs/1".to_string(),
         took: seconds,
+        cancelled_after: None,
         created: 0,
         attempt: Some(1),
     }
