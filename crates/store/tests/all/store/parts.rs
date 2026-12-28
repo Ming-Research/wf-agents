@@ -63,6 +63,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.pulls.iter().map(|e| e.at));
     places.extend(part.merges.iter().map(|e| e.at));
     places.extend(part.workflow_cancellations.in_order().map(|(_, e)| e.at));
+    places.extend(part.check_ci.in_order().map(|(_, entry)| entry.at));
     places.extend(part.lot_checks.iter().map(|e| e.at));
     places.extend(part.flows.iter().map(|e| e.at));
     places.extend(part.kept_time.iter().map(|e| e.at));
@@ -80,6 +81,15 @@ fn every_list() -> Work {
     let run = w.records.started[0].run;
     let call = w.records.halted[0].halt;
     let at = |w: &Work| w.tick();
+    w.keep_check_ci(work::CheckCi {
+        at: at(&w),
+        run,
+        round: 1,
+        operation: work::CheckCiOperation::Dispatch {
+            workflow: "ci.yml".to_string(),
+            call: "merge-check".to_string(),
+        },
+    });
     let asked = at(&w);
     w.records.push_questions(decide::Questioned {
         name: "way".to_string(),
@@ -626,6 +636,7 @@ fn put(made: &mut Work, part: Work) {
         pulls,
         merges,
         workflow_cancellations,
+        check_ci,
         lot_checks,
         waited,
         why_cancelled,
@@ -763,6 +774,9 @@ fn put(made: &mut Work, part: Work) {
     made.merges.extend(merges);
     for (key, entry) in workflow_cancellations.in_order() {
         made.workflow_cancellations.insert(key.clone(), entry.clone());
+    }
+    for (_, entry) in check_ci.in_order() {
+        made.keep_check_ci(entry.clone());
     }
     made.lot_checks.extend(lot_checks);
     for (key, value) in waited.in_order() {

@@ -15,6 +15,7 @@ fn a_round_is_run_by_what_was_new_as_its_run_started_and_by_what_was_put_in_to_i
     let notes = w.person_writes("notes");
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "notes".into(),
         version: notes,
@@ -56,6 +57,7 @@ fn a_block_written_by_another_since_the_round_was_told_of_it_stands_at_a_later_v
     // Put in to the round, the version is one it was told of.
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run: review,
         block: "opinions".into(),
         version: opinion,

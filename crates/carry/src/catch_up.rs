@@ -440,7 +440,7 @@ mod tests {
                 crate::host::Asking::Round(RunId(1), 1),
                 work::Time(1_765_000_000_000),
                 &mut stop,
-                &|_| false,
+                &|_, _| false,
             ),
             &crate::acts::words().check,
             &mut gate,

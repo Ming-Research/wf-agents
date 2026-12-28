@@ -218,6 +218,7 @@ mod tests {
         r.push_started(started(1, "T2", "t2_words"));
         r.push_finished(finished(2, 1, "t2_words"));
         r.push_put_in(PutIn {
+            adopted_main: false,
             run: RunId(1),
             block: "t2_words".into(),
             version: Seq(2),

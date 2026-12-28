@@ -413,7 +413,7 @@ pub struct NewTest {
 static WHOLE: Part = Part::Whole;
 
 /// A workflow's run started before the turn of the works it is of: the workflow's file and the value in the run's name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EarlyRun {
     pub(crate) workflow: String,
     pub(crate) call: String,
@@ -628,7 +628,7 @@ pub(crate) async fn lot_verdict(
         .collect::<Result<Vec<_>, Failed>>()?;
     // The runs asked for on the earlier commits go out while the last commit is judged, and no more once it has been.
     let (judged_last, told) = watch::channel(false);
-    let beside = stop.following(told);
+    let beside = stop.beside(told);
     // Both futures are written where they are joined, and the second boxed: named first, each would be held twice, and
     // a round's future is large for the stack it is polled on.
     let (last, started) = tokio::join!(
@@ -641,13 +641,15 @@ pub(crate) async fn lot_verdict(
         },
         Box::pin(host.run_earlier(branch, &earlier, &settings, asking, &beside)),
     );
+    // A dispatch can reply after the tail's verdict and after the round was told to stop. Those runs still belong
+    // to the stopped check, even if GitHub has not listed them yet.
+    stop.take_ran(&beside);
+    if stop.was_told() {
+        return Ok(None);
+    }
     let mut last = match last {
         Ok(Some(last)) => last,
-        // With no verdict every one of them is the round's: one told to stop for a new list of its lot cancels them.
-        none => {
-            stop.take_ran(&beside);
-            return none.map(|_| None);
-        }
+        none => return none.map(|_| None),
     };
     // A step of the search asks for the runs of the workflows that failed the last commit, where only those did.
     let red = match (&last.failed, &last.part) {
@@ -655,11 +657,10 @@ pub(crate) async fn lot_verdict(
         _ => Vec::new(),
     };
     let (wanted, unwanted): (Vec<_>, Vec<_>) = (beside.ran().into_iter()).partition(|run| red.contains(&run.workflow));
-    // Only those kept are the round's: a cancel for a new list would wait for a cancelled one as for one not listed yet.
-    for run in &wanted {
-        stop.note_run(&run.workflow, &run.call);
+    cancel_earlier(host, branch, &unwanted, stop).await;
+    if stop.was_told() {
+        return Ok(None);
     }
-    cancel_earlier(host, branch, &unwanted).await;
     if last.failed.is_none() && started.pushed {
         // No search judges these commits, so nothing else deletes the branches they were pushed to.
         for place in 0..earlier.len() {
@@ -673,7 +674,7 @@ pub(crate) async fn lot_verdict(
         stop.note_failed_whole();
     }
     if last.failed.is_none() {
-        return Ok(Some(LotVerdict {
+        return Ok((!stop.was_told()).then_some(LotVerdict {
             last,
             red: None,
             steps: 0,
@@ -804,8 +805,8 @@ pub(crate) async fn lot_verdict(
         }
         search.judged_late(late);
         if let Some(judged) = search.judged(&came).and_then(|at| held.remove(&at)) {
-            cancel_earlier(host, branch, &wanted).await;
-            return Ok(Some(LotVerdict {
+            cancel_earlier(host, branch, &wanted, stop).await;
+            return Ok((!stop.was_told()).then_some(LotVerdict {
                 last: judged,
                 red: None,
                 steps: search.steps(),
@@ -814,11 +815,11 @@ pub(crate) async fn lot_verdict(
         }
     }
     // A step the search stopped before it found its run leaves that run to be cancelled here.
-    cancel_earlier(host, branch, &wanted).await;
+    cancel_earlier(host, branch, &wanted, stop).await;
     let at = search.found();
     // default: the place found is the last, or one judged failing, each of which `failing` holds.
     let red = failing.remove(&at).unwrap_or_default();
-    Ok(Some(LotVerdict {
+    Ok((!stop.was_told()).then_some(LotVerdict {
         last,
         red: Some((at, red)),
         steps: search.steps(),
@@ -828,17 +829,33 @@ pub(crate) async fn lot_verdict(
 
 /// Cancels those of these runs, asked for on a lot's earlier commits, that have not ended and that GitHub lists, at one
 /// look each: the verdict waits for none of them.
-async fn cancel_earlier(host: &impl Host, branch: &Branch<'_>, runs: &[EarlyRun]) {
+async fn cancel_earlier(host: &impl Host, branch: &Branch<'_>, runs: &[EarlyRun], stop: &Stop) {
     if runs.is_empty() {
         return;
     }
-    if let Err(why) = host.cancel_ahead(runs, false, &Stop::never()).await {
+    if let Err(why) = host.cancel_ahead(runs, false, stop).await {
         engine_log::say!(
             "a run on an earlier commit of {}'s lot was not cancelled: {}",
             branch.work,
             why.why
         );
     }
+}
+
+/// Cancels the workflows the stop tracked. Look once for those GitHub already listed, before waiting for late ones.
+pub(crate) async fn cancel_tracked(host: &impl Host, stop: &Stop) -> Result<(), Failed> {
+    let (awaited, listed): (Vec<_>, Vec<_>) = stop.ran().into_iter().partition(|run| stop.awaits_listing(run));
+    let mut failed = None;
+    let cleanup = stop.cleanup();
+    for (runs, just_asked) in [(listed, false), (awaited, true)] {
+        if !runs.is_empty()
+            && let Err(why) = host.cancel_ahead(&runs, just_asked, &cleanup).await
+        {
+            failed.get_or_insert(why);
+        }
+    }
+    // default: no failed cancellation request means every request was accepted or unnecessary.
+    failed.map_or(Ok(()), Err)
 }
 
 /// Where the project's repository is hosted. A failure of the host itself (it cannot be reached, it refuses, it does

@@ -337,11 +337,13 @@ struct Inner<H> {
 /// What a round's stop looks at, as it is told, in what the work says then.
 struct Watched {
     /// The list of the lot the work was in as the round began.
-    list: Option<Vec<WorkNumber>>,
+    list: Option<decide::Seq>,
     /// The round's stop's word for whether the runs of a check before a turn are kept ([`Stop::keeper`]).
     keeps: Arc<AtomicBool>,
-    /// Set where the list of the lot names other works as the round is told to stop.
-    relisted: Arc<AtomicBool>,
+    /// Whether a stop reached the carrier before it handed in.
+    stopping: bool,
+    /// Whether a stop replaced this check's lot.
+    relisted: bool,
 }
 
 /// Whether the run of the check before the work's turn is to be followed by the work's check.
@@ -351,11 +353,21 @@ fn follows(round: &Round) -> bool {
     open.ok().flatten().is_some()
 }
 
-/// The list of the lot the work is in, as its records say it.
-fn lot_listed(round: &Round) -> Option<Vec<WorkNumber>> {
-    // default: a list that cannot be read is no list, as for a work that is in none.
-    let listed = lot::list_of(&round.flow, &round.kept).ok().flatten();
-    listed.map(|(_, list)| list)
+/// The version of the list under which the lot checks together.
+fn lot_version(round: &Round) -> Option<decide::Seq> {
+    let (block, _) = driver::lot::block_of(&round.flow)?;
+    decide::latest_version(&round.kept.records, block, None)
+}
+
+fn check_was_relisted(round: &Round) -> bool {
+    let records = &round.kept.records;
+    let Some((block, _)) = driver::lot::block_of(&round.flow) else {
+        return false;
+    };
+    let Some(began) = records.rounds.iter().rev().find(|began| began.run == round.run) else {
+        return false;
+    };
+    decide::latest_version(records, block, Some(began.at)) != lot_version(round)
 }
 
 /// What came of an act: what it hands in, with what the engine asks the owner beside it, what it observed beyond the
@@ -616,11 +628,14 @@ impl<H: Host> Rounds for Acts<H> {
             .known_on_main(round.lines.on_main.clone())
             .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
-        let relisted = Arc::new(AtomicBool::new(false));
+        if round.cell.act.as_deref() == Some("check") {
+            stop = stop.check_ci(round.run, round.number, &round.kept);
+        }
         let watched = Watched {
-            list: lot_listed(&round),
+            list: lot_version(&round),
             keeps: stop.keeper(),
-            relisted: relisted.clone(),
+            stopping: false,
+            relisted: false,
         };
         self.inner.watched().insert(key, watched);
         let inner = self.inner.clone();
@@ -632,21 +647,28 @@ impl<H: Host> Rounds for Acts<H> {
                 Some((limit, act)) => within(inner.act(&round, &teller, &mut stop), &clock, limit, &act).await,
                 None => inner.act(&round, &teller, &mut stop).await,
             };
-            inner.watched().remove(&key);
             match done {
                 Ok(Done::HandsIn(mut came)) => {
                     // The time the round waited for the other works of its lot and for the repository is kept with its
                     // end, so that the history of its cell takes the round's time without it.
                     let waited = clock.waited_ms();
                     came.waited = (waited > 0).then_some(waited);
-                    if let Some(reply) = inner.held.take(key) {
-                        reply.ended(*came, Spent::NOTHING);
-                    }
+                    inner
+                        .finish_round(&round, &teller, &stop, || {
+                            if let Some(reply) = inner.held.take(key) {
+                                reply.ended(*came, Spent::NOTHING);
+                            }
+                        })
+                        .await;
                 }
                 Ok(Done::Stopped) => {
-                    if let Some(reply) = inner.held.take(key) {
-                        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
-                    }
+                    inner
+                        .finish_round(&round, &teller, &stop, || {
+                            if let Some(reply) = inner.held.take(key) {
+                                reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+                            }
+                        })
+                        .await;
                 }
                 Err(failed) => {
                     // The network to the act's own host is looked at, off the loop.
@@ -676,15 +698,17 @@ impl<H: Host> Rounds for Acts<H> {
                         },
                         None => failed,
                     };
-                    match inner.held.fail(key) {
-                        // An act of the engine's takes no cost and no tokens, failed or not.
-                        Some(Failing::Fail(reply)) => {
-                            let stopped = (failed.stopped_after).map(|limit| limit.as_millis() as u64);
-                            reply.act_failed(kind, hindrance, stopped, failed.why)
-                        }
-                        Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING),
-                        None => {}
-                    }
+                    inner
+                        .finish_round(&round, &teller, &stop, || match inner.held.fail(key) {
+                            // An act of the engine's takes no cost and no tokens, failed or not.
+                            Some(Failing::Fail(reply)) => {
+                                let stopped = (failed.stopped_after).map(|limit| limit.as_millis() as u64);
+                                reply.act_failed(kind, hindrance, stopped, failed.why)
+                            }
+                            Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING),
+                            None => {}
+                        })
+                        .await;
                 }
             }
         });
@@ -693,14 +717,30 @@ impl<H: Host> Rounds for Acts<H> {
     fn stop(&self, round: Round, reply: RoundReply) {
         prune(&self.inner.held, &round);
         let key = (round.work, round.run, round.number);
-        if let Some(watched) = self.inner.watched().get(&key) {
+        let mut watching = self.inner.watched();
+        if let Some(watched) = watching.get_mut(&key) {
             watched.keeps.store(follows(&round), Ordering::SeqCst);
-            watched
-                .relisted
-                .store(lot_listed(&round) != watched.list, Ordering::SeqCst);
+            watched.relisted |= round.cell.act.as_deref() == Some("check") && lot_version(&round) != watched.list;
+            if watched.stopping {
+                return;
+            }
+            watched.stopping = true;
         }
-        if let Some(reply) = self.inner.held.stop(key, reply) {
-            reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+        if let Some((reply, was_given)) = self.inner.held.stopped(key, reply) {
+            if !was_given && round.cell.act.as_deref() == Some("check") && check_was_relisted(&round) {
+                let inner = self.inner.clone();
+                let teller = reply.teller();
+                let stop = Stop::never()
+                    .hosting(reply.hosting())
+                    .check_ci(round.run, round.number, &round.kept);
+                tokio::spawn(async move {
+                    inner.cancel_whole(inner.host.as_ref(), &round, &stop).await;
+                    Inner::<H>::observe_cancellation(&round, &teller, &stop);
+                    reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+                });
+            } else {
+                reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+            }
         }
     }
 
@@ -796,7 +836,7 @@ impl<H: Host> Inner<H> {
 
     /// Cancels the runs the round asked for of the whole check of its lot, those it follows not among them.
     async fn cancel_whole(&self, host: &impl Host, round: &Round, stop: &Stop) {
-        if let Err(why) = host.cancel_ahead(&stop.ran(), true, &Stop::never()).await {
+        if let Err(why) = crate::host::cancel_tracked(host, stop).await {
             engine_log::say!(
                 "the runs of the lot {} was in were not cancelled: {}",
                 round.work,
@@ -805,10 +845,41 @@ impl<H: Host> Inner<H> {
         }
     }
 
-    /// Whether the round was told to stop for a list of its lot that names other works.
-    fn relisted(&self, round: &Round) -> bool {
+    /// Hands in while holding the same lock that records a stop. A replacement recorded before the reply keeps
+    /// the round under way until cleanup finishes, so the replacement check cannot begin while it is still cleaning up.
+    async fn finish_round(&self, round: &Round, teller: &Teller, stop: &Stop, hand_in: impl FnOnce()) {
         let key = (round.work, round.run, round.number);
-        (self.watched().get(&key)).is_some_and(|watched| watched.relisted.load(Ordering::SeqCst))
+        {
+            let mut watched = self.watched();
+            if !watched.get(&key).is_some_and(|watched| watched.relisted) {
+                watched.remove(&key);
+                Self::observe_cancellation(round, teller, stop);
+                hand_in();
+                return;
+            }
+        }
+        self.cancel_whole(self.host.as_ref(), round, stop).await;
+        Self::observe_cancellation(round, teller, stop);
+        let mut watched = self.watched();
+        watched.remove(&key);
+        if let Some(reply) = self.held.take(key) {
+            reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+        }
+    }
+
+    fn observe_cancellation(round: &Round, teller: &Teller, stop: &Stop) {
+        let problems = stop.cancellation_problems();
+        if !problems.is_empty() {
+            teller.work_observation(
+                format!("Could not cancel all workflows for {}", round.work),
+                format!(
+                    "Merge check run {}, round {}.\n{}",
+                    round.run.0,
+                    round.number,
+                    problems.join("\n")
+                ),
+            );
+        }
     }
 
     /// Does the cell's act, and gives what it hands in; or why it could not, with the kind of its cause where the act
@@ -944,7 +1015,7 @@ impl<H: Host> Inner<H> {
                 // block at that head runs the check no more. Whether the records the round was given already say it is
                 // what a conflict with it is judged by.
                 let main_at = main_at(&round.flow, &project.main);
-                let reads = |head: &str| {
+                let reads = |head: &str, fresh: bool| {
                     let Some((block, said)) = main_at(head) else {
                         return false;
                     };
@@ -952,7 +1023,12 @@ impl<H: Host> Inner<H> {
                     // default: a version that cannot be read is not known to say this, so it is written.
                     let kept = latest.and_then(|at| round.kept.content(&block, at).ok().flatten());
                     let new = kept.is_none_or(|kept| *kept != *said);
-                    teller.outside_wrote_for_round(block, said);
+                    teller.adopted_main(
+                        round.number,
+                        block,
+                        said,
+                        round.item.project.as_deref().filter(|_| fresh),
+                    );
                     new
                 };
                 stop.set_early(ahead::kept(round, words.ahead.as_ref())?);
@@ -987,10 +1063,6 @@ impl<H: Host> Inner<H> {
                         .await
                     }
                 };
-                if matches!(checked, Ok(None)) && self.relisted(round) {
-                    // The lot's list names other works, so that nothing reads the runs of its whole check.
-                    self.cancel_whole(&host, round, stop).await;
-                }
                 match checked {
                     Ok(Some(checked)) => {
                         // The read of the work's head works out merges, which runs the merge drivers the configuration
@@ -1558,7 +1630,7 @@ fn placed_in(placed: &git::OnMain, main: &str, words: &flow::agents::Place) -> S
 
 /// What the check tells the head of main it is checked against, as it reads it: whether the records the round was given
 /// say another head, or none.
-pub(crate) type ReadsMain<'a> = &'a (dyn Fn(&str) -> bool + Sync);
+pub(crate) type ReadsMain<'a> = &'a (dyn Fn(&str, bool) -> bool + Sync);
 
 /// What a look tells the head of main it judges against, as it reads it.
 pub(crate) type TellsMain<'a> = &'a (dyn Fn(&str) + Sync);
@@ -1657,17 +1729,17 @@ pub(crate) async fn check(
         git::configuration(project, place).await?;
         // A work of a lot is checked against the head of main its lot's rounds share, which the first of them to come
         // reads.
-        let main = match lot {
+        let (main, fresh) = match lot {
             Some(lot) => match lot.gather.read(|shared| shared.main.clone()) {
-                Some(main) => main,
+                Some(main) => (main, false),
                 None => {
                     let read = host.main().await?;
-                    lot.gather.set(|shared| shared.main.get_or_insert(read).clone())
+                    (lot.gather.set(|shared| shared.main.get_or_insert(read).clone()), true)
                 }
             },
-            None => host.main().await?,
+            None => (host.main().await?, true),
         };
-        let main_new = reads(&main);
+        let main_new = reads(&main, fresh);
         // The configuration is refused again after the host's read, a fetch on GitHub: what follows works out a merge,
         // which runs the merge drivers the configuration names, and another work's agent may have written it while the
         // host was read.
@@ -3043,7 +3115,7 @@ pub(crate) mod tests {
             host,
             &branch(&place),
             &Mutex::new(()),
-            (ROUND, AT, stop, &|_| false),
+            (ROUND, AT, stop, &|_, _| false),
             &words().check,
             &mut gate,
             None,
@@ -3087,7 +3159,7 @@ pub(crate) mod tests {
             host,
             &branch,
             &lock,
-            (ROUND, AT, &mut stop, &|_| false),
+            (ROUND, AT, &mut stop, &|_, _| false),
             &words.check,
             &mut gate,
             None,
@@ -3238,7 +3310,7 @@ pub(crate) mod tests {
             host,
             &branch(&place),
             &repository,
-            (ROUND, AT, &mut stop, &|_| false),
+            (ROUND, AT, &mut stop, &|_, _| false),
             &words().check,
             &mut gate,
             None,

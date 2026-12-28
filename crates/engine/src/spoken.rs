@@ -584,6 +584,7 @@ pub(crate) fn heard(
         }
         let at = work.tick();
         work.records.push_put_in(PutIn {
+            adopted_main: false,
             run,
             block,
             version,

@@ -587,6 +587,7 @@ impl World {
         let run = self.open(cell);
         let at = self.tick();
         self.records.push_put_in(PutIn {
+            adopted_main: false,
             run,
             block: block.into(),
             version,

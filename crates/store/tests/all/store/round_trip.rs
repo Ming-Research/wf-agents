@@ -1494,6 +1494,44 @@ fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_ver
 }
 
 #[test]
+fn a_merge_checks_workflow_operations_load_back_in_order() {
+    use work::CheckCiOperation::{Cancel, CancelReply, Dispatch, Listed};
+
+    let mut driver = Driver::saved();
+    driver.wrote("request", Outsider::Person, None);
+    let (run, _) = driver.under_way();
+    let round = driver.work.records.rounds_of(run).0;
+    let repository = "https://github.com/o/r.git";
+    for operation in [
+        Dispatch {
+            workflow: "ci.yml".into(),
+            call: "old-check".into(),
+        },
+        Listed {
+            workflow: "ci.yml".into(),
+            call: "old-check".into(),
+            ids: vec![42],
+        },
+        Cancel {
+            workflow: "ci.yml".into(),
+            call: "old-check".into(),
+            repository: repository.into(),
+            id: 42,
+            attempt: 2,
+        },
+        CancelReply {
+            repository: repository.into(),
+            id: 42,
+            attempt: 2,
+            error: None,
+        },
+    ] {
+        driver.on(Event::CheckCi { run, round, operation });
+    }
+    assert_eq!(driver.work.check_ci.len(), 4);
+}
+
+#[test]
 fn a_pushed_workflows_cancellation_intent_and_answer_load_back_once_each() {
     let mut d = Driver::saved();
     d.wrote("request", Outsider::Person, None);

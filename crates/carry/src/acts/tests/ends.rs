@@ -654,7 +654,9 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
     let mut said = Vec::new();
     while let Ok(message) = told.try_recv() {
         if let service::Message::Happened {
-            event: engine::Event::WroteForRound { run, block, content },
+            event: engine::Event::AdoptedMain {
+                run, block, content, ..
+            },
             ..
         } = message
         {
@@ -2595,7 +2597,8 @@ async fn met_a_conflict(main_kept: bool, head_kept: bool) -> Result<Done, Failed
     let mut wrote = Vec::new();
     while let Ok(message) = told.try_recv() {
         if let service::Message::Happened {
-            event: engine::Event::WroteForRound { block, content, .. },
+            event:
+                engine::Event::WroteForRound { block, content, .. } | engine::Event::AdoptedMain { block, content, .. },
             ..
         } = message
         {
@@ -2637,44 +2640,301 @@ async fn a_conflict_on_heads_the_records_both_say_fails_the_check() {
     assert!(came.writes.iter().any(|w| w.content.contains("farewell.txt")));
 }
 
-/// Gives the round of the check of the work, which waits in its lot for the work before it, and stops it, the list of
-/// its lot saying `then`: the runs the host was asked to cancel.
-async fn stopped_with_list(then: &str) -> Vec<Vec<String>> {
+/// Stops a check after its dispatch or after its verdict, before the round hands in.
+async fn stopped_with_list(then: Option<&str>, after_verdict: bool, unconfirmed: Option<&str>) -> Vec<Vec<String>> {
+    stop_check(then, after_verdict, unconfirmed, false).await
+}
+
+async fn stop_check(
+    then: Option<&str>,
+    after_verdict: bool,
+    unconfirmed: Option<&str>,
+    restarted: bool,
+) -> Vec<Vec<String>> {
     let repo = Repo::new("true");
     started(&repo).await;
     let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-    let acts = acts(&repo, Fake::new(&main));
+    let host = Fake::new(&main).noting_runs();
+    let host = match unconfirmed {
+        Some(why) => host.cancellation_unconfirmed(why),
+        None => host,
+    };
+    let host = if after_verdict {
+        host.judges(Ok(Some(Verdict::default())))
+    } else {
+        host.taking_whole(10_000)
+    };
+    let acts = acts(&repo, host);
     let mut kept = Work::default();
-    write_outside(&mut kept, "lot", "Checked and merged together, in this order: W2, W1.");
+    write_outside(&mut kept, "lot", "Checked and merged together, in this order: W1.");
     let mut round = checking(item("Greet the user"), kept);
     let flow = Arc::new(acts_flow_with_lists());
     let check = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some("check"));
     round.cell = check.expect("the flow has a check").clone();
     round.flow = flow.clone();
     let mut later = round.clone();
-    write_outside(Arc::make_mut(&mut later.kept), "lot", then);
+    if let Some(then) = then {
+        write_outside(Arc::make_mut(&mut later.kept), "lot", then);
+    }
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
     acts.give(round, RoundReply::new(WORK, RunId(4), to.clone()));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        if after_verdict {
+            loop {
+                let message = told.recv().await.expect("the check publishes its verdict");
+                if matches!(
+                    message,
+                    service::Message::Happened {
+                        event: engine::Event::LotChecked { .. },
+                        ..
+                    }
+                ) {
+                    return;
+                }
+            }
+        }
+        while !acts
+            .inner
+            .host
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::Verdict(_)))
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the old check has asked for a workflow");
+    let acts = if restarted {
+        let call = acts
+            .inner
+            .host
+            .asked()
+            .into_iter()
+            .find_map(|asked| match asked {
+                Asked::Verdict(commit) => Some(commit),
+                _ => None,
+            })
+            .expect("the old check dispatched a workflow");
+        let kept = Arc::make_mut(&mut later.kept);
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            at,
+            run: later.run,
+            round: later.number,
+            operation: work::CheckCiOperation::Listed {
+                workflow: "proof.yml".to_string(),
+                call,
+                ids: vec![1000],
+            },
+        });
+        Acts::new(
+            acts.inner.host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            super::words(),
+        )
+        .declared_by(designed())
+    } else {
+        acts
+    };
     acts.stop(later, RoundReply::new(WORK, RunId(4), to));
+    let mut observations = Vec::new();
     loop {
         let message = told.recv().await.expect("the round ends");
-        if let service::Message::Happened {
-            event: engine::Event::Returned { .. } | engine::Event::Failed { .. },
-            ..
-        } = message
-        {
-            break;
+        match message {
+            service::Message::Happened {
+                work,
+                event: engine::Event::Returned { run, came, .. },
+            } => {
+                assert_eq!((work, run), (WORK, RunId(4)));
+                assert!(came.writes.is_empty(), "a replaced check returns no verdict");
+                break;
+            }
+            service::Message::WorkObservation { work, title, text } => observations.push((work, title, text)),
+            service::Message::Happened {
+                event: engine::Event::Failed { why, .. },
+                ..
+            } => {
+                panic!("the check failed: {why}");
+            }
+            _ => {}
         }
     }
-    acts.inner.host.cancelled_ahead()
+    let cancelled = acts.inner.host.cancelled_ahead();
+    if let Some(why) = unconfirmed {
+        let [calls] = cancelled.as_slice() else {
+            panic!("expected one cancellation request, got {cancelled:?}");
+        };
+        let [call] = calls.as_slice() else {
+            panic!("expected one workflow call, got {calls:?}");
+        };
+        assert_eq!(
+            observations,
+            [(
+                WORK,
+                format!("Could not cancel all workflows for {WORK}"),
+                format!("Merge check run 4, round 2.\nproof.yml ({call}): {why}"),
+            )],
+            "the observation arrives before the stopped round returns"
+        );
+    } else {
+        assert!(observations.is_empty(), "{observations:?}");
+    }
+    cancelled
+}
+
+#[tokio::test]
+async fn a_relisted_check_recovers_cleanup_when_the_carrier_restarts() {
+    let cancelled = stop_check(
+        Some("Checked and merged together, in this order: W1."),
+        false,
+        None,
+        true,
+    )
+    .await;
+    assert_eq!(cancelled.iter().flatten().count(), 1);
+}
+
+#[tokio::test]
+async fn a_restarted_check_reports_an_unanswered_cancellation_before_returning() {
+    use crate::host::github::Api;
+    use crate::host::github::tests::{Hub, cancelled};
+    use work::CheckCiOperation::{Cancel, Listed};
+
+    let hub = Hub::new();
+    let github = hub.github();
+    let main = hub.main_on_github();
+    let workflow = "ci.yml";
+    let call = "stopped-check";
+    let id = 1000;
+    let attempt = 2;
+    github.attempt_of(workflow, 0, Some(attempt));
+    github.runs_go_on();
+    github.hold_cancels();
+    github
+        .dispatch(
+            workflow,
+            "main",
+            &[("commit".into(), main.clone()), ("call".into(), call.into())],
+        )
+        .await
+        .expect("the original dispatch is accepted");
+    github
+        .cancel(id)
+        .await
+        .expect("GitHub answers the original cancellation");
+    assert_eq!(github.going_on(&main), [id]);
+
+    let list = "Checked and merged together, in this order: W1.";
+    let mut kept = Work::default();
+    write_outside(&mut kept, "lot", list);
+    let mut round = checking(item("Greet the user"), kept);
+    round.flow = Arc::new(acts_flow_with_lists());
+    round.cell = round
+        .flow
+        .cells
+        .iter()
+        .find(|cell| cell.act.as_deref() == Some("check"))
+        .expect("the flow has a check")
+        .clone();
+    let kept = Arc::make_mut(&mut round.kept);
+    for operation in [
+        Listed {
+            workflow: workflow.into(),
+            call: call.into(),
+            ids: vec![id],
+        },
+        Cancel {
+            workflow: workflow.into(),
+            call: call.into(),
+            repository: github.repository().to_ascii_lowercase(),
+            id,
+            attempt,
+        },
+    ] {
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            at,
+            run: round.run,
+            round: round.number,
+            operation,
+        });
+    }
+    write_outside(kept, "lot", list);
+
+    let carrier = Acts::new(
+        hub.host.clone(),
+        hub.repo.project.clone(),
+        hub.repo.data.clone(),
+        TAG.into(),
+        super::words(),
+    );
+    let (to, mut messages) = tokio::sync::mpsc::unbounded_channel();
+    let run = round.run;
+    carrier.stop(round, RoundReply::new(WORK, run, to));
+    let (observation, returned) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        (
+            messages.recv().await.expect("the observation"),
+            messages.recv().await.expect("the stop reply"),
+        )
+    })
+    .await
+    .expect("cleanup reports the unanswered request and finishes");
+    let service::Message::WorkObservation { work, title, text } = observation else {
+        panic!("the observation must arrive before the stop reply");
+    };
+    assert_eq!(work, WORK);
+    assert_eq!(title, format!("Could not cancel all workflows for {WORK}"));
+    assert_eq!(
+        text,
+        format!(
+            "Merge check run {}, round 2.\n{workflow} ({call}, GitHub run {id}, attempt {attempt}): no reply to the cancellation request",
+            run.0
+        )
+    );
+    let service::Message::Happened {
+        work,
+        event: engine::Event::Returned { run: stopped, came, .. },
+    } = returned
+    else {
+        panic!("expected the stop reply");
+    };
+    assert_eq!((work, stopped), (WORK, run));
+    assert!(came.writes.is_empty());
+    assert_eq!(cancelled(&hub), [id], "recovery does not send another cancellation");
+    assert_eq!(github.going_on(&main), [id], "GitHub still shows the run active");
 }
 
 // A check told to stop for a list of its lot that names other works cancels the runs of the whole check it asked for;
 // told to stop on the same list, as by an engine that stops, it cancels none. Fails where either is the other way.
 #[tokio::test]
 async fn a_check_stopped_for_another_list_cancels_the_runs_of_its_whole_check() {
-    let relisted = stopped_with_list("Checked and merged together, in this order: W1.").await;
-    assert_eq!(relisted.len(), 1);
-    let same = stopped_with_list("Checked and merged together, in this order: W2, W1.").await;
+    let relisted = stopped_with_list(Some("Checked and merged together, in this order: W2, W1."), false, None).await;
+    assert_eq!(relisted.iter().flatten().count(), 1);
+    let same = stopped_with_list(None, false, None).await;
     assert_eq!(same, Vec::<Vec<String>>::new());
+}
+
+#[tokio::test]
+async fn a_relisted_check_cancels_its_runs_even_without_its_own_base_confirmation() {
+    let cancelled = stopped_with_list(Some("Checked and merged together, in this order: W1."), false, None).await;
+    assert_eq!(cancelled.iter().flatten().count(), 1);
+}
+
+#[tokio::test]
+async fn a_relisted_check_cancels_its_runs_after_the_verdict_before_it_hands_in() {
+    let cancelled = stopped_with_list(Some("Checked and merged together, in this order: W1."), true, None).await;
+    assert_eq!(cancelled.iter().flatten().count(), 1);
+}
+
+#[tokio::test]
+async fn a_relisted_check_reports_an_unconfirmed_cancellation_before_handing_in() {
+    stopped_with_list(
+        Some("Checked and merged together, in this order: W1."),
+        true,
+        Some("GitHub did not list the run, so cancellation could not be confirmed."),
+    )
+    .await;
 }

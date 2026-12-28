@@ -264,6 +264,130 @@ async fn a_check_told_to_stop_while_its_full_runs_go_on_gives_no_verdict_and_ask
     assert!(!(hub.github().asked().iter()).any(|asked| matches!(asked, Asked::Cancel(_))));
 }
 
+async fn stopped_dispatch() -> (Hub, Stop, String) {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let (asked, release) = hub.github().hold_dispatch_on(&head);
+    let held: Held<u8, ()> = Held::new();
+    let mut stop = held.hold(1, ()).expect("held");
+    let place = hub.place();
+    let on_branch = branch(&place);
+    let main = hub.main_on_github();
+    let repository = Mutex::new(());
+    let stopping = async {
+        asked.await.expect("the dispatch began");
+        held.stop(1, ());
+        release.send(()).expect("the dispatch still takes its reply");
+    };
+    let (verdict, ()) = tokio::join!(
+        hub.host
+            .verdict_at(&on_branch, &head, &main, hub.round(), &repository, &mut stop),
+        stopping,
+    );
+    assert!(verdict.expect("no failure").is_none());
+    (hub, stop, head)
+}
+
+#[tokio::test]
+async fn a_dispatch_that_replies_after_the_check_stops_can_still_be_cancelled() {
+    let (hub, stop, head) = stopped_dispatch().await;
+    let runs = stop.ran();
+    assert_eq!(runs.len(), 1);
+    let going = hub.github().going_on(&head);
+    assert_eq!(going.len(), 1);
+    crate::host::cancel_tracked(&hub.host, &stop).await.expect("cancelled");
+    assert!(hub.github().going_on(&head).is_empty());
+}
+
+#[tokio::test]
+async fn stop_cleanup_does_not_repeat_an_accepted_cancellation_that_still_looks_active() {
+    let (hub, stop, head) = stopped_dispatch().await;
+    let cleanup = Stop::never();
+    cleanup.take_ran(&stop);
+    let going = hub.github().going_on(&head);
+    assert_eq!(going.len(), 1);
+    hub.github().hold_cancels();
+    hub.host
+        .cancel_ahead(&cleanup.ran(), true, &cleanup)
+        .await
+        .expect("the first cancellation is accepted");
+    assert_eq!(hub.github().going_on(&head), going, "GitHub still lists it as going");
+    crate::host::cancel_tracked(&hub.host, &cleanup)
+        .await
+        .expect("the accepted request stands");
+    let cancelled: Vec<_> = hub
+        .github()
+        .asked()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::Cancel(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cancelled, going);
+}
+
+#[tokio::test]
+async fn stop_cleanup_clears_the_lookup_fault_when_it_cancels_the_workflow() {
+    let (hub, stop, head) = stopped_dispatch().await;
+    let cleanup = Stop::never();
+    cleanup.take_ran(&stop);
+    hub.github()
+        .refuse_runs_once("ci.yml", "HTTP 503: GitHub is unavailable");
+    hub.host
+        .cancel_ahead(&cleanup.ran(), false, &cleanup)
+        .await
+        .expect_err("the first read fails");
+    assert_eq!(cleanup.cancellation_problems().len(), 1);
+    crate::host::cancel_tracked(&hub.host, &cleanup)
+        .await
+        .expect("the next read finds and cancels the workflow");
+    assert!(hub.github().going_on(&head).is_empty());
+    assert!(cleanup.cancellation_problems().is_empty());
+}
+
+#[tokio::test]
+async fn cancelling_a_check_does_not_wait_for_a_listed_run_already_cancelled() {
+    let hub = Hub::new()
+        .with(two_full)
+        .with(|config| config.start = Duration::from_secs(60));
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let held: Held<u8, ()> = Held::new();
+    let mut stop = held.hold(1, ()).expect("held");
+    let place = hub.place();
+    let on_branch = branch(&place);
+    let main = hub.main_on_github();
+    let repository = Mutex::new(());
+    let stopping = async {
+        asked_for(&hub, 2).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        held.stop(1, ());
+    };
+    let (verdict, ()) = tokio::join!(
+        hub.host
+            .verdict_at(&on_branch, &head, &main, hub.round(), &repository, &mut stop),
+        stopping,
+    );
+    assert!(verdict.expect("no failure").is_none());
+    let runs = stop.ran();
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|run| !stop.awaits_listing(run)));
+    hub.host
+        .cancel_ahead(&runs[..1], false, &Stop::never())
+        .await
+        .expect("the first run was cancelled earlier");
+    assert_eq!(hub.github().going_on(&head).len(), 1);
+    tokio::time::timeout(Duration::from_secs(2), crate::host::cancel_tracked(&hub.host, &stop))
+        .await
+        .expect("the listed run has already ended")
+        .expect("the other run is cancelled");
+    assert!(hub.github().going_on(&head).is_empty());
+}
+
 // The engine stopped while the full workflows ran, and one of the runs ended before it started again while the other went
 // on: the check, given again as the same round, asks for no other run, waits for the one that goes on, and reads both.
 // Reference: decision `the-check-before-the-merge-is-the-full-workflows-once` (each workflow once) and principle
@@ -449,8 +573,8 @@ async fn another_run_of_the_check_and_a_round_whose_earlier_runs_were_cancelled_
 }
 
 // The check told to stop while one full run has ended and the other goes on ends with no verdict, asks for no other run
-// and cancels none. Reference: acceptance 6. It differs from the test with both runs going on in that one of the two
-// waits has ended when the stop is told.
+// and cancels none. If the caller then cancels the obsolete runs, it asks only for the one still running and reports
+// an unknown reply. It differs from the test with both runs going on in that one wait has ended when the stop is told.
 #[tokio::test]
 async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on_gives_no_verdict() {
     let hub = Hub::new().with(two_full);
@@ -475,6 +599,29 @@ async fn a_check_told_to_stop_while_one_full_run_has_ended_and_the_other_goes_on
     assert!(verdict.expect("no failure").is_none());
     assert_eq!(hub.dispatched().len(), 2);
     assert!(!(hub.github().asked().iter()).any(|asked| matches!(asked, Asked::Cancel(_))));
+    let going = hub.github().going_on(&head);
+    assert_eq!(going.len(), 1);
+    hub.github().lose_cancel_reply();
+    let failed = crate::host::cancel_tracked(&hub.host, &stop)
+        .await
+        .expect_err("GitHub did not confirm the cancellation");
+    assert!(failed.why.contains("503"), "{failed:?}");
+    crate::host::cancel_tracked(&hub.host, &stop)
+        .await
+        .expect("another cleanup leaves the unconfirmed request alone");
+    let problems = stop.cancellation_problems();
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains(&format!("GitHub run {}", going[0])));
+    let cancelled: Vec<_> = hub
+        .github()
+        .asked()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::Cancel(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cancelled, going);
 }
 
 // The check told to stop while one full workflow was refused and the other's run goes on ends with no verdict: the stop

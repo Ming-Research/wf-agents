@@ -9,7 +9,7 @@ use super::again::two_full;
 use super::lots::{assert_manifest_inputs, counted, dispatches, entries_for, under_way, with_manifest};
 use super::*;
 use crate::acts::answering::Answering;
-use crate::host::{Host, LotVerdict, Part};
+use crate::host::{LotVerdict, Part};
 
 /// The full workflow the project asks for on the earlier commits.
 const PROOF: &str = "slow.yml";
@@ -244,6 +244,92 @@ async fn a_verdict_that_comes_during_the_early_start_ends_it() {
     assert_eq!(going(&hub, &commits[..1]), Vec::<u64>::new());
 }
 
+#[tokio::test]
+async fn a_stop_after_the_tail_pass_preserves_the_late_prefix_dispatch_for_cancellation() {
+    let hub = Hub::new()
+        .with(proof_early)
+        .with(|config| config.start = Duration::from_secs(5));
+    let prefix = hub.committed().await;
+    let tail = commit(&hub.place().dir, "tail.txt", "Tail.\n");
+    hub.green(&prefix);
+    hub.green(&tail);
+    hub.github().goes_on_from(PROOF, &prefix, 0);
+    hub.github().goes_on_from(PROOF, &tail, 0);
+    let (asked, release) = hub.github().hold_dispatch_on(&prefix);
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let (to, mut messages) = tokio::sync::mpsc::unbounded_channel();
+    let run = decide::RunId(1);
+    let mut kept = work::Work::default();
+    let mut stop = Stop::told_by(told)
+        .hosting(service::RoundReply::new(WORK, run, to).hosting())
+        .check_ci(run, 1, &kept);
+    let commits = [prefix, tail];
+    let stopping = async {
+        asked.await.expect("the prefix dispatch began");
+        under_way(&hub, &[&commits[1]]).await;
+        hub.github().finish_commit(&commits[1]);
+        while hub.checks().len() > 1 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        hub.github().hide_later_runs();
+        tell.send(true).expect("the round listens");
+        release.send(()).expect("the prefix dispatch still waits");
+    };
+    let (verdict, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        let checking = async { tokio::join!(judged(&hub, &commits, hub.round(), &mut stop), stopping) };
+        tokio::pin!(checking);
+        loop {
+            tokio::select! {
+                result = &mut checking => break result,
+                message = messages.recv() => {
+                    if let service::Message::HappenedAndKept {
+                        event: engine::Event::CheckCi { run, round, operation }, kept: reply, ..
+                    } = message.expect("the carrier keeps its workflow operations") {
+                        let at = kept.tick();
+                        kept.keep_check_ci(work::CheckCi { at, run, round, operation });
+                        reply.send(true).expect("the carrier waits for the store");
+                    }
+                }
+            }
+        }
+    })
+    .await
+    .expect("the stopped check ends");
+    assert!(verdict.is_none(), "the stopped lot cannot pass");
+    let going = hub.github().going_on(&commits[0]);
+    assert_eq!(going.len(), 1);
+    let recovered = Stop::never().check_ci(run, 1, &kept);
+    let looked = hub.github().looked().len();
+    let listing = async {
+        while hub.github().looked().len() == looked {
+            tokio::task::yield_now().await;
+        }
+        hub.github().lists_runs();
+    };
+    let (cancelled_run, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(crate::host::cancel_tracked(&hub.host, &recovered), listing)
+    })
+    .await
+    .expect("the late prefix run is found");
+    cancelled_run.expect("the prefix run is cancelled");
+    assert_eq!(cancelled(&hub), going);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_reports_a_dispatch_that_git_hub_never_lists() {
+    let hub = Hub::new().with(proof_early);
+    let stop = Stop::never();
+    stop.note_asked(PROOF, "unlisted-prefix");
+    let failed = crate::host::cancel_tracked(&hub.host, &stop)
+        .await
+        .expect_err("the cancellation could not be confirmed");
+    assert!(failed.why.contains("unlisted-prefix"), "{failed:?}");
+    assert!(failed.why.contains("cancellation could not be confirmed"), "{failed:?}");
+    assert_eq!(stop.cancellation_problems().len(), 1);
+    assert!(stop.cancellation_problems()[0].contains(PROOF));
+    assert!(stop.cancellation_problems()[0].contains("unlisted-prefix"));
+}
+
 // The last commit fails by another workflow than the named one: the early runs are of no use to the search and are
 // cancelled. Fails where they are left to run.
 #[tokio::test]
@@ -388,9 +474,7 @@ async fn a_new_list_during_the_search_waits_for_no_early_run_already_cancelled()
         .await
         .expect("the stop ends the round");
     assert!(found.is_none(), "{found:?}");
-    let ran = stop.ran();
-    let never = Stop::never();
-    let cancel = hub.host.cancel_ahead(&ran, true, &never);
+    let cancel = crate::host::cancel_tracked(&hub.host, &stop);
     tokio::time::timeout(Duration::from_secs(5), cancel)
         .await
         .expect("no run already cancelled is waited for")

@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use decide::{BlockId, End, Holder};
 use driver::changes::Refused;
-use driver::{Asked, NotMade, Unchangeable};
+use driver::{Asked, NewItem, NotMade, Unchangeable};
 use flow::{Compiled, Source, compile};
 use store::{DeclarationReading, OnRestart};
 
@@ -229,6 +229,115 @@ fn stopped(todos: &[Todo]) -> Vec<WorkNumber> {
         .filter(|todo| matches!(todo.effect, Effect::Stop { .. }))
         .map(|todo| todo.work)
         .collect()
+}
+
+#[test]
+fn a_new_main_stops_the_running_checks_without_giving_the_turn_to_the_next_lot() {
+    let mut h = H::with_slots(vec![lots_flow()], 3);
+    // This case checks the stop and restart effects directly. The harness need not read back every work after each event.
+    h.checking = false;
+    declare(&mut h, 2);
+    let (root, _) = h.add(H::root_new(PROJECT));
+    let [a, b, c] = ["first", "second", "waiting"].map(|title| {
+        h.add_let_on(NewItem {
+            under: vec![root],
+            ..new_item(title, &[], "lots")
+        })
+        .1
+    });
+    let todos = h.outside("main", "Main is at 1.");
+    assert_eq!(begun_sorted(&todos), [(a, "check"), (b, "check")]);
+    adopt_main(&mut h, a, "Main is at 1.");
+    adopt_main(&mut h, b, "Main is at 1.");
+    assert!(stopped(&h.outside("main", "Main is at 1.")).is_empty());
+    let runs = [a, b].map(|work| check_runs(&h, work)[0]);
+    let now = h.now();
+    h.dm().main_unreadable(now, PROJECT, "Host unreachable");
+    for (work, run) in [a, b].into_iter().zip(runs) {
+        let kept = h.d().work(work).expect("the work is held");
+        assert!(kept.work.records.run_open(run));
+        assert_eq!(kept.work.records.run_under_way(&"check".into()), Some(run));
+        assert_eq!(lists(&h, work), [listed(&[a, b])]);
+    }
+    assert!(stopped(&h.d().pending()).is_empty());
+
+    let todos = h.outside("main", "Main is at 2.");
+    let mut stops = stopped(&todos);
+    stops.sort();
+    assert_eq!(stops, [a, b]);
+    assert!(begun(&todos).is_empty());
+    assert!(stopped(&h.outside("main", "Main is at 2.")).is_empty());
+
+    let old = check_runs(&h, a)[0];
+    let spent = h.spent();
+    let late = h.on(
+        a,
+        Event::Returned {
+            run: old,
+            came: support::hands_in(&[("verdict", Some("yes"))]),
+            spent,
+        },
+    );
+    assert!(begun(&late).is_empty(), "an old pass cannot start the merge");
+    assert_eq!(begun_sorted(&h.stops(b)), [(a, "check"), (b, "check")]);
+    assert_eq!(lists(&h, a).last(), Some(&listed(&[a, b])));
+    assert_eq!(lists(&h, b).last(), Some(&listed(&[a, b])));
+    assert!(check_runs(&h, c).is_empty());
+}
+
+fn adopt_main(h: &mut H, work: WorkNumber, content: &str) -> Vec<Todo> {
+    let run = *check_runs(h, work).last().expect("the check has begun");
+    h.on(
+        work,
+        Event::AdoptedMain {
+            run,
+            round: 1,
+            block: "main".into(),
+            content: content.to_string(),
+        },
+    )
+}
+
+#[test]
+fn a_check_still_preparing_can_adopt_the_new_main_and_finish_in_its_original_run() {
+    let (mut h, added, _) = due(1, 1);
+    let work = added[0].1;
+    let original = check_runs(&h, work);
+    assert!(stopped(&h.outside("main", "Main is at 2.")).is_empty());
+    assert!(stopped(&adopt_main(&mut h, work, "Main is at 2.")).is_empty());
+    assert_eq!(check_runs(&h, work), original);
+    assert_eq!(lists(&h, work), [listed(&[work])]);
+    assert_eq!(begun(&checked(&mut h, work, "yes", None)), [(work, "land")]);
+}
+
+#[test]
+fn only_a_check_that_adopted_old_main_is_stopped() {
+    let (mut h, added, _) = due(1, 1);
+    let a = added[0].1;
+    assert!(stopped(&h.outside("main", "Main is at 2.")).is_empty());
+    let run = check_runs(&h, a)[0];
+    h.on(
+        a,
+        Event::WroteForRound {
+            run,
+            block: "main".into(),
+            content: "Main is at 2.".to_string(),
+        },
+    );
+    assert!(
+        stopped(&h.outside("main", "Main is at 3.")).is_empty(),
+        "being told a head is not adopting it"
+    );
+    assert!(stopped(&adopt_main(&mut h, a, "Main is at 1.")).contains(&a));
+    assert!(stopped(&h.outside("main", "Main is at 4.")).is_empty());
+    assert_eq!(begun(&h.stops(a)), [(a, "check")]);
+    assert!(stopped(&adopt_main(&mut h, a, "Main is at 4.")).is_empty());
+    assert!(stopped(&adopt_main(&mut h, a, "Main is at 4.")).is_empty());
+    let kept = h.d().work(a).expect("the work is held");
+    let run = *check_runs(&h, a).last().expect("the replacement check has begun");
+    assert_eq!(kept.work.records.put_in_of(run).len(), 1);
+    assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
+    assert!(stopped(&h.outside("main", "Main is at 5.")).is_empty());
 }
 
 /// The work that has the turn the work's next round waits for, where the engine holds that round back for it.

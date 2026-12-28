@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use decide::HaltId;
+use decide::{HaltId, RunId};
 use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::requests::FastUsual;
@@ -77,6 +77,7 @@ pub(crate) struct Stop {
     /// The way to say what the host found of the work; none where nobody listens.
     hosting: Option<Hosting>,
     workflow_call: Option<(HaltId, Arc<work::Work>)>,
+    check_round: Option<(RunId, usize)>,
     /// How long one test of the project's CI may run before it is stopped, in milliseconds, as the history of the
     /// project's merged checks says it; none where that history is too short.
     test_time: Option<f64>,
@@ -106,6 +107,8 @@ pub(crate) struct Stop {
     /// Those of `ran` that were asked for and no look has listed yet: a cancel of one waits for it to be listed, and a
     /// cancel of any other finds it listed already, or never will.
     awaited: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
+    /// Cancellation requests and answers shared by all the cleanup paths of this check.
+    cancellations: Arc<Mutex<CheckCancellations>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
@@ -132,6 +135,21 @@ pub(crate) struct Stop {
     clock: Clock,
     /// What the host says of what it read, which the verdict of a check says among its notes, each once.
     read_notes: Mutex<Vec<String>>,
+}
+
+#[derive(Default)]
+struct CheckCancellations {
+    rerun_attempts: BTreeMap<u64, u64>,
+    listed_runs: BTreeMap<crate::host::EarlyRun, Vec<u64>>,
+    requests: BTreeMap<(u64, u64), CheckCancellation>,
+    look_failures: BTreeMap<crate::host::EarlyRun, String>,
+    id_look_failures: BTreeMap<(crate::host::EarlyRun, u64), String>,
+}
+
+struct CheckCancellation {
+    run: crate::host::EarlyRun,
+    answer: Option<Result<(), crate::host::Failed>>,
+    ended: bool,
 }
 
 /// How long what is carried out has run, less the time it waited for the other works of its lot or for the project's
@@ -257,6 +275,7 @@ impl Stop {
             says: Arc::default(),
             speaker: 0,
             workflow_call: None,
+            check_round: None,
             hosting: None,
             test_time: None,
             suites: Suites::default(),
@@ -268,6 +287,7 @@ impl Stop {
             follows: Arc::default(),
             ran: Arc::default(),
             awaited: Arc::default(),
+            cancellations: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
@@ -301,6 +321,7 @@ impl Stop {
             speaker: place + 1,
             hosting: self.hosting.clone(),
             workflow_call: self.workflow_call.clone(),
+            check_round: self.check_round,
             test_time: self.test_time,
             suites: self.suites.clone(),
             fast_medians: self.fast_medians.clone(),
@@ -310,7 +331,8 @@ impl Stop {
             early: self.early.clone(),
             follows: self.follows.clone(),
             ran: Arc::default(),
-            awaited: Arc::default(),
+            awaited: self.awaited.clone(),
+            cancellations: self.cancellations.clone(),
             red_on_main: self.red_on_main.clone(),
             red_checks_on_main: self.red_checks_on_main.clone(),
             known_on_main: self.known_on_main.clone(),
@@ -325,12 +347,18 @@ impl Stop {
         }
     }
 
-    /// The stop of what a check's round does beside its own judging, such as following the run a check before the
-    /// work's turn asked for: as [`Stop::probe`], told also once `settled` says nothing reads the runs, saying nowhere,
-    /// and waiting only for runs already asked for. Whether it keeps them as the round is told to stop is what [`Stop::keeper`] says.
-    pub(crate) fn following(&self, settled: watch::Receiver<bool>) -> Stop {
+    /// The stop of a check's own work beside its verdict, told once `settled` says the verdict has arrived.
+    pub(crate) fn beside(&self, settled: watch::Receiver<bool>) -> Stop {
         let mut stop = self.probe(0, settled);
         stop.saying = None;
+        stop
+    }
+
+    /// Follows workflows belonging to a check before the work's turn, without taking ownership.
+    pub(crate) fn following(&self, settled: watch::Receiver<bool>) -> Stop {
+        let mut stop = self.beside(settled);
+        // Following another check must not change which dispatches of the whole check await listing.
+        stop.awaited = Arc::default();
         stop.found_only = true;
         stop
     }
@@ -588,7 +616,17 @@ impl Stop {
     /// Notes as this stop's the runs that `step`, a probe of it, noted.
     pub(crate) fn take_ran(&self, step: &Stop) {
         for run in step.ran() {
+            self.take_run(step, &run);
+        }
+    }
+
+    /// Takes a probe's run along with whether GitHub still has to list it.
+    pub(crate) fn take_run(&self, step: &Stop, run: &crate::host::EarlyRun) {
+        if step.awaits_listing(run) {
+            self.note_asked(&run.workflow, &run.call);
+        } else {
             self.note_run(&run.workflow, &run.call);
+            self.note_listed(&run.workflow, &run.call);
         }
     }
 
@@ -596,6 +634,205 @@ impl Stop {
     pub(crate) fn ran(&self) -> Vec<crate::host::EarlyRun> {
         // default: as in [`Stop::note_run`].
         self.ran.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Continues cancellation after a round is told to stop while sharing the requests and what GitHub listed.
+    pub(crate) fn cleanup(&self) -> Stop {
+        let mut cleanup = Stop::never();
+        cleanup.hosting = self.hosting.clone();
+        cleanup.check_round = self.check_round;
+        cleanup.cancellations = self.cancellations.clone();
+        cleanup.awaited = self.awaited.clone();
+        cleanup
+    }
+
+    /// Restores the workflow operations owned by this run, including attempts from its earlier rounds.
+    pub(crate) fn check_ci(mut self, run: RunId, round: usize, kept: &work::Work) -> Self {
+        use work::CheckCiOperation::*;
+        self.check_round = Some((run, round));
+        for entry in kept.check_ci_of(run) {
+            match &entry.operation {
+                Dispatch { workflow, call } => self.note_asked(workflow, call),
+                Listed { workflow, call, ids } => {
+                    self.note_run(workflow, call);
+                    self.note_listed(workflow, call);
+                    self.note_run_ids(workflow, call, ids.clone());
+                }
+                DispatchRefused { workflow, call } => self.forget_check_dispatch(workflow, call),
+                Rerun { id, attempt } => self.expect_rerun_attempt(*id, *attempt),
+                RerunRefused { id, attempt } => self.forget_rerun_attempt(*id, *attempt),
+                Cancel {
+                    workflow,
+                    call,
+                    id,
+                    attempt,
+                    ..
+                } => {
+                    self.begin_cancel(
+                        (*id, *attempt),
+                        &crate::host::EarlyRun {
+                            workflow: workflow.clone(),
+                            call: call.clone(),
+                        },
+                    );
+                }
+                CancelReply { id, attempt, error, .. } => {
+                    let answer = match error {
+                        Some(why) => Err(crate::host::Failed::passing(why.clone())),
+                        None => Ok(()),
+                    };
+                    self.finish_cancel((*id, *attempt), answer);
+                }
+            }
+        }
+        self
+    }
+
+    pub(crate) async fn keep_check_ci(&self, operation: work::CheckCiOperation) -> Result<(), crate::host::Failed> {
+        if let (Some((run, round)), Some(hosting)) = (self.check_round, &self.hosting)
+            && !self.found_only
+            && !hosting.keep_check_ci(run, round, operation).await
+        {
+            return Err(crate::host::Failed::passing(
+                "The engine could not keep the merge check's workflow operation.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn records_check_ci(&self) -> bool {
+        self.check_round.is_some() && !self.found_only
+    }
+
+    pub(crate) fn forget_check_dispatch(&self, workflow: &str, call: &str) {
+        // default: as in [`Stop::note_run`].
+        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
+        ran.retain(|run| run.workflow != workflow || run.call != call);
+        self.note_listed(workflow, call);
+    }
+
+    fn cancellations(&self) -> MutexGuard<'_, CheckCancellations> {
+        // default: each write replaces one request or inserts one problem, so a poisoned lock retains its entries.
+        self.cancellations.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Shares the attempt the host is following with cleanup if the run is listed without its attempt.
+    pub(crate) fn expect_rerun_attempt(&self, run: u64, attempt: u64) {
+        self.cancellations().rerun_attempts.insert(run, attempt);
+    }
+
+    pub(crate) fn expected_rerun_attempt(&self, run: u64) -> Option<u64> {
+        self.cancellations().rerun_attempts.get(&run).copied()
+    }
+
+    pub(crate) fn forget_rerun_attempt(&self, run: u64, attempt: u64) {
+        let mut kept = self.cancellations();
+        if kept.rerun_attempts.get(&run) == Some(&attempt) {
+            kept.rerun_attempts.remove(&run);
+        }
+    }
+
+    pub(crate) fn note_run_ids(&self, workflow: &str, call: &str, ids: Vec<u64>) {
+        if self.records_check_ci() {
+            let run = crate::host::EarlyRun {
+                workflow: workflow.to_string(),
+                call: call.to_string(),
+            };
+            self.cancellations().listed_runs.insert(run, ids);
+        }
+    }
+
+    pub(crate) fn listed_run_ids(&self, workflow: &str, call: &str) -> Vec<u64> {
+        let run = crate::host::EarlyRun {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+        };
+        // default: a workflow with no listing recorded has no known host ID.
+        self.cancellations().listed_runs.get(&run).cloned().unwrap_or_default()
+    }
+
+    /// Records a request before sending it. Only the first cleanup that sees a particular run may send it.
+    pub(crate) fn begin_cancel(&self, attempt: (u64, u64), run: &crate::host::EarlyRun) -> bool {
+        let mut kept = self.cancellations();
+        let std::collections::btree_map::Entry::Vacant(request) = kept.requests.entry(attempt) else {
+            return false;
+        };
+        request.insert(CheckCancellation {
+            run: run.clone(),
+            answer: None,
+            ended: false,
+        });
+        true
+    }
+
+    pub(crate) fn finish_cancel(&self, attempt: (u64, u64), answer: Result<(), crate::host::Failed>) {
+        if let Some(kept) = self.cancellations().requests.get_mut(&attempt) {
+            kept.answer = Some(answer);
+        }
+    }
+
+    pub(crate) fn note_cancel_ended(&self, attempt: (u64, u64)) {
+        if let Some(kept) = self.cancellations().requests.get_mut(&attempt) {
+            kept.ended = true;
+        }
+    }
+
+    pub(crate) fn note_cancel_lookup_failed(&self, run: &crate::host::EarlyRun, why: &str) {
+        self.cancellations().look_failures.insert(run.clone(), why.to_string());
+    }
+
+    pub(crate) fn note_cancel_lookup_read(&self, run: &crate::host::EarlyRun) {
+        self.cancellations().look_failures.remove(run);
+    }
+
+    pub(crate) fn note_cancel_id_lookup(&self, run: &crate::host::EarlyRun, id: u64, failure: Option<&str>) {
+        let mut kept = self.cancellations();
+        let key = (run.clone(), id);
+        if let Some(why) = failure {
+            kept.id_look_failures.insert(key, why.to_string());
+        } else {
+            kept.id_look_failures.remove(&key);
+        }
+    }
+
+    pub(crate) fn cancel_id_lookup_problem(&self, run: &crate::host::EarlyRun) -> Option<crate::host::Failed> {
+        self.cancellations()
+            .id_look_failures
+            .range((run.clone(), 0)..=(run.clone(), u64::MAX))
+            .next()
+            .map(|((_, id), why)| crate::host::Failed::passing(format!("Could not read GitHub run {id}: {why}")))
+    }
+
+    /// What was unresolved when the round ends, including a request interrupted before a reply was received.
+    pub(crate) fn cancellation_problems(&self) -> Vec<String> {
+        let kept = self.cancellations();
+        let requests =
+            kept.requests
+                .iter()
+                .filter(|(_, request)| !request.ended)
+                .filter_map(|((id, attempt), request)| {
+                    let why = match &request.answer {
+                        Some(Ok(())) => return None,
+                        Some(Err(failed)) => failed.why.as_str(),
+                        None => "no reply to the cancellation request",
+                    };
+                    let run = &request.run;
+                    Some(format!(
+                        "{} ({}, GitHub run {id}, attempt {attempt}): {why}",
+                        run.workflow, run.call
+                    ))
+                });
+        kept.look_failures
+            .iter()
+            .map(|(run, why)| format!("{} ({}): {why}", run.workflow, run.call))
+            .chain(kept.id_look_failures.iter().map(|((run, id), why)| {
+                format!(
+                    "{} ({}, GitHub run {id}): cancellation could not be confirmed: {why}",
+                    run.workflow, run.call
+                )
+            }))
+            .chain(requests)
+            .collect()
     }
 
     /// The stop, which gives the host the tests the project's merged checks have.
@@ -1108,6 +1345,76 @@ impl<K: Ord + Copy, R> Held<K, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restoring_a_check_reads_only_its_run_and_keeps_earlier_rounds() {
+        use decide::Seq;
+        use work::CheckCiOperation::{Dispatch, Listed};
+
+        let mut kept = work::Work::default();
+        let run = RunId(200);
+        let workflow = "proof.yml";
+        for at in 1..=300 {
+            let (owner, round, operation) = match at {
+                200 => (
+                    run,
+                    1,
+                    Dispatch {
+                        workflow: workflow.into(),
+                        call: "current".into(),
+                    },
+                ),
+                250 => (
+                    run,
+                    2,
+                    Listed {
+                        workflow: workflow.into(),
+                        call: "current".into(),
+                        ids: vec![1000],
+                    },
+                ),
+                _ => (
+                    RunId(at % 199 + 1),
+                    1,
+                    Dispatch {
+                        workflow: workflow.into(),
+                        call: "another".into(),
+                    },
+                ),
+            };
+            kept.keep_check_ci(work::CheckCi {
+                at: Seq(at),
+                run: owner,
+                round,
+                operation,
+            });
+        }
+        let before = decide::entries_read();
+        let stop = Stop::never().check_ci(run, 3, &kept);
+        assert_eq!(decide::entries_read() - before, 2);
+        let runs = stop.ran();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].call, "current");
+        assert!(!stop.awaits_listing(&runs[0]));
+        assert_eq!(stop.listed_run_ids(workflow, "current"), [1000]);
+    }
+
+    #[test]
+    fn a_search_passes_on_which_dispatched_runs_still_need_to_be_listed() {
+        let round = Stop::never();
+        let (_, settled) = watch::channel(false);
+        let probe = round.probe(0, settled);
+        probe.note_asked("proof.yml", "listed");
+        probe.note_listed("proof.yml", "listed");
+        probe.note_asked("proof.yml", "late");
+        round.take_ran(&probe);
+        let runs = round.ran();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].call, "listed");
+        assert!(!round.awaits_listing(&runs[0]));
+        assert_eq!(runs[1].call, "late");
+        assert!(round.awaits_listing(&runs[1]));
+    }
 
     #[test]
     fn a_stop_knows_the_tests_it_was_given_by_their_unit_and_their_name_and_no_other() {

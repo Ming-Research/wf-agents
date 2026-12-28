@@ -558,7 +558,7 @@ async fn stopped_following(
         (round, &followed, &failed_whole),
         acts.inner.host.as_ref(),
         &branch,
-        (Asking::Round(RunId(2), 1), AT, &mut stop, &|_| false),
+        (Asking::Round(RunId(2), 1), AT, &mut stop, &|_, _| false),
         &mut gate,
         None,
     );
@@ -574,6 +574,7 @@ async fn a_followed_failure_fails_the_work_before_the_whole_check_ends() {
     let before = judged_before_turn(&repo, &heads, &main).await;
     let landed = landed_alone(&repo, &main).await;
     let host = Fake::new(&main)
+        .noting_runs()
         .judges_commit(&before, Ok(Some(verdict(Some("the proof failed"), None))))
         .taking(&landed, 60_000);
     let acts = acts(&repo, host);
@@ -584,9 +585,9 @@ async fn a_followed_failure_fails_the_work_before_the_whole_check_ends() {
         "{failed}"
     );
     assert!(!checked.made);
-    assert_eq!(acts.inner.host.stopped(), [landed]);
-    // Nothing reads the runs of the whole check that was stopped: they are cancelled.
-    assert_eq!(acts.inner.host.cancelled_ahead().len(), 1);
+    assert_eq!(acts.inner.host.stopped(), std::slice::from_ref(&landed));
+    // Only the stopped whole check's own workflow is cancelled.
+    assert_eq!(acts.inner.host.cancelled_ahead(), [vec![landed]]);
 }
 
 // The followed run passes, or still goes on as the work lands: the whole check decides, and the run still going is told
@@ -814,7 +815,10 @@ async fn a_followed_run_is_looked_for_from_the_time_it_was_asked() {
 async fn a_following_check_stopped_for_another_list_keeps_the_run_it_follows() {
     let repo = Repo::new("true");
     let (heads, main) = started(&repo).await;
-    let host = Fake::new(&main).taking_whole(60_000).taking_before_turn(60_000);
+    let host = Fake::new(&main)
+        .noting_runs()
+        .taking_whole(60_000)
+        .taking_before_turn(60_000);
     let designed = service::Swap::new(Protecting {
         tree: "design/".to_string(),
         ..Protecting::default()
@@ -858,6 +862,22 @@ async fn a_following_check_stopped_for_another_list_keeps_the_run_it_follows() {
     };
     let waited = tokio::time::timeout(std::time::Duration::from_secs(5), both).await;
     assert!(waited.is_ok(), "asked {:?}, said {heard:?}", verdicts_asked(&acts));
+    let asked = verdicts_asked(&acts);
+    let whole = asked
+        .iter()
+        .find_map(|ask| match ask {
+            Asked::Verdict(commit) => Some(commit),
+            _ => None,
+        })
+        .expect("the whole check asked for a workflow");
+    let followed = asked
+        .iter()
+        .find_map(|ask| match ask {
+            Asked::Part(commit, Part::BeforeTurn) => Some(commit),
+            _ => None,
+        })
+        .expect("the followed check tracked its workflow");
+    assert_ne!(whole, followed);
     acts.stop(later, reply());
     loop {
         if let service::Message::Happened {
@@ -869,7 +889,7 @@ async fn a_following_check_stopped_for_another_list_keeps_the_run_it_follows() {
         }
     }
     assert_eq!(acts.inner.host.told_cancels(), [false, false]);
-    assert_eq!(acts.inner.host.cancelled_ahead().len(), 1);
+    assert_eq!(acts.inner.host.cancelled_ahead(), [vec![whole.clone()]]);
 }
 
 // The whole check of a lot's last commit is found failed by the last work's round, and the round of a work before it

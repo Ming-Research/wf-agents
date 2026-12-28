@@ -527,13 +527,13 @@ async fn the_search_ends_when_the_answers_in_settle_it_in_every_order_of_their_a
 }
 
 // A round told to stop before its search is settled settles none after, whatever verdicts still arrive: no step is told
-// that the search has no need of it, which would have it cancel runs the round given again reads. The verdicts that
-// arrive are then all read together, the last commit's passes clearing the first's failure. Fails where a verdict that
-// arrives after the round was told settles the search.
+// that the search has no need of it, which would have it cancel runs the round given again reads. Verdicts that arrive
+// after the stop cannot produce a result for the stopped lot.
 #[tokio::test(start_paused = true)]
 async fn a_round_told_to_stop_settles_no_search_after() {
     let until = Arc::new(Notify::new());
-    let host = judging([failing("the first fails"), passing(), passing()]).holding_of(&["c2", "c3"], until.clone());
+    let host =
+        judging([failing("the first fails"), passing(), passing()]).holding_of(&["c1", "c2", "c3"], until.clone());
     let entries = entries();
     let place = Place {
         branch: "w/4".to_string(),
@@ -541,19 +541,23 @@ async fn a_round_told_to_stop_settles_no_search_after() {
     };
     let repository = Mutex::new(());
     let branch = last(&place);
-    let (_tell, told) = tokio::sync::watch::channel(true);
+    let (tell, told) = tokio::sync::watch::channel(false);
     let mut stop = Stop::told_by(told);
     let asking = (Asking::Round(RunId(9), 1), &repository);
     let search = lot_verdict(&host, &branch, &entries, "m", asking, &mut stop);
     let release = async {
-        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while judged(&host).len() < entries.len() {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("all search steps start");
+        tell.send_replace(true);
         until.notify_waiters();
     };
     let (found, ()) = tokio::join!(search, release);
-    assert_eq!(
-        found.expect("judged").and_then(|found| found.red).map(|(at, _)| at),
-        Some(3)
-    );
+    assert!(found.expect("the stopped search does not fail").is_none());
     assert_eq!(host.settled_without(), Vec::<String>::new());
 }
 

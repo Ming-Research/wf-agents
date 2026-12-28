@@ -58,7 +58,8 @@ impl Source {
             | Event::BeganOn { run, .. }
             | Event::MainConflicted { run, .. }
             | Event::RestoreKept { run, .. }
-            | Event::WroteForRound { run, .. } => Source::Round { run: *run },
+            | Event::WroteForRound { run, .. }
+            | Event::AdoptedMain { run, .. } => Source::Round { run: *run },
             Event::Done { halt: call, .. }
             | Event::Brought { halt: call, .. }
             | Event::Queried { halt: call, .. }
@@ -66,6 +67,7 @@ impl Source {
             | Event::Held { halt: call, .. }
             | Event::ShortOfTime { call, .. } => Source::Call { call: *call },
             Event::WorkflowCancel { key, .. } => Source::Call { call: key.call },
+            Event::CheckCi { run, .. } => Source::Round { run: *run },
             Event::ForkBegan { run, round, .. }
             | Event::Forked { run, round, .. }
             | Event::ForkRead { run, round, .. } => Source::Fork {

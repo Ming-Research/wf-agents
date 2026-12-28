@@ -114,6 +114,7 @@ pub(super) fn every_kind() -> Records {
         }]
         .into(),
         put_in: vec![PutIn {
+            adopted_main: false,
             run: a,
             block: "words".into(),
             version: Seq(8),

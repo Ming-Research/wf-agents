@@ -228,6 +228,7 @@ fn one_more_run(records: &mut Records, k: u64) {
     });
     records.push_rounds(Round { run, at: place(2) });
     records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: p,
         version: place(3),

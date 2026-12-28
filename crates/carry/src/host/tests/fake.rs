@@ -68,6 +68,8 @@ pub(crate) struct Fake {
     aheads: Mutex<Vec<(String, Vec<LotEntry>)>>,
     /// The calls of the runs started early it was asked to cancel, one list for each request.
     cancelled_ahead: Mutex<Vec<Vec<String>>>,
+    /// Why it cannot confirm cancellation of a workflow, where it cannot.
+    cancellation_unconfirmed: Option<String>,
     /// Why it refuses to start an early run, where it does.
     refusing_ahead: Option<String>,
     unstarted: Option<String>,
@@ -214,6 +216,7 @@ impl Fake {
             squashes: false,
             aheads: Mutex::new(Vec::new()),
             cancelled_ahead: Mutex::new(Vec::new()),
+            cancellation_unconfirmed: None,
             refusing_ahead: None,
             unstarted: None,
             stopping_ahead: None,
@@ -391,6 +394,12 @@ impl Fake {
         self
     }
 
+    /// Records an unresolved lookup when cleanup tries to cancel a workflow.
+    pub(crate) fn cancellation_unconfirmed(mut self, why: &str) -> Fake {
+        self.cancellation_unconfirmed = Some(why.to_string());
+        self
+    }
+
     /// Answers no verdict on a commit other than `tail` until `steps` of them have been asked for.
     pub(crate) fn meeting(mut self, tail: &str, steps: usize) -> Fake {
         self.meeting = Some((tail.to_string(), Arc::new(Barrier::new(steps))));
@@ -543,8 +552,14 @@ impl Host for Fake {
         Ok(started)
     }
 
-    async fn cancel_ahead(&self, runs: &[EarlyRun], _just_asked: bool, _stop: &Stop) -> Result<(), Failed> {
+    async fn cancel_ahead(&self, runs: &[EarlyRun], _just_asked: bool, stop: &Stop) -> Result<(), Failed> {
         lock(&self.cancelled_ahead).push(runs.iter().map(|run| run.call.clone()).collect());
+        if let Some(why) = &self.cancellation_unconfirmed {
+            for run in runs {
+                stop.note_cancel_lookup_failed(run, why);
+            }
+            return Err(Failed::passing(why.clone()));
+        }
         Ok(())
     }
 

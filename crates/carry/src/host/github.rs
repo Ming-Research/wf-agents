@@ -73,7 +73,7 @@ mod workflow;
 #[path = "github/tests/fake.rs"]
 mod fake;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -992,12 +992,10 @@ impl<A: Api> GitHub<A> {
     /// asked for, those it ran again and those on main's head included, or its branch `checking`. A run asked for and
     /// not listed yet is waited for, to cancel it.
     async fn let_go_step(&self, branch: &Branch<'_>, checking: &str, stop: &Stop) {
+        let cleanup = stop.cleanup();
         for run in stop.ran() {
             let awaited = stop.awaits_listing(&run);
-            if let Err(why) = self
-                .cancel_early(std::slice::from_ref(&run), awaited, &Stop::never())
-                .await
-            {
+            if let Err(why) = self.cancel_early(std::slice::from_ref(&run), awaited, &cleanup).await {
                 engine_log::say!("a run of a step of {}'s search was not cancelled: {why}", branch.work);
             }
         }

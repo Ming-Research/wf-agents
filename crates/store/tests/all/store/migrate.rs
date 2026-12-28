@@ -5,7 +5,7 @@
 
 use store::{Backups, Fault, Migration, Observations, Talks, before_migration, bring};
 
-use super::opening::{all_migrations, bring_in_one_transaction, done, first_schema_in, shape};
+use super::opening::{all_migrations, bring_in_one_transaction, done, first_schema_in, migration, shape};
 use super::*;
 
 // Migrations to try the rules on. `c` inserts into the table that `b` makes, so running `c` first fails.
@@ -149,6 +149,75 @@ fn a_file_that_lacks_the_name_of_the_last_migration_is_copied_and_brought_curren
         "{copies:?}"
     );
     assert_eq!(dump(&copies[0]), before);
+}
+
+#[test]
+fn a_check_base_stays_distinct_from_an_input_saved_before_the_migration() {
+    let db = Db::new();
+    db.open();
+    {
+        let mut file = Connection::open(&db.path).expect("the database opens");
+        let before = file
+            .transaction()
+            .expect("the earlier schema and its data are made together");
+        // Reverse the last schema change for this fixture. All earlier migrations have the shape they already gave it.
+        before
+            .execute("ALTER TABLE put_in DROP COLUMN adopted_main", [])
+            .expect("the earlier column list is restored");
+        assert_eq!(
+            before
+                .execute("DELETE FROM migrations WHERE name = ?1", [migration("202612280400")])
+                .unwrap(),
+            1
+        );
+        before
+            .execute_batch(
+                "INSERT INTO items (number, title, added, project) VALUES (1, 'The item', 1, 'one');
+             INSERT INTO works (number, item, flow, added) VALUES (1, 1, 'engineer', 1);
+             INSERT INTO moments (work, place, time) VALUES (1, 1, 1);
+             INSERT INTO started (work, at, run, cell, because) VALUES (1, 1, 1, 'M5', '[]');
+             INSERT INTO rounds (work, at, run) VALUES (1, 2, 1);
+             INSERT INTO written (work, at, block, writer, matters, empty) VALUES (1, 3, 'main', 'Outside', 1, 0);
+             INSERT INTO contents (work, block, version, content) VALUES (1, 'main', 3, 'Main is at m1.');
+             INSERT INTO put_in (work, at, run, block, version) VALUES (1, 4, 1, 'main', 3);",
+            )
+            .expect("the earlier store keeps an ordinary main input");
+        before.commit().expect("the earlier store is kept");
+    }
+    let number = WorkNumber(1);
+    let run = RunId(1);
+    let mut store = db.open();
+    let mut work = store.load(number).expect("the migrated work loads");
+    let at = work.tick();
+    let confirmation = PutIn {
+        run,
+        block: "main".into(),
+        version: Seq(3),
+        at,
+        adopted_main: true,
+    };
+    work.records.push_put_in(confirmation.clone());
+    work.moments.push(Moment {
+        from: at,
+        at: Time(START),
+        launch: None,
+        applied: None,
+    });
+    store.save(number, &work).expect("the adoption is saved");
+    drop(store);
+    let loaded = db.open().load(number).expect("the saved work loads");
+    let puts = loaded.records.put_in_of(run);
+    assert_eq!(
+        puts,
+        [
+            &PutIn {
+                at: Seq(4),
+                adopted_main: false,
+                ..confirmation.clone()
+            },
+            &confirmation
+        ]
+    );
 }
 
 // The three connections other than the store's own open only a file that has done every migration there is and none

@@ -122,9 +122,11 @@ parameters, a project's slots, the backup, a project added or taken out, and a h
 not run with yet. The engine takes the settings in one step of its loop, and each part of it takes them where it next
 uses them: a round under way ends with the settings it began with, and the next round runs with the new. A level whose
 model changed begins a new session at its next round. A project added is cared for from then on: its declaration is read
-from its main branch and its main is watched. A project taken out stops being watched. The declaration of a project that
-goes on is judged again by the new settings, from the text the engine holds, with no start of git; settings that leave
-it unusable are not put in force. A project whose repository, main branch or GitHub repository changed is cared for as a
+from its main branch and its main is watched. When the watch finds a new head, a merge check that already adopted an
+older head stops and the same lot checks again on the new head in its turn. A project taken out stops being watched.
+The declaration of a project that goes on is judged again by the new settings, from the text the engine holds, with no
+start of git. Settings that leave it unusable are not put in force. A project whose repository, main branch or GitHub
+repository changed is cared for as a
 new one, and the other keys of a project change what its carrier does without making a new one, so that its repository
 lock and the runs under way are kept. The settings of the engine's own process, the port and the data directory, are
 given on the command line and are no keys; they change with a start. Accounts are the engine's own state and change at

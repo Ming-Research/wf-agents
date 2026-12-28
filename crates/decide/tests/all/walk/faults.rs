@@ -267,6 +267,7 @@ fn put_in_while_under_way() -> (World, RunId, Seq) {
     let version = w.person_writes("p");
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "p".into(),
         version,
@@ -304,6 +305,7 @@ fn what_is_put_in_and_is_no_version_of_its_block_is_a_fault() {
     let other = w.person_writes("r");
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "p".into(),
         version: other,
@@ -320,6 +322,7 @@ fn a_version_put_in_before_it_was_written_is_a_fault() {
     let at = w.tick();
     let version = w.person_writes("p");
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "p".into(),
         version,
@@ -341,6 +344,7 @@ fn begun() -> (World, RunId, Seq) {
 fn put(w: &mut World, run: RunId, version: Seq) -> Seq {
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "p".into(),
         version,
@@ -406,6 +410,7 @@ fn a_return_dealing_with_what_it_began_from_and_what_was_put_in_to_it_is_no_faul
     let version = w.person_writes("r");
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "r".into(),
         version,

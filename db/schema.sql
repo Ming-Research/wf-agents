@@ -311,13 +311,15 @@ CREATE TABLE abandoned (
 );
 
 -- A version of a block (`version`, the place of the entry that wrote it, before this one) was put into the round of a
--- run that was under way, after the round began, so that the round was told of it.
+-- run that was under way, after the round began, so that the round was told of it. `adopted_main` is 1 if the carrier
+-- confirmed that the round adopted the version as the base of its merge check, 0 for an ordinary input.
 CREATE TABLE put_in (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     run INTEGER NOT NULL,
     block TEXT NOT NULL,
     version INTEGER NOT NULL,
+    adopted_main INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -484,6 +486,17 @@ CREATE TABLE workflow_cancellations (
     PRIMARY KEY (work, at),
     UNIQUE (work, call, repository, run, answered),
     FOREIGN KEY (work, call) REFERENCES halted (work, halt)
+);
+
+-- Hosted workflow operations kept for recovery of a merge check.
+CREATE TABLE check_ci (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    run INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    operation TEXT NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
 -- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row

@@ -8,7 +8,7 @@
 //! (`stops_acts`). The list is read back from what was written ([`list_of`]), by the words of the work's own flow,
 //! which hold it once.
 
-use decide::{BlockId, Decision, Seq, Waited};
+use decide::{BlockId, Decision, RunId, Seq, Waited};
 use flow::Compiled;
 use store::WorkNumber;
 use work::{Time, Unreadable, Work};
@@ -84,6 +84,21 @@ pub fn listed(flow: &Compiled, work: &Work) -> Result<Option<(Vec<WorkNumber>, S
 /// The works the latest version of the work's block of [`LOT`] lists, in order ([`listed`]).
 pub fn list_of(flow: &Compiled, work: &Work) -> Result<Option<Vec<WorkNumber>>, Unreadable> {
     Ok(listed(flow, work)?.map(|(list, _)| list))
+}
+
+/// The head this round adopted during preparation, once it fixed its check's base.
+pub fn adopted_main(flow: &Compiled, work: &Work, run: RunId, round: usize) -> Option<String> {
+    let (block, _) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(crate::MAIN))?;
+    let began = work.records.round_place(run, round)?;
+    let puts = work.records.put_in_of(run);
+    let adopted = puts
+        .iter()
+        .rev()
+        .take_while(|put| put.at > began)
+        .find(|put| put.adopted_main && &put.block == block)?;
+    // default: an unreadable version cannot establish this check's base.
+    let content = work.content(block, adopted.version).ok()??;
+    crate::main_head(flow, &content)
 }
 
 /// The works the version of the work's block of [`LOT`] written at `at` lists; none where it does not read as a list.

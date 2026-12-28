@@ -364,6 +364,7 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
         Message::Tell { .. } => ("Tell", ""),
         Message::Outside { .. } => ("Outside", ""),
         Message::MainUnreadable { .. } => ("MainUnreadable", ""),
+        Message::WorkObservation { .. } => ("WorkObservation", ""),
         Message::Due { .. } => ("Due", ""),
         Message::HostRead { .. } => ("HostRead", ""),
         Message::PullsClosed { .. } => ("PullsClosed", ""),
@@ -390,6 +391,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::Look => "Look",
         Event::Wrote { .. } => "Wrote",
         Event::WroteForRound { .. } => "WroteForRound",
+        Event::AdoptedMain { .. } => "AdoptedMain",
         Event::LetGo { .. } => "LetGo",
         Event::ReleaseExchange { .. } => "ReleaseExchange",
         Event::Paused { .. } => "Paused",
@@ -440,6 +442,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::LotChecked { .. } => "LotChecked",
         Event::MergeSent { .. } => "MergeSent",
         Event::WorkflowCancel { .. } => "WorkflowCancel",
+        Event::CheckCi { .. } => "CheckCi",
         Event::MergeSettled { .. } => "MergeSettled",
         Event::MergesNotLanded { .. } => "MergesNotLanded",
         Event::Timed { .. } => "Timed",
@@ -469,6 +472,7 @@ fn source_name(source: work::Source) -> &'static str {
 fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
     match event {
         Event::WorkflowCancel { .. } => |work| work.workflow_cancellations.len(),
+        Event::CheckCi { .. } => |work| work.check_ci.len(),
         Event::BeganOn { .. } => |work| work.began_on.len(),
         Event::RestoreKept { .. } => |work| work.restores.len(),
         Event::RestoreCame { .. } => |work| work.restored.len(),
@@ -693,6 +697,12 @@ pub enum Message {
     MainUnreadable {
         project: String,
         why: String,
+    },
+    /// An observation from the carrier about an act that can finish even though it met a problem.
+    WorkObservation {
+        work: WorkNumber,
+        title: String,
+        text: String,
     },
     /// An update of a checkout of the project left something to be said.
     CheckoutLeft {
@@ -1758,6 +1768,13 @@ impl Service {
                 let now = self.now()?;
                 self.driver.main_unreadable(now, &project, &why);
                 self.main_looked = true;
+            }
+            Message::WorkObservation { work, title, text } => {
+                let now = self.now()?;
+                self.driver
+                    .note_work_observation(now, work, (title, text), &self.carriers.engine_project)
+                    .map_err(Fault::Driver)?;
+                self.observed = true;
             }
             Message::MainLine { project, read } => {
                 let now = self.now()?;
@@ -7916,6 +7933,26 @@ mod tests {
                 effect: Effect::Stop { run: RunId(9) },
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_carriers_work_observation_is_kept_without_pausing_the_work() {
+        let mut going = Going::new();
+        let title = "Could not cancel all workflows";
+        let text = "Merge check run 7, round 1.\nproof.yml (GitHub run 1000): no reply to the cancellation request.";
+        going
+            .service
+            .take(Message::WorkObservation {
+                work: going.work,
+                title: title.to_string(),
+                text: text.to_string(),
+            })
+            .expect("the loop keeps the observation");
+        let kept = going.observed();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].title.as_deref(), Some(title));
+        assert_eq!(kept[0].text, text);
+        assert_eq!(going.pause(), None);
     }
 
     // A todo that names what its work lacks pauses that work alone, as the engine, saying what and why; it is kept for

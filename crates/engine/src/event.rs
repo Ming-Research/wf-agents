@@ -39,6 +39,13 @@ pub enum Event {
         block: BlockId,
         content: String,
     },
+    /// A check fixed its base at this version of main, even if the round began with that version.
+    AdoptedMain {
+        run: RunId,
+        round: usize,
+        block: BlockId,
+        content: String,
+    },
     /// The owner let the cell go on at its limit: the work waits at the cell for the owner, one cell having sent it back
     /// as many times in a row as the cell's limit allows, or its last runs in a row, that only ask, having reached the
     /// limit of calls. Anywhere else it is refused
@@ -327,6 +334,12 @@ pub enum Event {
         key: work::WorkflowCancelKey,
         state: work::WorkflowCancelState,
     },
+    /// An operation of a hosted workflow owned by a merge check.
+    CheckCi {
+        run: RunId,
+        round: usize,
+        operation: work::CheckCiOperation,
+    },
     /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
     /// no answer kept, and that asked to merge the commit `checked`. Kept with the work as that request's answer, and
     /// where it landed, with the merge of `checked`, which is the commit on main; said where there is no such request,
@@ -370,6 +383,7 @@ impl Event {
             | Event::BeganOn { run, .. }
             | Event::MainConflicted { run, .. }
             | Event::RestoreKept { run, .. }
+            | Event::CheckCi { run, .. }
             | Event::Returned { run, .. }
             | Event::Failed { run, .. } => Some(*run),
             _ => None,

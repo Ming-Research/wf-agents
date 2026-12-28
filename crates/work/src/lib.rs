@@ -163,6 +163,8 @@ pub struct Work {
     pub restored: List<Restored>,
     /// Requests to cancel a pushed workflow, and the answers known for certain, keyed by request and whether answered.
     pub workflow_cancellations: Keyed<(WorkflowCancelKey, bool), WorkflowCancellation>,
+    /// Hosted workflow operations, indexed by check run and record position.
+    pub check_ci: Keyed<(RunId, Seq), CheckCi>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
     pub timed: List<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
@@ -376,6 +378,17 @@ macro_rules! latest_of_every_entry {
 }
 
 impl Work {
+    pub fn keep_check_ci(&mut self, entry: CheckCi) {
+        self.check_ci.insert((entry.run, entry.at), entry);
+    }
+
+    /// The hosted operations of one check run, in the order they were kept across its rounds.
+    pub fn check_ci_of(&self, run: RunId) -> impl Iterator<Item = &CheckCi> {
+        self.check_ci
+            .range((run, Seq(0))..=(run, Seq(u64::MAX)))
+            .map(|(_, entry)| entry)
+    }
+
     /// What is kept of this work, with these records in the place of its own: for reading the work as its records
     /// stood at an earlier place. Each field is named, so that a field added to [`Work`] is a compile error here until
     /// it is carried over; the work's own records are not copied, for they are not the ones asked for.
@@ -413,6 +426,7 @@ impl Work {
             restores,
             restored,
             workflow_cancellations,
+            check_ci,
             timed,
             short_of_time,
             pulls,
@@ -464,6 +478,7 @@ impl Work {
             restores: restores.clone(),
             restored: restored.clone(),
             workflow_cancellations: workflow_cancellations.clone(),
+            check_ci: check_ci.clone(),
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
@@ -614,7 +629,8 @@ impl Work {
                 let latest = decide::uncounted(|| {
                     let own = own_lists!(self, latest_of_every_entry,);
                     let cancellations = self.workflow_cancellations.in_order().map(|(_, entry)| entry.at).max();
-                    self.records.latest_place().max(own).max(cancellations)
+                    let check_ci = self.check_ci.in_order().map(|(_, entry)| entry.at).max();
+                    self.records.latest_place().max(own).max(cancellations).max(check_ci)
                 });
                 // default: as above, a work with no entry has the first place next.
                 let whole = Seq(latest.map_or(0, |at| at.0) + 1);
@@ -680,20 +696,22 @@ impl Work {
 
     /// The place of each entry the work keeps beside its records, kind by kind, read as far as `read` says.
     fn own_places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
+        fn keyed_places<K: Ord + Clone, V>(
+            read: Extent,
+            kept: &Keyed<K, V>,
+            place: impl Fn(&V) -> Seq,
+        ) -> impl Iterator<Item = Seq> {
+            let (last, take) = match read {
+                Extent::Whole => (None, usize::MAX),
+                Extent::Last => (kept.last_came(), 0),
+            };
+            last.into_iter()
+                .chain(kept.in_order().take(take))
+                .map(move |(_, entry)| place(entry))
+        }
         own_lists!(self, chained_places, read)
-            .chain(match read {
-                Extent::Whole => None,
-                Extent::Last => self.workflow_cancellations.last_came().map(|(_, e)| e.at),
-            })
-            .chain(
-                self.workflow_cancellations
-                    .in_order()
-                    .take(match read {
-                        Extent::Whole => usize::MAX,
-                        Extent::Last => 0,
-                    })
-                    .map(|(_, e)| e.at),
-            )
+            .chain(keyed_places(read, &self.workflow_cancellations, |entry| entry.at))
+            .chain(keyed_places(read, &self.check_ci, |entry| entry.at))
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
@@ -851,6 +869,54 @@ pub struct WorkflowCancelKey {
 pub struct WorkflowCancellation {
     pub at: Seq,
     pub state: WorkflowCancelState,
+}
+
+/// A hosted operation belonging to a merge check, ordered with the work's round records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckCi {
+    pub at: Seq,
+    pub run: RunId,
+    pub round: usize,
+    pub operation: CheckCiOperation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckCiOperation {
+    Dispatch {
+        workflow: String,
+        call: String,
+    },
+    Listed {
+        workflow: String,
+        call: String,
+        #[serde(default)]
+        ids: Vec<u64>,
+    },
+    DispatchRefused {
+        workflow: String,
+        call: String,
+    },
+    Rerun {
+        id: u64,
+        attempt: u64,
+    },
+    RerunRefused {
+        id: u64,
+        attempt: u64,
+    },
+    Cancel {
+        workflow: String,
+        call: String,
+        repository: String,
+        id: u64,
+        attempt: u64,
+    },
+    CancelReply {
+        repository: String,
+        id: u64,
+        attempt: u64,
+        error: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

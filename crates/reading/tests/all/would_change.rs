@@ -36,6 +36,7 @@ fn a_write_that_changes_nothing_says_nothing_over_the_version_its_round_was_told
     // over that version, so a write that changes nothing says nothing.
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "b0".into(),
         version,
@@ -63,6 +64,7 @@ fn a_write_that_changes_nothing_keeps_the_meaning_of_the_version_put_in_to_its_r
     let version = w.person_writes("b0");
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "b0".into(),
         version,

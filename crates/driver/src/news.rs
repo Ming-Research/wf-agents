@@ -2008,6 +2008,7 @@ mod tests {
     /// A version of the block was put into the round of the run, at this place.
     fn put_in(work: &mut Work, run: u64, name: &str, version: u64, at: u64) {
         work.records.push_put_in(decide::PutIn {
+            adopted_main: false,
             run: RunId(run),
             block: block(name),
             version: Seq(version),

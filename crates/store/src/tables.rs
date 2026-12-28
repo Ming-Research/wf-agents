@@ -532,12 +532,13 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
         db,
         query!(
             part,
-            "SELECT at, run, block, version FROM put_in WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, block, version, adopted_main FROM put_in WHERE work = ?1 ORDER BY at",
             End::at("put_in"),
         ),
         &values,
         |row| {
             Ok(PutIn {
+                adopted_main: row.get(4)?,
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
                 block: BlockId(row.get(2)?),
@@ -1456,6 +1457,30 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
     })
     .collect::<Result<Vec<Restored>, _>>()?
     .into();
+    for (at, run, round, operation) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, run, round, operation FROM check_ci WHERE work = ?1 ORDER BY at",
+            End::at("check_ci"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                RunId(row.get(1)?),
+                row.get(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        },
+    )? {
+        out.keep_check_ci(work::CheckCi {
+            at,
+            run,
+            round,
+            operation: parse("check_ci", &operation)?,
+        });
+    }
     for (at, call, repository, run, state) in rows(
         db,
         query!(
@@ -2295,6 +2320,7 @@ pub(crate) fn save(
     let calls = after_key("halts", &held.halts, &given.halts, |c| Entry::Halt(*c))?;
     let results = after_key("results", &held.results, &given.results, |c| Entry::Halt(*c))?;
     let results = (results.into_iter()).filter(|(call, _)| !of_tool_not_kept(given, **call, not_kept));
+    let check_ci = after_key("check_ci", &held.check_ci, &given.check_ci, |(_, at)| Entry::At(*at))?;
     let workflow_cancellations = after_key(
         "workflow_cancellations",
         &held.workflow_cancellations,
@@ -2479,8 +2505,8 @@ pub(crate) fn save(
     for d in put_in {
         execute(
             db,
-            "INSERT INTO put_in (work, at, run, block, version) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, d.at.0, d.run.0, d.block.0, d.version.0],
+            "INSERT INTO put_in (work, at, run, block, version, adopted_main) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, d.at.0, d.run.0, d.block.0, d.version.0, d.adopted_main],
         )?;
     }
     for d in hurried {
@@ -3002,6 +3028,19 @@ pub(crate) fn save(
             db,
             "INSERT INTO slot_holds (work, at, holds) VALUES (?1, ?2, ?3)",
             params![w, s.at.0, s.holds],
+        )?;
+    }
+    for (_, entry) in check_ci {
+        execute(
+            db,
+            "INSERT INTO check_ci (work, at, run, round, operation) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                w,
+                entry.at.0,
+                entry.run.0,
+                entry.round,
+                json("check_ci", &entry.operation)?
+            ],
         )?;
     }
     for ((key, answered), record) in workflow_cancellations {

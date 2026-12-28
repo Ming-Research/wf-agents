@@ -6710,9 +6710,6 @@ impl Driver {
     /// Keeps what was read of the project's main; gives whether a check before a turn waited for it: none was held, as
     /// at the start and after a work of the project landed, or the head is another.
     fn read_main(&mut self, project: &str, content: &str) -> bool {
-        if !self.precheck_most.contains_key(project) {
-            return false;
-        }
         self.forget_main();
         let before = self.main_read.insert(project.to_string(), content.to_string());
         before.as_deref() != Some(content)
@@ -6991,6 +6988,18 @@ impl Driver {
             todos: Vec::new(),
             observed: true,
         })
+    }
+
+    /// Reports an engine observation of an act that can finish despite the reported problem.
+    pub fn note_work_observation(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        words: (String, String),
+        engine_project: &str,
+    ) -> Result<(), Fault> {
+        let item_project = self.works.get(&work).and_then(|held| held.item.project.clone());
+        self.add_observed(now, work, item_project, words, engine_project)
     }
 
     /// Adds the observation of the engine's own project for this work, with this title and text, reported by the
@@ -8839,6 +8848,42 @@ impl Driver {
         })
     }
 
+    /// Whether a running check fixed its base before main moved. A lot with a merge in flight is settled by its merge.
+    fn checks_old_main(&self, project: Option<&str>, lot: &[WorkNumber]) -> bool {
+        let Some(current) = project.and_then(|project| self.main_read.get(project)) else {
+            return false;
+        };
+        let members = || lot.iter().filter_map(|number| self.works.whole(number));
+        if members()
+            .any(|held| held.work.merge_may_have_landed() || held.work.records.ending_round(held.flow.flow.ending()))
+        {
+            return false;
+        }
+        members().any(|held| {
+            if !held
+                .checking
+                .is_some_and(|checking| checking.check == lot::Check::UnderWay)
+                || held.lot.as_deref() != Some(lot)
+            {
+                return false;
+            }
+            let records = &held.work.records;
+            records.unended_runs().into_iter().any(|run| {
+                if !records.run_open(run)
+                    || !records
+                        .started_of(run)
+                        .is_some_and(|started| decide::checks_a_lot(&held.flow.flow, &started.cell))
+                {
+                    return false;
+                }
+                let (round, _) = records.rounds_of(run);
+                lot::adopted_main(&held.flow, &held.work, run, round)
+                    .zip(main_head(&held.flow, current))
+                    .is_some_and(|(adopted, current)| adopted != current)
+            })
+        })
+    }
+
     /// Whether a work of this lot, holding its list, has a round of the lot's check under way while another, holding it
     /// too, is past its check: as the driver opens, the round under way is to be given again, and no round of the other
     /// is, which the rounds of the lot's check would wait for ([`Driver::check_again`]).
@@ -9382,8 +9427,11 @@ impl Driver {
                 todos.extend(self.withdraw_prechecks(now, &lot)?);
             }
             todos.extend(self.withdraw_follows(now)?);
-            let again = (self.turns().into_values()).find(|lot| !checked_again.contains(lot) && self.checks_again(lot));
-            if let Some(lot) = again {
+            let again = self.turns().into_iter().find(|(project, lot)| {
+                !checked_again.contains(lot)
+                    && (self.checks_old_main(project.as_deref(), lot) || self.checks_again(lot))
+            });
+            if let Some((_, lot)) = again {
                 todos.extend(self.check_again(now, &lot, true)?);
                 checked_again.insert(lot);
                 continue;

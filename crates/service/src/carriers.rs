@@ -2065,6 +2065,25 @@ pub struct Hosting {
 }
 
 impl Hosting {
+    /// Waits for the store to keep a merge-check workflow operation.
+    pub async fn keep_check_ci(&self, run: RunId, round: usize, operation: work::CheckCiOperation) -> bool {
+        let (reply, kept) = oneshot::channel();
+        let event = Event::CheckCi { run, round, operation };
+        if self
+            .to
+            .send(Message::HappenedAndKept {
+                work: self.work,
+                event,
+                kept: reply,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        // default: a dropped reply gives no confirmation that the operation was kept.
+        kept.await.unwrap_or(false)
+    }
+
     /// The work is checked through the pull request of this number, at this address; said again at each check, it is
     /// kept once.
     pub fn pulled(&self, number: u64, url: String) {
@@ -2365,6 +2384,35 @@ impl Teller {
     pub fn outside_wrote_for_round(&self, block: BlockId, content: String) {
         self.tell(Event::WroteForRound {
             run: self.run,
+            block,
+            content,
+        });
+    }
+
+    /// Reports a problem the engine can finish this act without resolving.
+    pub fn work_observation(&self, title: String, text: String) {
+        // default: once the loop has ended, nothing can be kept.
+        let _ = self.to.send(Message::WorkObservation {
+            work: self.work,
+            title,
+            text,
+        });
+    }
+
+    /// A check adopted its lot's base. Publish a fresh read while the carrier still holds the repository lock, in
+    /// the same order as the watch's reads. Other members report the adopted base without publishing an older read.
+    pub fn adopted_main(&self, round: usize, block: BlockId, content: String, read_for: Option<&str>) {
+        if let Some(project) = read_for {
+            // default: a closed channel means the engine loop has ended and cannot take the read.
+            let _ = self.to.send(Message::Outside {
+                project: project.to_string(),
+                source: driver::MAIN.to_string(),
+                content: content.clone(),
+            });
+        }
+        self.tell(Event::AdoptedMain {
+            run: self.run,
+            round,
             block,
             content,
         });

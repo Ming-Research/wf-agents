@@ -173,6 +173,39 @@ async fn a_first_check_that_fails_cancels_the_full_run_before_its_own_run_ends_a
     assert_eq!(kinds_of(&hub, "ci.yml"), [Some("check".to_string())]);
 }
 
+#[tokio::test]
+async fn stopping_the_check_does_not_repeat_the_cancellation_sent_for_a_red_first_check() {
+    let hub = Hub::new().with(lint_first);
+    let head = hub.committed().await;
+    hub.first_on(&head, vec![vec![check("lint", red())]], vec![passed("lint")]);
+    hub.github().runs_go_on();
+    hub.github().hold_cancels();
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(told);
+    let place = hub.place();
+    let on_branch = branch(&place);
+    let main = hub.main_on_github();
+    let repository = Mutex::new(());
+    let (verdict, ()) = tokio::join!(
+        hub.host
+            .verdict_at(&on_branch, &head, &main, hub.round(), &repository, &mut stop),
+        async {
+            until("the full run's cancellation request", || !cancelled(&hub).is_empty()).await;
+            tell.send(true).expect("the round listens");
+        }
+    );
+    assert!(verdict.expect("no failure").is_none());
+    let full = numbers_of(&hub, "ci.yml");
+    assert_eq!(cancelled(&hub), full);
+    assert!(hub.github().going_on(&head).iter().any(|id| full.contains(id)));
+    crate::host::cancel_tracked(&hub.host, &stop)
+        .await
+        .expect("the cancellation already stands");
+    for run in full {
+        assert_eq!(cancelled(&hub).iter().filter(|id| **id == run).count(), 1);
+    }
+}
+
 // The lint, run first, fails, fails again on the commit, and fails on main's head as well: the commit is held, not
 // failed, the full run cancelled. Fails where a red first check fails the commit whatever main's head says.
 #[tokio::test]

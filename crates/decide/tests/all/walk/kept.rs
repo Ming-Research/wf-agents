@@ -593,6 +593,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         ("a version put in that is no version", |w, run| {
             let at = w.tick();
             w.records.push_put_in(PutIn {
+                adopted_main: false,
                 run,
                 block: "p".into(),
                 version: Seq(999),

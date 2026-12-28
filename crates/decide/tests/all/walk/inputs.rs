@@ -147,6 +147,7 @@ fn a_version_put_in_to_a_round_is_consumed_where_its_return_deals_with_its_block
     let q2 = w.person_writes("question");
     let at = w.tick();
     w.records.push_put_in(PutIn {
+        adopted_main: false,
         run,
         block: "question".into(),
         version: q2,

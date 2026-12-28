@@ -143,6 +143,7 @@ struct Kept {
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
+    stop_on_held_cancel: Option<tokio::sync::watch::Sender<bool>>,
     /// The jobs GitHub lists of a run by hand that was cancelled, where they are given: each as the cancel left it, a job
     /// a runner took with the steps it was in. Where none are given, a cancelled run lists one job no runner took.
     cancelled_jobs: Option<Vec<Check>>,
@@ -151,6 +152,8 @@ struct Kept {
     cancellation_limit: Option<decide::Retry>,
     cancel_reply_lost: bool,
     hides_current_attempt: bool,
+    hides_rerun_attempt: bool,
+    stale_listed_run: Option<Run>,
     held_current_run: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
     refuses_attempt_once: Option<&'static str>,
     /// Whether the answer to a question of the runners waits until a test lets it go.
@@ -493,6 +496,24 @@ impl Fake {
         self.kept().hides_current_attempt = true;
     }
 
+    /// Controls whether workflow listings include the attempt number of a rerun.
+    pub(crate) fn hide_rerun_attempt(&self, hide: bool) {
+        self.kept().hides_rerun_attempt = hide;
+    }
+
+    /// Keeps listing this snapshot while lookups by ID see the run's current attempt.
+    pub(crate) fn keep_listing_run(&self, id: u64) {
+        let mut kept = self.kept();
+        kept.stale_listed_run = Some(
+            kept.runs
+                .iter()
+                .find(|asked| asked.run.id == id)
+                .expect("a dispatched run")
+                .run
+                .clone(),
+        );
+    }
+
     pub(crate) fn hold_next_current_run(
         &self,
     ) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
@@ -822,6 +843,13 @@ impl Fake {
     /// cancelled and goes on, its jobs as they stand, until [`Fake::finish_runs`] or [`Fake::cancel_runs`] ends it.
     pub(crate) fn hold_cancels(&self) {
         self.kept().holds_cancel = true;
+    }
+
+    /// Stops the check when a cancellation is accepted, leaving the run active until cleanup.
+    pub(crate) fn stop_on_held_cancel(&self, stop: tokio::sync::watch::Sender<bool>) {
+        let mut kept = self.kept();
+        kept.holds_cancel = true;
+        kept.stop_on_held_cancel = Some(stop);
     }
 
     /// Has the answer to each question of the runners wait until [`Fake::release_runners`]: the question is asked and
@@ -1502,11 +1530,23 @@ impl Api for Fake {
         let hidden = kept.hides_runs;
         // default: every run is listed where none is hidden.
         let shown = kept.unlisted_from.unwrap_or(kept.runs.len());
-        let listed: Vec<Run> = (kept.runs.iter().take(shown).rev())
+        let mut listed: Vec<Run> = (kept.runs.iter().take(shown).rev())
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
             .filter(|d| !kept.unlisted_commits.contains(&d.commit))
             .map(|d| d.run.clone())
             .collect();
+        if let Some(stale) = &kept.stale_listed_run
+            && let Some(run) = listed.iter_mut().find(|run| run.id == stale.id)
+        {
+            *run = stale.clone();
+        }
+        if kept.hides_rerun_attempt {
+            for run in &mut listed {
+                if run.attempt.is_some_and(|attempt| attempt > 1) {
+                    run.attempt = None;
+                }
+            }
+        }
         // As GitHub's, the page is the latest hundred, and its list says whether it holds more.
         let all = listed.len() <= PAGE;
         let runs: Vec<Run> = listed.into_iter().take(PAGE).collect();
@@ -1853,6 +1893,9 @@ impl Api for Fake {
             return Err(answered("HTTP 503: Service Unavailable"));
         }
         if kept.holds_cancel {
+            if let Some(stop) = kept.stop_on_held_cancel.take() {
+                stop.send(true).expect("the check is still listening");
+            }
             return Ok(super::api::CancelReply::Accepted);
         }
         for asked in (kept.runs.iter_mut()).filter(|d| d.run.id == run && !d.run.completed) {

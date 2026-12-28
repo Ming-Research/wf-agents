@@ -86,7 +86,7 @@ pub(super) async fn checked(
         host,
         &branch,
         repository,
-        (asking, AT, stop, &|_| false),
+        (asking, AT, stop, &|_, _| false),
         checks,
         &mut gate,
         in_lot.as_ref(),

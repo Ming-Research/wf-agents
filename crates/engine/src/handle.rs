@@ -503,6 +503,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Merged { .. }
         | Event::LotChecked { .. }
         | Event::WorkflowCancel { .. }
+        | Event::CheckCi { .. }
         | Event::MergeSent { .. }
         | Event::MergeSettled { .. }
         | Event::MergesNotLanded { .. }
@@ -562,12 +563,33 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 asked::reconcile_completion(flow, work)?;
             }
         }
-        Event::WroteForRound { run, block, content } => {
+        event @ (Event::WroteForRound { .. } | Event::AdoptedMain { .. }) => {
+            let (adopted, run, block, content) = match event {
+                Event::WroteForRound { run, block, content } => (None, run, block, content),
+                Event::AdoptedMain {
+                    run,
+                    round,
+                    block,
+                    content,
+                } => (Some(round), run, block, content),
+                _ => unreachable!(),
+            };
             if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
+            if let Some(round) = adopted
+                && (!open(work, run) || work.records.rounds_of(run) != (round, round.saturating_sub(1)))
+            {
+                return Ok(());
+            }
             // What the block says already is not written again: the round is told of the version that says it.
-            let version = match says_already(flow, work, &block, &content)? {
+            let known = says_already(flow, work, &block, &content)?;
+            let known = if adopted.is_some() && known.is_none() {
+                main_seen_by_check(work, run, &block, &content)?
+            } else {
+                known
+            };
+            let version = match known {
                 Some(version) => version,
                 None => {
                     let wrote = Event::Wrote {
@@ -585,11 +607,23 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             };
             // A run abandoned while its round is under way consumes nothing, and a round told of the version already
             // is not told of it again.
-            if !open(work, run) || told_of(work, run, &block).is_some_and(|told| told >= version) {
+            let already = if let Some(round) = adopted {
+                let began = work.records.round_place(run, round);
+                work.records.put_in_of(run).iter().rev().any(|put| {
+                    put.adopted_main
+                        && put.block == block
+                        && put.version == version
+                        && began.is_some_and(|began| put.at > began)
+                })
+            } else {
+                told_of(work, run, &block).is_some_and(|told| told >= version)
+            };
+            if !open(work, run) || already {
                 return Ok(());
             }
             let at = work.tick();
             work.records.push_put_in(PutIn {
+                adopted_main: adopted.is_some(),
                 run,
                 block,
                 version,
@@ -1515,6 +1549,17 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.lot_checks.push(LotChecked { at, check });
         }
+        Event::CheckCi { run, round, operation } => {
+            if work.records.run_unended(run) && work.records.rounds_of(run).0 == round {
+                let at = work.tick();
+                work.keep_check_ci(work::CheckCi {
+                    at,
+                    run,
+                    round,
+                    operation,
+                });
+            }
+        }
         Event::WorkflowCancel { key, state } => {
             let answered = state.answered();
             let Some(halted) = work.records.halted_of(key.call) else {
@@ -1880,6 +1925,7 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     for (block, version) in written_over.into_iter().chain(anew) {
         let at = work.tick();
         work.records.push_put_in(PutIn {
+            adopted_main: false,
             run,
             block,
             version,
@@ -2632,6 +2678,25 @@ fn says_already(flow: &Compiled, work: &Work, block: &BlockId, content: &str) ->
         return Ok(None);
     };
     Ok((says_now(work, block)?.as_deref() == Some(content)).then_some(latest))
+}
+
+/// A late adoption can name a version already replaced by the watch. Refer to the earlier version without writing it
+/// again as today's main. Only inspect the versions the check could have adopted since it began.
+fn main_seen_by_check(work: &Work, run: RunId, block: &BlockId, content: &str) -> Result<Option<Seq>, Unreadable> {
+    let Some(start) = work.records.started_of(run) else {
+        return Ok(None);
+    };
+    let mut version = start.basis.get(block).copied().flatten();
+    if version.is_none() {
+        version = work.records.next_block_version(block, Some(start.at));
+    }
+    while let Some(at) = version {
+        if work.content(block, at)?.as_deref() == Some(content) {
+            return Ok(Some(at));
+        }
+        version = work.records.next_block_version(block, version);
+    }
+    Ok(None)
 }
 
 /// What the latest version of the block says, where it has one, found through the index kept of the records.

@@ -9553,6 +9553,7 @@ pub(crate) mod tests {
         r.push_written(wrote("write_words", Outsider::Outside, 4));
         r.push_written(wrote("main", Outsider::Outside, 5));
         r.push_put_in(PutIn {
+            adopted_main: false,
             run,
             block: "main".into(),
             version: Seq(5),

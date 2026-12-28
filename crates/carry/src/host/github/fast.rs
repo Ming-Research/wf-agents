@@ -64,7 +64,7 @@ use flow::agents::{
 use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, WorkNumber};
 use uuid::Uuid;
 
-use super::api::{Api, Artifact, Check, File, Outcome, Run, Runners, WINDOW};
+use super::api::{Api, Artifact, CancelReply, Check, File, Outcome, Run, Runners, WINDOW};
 use super::lot::LotInput;
 use super::machines::{HoldOf, Idle, Placed, RunnerWatch, Why};
 use super::metrics::{self, Table};
@@ -435,6 +435,21 @@ struct Rerun {
     job: u64,
 }
 
+fn cancel_attempt(run: &Run, stop: &Stop) -> (u64, u64) {
+    let attempt = run.attempt.or_else(|| stop.expected_rerun_attempt(run.id));
+    // default: without a listed attempt or a known rerun, the cancellation is for the original run.
+    (run.id, attempt.unwrap_or(1))
+}
+
+fn unseen_rerun_attempt(run: &Run, stop: &Stop) -> Option<u64> {
+    stop.expected_rerun_attempt(run.id)
+        .filter(|&expected| match run.attempt {
+            Some(attempt) => attempt < expected,
+            // A completed run without a number may still be the previous attempt.
+            None => run.completed,
+        })
+}
+
 impl Plan<'_> {
     /// What the workflow is dispatched with, made now: a measurement's inputs are filled here, and its `{deadline_ms}`,
     /// where its declaration holds one, is the time `now` gives plus what the run may take ([`deadline_ms`]). Where that
@@ -578,6 +593,8 @@ enum Seeking {
     Asked,
     /// The run found before, by its number: it is read so where the latest runs no longer hold it.
     Found(u64),
+    /// Looks for every owned run, recording failed reads without discarding other runs.
+    Cleanup,
 }
 
 /// Whether a runner of a kind is online.
@@ -3804,6 +3821,7 @@ impl<A: Api> GitHub<A> {
         commit: &str,
         stop: &Stop,
     ) -> Result<Option<u64>, Failed> {
+        use work::CheckCiOperation::{Rerun as RerunIntent, RerunRefused};
         let said = self.run_words()?;
         let look = || self.runs_of(plan, Duration::ZERO, Seeking::Found(rerun.run), stop);
         let of_run = |runs: &[Run]| {
@@ -3814,37 +3832,75 @@ impl<A: Api> GitHub<A> {
         let Some((runs, _, _)) = look().await? else {
             return Ok(None);
         };
-        let Some((Some(attempt), cancelled)) = of_run(runs.as_slice()) else {
+        let current = of_run(&runs);
+        if let Some(expected) = stop.expected_rerun_attempt(rerun.run)
+            && !current.is_some_and(|(seen, cancelled)| seen.is_some_and(|seen| seen >= expected) && cancelled)
+        {
+            let visible = current.and_then(|(attempt, _)| attempt);
+            // default: a missing attempt does not establish that the request for the saved attempt was refused.
+            return Ok(Some(visible.map_or(expected, |attempt| attempt.max(expected))));
+        }
+        let Some((Some(attempt), cancelled)) = current else {
             return Err(Failed::from(format!(
                 "GitHub gave no attempt for the run {} of {}, so a job of it cannot be run again and followed",
                 rerun.run, plan.workflow
             )));
         };
         if attempt >= 2 && !cancelled {
+            stop.keep_check_ci(RerunIntent { id: rerun.run, attempt }).await?;
             return Ok(Some(attempt));
         }
         if !plan.measures && !self.config.machines.wait_for_recovery(plan.runner, stop).await? {
             return Ok(None);
         }
+        let expected = attempt + 1;
+        let intent = RerunIntent {
+            id: rerun.run,
+            attempt: expected,
+        };
+        let refused = RerunRefused {
+            id: rerun.run,
+            attempt: expected,
+        };
+        stop.keep_check_ci(intent).await?;
+        if stop.was_told() {
+            stop.keep_check_ci(refused).await?;
+            return Ok(None);
+        }
+        stop.expect_rerun_attempt(rerun.run, expected);
         match self.api.rerun_job(rerun.job).await {
-            Ok(()) => Ok(Some(attempt + 1)),
+            Ok(()) => Ok(Some(expected)),
             Err(failed) => {
                 let Some((runs, _, _)) = look().await? else {
                     return Ok(None);
                 };
                 match of_run(runs.as_slice()) {
-                    Some((Some(now), false)) if now > attempt => Ok(Some(now)),
-                    _ => Err(failed.said(|why| {
-                        fill(
-                            &said.dispatch_refused,
-                            &[
-                                ("workflow", plan.workflow),
-                                ("main", &self.project.main),
-                                ("commit", commit),
-                                ("why", &why),
-                            ],
-                        )
-                    })),
+                    Some((Some(now), false)) if now > attempt => {
+                        if now != expected {
+                            stop.keep_check_ci(RerunIntent {
+                                id: rerun.run,
+                                attempt: now,
+                            })
+                            .await?;
+                        }
+                        Ok(Some(now))
+                    }
+                    _ if may_have_been_taken(&failed) && stop.records_check_ci() => Ok(Some(expected)),
+                    _ => {
+                        stop.keep_check_ci(refused).await?;
+                        stop.forget_rerun_attempt(rerun.run, expected);
+                        Err(failed.said(|why| {
+                            fill(
+                                &said.dispatch_refused,
+                                &[
+                                    ("workflow", plan.workflow),
+                                    ("main", &self.project.main),
+                                    ("commit", commit),
+                                    ("why", &why),
+                                ],
+                            )
+                        }))
+                    }
                 }
             }
         }
@@ -3936,7 +3992,10 @@ impl<A: Api> GitHub<A> {
         };
         let main = &self.project.main;
         let said = self.run_words()?;
-        let Err(refused) = self.api.dispatch(asked.workflow, main, &inputs).await else {
+        let Some(reply) = self.dispatch_check(asked.workflow, asked.call, &inputs, stop).await? else {
+            return Ok(false);
+        };
+        let Err(refused) = reply else {
             return Ok(true);
         };
         failed.push(fill(
@@ -3949,6 +4008,54 @@ impl<A: Api> GitHub<A> {
             ],
         ));
         Ok(may_have_been_taken(&refused))
+    }
+
+    /// Keeps ownership before sending a dispatch that recovery may have to cancel.
+    async fn dispatch_check(
+        &self,
+        workflow: &str,
+        call: &str,
+        inputs: &[(String, String)],
+        stop: &Stop,
+    ) -> Result<Option<Result<(), Failed>>, Failed> {
+        use work::CheckCiOperation::{Dispatch, DispatchRefused};
+        stop.keep_check_ci(Dispatch {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+        })
+        .await?;
+        let refused = DispatchRefused {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+        };
+        if stop.was_told() {
+            stop.keep_check_ci(refused).await?;
+            return Ok(None);
+        }
+        if stop.records_check_ci() {
+            stop.note_asked(workflow, call);
+        }
+        let reply = self.api.dispatch(workflow, &self.project.main, inputs).await;
+        if reply.as_ref().is_err_and(|why| !may_have_been_taken(why)) {
+            stop.keep_check_ci(refused).await?;
+            if stop.records_check_ci() {
+                stop.forget_check_dispatch(workflow, call);
+            }
+        }
+        Ok(Some(reply))
+    }
+
+    async fn keep_listed(&self, workflow: &str, call: &str, ids: Vec<u64>, stop: &Stop) -> Result<(), Failed> {
+        stop.keep_check_ci(work::CheckCiOperation::Listed {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+            ids: ids.clone(),
+        })
+        .await?;
+        stop.note_run(workflow, call);
+        stop.note_listed(workflow, call);
+        stop.note_run_ids(workflow, call, ids);
+        Ok(())
     }
 
     /// Asks for each of these runs of a step of a lot's search, the request and the workflow of each, that GitHub lists
@@ -3990,12 +4097,21 @@ impl<A: Api> GitHub<A> {
             };
             if !listed.is_empty() {
                 if listed.iter().any(|listed| !listed.cancelled()) {
-                    stop.note_run(&run.workflow, &run.call);
+                    self.keep_listed(
+                        &run.workflow,
+                        &run.call,
+                        listed.iter().map(|run| run.id).collect(),
+                        stop,
+                    )
+                    .await?;
                 }
                 continue;
             }
             if stop.was_told() {
                 break;
+            }
+            if stop.awaits_listing(&run) {
+                continue;
             }
             let asked = FullRun {
                 workflow: &run.workflow,
@@ -4032,25 +4148,110 @@ impl<A: Api> GitHub<A> {
     async fn cancel_one(&self, run: &EarlyRun, just_asked: bool, stop: &Stop) -> Result<(), Failed> {
         let began = tokio::time::Instant::now();
         let mut within = Duration::ZERO;
-        let listed = loop {
+        let mut failure = None;
+        loop {
             let Some((listed, _, _)) = self
-                .runs_for(&run.workflow, &run.call, within, Seeking::Asked, stop)
-                .await?
+                .runs_for(&run.workflow, &run.call, within, Seeking::Cleanup, stop)
+                .await
+                .inspect_err(|why| stop.note_cancel_lookup_failed(run, &why.why))?
             else {
                 return Ok(());
             };
+            let mut waiting_for_attempts = Vec::new();
+            for found in &listed {
+                if found.completed && (found.attempt.is_some() || stop.expected_rerun_attempt(found.id).is_none()) {
+                    stop.note_cancel_ended(cancel_attempt(found, stop));
+                }
+                if let Some(expected) = unseen_rerun_attempt(found, stop) {
+                    waiting_for_attempts.push((found.id, expected));
+                } else if !found.completed
+                    && let Err(why) = self.cancel_run(found, &run.workflow, &run.call, stop).await
+                {
+                    failure.get_or_insert(why);
+                }
+            }
             // A cancelled run of the same call, asked for before, is not the one just asked for.
             let shown = listed.iter().any(|listed| !listed.cancelled());
-            if shown || !just_asked || began.elapsed() >= self.tuned().start {
-                break listed;
+            if shown {
+                stop.note_listed(&run.workflow, &run.call);
+                stop.note_cancel_lookup_read(run);
+            }
+            if !waiting_for_attempts.is_empty() {
+                if began.elapsed() >= self.tuned().start {
+                    for (id, attempt) in waiting_for_attempts {
+                        let why =
+                            format!("GitHub did not show attempt {attempt}, so cancellation could not be confirmed.");
+                        stop.note_cancel_id_lookup(run, id, Some(&why));
+                    }
+                    break;
+                }
+            } else if shown {
+                break;
+            } else if !just_asked {
+                if !listed.is_empty() && !stop.awaits_listing(run) {
+                    stop.note_cancel_lookup_read(run);
+                } else if listed.is_empty()
+                    && stop.records_check_ci()
+                    && !stop.awaits_listing(run)
+                    && stop.cancel_id_lookup_problem(run).is_none()
+                {
+                    let why = format!(
+                        "GitHub no longer lists the run of {} for {}, so cancellation could not be confirmed.",
+                        run.workflow, run.call
+                    );
+                    stop.note_cancel_lookup_failed(run, &why);
+                    return Err(Failed::passing(why));
+                }
+                break;
+            } else if began.elapsed() >= self.tuned().start {
+                let why = format!(
+                    "GitHub did not list the run of {} for {}, so cancellation could not be confirmed.",
+                    run.workflow, run.call
+                );
+                stop.note_cancel_lookup_failed(run, &why);
+                return Err(Failed::passing(why));
             }
             tokio::time::sleep(self.config.fast_poll).await;
             within = self.config.fast_poll;
-        };
-        for listed in listed.iter().filter(|listed| !listed.completed) {
-            self.api.cancel(listed.id).await?.require()?;
         }
-        Ok(())
+        match failure.or_else(|| stop.cancel_id_lookup_problem(run)) {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    /// The wait and cleanup both cancel through the same record, even while GitHub still lists the run as active.
+    async fn cancel_run(&self, run: &Run, workflow: &str, call: &str, stop: &Stop) -> Result<(), Failed> {
+        let asking = EarlyRun {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+        };
+        let attempt = cancel_attempt(run, stop);
+        if !stop.begin_cancel(attempt, &asking) {
+            return Ok(());
+        }
+        let repository = self.api.repository().to_ascii_lowercase();
+        stop.keep_check_ci(work::CheckCiOperation::Cancel {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+            repository: repository.clone(),
+            id: attempt.0,
+            attempt: attempt.1,
+        })
+        .await?;
+        let answer = self.api.cancel(run.id).await.and_then(CancelReply::require);
+        stop.keep_check_ci(work::CheckCiOperation::CancelReply {
+            repository,
+            id: attempt.0,
+            attempt: attempt.1,
+            error: answer.as_ref().err().map(|failed| failed.why.clone()),
+        })
+        .await?;
+        stop.finish_cancel(attempt, answer.clone());
+        answer.map_err(|mut failed| {
+            failed.why = format!("GitHub run {}: {}", run.id, failed.why);
+            failed
+        })
     }
 
     /// Notes, for the check to say beside its verdict, why it did not wait for a run started early to its end.
@@ -5913,6 +6114,10 @@ impl<A: Api> GitHub<A> {
         let said = self.run_words()?;
         let (fast, slow) = (self.config.fast_poll, self.config.slow_poll);
         let start = self.tuned().start;
+        let asking = EarlyRun {
+            workflow: workflow.to_string(),
+            call: plan.call.clone(),
+        };
         // The attempt a run that a job of it was asked to run again in must show before it is taken as ended: none for a run
         // asked for anew, which has only the one.
         let mut need: Option<u64> = None;
@@ -5922,6 +6127,7 @@ impl<A: Api> GitHub<A> {
             let Some(attempt) = self.rerun_asked(plan, rerun, commit, stop).await? else {
                 return Ok(None);
             };
+            stop.expect_rerun_attempt(rerun.run, attempt);
             need = Some(attempt);
             Vec::new()
         } else {
@@ -5939,7 +6145,7 @@ impl<A: Api> GitHub<A> {
             if plan.found_only && asked.len() == cancelled.len() {
                 return Ok(None);
             }
-            if asked.len() == cancelled.len() {
+            if asked.len() == cancelled.len() && !stop.awaits_listing(&asking) {
                 // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
                 if stop.was_told() {
                     return Ok(None);
@@ -5968,7 +6174,9 @@ impl<A: Api> GitHub<A> {
                 }
                 // The inputs are made last, so that the time they may hold is that of the dispatch itself.
                 let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;
-                let asked = self.api.dispatch(workflow, main, &inputs).await;
+                let Some(asked) = self.dispatch_check(workflow, &plan.call, &inputs, stop).await? else {
+                    return Ok(None);
+                };
                 // default: a dispatch with no failure was taken, and one that got no answer may have been.
                 if asked.as_ref().map_or_else(may_have_been_taken, |()| true) {
                     stop.note_asked(workflow, &plan.call);
@@ -5986,14 +6194,15 @@ impl<A: Api> GitHub<A> {
                         )
                     })
                 })?;
-            } else {
+            } else if asked.len() != cancelled.len() {
                 // The run asked for before is found: it is followed by its number from here, which the latest runs may
                 // not hold, and not looked for again among the runs made since the call began at each look.
                 *found = (asked.iter())
                     .filter(|r| !cancelled.contains(&r.id))
                     .map(|r| r.id)
                     .min();
-                stop.note_run(workflow, &plan.call);
+                self.keep_listed(workflow, &plan.call, asked.iter().map(|run| run.id).collect(), stop)
+                    .await?;
             }
             cancelled
         };
@@ -6042,12 +6251,15 @@ impl<A: Api> GitHub<A> {
             let Some((runs, at, usual)) = self.runs_of(plan, poll, seeking, stop).await? else {
                 return Ok(None);
             };
+            let ids = runs.iter().map(|run| run.id).collect();
             let mine = (runs.into_iter())
                 .filter(|r| !cancelled.contains(&r.id))
                 .min_by_key(|r| r.id);
             if let Some(run) = &mine {
                 *found = Some(run.id);
-                stop.note_listed(workflow, &plan.call);
+                if stop.awaits_listing(&asking) {
+                    self.keep_listed(workflow, &plan.call, ids, stop).await?;
+                }
             }
             under_way |= mine.as_ref().is_some_and(|run| run.started);
             // A job of the run that has taken a runner is no longer counted among the machine's runners left idle.
@@ -6156,15 +6368,31 @@ impl<A: Api> GitHub<A> {
             // Once the run is found, it is near its end from half the workflow's usual time after the wait began.
             let near_from = mine.as_ref().and(usual).map(|usual| began + usual / 2);
             match mine {
-                // A run a job of which was asked to run again is not ended while it shows the attempt before.
-                Some(run)
-                    if run.completed && need.is_none_or(|need| run.attempt.is_some_and(|attempt| attempt >= need)) =>
-                {
-                    break run;
+                Some(run) if run.completed => {
+                    // A rerun is not ended while GitHub still shows the earlier attempt.
+                    if let Some(attempt) = need
+                        && !run.attempt.is_some_and(|seen| seen >= attempt)
+                    {
+                        if began.elapsed() >= start {
+                            let why = format!(
+                                "GitHub did not show attempt {attempt} of run {} ({}) for {workflow}. \
+                                 The rerun request could not be confirmed. Check that attempt in GitHub before resuming.",
+                                run.id, run.url
+                            );
+                            return Err(if stop.records_check_ci() {
+                                Failed::refused(why)
+                            } else {
+                                Failed::passing(why)
+                            });
+                        }
+                    } else {
+                        stop.note_cancel_ended(cancel_attempt(&run, stop));
+                        break run;
+                    }
                 }
                 // The commit failed beside the run: it is cancelled once, and waited for as one cancelled for its time is.
                 Some(run) if cancelled_at.is_none() && off => {
-                    self.api.cancel(run.id).await?.require()?;
+                    self.cancel_run(&run, workflow, &plan.call, stop).await?;
                     cancelled_at = Some(now);
                     called = true;
                 }
@@ -6181,6 +6409,13 @@ impl<A: Api> GitHub<A> {
                     break run;
                 }
                 None if began.elapsed() >= start => {
+                    if stop.records_check_ci() && stop.awaits_listing(&asking) {
+                        return Err(Failed::refused(format!(
+                            "GitHub did not list {workflow} on {commit} for call {}. \
+                             The dispatch could not be confirmed. Check this call in GitHub before resuming.",
+                            plan.call
+                        )));
+                    }
                     let waited = super::span(start);
                     return Err(Failed::held(
                         fill(
@@ -6246,14 +6481,14 @@ impl<A: Api> GitHub<A> {
                         Online::Unknown(why) => Some(never(&said.runner_unknown, &why)),
                     };
                     if let Some(never) = never {
-                        self.api.cancel(run.id).await?.require()?;
+                        self.cancel_run(&run, workflow, &plan.call, stop).await?;
                         return Err(Failed::held(never, Obstacle::NoRunner, None));
                     }
                 }
                 // The run is cancelled once, and waited for: what its jobs say before the cancel takes effect is not
                 // what they come to, so they are read once the run has ended ([`GitHub::ended_jobs`]).
                 Some(run) if cancelled_at.is_none() && waiting.ran_for >= plan.limit => {
-                    self.api.cancel(run.id).await?.require()?;
+                    self.cancel_run(&run, workflow, &plan.call, stop).await?;
                     cancelled_at = Some(now);
                 }
                 _ => {}
@@ -6545,9 +6780,24 @@ impl<A: Api> GitHub<A> {
         seeking: Seeking,
         stop: &Stop,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
+        let ids = if matches!(seeking, Seeking::Found(_)) {
+            Vec::new()
+        } else {
+            stop.listed_run_ids(workflow, call)
+        };
         let found = tokio::select! {
-            found = self.looks.runs(&self.api, workflow, &self.project.main, within) => found?,
+            found = self.looks.runs(&self.api, workflow, &self.project.main, within) => found,
             () = stop.told() => return Ok(None),
+        };
+        let found = match found {
+            Ok(found) => found,
+            // default: cleanup can still read every recorded ID when the workflow listing is unavailable.
+            Err(_) if seeking == Seeking::Cleanup && !ids.is_empty() => super::looks::Found {
+                runs: Vec::new(),
+                all: false,
+                at: tokio::time::Instant::now(),
+            },
+            Err(why) => return Err(why),
         };
         let usual = usual(&found.runs);
         let mut mine: Vec<Run> = (found.runs.iter())
@@ -6563,6 +6813,54 @@ impl<A: Api> GitHub<A> {
                 () = stop.told() => return Ok(None),
             };
             mine.push(run);
+        }
+        if !ids.is_empty() {
+            let asking = EarlyRun {
+                workflow: workflow.to_string(),
+                call: call.to_string(),
+            };
+            for id in ids {
+                let listed = mine.iter().position(|run| run.id == id);
+                if let Some(index) = listed
+                    && (seeking != Seeking::Cleanup || unseen_rerun_attempt(&mine[index], stop).is_none())
+                {
+                    if seeking == Seeking::Cleanup {
+                        stop.note_cancel_id_lookup(&asking, id, None);
+                    }
+                    continue;
+                }
+                let run = tokio::select! {
+                    run = self.looks.run(&self.api, id, within) => run,
+                    () = stop.told() => return Ok(None),
+                };
+                let run = run.and_then(|run| {
+                    if run.id == id && run.title.contains(call) {
+                        Ok(run)
+                    } else {
+                        Err(Failed::passing(format!(
+                            "GitHub did not identify run {id} of {workflow} for {call}."
+                        )))
+                    }
+                });
+                match run {
+                    Ok(run) => {
+                        if seeking == Seeking::Cleanup {
+                            stop.note_cancel_id_lookup(&asking, id, None);
+                        }
+                        if let Some(index) = listed {
+                            let previous = &mine[index];
+                            if previous.completed && previous.attempt.is_some() {
+                                stop.note_cancel_ended(cancel_attempt(previous, stop));
+                            }
+                            mine[index] = run;
+                        } else {
+                            mine.push(run);
+                        }
+                    }
+                    Err(why) if seeking == Seeking::Cleanup => stop.note_cancel_id_lookup(&asking, id, Some(&why.why)),
+                    Err(why) => return Err(why),
+                }
+            }
         }
         if mine.is_empty() && !found.all && seeking == Seeking::Earlier {
             let said = self.run_words()?;
@@ -8229,6 +8527,10 @@ mod machines {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/rerun_cancellation.rs"]
+mod rerun_cancellation;
 
 #[cfg(test)]
 mod deadline {

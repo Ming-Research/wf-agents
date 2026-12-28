@@ -108,9 +108,9 @@ const WORK: WorkNumber = WorkNumber(1);
 
 /// A local repository, its bare repository on GitHub holding its main branch, and the GitHub host over both; and how
 /// many calls and rounds have asked it for runs, each asking anew.
-struct Hub {
-    repo: Repo,
-    host: Arc<GitHub<Fake>>,
+pub(crate) struct Hub {
+    pub(crate) repo: Repo,
+    pub(crate) host: Arc<GitHub<Fake>>,
     asked: AtomicU64,
 }
 
@@ -357,7 +357,7 @@ impl Hub {
     /// A hub whose repository and bare repository on GitHub are copies of the ones made once for their content
     /// ([`Repo::made_once`]): the bare repository holds the repository's main branch, and runs no maintenance of
     /// git's own after a push.
-    fn new() -> Hub {
+    pub(crate) fn new() -> Hub {
         let repo = Repo::made_once("false", "hub", include_str!("tests.rs"), |made| {
             let data = made.join("data");
             run(&data, &["init", "-q", "--bare", "-b", "main", "github.git"]);
@@ -389,7 +389,7 @@ impl Hub {
     /// Changes the host's configuration, with what its declaration gives it (the workflows, how a pull request is merged,
     /// whether its branch is deleted) and what the settings give it (the remote's name, how long a run may be unlisted,
     /// the runners, the credential, the App's id) put back in it for the change to read and set, as a test writes it.
-    fn with(mut self, change: impl FnOnce(&mut Config)) -> Hub {
+    pub(super) fn with(mut self, change: impl FnOnce(&mut Config)) -> Hub {
         let host = Arc::get_mut(&mut self.host).expect("the host is changed before its machines know of it");
         let given = host.given.get();
         host.config.ci.clone_from(&given.ci);
@@ -438,7 +438,7 @@ impl Hub {
         self.repo.place(WORK)
     }
 
-    fn github(&self) -> &Fake {
+    pub(crate) fn github(&self) -> &Fake {
         &self.host.api
     }
 
@@ -513,7 +513,7 @@ impl Hub {
     }
 
     /// The head of main on GitHub.
-    fn main_on_github(&self) -> String {
+    pub(crate) fn main_on_github(&self) -> String {
         run(&self.github().bare, &["rev-parse", "main"])
     }
 
@@ -600,7 +600,7 @@ fn branch(place: &Place) -> Branch<'_> {
 
 /// A check, at its own link, with an id made of its name, so that jobs of two names never share one; one that ran to a
 /// conclusion took a minute and waited five seconds for a runner, as GitHub's job would say, and any other has no time.
-fn check(name: &str, outcome: Outcome) -> Check {
+pub(super) fn check(name: &str, outcome: Outcome) -> Check {
     let took = matches!(outcome, Outcome::Passed | Outcome::Failed(_)).then_some(60);
     let queued = took.map(|_| 5);
     let id = (name.bytes()).fold(0u64, |id, b| id.wrapping_mul(257).wrapping_add(u64::from(b)));
@@ -1370,7 +1370,7 @@ async fn passed_and_looked_again(hub: &Hub, time: Duration) {
 }
 
 /// The runs GitHub was asked to cancel, in order.
-fn cancelled(hub: &Hub) -> Vec<u64> {
+pub(crate) fn cancelled(hub: &Hub) -> Vec<u64> {
     (hub.github().asked().into_iter())
         .filter_map(|asked| match asked {
             Asked::Cancel(run) => Some(run),

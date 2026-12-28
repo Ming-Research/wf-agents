@@ -831,6 +831,9 @@ pub struct PutIn {
     /// The version put into the round, named by the place of the entry that wrote it.
     pub version: Seq,
     pub at: Seq,
+    /// The carrier confirmed that this round adopted this version as the base of its check.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adopted_main: bool,
 }
 
 /// The engine began to tell the round of the run, which was under way, to hand in what it has now, for this version of a

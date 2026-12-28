@@ -1031,6 +1031,7 @@ impl Building {
     fn put_in(&mut self, run: RunId, block: &str, version: Seq) {
         let at = self.w.tick();
         self.w.records.push_put_in(PutIn {
+            adopted_main: false,
             run,
             block: block.into(),
             version,
