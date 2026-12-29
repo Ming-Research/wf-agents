@@ -34,6 +34,7 @@ fn kept_dispatch_on(plan: &Plan<'_>, runner: Option<&str>) -> work::Work {
         operation: work::CheckCiOperation::Dispatch {
             workflow: plan.workflow.to_string(),
             call: plan.call.clone(),
+            commit: None,
             discovery_ms: None,
             runner: runner.map(str::to_string),
         },
@@ -67,7 +68,7 @@ fn plan<'a>(workflow: &'a str, call: &str) -> Plan<'a> {
         beside: None,
         part: None,
         notes: None,
-        lookup_failed: None,
+        lookup: None,
         beside_first: None,
         early: None,
         rerun: None,
@@ -124,7 +125,7 @@ async fn stopping_after_cancelling_a_run_found_by_date_keeps_one_cancellation() 
     let mut kept = kept_dispatch_on(&plan, full.runners.first().map(String::as_str));
     let (stop, tell, mut messages) = journal(2, &kept);
     let (red, seen) = tokio::sync::watch::channel(Vec::new());
-    let lookup_failed = tokio::sync::watch::Sender::new(false);
+    let lookup_failed = Lookup::default();
     let waiting = hub.host.execute_full(
         full,
         request,
@@ -149,6 +150,10 @@ async fn stopping_after_cancelling_a_run_found_by_date_keeps_one_cancellation() 
                             workflow: plan.workflow.into(),
                             call: plan.call.clone(),
                             ids: vec![1000],
+                            confirmed: Some(work::CheckCiRun {
+                                repository: github.repository().to_ascii_lowercase(),
+                                id: 1000
+                            }),
                         }
                     );
                     red.send(vec!["static".into()]).expect("the first check reports red");
@@ -182,7 +187,7 @@ async fn stopping_after_cancelling_a_run_found_by_date_keeps_one_cancellation() 
     assert!(waiting.await.expect("the stop does not fail the check").is_none());
     assert_eq!(github.going_on(&commit), [1000]);
     assert_eq!(github.windows_read(), [CLOCK_START - 60_000]);
-    assert!(!*lookup_failed.borrow());
+    assert!(!*lookup_failed.failed.borrow());
 
     let restored = Stop::never().check_ci(decide::RunId(1), 2, &kept);
     crate::host::cancel_tracked(hub.host.as_ref(), &restored)
@@ -424,7 +429,7 @@ async fn a_red_first_check_follows_the_confirmed_run_to_its_end(completed: bool)
     github.title_run(1000, format!("CI {} between nuc and other", plan.call));
     let (stop, _tell, mut messages) = journal(2, &kept_dispatch(&plan));
     let (_red, seen) = tokio::sync::watch::channel(vec!["static".into()]);
-    let lookup_failed = tokio::sync::watch::Sender::new(false);
+    let lookup_failed = Lookup::default();
     let waiting = hub.host.execute_full(
         full,
         request,
@@ -492,7 +497,7 @@ async fn a_red_first_check_follows_the_confirmed_run_to_its_end(completed: bool)
     }
     assert_eq!(cancelled(&hub), [1000]);
     assert!(github.windows_read().is_empty());
-    assert!(!*lookup_failed.borrow());
+    assert!(!*lookup_failed.failed.borrow());
 }
 
 async fn a_verdict_does_not_wait_for_a_missing_full_dispatch(first_red: bool) {
@@ -518,7 +523,7 @@ async fn a_verdict_does_not_wait_for_a_missing_full_dispatch(first_red: bool) {
     dispatch(&hub, &plan, &commit, &plan.call).await;
     let (stop, _tell, mut messages) = journal(2, &kept_dispatch(&plan));
     let (_red, seen) = tokio::sync::watch::channel(if first_red { vec!["static".into()] } else { Vec::new() });
-    let lookup_failed = tokio::sync::watch::Sender::new(false);
+    let lookup_failed = Lookup::default();
     let early = Early::default();
     let waiting = hub.host.execute_full(
         full,
@@ -556,7 +561,9 @@ async fn a_verdict_does_not_wait_for_a_missing_full_dispatch(first_red: bool) {
     assert_unlisted(&stop, &plan);
     assert!(messages.try_recv().is_err());
     assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 1);
-    assert!(!*lookup_failed.borrow());
+    assert!(!*lookup_failed.failed.borrow());
+    let expected_reads = usize::from(!first_red);
+    assert_eq!(github.windows_read().len(), expected_reads);
 }
 
 fn journal(
@@ -591,6 +598,10 @@ async fn keep_listing(messages: &mut tokio::sync::mpsc::UnboundedReceiver<servic
             workflow: plan.workflow.into(),
             call: plan.call.clone(),
             ids: vec![id],
+            confirmed: Some(work::CheckCiRun {
+                repository: "o/r".into(),
+                id
+            }),
         }
     );
     kept.send(true)
@@ -644,6 +655,870 @@ async fn a_recovered_dispatch_waits_for_listing_instead_of_dispatching_again() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_dispatch_receipt_survives_a_stop_before_the_first_lookup() {
+    use work::CheckCiOperation::{Dispatch, DispatchReceipt};
+
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let github = hub.github();
+    github.queue_runs();
+    github.return_dispatch_details();
+    let mut kept = work::Work::default();
+    let run = decide::RunId(1);
+    let (stop, tell, mut messages) = journal(1, &kept);
+    let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
+    let (reply, ()) = tokio::join!(
+        hub.host
+            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop),
+        async {
+            for at in 1..=2 {
+                let (operation, reply) = next_operation(&mut messages).await;
+                if at == 1 {
+                    assert!(matches!(operation, Dispatch { .. }));
+                } else {
+                    assert!(matches!(&operation, DispatchReceipt { run, .. } if run.id == 1000));
+                    tell.send_replace(true);
+                }
+                kept.keep_check_ci(work::CheckCi {
+                    at: decide::Seq(at),
+                    run,
+                    round: 1,
+                    operation,
+                });
+                reply.send(true).expect("the dispatch waits for the record");
+            }
+        }
+    );
+    reply.unwrap().unwrap().unwrap();
+    github.title_run(1000, "ci".into());
+    let competing_commit = github.moves_main();
+    dispatch(&hub, &plan, &competing_commit, &plan.call).await;
+    github.hides_runs_on(&commit);
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    github.hold_cancels();
+    for round in 2..=3 {
+        let (restored, tell, mut messages) = journal(round, &kept);
+        assert_eq!(restored.dispatch_runner(&asking).as_deref(), Some(HOSTED));
+        assert!(!restored.awaits_listing(&asking));
+        let (look, release) = github.hold_next_jobs();
+        let waiting = hub.host.execute(&plan, &commit, &restored, &Junit);
+        tokio::pin!(waiting);
+        tokio::select! {
+            looked = look => looked.expect("the check reads jobs of the queued run"),
+            result = &mut waiting => panic!("the check ended before waiting: {:?}", result.err()),
+        }
+        assert!(github.asked().contains(&Asked::One(1000)));
+        assert!(!github.asked().contains(&Asked::One(1001)));
+        assert_eq!(github.going_on(&commit), [1000]);
+        release.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(2), &mut waiting)
+                .await
+                .is_err()
+        );
+        tell.send_replace(true);
+        assert!(waiting.await.unwrap().is_none());
+        let cleanup = crate::host::cancel_tracked(hub.host.as_ref(), &restored);
+        if round == 2 {
+            let (result, ()) = tokio::join!(cleanup, async {
+                for at in 3..=4 {
+                    let (operation, saved) = next_operation(&mut messages).await;
+                    assert!(matches!(
+                        (&operation, at),
+                        (work::CheckCiOperation::Cancel { id: 1000, .. }, 3)
+                            | (
+                                work::CheckCiOperation::CancelReply {
+                                    id: 1000,
+                                    error: None,
+                                    ..
+                                },
+                                4
+                            )
+                    ));
+                    kept.keep_check_ci(work::CheckCi {
+                        at: decide::Seq(at),
+                        run,
+                        round,
+                        operation,
+                    });
+                    saved.send(true).unwrap();
+                }
+            });
+            result.unwrap();
+        } else {
+            cleanup.await.unwrap();
+        }
+    }
+    assert_eq!(cancelled(&hub), [1000]);
+    assert_eq!(github.going_on(&competing_commit), [1001]);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_follows_a_receipt_that_arrives_after_its_first_lookup_begins() {
+    cleanup_follows_a_receipt_saved_during(CleanupPause::Listing).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_follows_a_receipt_saved_during_a_failed_listing() {
+    cleanup_follows_a_receipt_saved_during(CleanupPause::FailedListing).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_preserves_the_rate_limit_for_a_receipt_saved_during_listing() {
+    cleanup_follows_a_receipt_saved_during(CleanupPause::RateLimited).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_follows_a_receipt_saved_during_an_earlier_cancellation() {
+    cleanup_follows_a_receipt_saved_during(CleanupPause::OldCancellation).await;
+}
+
+enum CleanupPause {
+    Listing,
+    FailedListing,
+    RateLimited,
+    OldCancellation,
+}
+
+async fn cleanup_follows_a_receipt_saved_during(pause: CleanupPause) {
+    let hub = recovery_hub(CLOCK_START);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let competing_commit = github.moves_main();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    github.queue_runs();
+    github.return_dispatch_details();
+    dispatch(&hub, &plan, &competing_commit, &plan.call).await;
+    let mut kept = work::Work::default();
+    let previous = matches!(pause, CleanupPause::OldCancellation);
+    if previous {
+        kept.keep_check_ci(work::CheckCi {
+            at: decide::Seq(1),
+            run: decide::RunId(1),
+            round: 1,
+            operation: work::CheckCiOperation::Listed {
+                workflow: plan.workflow.into(),
+                call: plan.call.clone(),
+                ids: vec![1000],
+                confirmed: None,
+            },
+        });
+    }
+    let (stop, tell, mut messages) = journal(1, &kept);
+    let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
+    let (sent, accept) = github.hold_dispatch_on(&commit);
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    let dispatching = hub
+        .host
+        .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop);
+    tokio::pin!(dispatching);
+    let posted = async {
+        let (operation, saved) = next_operation(&mut messages).await;
+        assert!(matches!(operation, work::CheckCiOperation::Dispatch { .. }));
+        kept.keep_check_ci(work::CheckCi {
+            at: decide::Seq(2),
+            run: decide::RunId(1),
+            round: 1,
+            operation,
+        });
+        saved.send(true).unwrap();
+        sent.await.expect("the dispatch request is in flight");
+    };
+    tokio::select! {
+        () = posted => {}
+        result = &mut dispatching => panic!("the dispatch ended before sending the POST: {result:?}"),
+    }
+    tell.send_replace(true);
+    let one_look = stop.cleanup();
+    let one_look_runs = std::slice::from_ref(&asking);
+    if !previous {
+        assert_unlisted(&stop, &plan);
+        let failure = tokio::select! {
+            result = hub.host.cancel_early(one_look_runs, false, &one_look) => result.unwrap_err(),
+            (operation, _) = next_operation(&mut messages) => panic!("cleanup treated a candidate as owned: {operation:?}"),
+        };
+        assert!(failure.why.contains("receipt"), "{failure:?}");
+        assert!(cancelled(&hub).is_empty());
+    }
+    let cleaning = async {
+        if previous {
+            hub.host.cancel_early(one_look_runs, false, &one_look).await
+        } else {
+            crate::host::cancel_tracked(hub.host.as_ref(), &stop).await
+        }
+    };
+    tokio::pin!(cleaning);
+    let release_listing;
+    let release_cancellation;
+    if previous {
+        release_listing = None;
+        release_cancellation = Some(tokio::select! {
+            result = &mut cleaning => panic!("cleanup ended before cancelling the older run: {result:?}"),
+            saved = async {
+                let (operation, saved) = next_operation(&mut messages).await;
+                assert!(matches!(operation, work::CheckCiOperation::Cancel { id: 1000, .. }), "{operation:?}");
+                saved.send(true).unwrap();
+                let (operation, saved) = next_operation(&mut messages).await;
+                assert!(matches!(operation, work::CheckCiOperation::CancelReply { id: 1000, .. }), "{operation:?}");
+                saved
+            } => saved,
+        });
+    } else {
+        let (look, listed) = github.hold_next_run_list();
+        tokio::select! {
+            started = look => started.expect("the cleanup began reading the listing"),
+            result = &mut cleaning => panic!("cleanup ended before reading the workflow: {result:?}"),
+        }
+        release_listing = Some(listed);
+        release_cancellation = None;
+    }
+    accept.send(()).expect("allow GitHub to take the original dispatch");
+    let (reply, ()) = tokio::join!(&mut dispatching, async {
+        let (operation, saved) = next_operation(&mut messages).await;
+        assert!(matches!(&operation, work::CheckCiOperation::DispatchReceipt { run, .. } if run.id == 1001));
+        kept.keep_check_ci(work::CheckCi {
+            at: decide::Seq(3),
+            run: decide::RunId(1),
+            round: 1,
+            operation,
+        });
+        saved.send(true).unwrap();
+    });
+    reply.unwrap().unwrap().unwrap();
+    assert_eq!(stop.dispatch_run(&asking).unwrap().id, 1001);
+    github.hides_runs_on(&commit);
+    github.title_run(1001, "ci".into());
+    if matches!(pause, CleanupPause::FailedListing) {
+        github.refuse_runs_once(plan.workflow, "HTTP 503: workflow listing unavailable");
+    }
+    let rate_limited = matches!(pause, CleanupPause::RateLimited);
+    if rate_limited {
+        github.reply_to_next_run_read(Err(Failed::held(
+            "HTTP 429: rate limited",
+            Obstacle::Limit,
+            Some(decide::Retry::In(37)),
+        )));
+    }
+    if let Some(listed) = release_listing {
+        listed.send(()).expect("release the first listing");
+    }
+    if let Some(saved) = release_cancellation {
+        saved.send(true).expect("the earlier cancellation response is saved");
+    }
+
+    if rate_limited {
+        let failure = tokio::select! {
+            result = &mut cleaning => result.expect_err("the exact-ID lookup is rate-limited"),
+            (operation, _) = next_operation(&mut messages) =>
+                panic!("cleanup must return the rate limit before sending another request: {operation:?}"),
+        };
+        assert!(failure.why.contains("GitHub run 1001"), "{failure:?}");
+        let hold = failure.hindrance.expect("cleanup preserves the rate limit");
+        assert_eq!(hold.obstacle, Obstacle::Limit);
+        assert_eq!(hold.retry, Some(decide::Retry::In(37)));
+        assert_eq!(github.asked().iter().filter(|ask| **ask == Asked::One(1001)).count(), 1);
+        assert!(github.windows_read().is_empty());
+        assert!(cancelled(&hub).is_empty());
+        let restored = Stop::never().check_ci(decide::RunId(1), 2, &kept);
+        assert_eq!(restored.dispatch_run(&asking).unwrap().id, 1001);
+        return;
+    }
+
+    let (result, ()) = tokio::join!(&mut cleaning, async {
+        let (operation, saved) = next_operation(&mut messages).await;
+        assert!(
+            matches!(operation, work::CheckCiOperation::Cancel { id: 1001, .. }),
+            "{operation:?}"
+        );
+        saved.send(true).unwrap();
+        let (operation, saved) = next_operation(&mut messages).await;
+        assert!(
+            matches!(operation, work::CheckCiOperation::CancelReply { id: 1001, .. }),
+            "{operation:?}"
+        );
+        saved.send(true).unwrap();
+    });
+    result.unwrap();
+    if previous {
+        assert_eq!(cancelled(&hub), [1000, 1001]);
+        assert!(github.going_on(&competing_commit).is_empty());
+    } else {
+        assert_eq!(cancelled(&hub), [1001]);
+        assert_eq!(github.going_on(&competing_commit), [1000]);
+    }
+    let restored = Stop::never().check_ci(decide::RunId(1), 2, &kept);
+    assert_eq!(restored.dispatch_run(&asking).unwrap().id, 1001);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_receipt_for_a_different_repository_cannot_be_used_for_cleanup_or_waiting() {
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let github = hub.github();
+    github.runs_go_on();
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    let mut kept = kept_dispatch(&plan);
+    kept.keep_check_ci(work::CheckCi {
+        at: decide::Seq(2),
+        run: decide::RunId(1),
+        round: 1,
+        operation: work::CheckCiOperation::DispatchReceipt {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
+            run: work::CheckCiRun {
+                repository: "another/repository".into(),
+                id: 1000,
+            },
+        },
+    });
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept);
+    let read = hub
+        .host
+        .runs_of(&plan, Duration::ZERO, Seeking::Earlier, &stop)
+        .await
+        .unwrap_err();
+    assert!(read.why.contains("another/repository"), "{read:?}");
+    let cleanup = crate::host::cancel_tracked(hub.host.as_ref(), &stop).await.unwrap_err();
+    assert!(cleanup.why.contains("another/repository"), "{cleanup:?}");
+    assert!(cancelled(&hub).is_empty());
+}
+
+#[tokio::test]
+async fn a_wrong_repository_in_the_http_run_reply_keeps_the_original_binding() {
+    use super::super::{Credential, gh::Gh};
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = recovery_hub(CLOCK_START);
+    let commit = fixture.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gh");
+    let reply = dir.path().join("run.json");
+    let cancels = dir.path().join("cancels");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+case "$*" in
+*"--method POST"*"actions/runs/1000/cancel"*)
+  printf '1000\n' >> '{}'
+  printf 'HTTP/2 202 Accepted\r\n\r\n'
+  ;;
+*"actions/runs/1000"*)
+  while IFS= read -r line; do printf '%s\n' "$line"; done < '{}'
+  ;;
+*)
+  printf 'HTTP/2 200 OK\r\n\r\n%s' '{{"total_count":0,"workflow_runs":[]}}'
+  ;;
+esac
+"#,
+            cancels.display(),
+            reply.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host = GitHub::new(
+        Gh::new(
+            &script.display().to_string(),
+            "o/r",
+            Credential::Given("test-token".into()),
+            dir.path(),
+        ),
+        fixture.host.project.clone(),
+        fixture.host.config.clone(),
+    );
+    let write_run = |repository: &str, status: &str| {
+        let body = serde_json::json!({
+            "id": 1000, "display_title": "ci", "created_at": "2026-12-01T00:00:00Z",
+            "status": status, "run_attempt":1, "html_url":"https://github.com/o/r/actions/runs/1000",
+            "repository": {"full_name": repository},
+        });
+        std::fs::write(&reply, format!("HTTP/2 200 OK\r\n\r\n{body}\n")).unwrap();
+    };
+    write_run("another/repository", "completed");
+    let mut kept = kept_dispatch(&plan);
+    let confirmed = work::CheckCiRun {
+        repository: "o/r".into(),
+        id: 1000,
+    };
+    kept.keep_check_ci(work::CheckCi {
+        at: decide::Seq(2),
+        run: decide::RunId(1),
+        round: 1,
+        operation: work::CheckCiOperation::DispatchReceipt {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
+            run: confirmed.clone(),
+        },
+    });
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept);
+    let failure = host
+        .execute(&plan, &commit, &stop, &Junit)
+        .await
+        .err()
+        .expect("repository mismatch rejects the wait");
+    assert!(
+        failure.why.contains("names repository another/repository"),
+        "{failure:?}"
+    );
+    write_run("another/repository", "queued");
+    let failure = crate::host::cancel_tracked(&host, &stop).await.unwrap_err();
+    assert!(
+        failure.why.contains("names repository another/repository"),
+        "{failure:?}"
+    );
+    assert!(!cancels.exists());
+    assert_eq!(stop.dispatch_run(&asking), Some(confirmed.clone()));
+
+    // Acceptance 5 requires both readers to retain the exact-ID failure classification. Retry-After is in seconds.
+    std::fs::write(
+        &reply,
+        "HTTP/2 429 Too Many Requests\r\nRetry-After: 37\r\n\r\n{\"message\":\"rate limited\"}\n",
+    )
+    .unwrap();
+    let waiting = host.execute(&plan, &commit, &stop, &Junit).await.err().unwrap();
+    let cleanup = crate::host::cancel_tracked(&host, &stop).await.unwrap_err();
+    assert!(!cancels.exists());
+    assert_eq!(stop.dispatch_run(&asking), Some(confirmed));
+    for (reader, failure) in [("waiting", waiting), ("cleanup", cleanup)] {
+        let hold = failure
+            .hindrance
+            .as_ref()
+            .unwrap_or_else(|| panic!("{reader} lost GitHub's rate limit: {failure:?}"));
+        assert_eq!(hold.obstacle, Obstacle::Limit, "{reader}");
+        assert_eq!(hold.retry, Some(decide::Retry::In(37)), "{reader}");
+    }
+
+    write_run("o/r", "queued");
+    crate::host::cancel_tracked(&host, &stop).await.unwrap();
+    assert_eq!(std::fs::read_to_string(cancels).unwrap(), "1000\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_terminal_cancelled_receipt_can_be_replaced_by_a_new_dispatch() {
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let mut plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let github = hub.github();
+    github.queue_runs();
+    let old = finished_run(&hub, &plan, &commit).await;
+    plan.runner = Some("14900k");
+    let mut kept = kept_dispatch_on(&plan, plan.runner);
+    kept.keep_check_ci(work::CheckCi {
+        at: decide::Seq(2),
+        run: decide::RunId(1),
+        round: 1,
+        operation: work::CheckCiOperation::DispatchReceipt {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
+            run: work::CheckCiRun {
+                repository: github.repository().into(),
+                id: old.run,
+            },
+        },
+    });
+    github.cancel_runs();
+    github.start_runs();
+    github.return_dispatch_details();
+    github.of_workflow(plan.workflow, &commit, vec![check("check", Outcome::Passed)], None);
+    plan.inputs = Inputs::Fixed(vec![
+        ("commit".into(), commit.clone()),
+        ("call".into(), plan.call.clone()),
+    ]);
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept);
+    github.lists_runners(Ok(Vec::new()), None);
+    let offline = hub
+        .host
+        .execute(&plan, &commit, &stop, &Junit)
+        .await
+        .err()
+        .expect("the recorded self-hosted runner is offline");
+    assert_eq!(offline.hindrance.unwrap().obstacle, Obstacle::NoRunner);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 1);
+    github.lists_runners(
+        Ok(vec![super::super::api::Runner {
+            name: "runner".into(),
+            online: true,
+            busy: Some(false),
+            labels: vec!["14900K".into()],
+        }]),
+        None,
+    );
+    let result = hub.host.execute(&plan, &commit, &stop, &Junit).await.unwrap().unwrap();
+    assert_eq!(result.run.id, 1001);
+    assert_eq!(stop.listed_run_ids(plan.workflow, &plan.call), [1000, 1001]);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_receipt_write_leaves_the_dispatch_unresolved() {
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let github = hub.github();
+    github.return_dispatch_details();
+    let mut kept = work::Work::default();
+    let (stop, _tell, mut messages) = journal(1, &kept);
+    let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
+    let (result, ()) = tokio::join!(
+        hub.host
+            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop),
+        async {
+            let (intent, saved) = next_operation(&mut messages).await;
+            assert!(matches!(intent, work::CheckCiOperation::Dispatch { .. }));
+            kept.keep_check_ci(work::CheckCi {
+                at: decide::Seq(1),
+                run: decide::RunId(1),
+                round: 1,
+                operation: intent,
+            });
+            saved.send(true).unwrap();
+            let (receipt, kept) = next_operation(&mut messages).await;
+            assert!(matches!(receipt, work::CheckCiOperation::DispatchReceipt { .. }));
+            kept.send(false).unwrap();
+        }
+    );
+    let failure = result.expect_err("the check cannot use a receipt it could not save");
+    assert_eq!(failure.kind, Some(Failure::Passing));
+    assert_unlisted(&stop, &plan);
+    assert!(cancelled(&hub).is_empty());
+    let restored = Stop::never().check_ci(decide::RunId(1), 2, &kept);
+    assert_unlisted(&restored, &plan);
+    let ran = hub
+        .host
+        .execute(&plan, &commit, &restored, &Junit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ran.run.id, 1000);
+    assert_eq!(restored.listed_run_ids(plan.workflow, &plan.call), [1000]);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_dispatch_details_leave_recovery_to_the_original_call() {
+    let hub = recovery_hub(CLOCK_START + 100);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let github = hub.github();
+    github.return_invalid_dispatch_details();
+    let mut kept = work::Work::default();
+    let at = decide::Seq(1);
+    kept.moments.push(work::Moment {
+        from: at,
+        at: work::Time(CLOCK_START),
+        launch: None,
+        applied: None,
+    });
+    let run = decide::RunId(1);
+    let (stop, _tell, mut messages) = journal(1, &kept);
+    let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
+    let (result, ()) = tokio::join!(
+        hub.host
+            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop),
+        async {
+            let (intent, saved) = next_operation(&mut messages).await;
+            assert!(matches!(intent, work::CheckCiOperation::Dispatch { .. }));
+            kept.keep_check_ci(work::CheckCi {
+                at,
+                run,
+                round: 1,
+                operation: intent,
+            });
+            saved.send(true).unwrap();
+        }
+    );
+    assert!(matches!(result, Ok(Some(Ok(())))));
+    assert!(messages.try_recv().is_err(), "invalid details create no receipt record");
+    assert_unlisted(&stop, &plan);
+
+    github.title_run(1000, "ci".into());
+    let unresolved = Stop::never().check_ci(run, 2, &kept);
+    let failure = hub
+        .host
+        .execute(&plan, &commit, &unresolved, &Junit)
+        .await
+        .err()
+        .expect("title does not prove ownership");
+    assert!(failure.why.contains("No usable dispatch receipt"), "{failure:?}");
+    assert_unlisted(&unresolved, &plan);
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    hub.host
+        .cancel_early(std::slice::from_ref(&asking), false, &unresolved)
+        .await
+        .unwrap_err();
+    assert!(cancelled(&hub).is_empty());
+
+    github.title_run(1000, plan.call.clone());
+    let restored = Stop::never().check_ci(run, 3, &kept);
+    let matched = hub
+        .host
+        .execute(&plan, &commit, &restored, &Junit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(matched.run.id, 1000);
+    assert_eq!(restored.dispatch_run(&asking).unwrap().id, 1000);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dated_confirmation_can_be_replayed_after_the_title_loses_the_call() {
+    let hub = recovery_hub(CLOCK_START + 100);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let github = hub.github();
+    github.queue_runs();
+    github.hide_later_runs();
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    let mut kept = kept_dispatch_on(&plan, Some(HOSTED));
+    let (stop, _tell, mut messages) = journal(2, &kept);
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    let time = stop.unlisted_dispatch(&asking).unwrap();
+    let (matched, ()) = tokio::join!(
+        hub.host
+            .resume_dispatch_for_placement(&asking, &commit, &[], None, (time, None), &stop),
+        async {
+            let (operation, saved) = next_operation(&mut messages).await;
+            assert!(
+                matches!(&operation, work::CheckCiOperation::Listed { confirmed: Some(run), .. } if run.id == 1000)
+            );
+            kept.keep_check_ci(work::CheckCi {
+                at: decide::Seq(2),
+                run: decide::RunId(1),
+                round: 2,
+                operation,
+            });
+            saved.send(true).unwrap();
+        }
+    );
+    let (runner, matched) = matched.unwrap().unwrap();
+    assert_eq!(matched.id, 1000);
+    assert_eq!(runner.as_deref(), Some(HOSTED));
+    github.title_run(1000, "ci".into());
+    let restored = Stop::never().check_ci(decide::RunId(1), 3, &kept);
+    assert_eq!(restored.dispatch_runner(&asking).as_deref(), Some(HOSTED));
+    github.reply_to_next_run_read(Err(Failed::passing("GitHub run read was interrupted")));
+    let failure = hub
+        .host
+        .runs_of(&plan, Duration::ZERO, Seeking::Earlier, &restored)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.kind, Some(Failure::Passing));
+    assert_eq!(restored.dispatch_run(&asking).unwrap().id, 1000);
+    github.reply_to_next_run_read(Ok(1001));
+    let failure = hub
+        .host
+        .runs_of(&plan, Duration::ZERO, Seeking::Earlier, &restored)
+        .await
+        .unwrap_err();
+    assert!(failure.why.contains("returned run 1001"), "{failure:?}");
+    assert_eq!(restored.dispatch_run(&asking).unwrap().id, 1000);
+    assert!(cancelled(&hub).is_empty());
+    github.reply_to_next_run_read(Ok(1001));
+    let failure = crate::host::cancel_tracked(hub.host.as_ref(), &restored)
+        .await
+        .unwrap_err();
+    assert!(failure.why.contains("returned run 1001"), "{failure:?}");
+    assert_eq!(restored.dispatch_run(&asking).unwrap().id, 1000);
+    assert!(cancelled(&hub).is_empty());
+    crate::host::cancel_tracked(hub.host.as_ref(), &restored).await.unwrap();
+    assert_eq!(cancelled(&hub), [1000]);
+    assert_eq!(github.windows_read(), [CLOCK_START - 60_000]);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_duplicate_listing_for_one_run_confirms_only_that_run() {
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    crate::git::tests::run(&hub.github().bare, &["update-ref", "refs/heads/other-branch", &commit]);
+    hub.github()
+        .dispatch(
+            plan.workflow,
+            "other-branch",
+            &[("commit".into(), commit.clone()), ("call".into(), plan.call.clone())],
+        )
+        .await
+        .unwrap();
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept_dispatch(&plan));
+    let (listed, _, _) = hub
+        .host
+        .runs_of(&plan, Duration::ZERO, Seeking::Earlier, &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    let [run] = listed.as_slice() else {
+        panic!("only the dispatch branch is in scope");
+    };
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    let time = stop.unlisted_dispatch(&asking).unwrap();
+    let confirmed = hub
+        .host
+        .resume_dispatch_for_placement(
+            &asking,
+            &commit,
+            &[],
+            Some(vec![run.clone(), run.clone()]),
+            (time, None),
+            &stop,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(confirmed.1.id, 1000);
+    assert_eq!(stop.dispatch_run(&asking).unwrap().id, 1000);
+    assert!(hub.github().windows_read().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_reports_two_candidates_without_cancelling_either() {
+    use work::CheckCiOperation::{Dispatch, Listed};
+
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    let github = hub.github();
+    github.runs_go_on();
+    finished_run(&hub, &plan, &commit).await;
+    for _ in 0..2 {
+        github
+            .dispatch(
+                plan.workflow,
+                "main",
+                &[("commit".into(), commit.clone()), ("call".into(), plan.call.clone())],
+            )
+            .await
+            .expect("GitHub accepted a candidate for the outstanding dispatch");
+    }
+
+    let run = decide::RunId(1);
+    let mut kept = work::Work::default();
+    for (at, operation) in [
+        (
+            1,
+            Listed {
+                workflow: plan.workflow.into(),
+                call: plan.call.clone(),
+                ids: vec![1000],
+                confirmed: None,
+            },
+        ),
+        (
+            2,
+            Dispatch {
+                workflow: plan.workflow.into(),
+                call: plan.call.clone(),
+                commit: None,
+                discovery_ms: Some(100),
+                runner: Some(HOSTED.into()),
+            },
+        ),
+    ] {
+        kept.keep_check_ci(work::CheckCi {
+            at: decide::Seq(at),
+            run,
+            round: 1,
+            operation,
+        });
+    }
+    let stop = Stop::never().check_ci(run, 2, &kept);
+
+    let result = crate::host::cancel_tracked(hub.host.as_ref(), &stop).await;
+
+    assert_eq!(cancelled(&hub), [1000], "only the previously recorded run is owned");
+    let failure = result.expect_err("two distinct candidates leave the dispatch unconfirmed");
+    assert!(
+        failure.why.contains(&plan.call) && failure.why.contains("2"),
+        "{failure:?}"
+    );
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_reports_two_candidates_without_selecting_a_run() {
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept_dispatch(&plan));
+
+    let result = hub.host.execute(&plan, &commit, &stop, &Junit).await;
+
+    let failure = result
+        .err()
+        .expect("two candidates cannot identify the run to wait for");
+    assert!(
+        failure.why.contains(&plan.call) && failure.why.contains("2 eligible runs"),
+        "{failure:?}"
+    );
+    assert_unlisted(&stop, &plan);
+    assert!(cancelled(&hub).is_empty());
+    assert_eq!(
+        hub.github().calls().iter().filter(|&&call| call == "dispatch").count(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_before_placement_reports_two_candidates_without_selecting_a_run() {
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept_dispatch(&plan));
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    let dispatch = stop.unlisted_dispatch(&asking).expect("the earlier intent is restored");
+
+    let result = hub
+        .host
+        .resume_dispatch_for_placement(&asking, &commit, &[], None, (dispatch, None), &stop)
+        .await;
+
+    let failure = result.expect_err("two candidates cannot identify the run to place");
+    assert!(
+        failure.why.contains(&plan.call) && failure.why.contains("2 eligible runs"),
+        "{failure:?}"
+    );
+    assert_unlisted(&stop, &plan);
+    assert!(cancelled(&hub).is_empty());
+    assert_eq!(
+        hub.github().calls().iter().filter(|&&call| call == "dispatch").count(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_merge_check_recovers_its_dispatch_when_only_the_dated_listing_shows_it() {
     let hub = recovery_hub(CLOCK_START);
     let github = hub.github();
@@ -665,6 +1540,7 @@ async fn a_merge_check_recovers_its_dispatch_when_only_the_dated_listing_shows_i
             work::CheckCiOperation::Dispatch {
                 workflow: plan.workflow.into(),
                 call: plan.call.clone(),
+                commit: Some(commit.clone()),
                 discovery_ms: Some(100),
                 runner: Some(HOSTED.into()),
             }
@@ -869,6 +1745,45 @@ async fn stopping_a_merge_check_drops_its_dated_lookup() {
         result = &mut waiting => assert!(result.expect("stopping is not a failure").is_none()),
     }
     assert_unlisted(&stop, &plan);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_wait_reports_two_candidates_after_the_dispatch_returns() {
+    let hub = recovery_hub(CLOCK_START);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let mut plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    plan.inputs = Inputs::Fixed(vec![
+        ("commit".into(), commit.clone()),
+        ("call".into(), plan.call.clone()),
+    ]);
+    let (stop, _tell, mut messages) = journal(1, &work::Work::default());
+    let (asked, release) = github.hold_dispatch_on(&commit);
+    let waiting = hub.host.execute(&plan, &commit, &stop, &Junit);
+    tokio::pin!(waiting);
+    let competing = async {
+        let (operation, kept) = next_operation(&mut messages).await;
+        assert!(matches!(operation, work::CheckCiOperation::Dispatch { .. }));
+        kept.send(true).expect("the POST waits for the intent");
+        asked.await.expect("the check sent its dispatch");
+        dispatch(&hub, &plan, &commit, &plan.call).await;
+        release.send(()).expect("GitHub can now accept the check's dispatch");
+    };
+    tokio::select! {
+        () = competing => {}
+        result = &mut waiting => panic!("the check ended before GitHub took the dispatch: {:?}", result.err()),
+    }
+    let failure = tokio::select! {
+        (operation, _) = next_operation(&mut messages) => panic!("the ambiguous dispatch wrote {operation:?}"),
+        result = waiting => result.err().expect("the first wait must reject two candidates"),
+    };
+    assert!(
+        failure.why.contains(&plan.call) && failure.why.contains("2 eligible runs"),
+        "{failure:?}"
+    );
+    assert_unlisted(&stop, &plan);
+    assert!(cancelled(&hub).is_empty());
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 2);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1159,6 +2074,7 @@ async fn full_workflows_resume_by_their_own_deadlines_beside_a_fresh_dispatch() 
         operation: work::CheckCiOperation::Dispatch {
             workflow: "slow.yml".into(),
             call: slow_call,
+            commit: None,
             discovery_ms: Some(100),
             runner: Some("nuc".into()),
         },
@@ -1369,6 +2285,134 @@ async fn a_held_dated_lookup_ends_waits_for_new_runner_placement() {
 }
 
 #[tokio::test]
+async fn an_ambiguous_first_check_does_not_read_candidate_jobs() {
+    let hub = recovery_hub(CLOCK_START).with(|config| {
+        config.machines.set_engine_only(["nuc".into()]);
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.runners = vec!["nuc".into()];
+        ci.fast.checks = vec!["static".into()];
+        ci.full.runners = vec!["nuc".into()];
+        ci.full.workflows = vec!["ci.yml".into()];
+        ci.full.first_checks = vec!["static".into()];
+    });
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let given = hub.host.given_cell().get();
+    let ci = given.ci.as_ref().expect("a declaration");
+    let request = Request {
+        work: WorkNumber(1),
+        commit: &commit,
+        asking: Asking::Round(decide::RunId(1), 2),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let first = Request {
+        runs: Runs::First,
+        ..request
+    };
+    let named = Named {
+        checks: ci.full.first_checks.clone(),
+        ..Named::default()
+    };
+    let workflow = &ci.fast.workflow;
+    let plan = plan(workflow, &hub.host.fast_call(first, workflow, &Selection::new(&named)));
+    github.of_workflow_in_turn(
+        plan.workflow,
+        &commit,
+        vec![
+            (vec![check("static", Outcome::Failed("red".into()))], None),
+            (vec![check("static", Outcome::Passed)], None),
+        ],
+    );
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    let measuring = Stop::never();
+    let _turn = hub
+        .host
+        .config
+        .machines
+        .turn("nuc", WorkNumber(2), Duration::from_millis(1), &measuring)
+        .await
+        .unwrap()
+        .unwrap();
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept_dispatch_on(&plan, Some("nuc")));
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(1),
+        hub.host
+            .judge_first(&ci.full, &ci.fast, &named, request, &commit, &stop),
+    )
+    .await
+    .expect("the check reports ambiguity without waiting for placement");
+
+    assert!(
+        github.jobs_looked().is_empty(),
+        "unconfirmed first checks cannot send a red signal"
+    );
+    let failure = result.err().expect("the dispatch is ambiguous");
+    assert!(failure.why.contains("2 eligible runs"), "{failure:?}");
+    assert_unlisted(&stop, &plan);
+    assert!(cancelled(&hub).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unconfirmed_dispatch_contributes_no_time_to_an_existing_verdict() {
+    let hub = recovery_hub(CLOCK_START + 100_000);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let given = hub.host.given_cell().get();
+    let request = Request {
+        work: WorkNumber(1),
+        commit: &commit,
+        asking: Asking::Round(decide::RunId(1), 2),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let workflow = "ci.yml";
+    let plan = plan(workflow, &hub.host.call(request, workflow));
+    github.runs_go_on();
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept_dispatch(&plan));
+    let time = hub.host.ran_at_least(workflow, &[], request, &stop).await.unwrap();
+    assert_eq!(time, Some(None), "the verdict has no timing from unconfirmed runs");
+    assert_unlisted(&stop, &plan);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_look_cleanup_reports_an_unconfirmed_search_dispatch() {
+    let hub = recovery_hub(CLOCK_START);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "4a70decf000041288000000000000001");
+    github.queue_runs();
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    github.title_run(1000, "ci".into());
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept_dispatch(&plan));
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+
+    let result = hub.host.cancel_early(&[asking], false, &stop).await;
+
+    assert!(cancelled(&hub).is_empty());
+    assert!(github.windows_read().is_empty());
+    let failure = result.expect_err("cleanup reports the missing ownership evidence");
+    assert!(
+        failure.why.contains(&plan.call) && failure.why.contains("receipt"),
+        "{failure:?}"
+    );
+    assert!(stop.cancellation_problems().iter().any(|why| why.contains(&plan.call)));
+}
+
+#[tokio::test]
 async fn a_held_first_check_lookup_ends_full_workflow_placement() {
     a_held_lookup_ends_placement_beside_first_checks(true).await;
 }
@@ -1485,6 +2529,80 @@ async fn a_held_lookup_ends_placement_beside_first_checks(first: bool) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cleanup_keeps_the_completed_result_of_a_run_named_in_a_receipt() {
+    cleanup_keeps_a_completed_result(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_keeps_the_completed_result_of_a_run_found_by_its_call() {
+    cleanup_keeps_a_completed_result(false).await;
+}
+
+async fn cleanup_keeps_a_completed_result(receipt: bool) {
+    let hub = recovery_hub(CLOCK_START + 100);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let run = decide::RunId(1);
+    let plan = plan("ci.yml", "merge-check");
+    let given = hub.host.given_cell().get();
+    let full = &given.ci.as_ref().expect("a declaration").full;
+    github.of_workflow(
+        plan.workflow,
+        &commit,
+        vec![check("test", Outcome::Passed)],
+        Some((
+            &full.results,
+            vec![(
+                "result.xml".into(),
+                br#"<testsuite name="core"><testcase name="completed"/></testsuite>"#.to_vec(),
+            )],
+        )),
+    );
+    github.hide_later_runs();
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    github.finish_runs();
+
+    let mut kept = kept_dispatch_on(&plan, Some(HOSTED));
+    if receipt {
+        github.title_run(1000, "ci".into());
+        kept.keep_check_ci(work::CheckCi {
+            at: decide::Seq(2),
+            run,
+            round: 1,
+            operation: work::CheckCiOperation::DispatchReceipt {
+                workflow: plan.workflow.into(),
+                call: plan.call.clone(),
+                run: work::CheckCiRun {
+                    repository: "o/r".into(),
+                    id: 1000,
+                },
+            },
+        });
+    }
+    let stop = Stop::never().check_ci(run, 2, &kept);
+    crate::host::cancel_tracked(hub.host.as_ref(), &stop)
+        .await
+        .expect("the confirmed run has already ended");
+    assert!(cancelled(&hub).is_empty());
+    assert_eq!(stop.listed_run_ids(plan.workflow, &plan.call), [1000]);
+    let windows = if receipt {
+        Vec::new()
+    } else {
+        vec![CLOCK_START - 60_000]
+    };
+    assert_eq!(github.windows_read(), windows);
+
+    let ran = hub.host.execute(&plan, &commit, &stop, &Junit).await.unwrap().unwrap();
+    assert_eq!(ran.run.id, 1000);
+    assert!(ran.run.completed);
+    let results = ran.results.expect("the completed run still supplies its artifact");
+    assert_eq!(results.cases[0].test.name, "completed");
+    assert_eq!(results.cases[0].outcome, results::Outcome::Passed);
+    assert_eq!(github.windows_read(), windows);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn cleanup_cancels_a_recovered_run_that_is_no_longer_in_the_workflow_listing() {
     let hub = Hub::new();
     let commit = hub.main_on_github();
@@ -1502,6 +2620,7 @@ async fn cleanup_cancels_a_recovered_run_that_is_no_longer_in_the_workflow_listi
             workflow: plan.workflow.to_string(),
             call: plan.call.clone(),
             ids: vec![1000],
+            confirmed: None,
         },
     });
     let stop = Stop::never().check_ci(run, 1, &kept);
@@ -1623,6 +2742,7 @@ fn recovered_cleanup(plan: &Plan<'_>, id: u64, attempt: Option<u64>) -> Stop {
             workflow: plan.workflow.to_string(),
             call: plan.call.clone(),
             ids: vec![id],
+            confirmed: None,
         },
     });
     if let Some(attempt) = attempt {
@@ -1653,6 +2773,7 @@ async fn cleanup_cancels_the_live_run_and_reports_a_missing_saved_id() {
             workflow: plan.workflow.to_string(),
             call: plan.call.clone(),
             ids: vec![999, 1000],
+            confirmed: None,
         },
     });
     let stop = Stop::never().check_ci(run, 1, &kept);
@@ -1671,15 +2792,17 @@ async fn stopping_while_the_dispatch_is_being_kept_records_that_it_was_never_sen
     let hub = Hub::new();
     let (stop, tell, mut messages) = journal(1, &work::Work::default());
     let (reply, ()) = tokio::join!(
-        hub.host.dispatch_check("ci.yml", "old-check", HOSTED, &[], &stop),
+        hub.host
+            .dispatch_check("ci.yml", "old-check", "checked", HOSTED, &[], &stop),
         async {
             let (intent, kept) = next_operation(&mut messages).await;
             assert!(matches!(
                 intent,
                 Dispatch {
+                    commit: Some(commit),
                     discovery_ms: Some(60_000),
                     runner: Some(runner), ..
-                } if runner == HOSTED
+                } if runner == HOSTED && commit == "checked"
             ));
             tell.send_replace(true);
             kept.send(true).expect("the dispatch waits for the store");
@@ -1822,6 +2945,7 @@ async fn stop_cleanup_does_not_repeat_cancellation_when_the_rerun_attempt_become
             workflow: workflow.to_string(),
             call: call.to_string(),
             ids: vec![1000],
+            confirmed: None,
         },
     });
     let stop = Stop::told_by(told).hosting(hosting).check_ci(run, 1, &kept);
@@ -1872,4 +2996,885 @@ async fn stop_cleanup_does_not_repeat_cancellation_when_the_rerun_attempt_become
         .expect("cleanup can read a run that fell out of the listing");
     assert!(github.asked().contains(&Asked::One(1000)));
     assert_eq!(cancelled(&hub), [1000]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_first_check_listed_after_its_deadline_is_read_before_the_round_pauses() {
+    late_dispatch_in_group(true, LateReply::Pass).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_check_listed_after_its_deadline_reuses_the_already_read_sibling() {
+    late_dispatch_in_group(false, LateReply::Pass).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_receipt_saved_after_a_deadline_miss_obviates_the_final_lookup() {
+    late_dispatch_in_group(false, LateReply::SavedReceipt).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_found_in_the_final_lookup_can_still_be_active() {
+    late_dispatch_in_group(false, LateReply::Active).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_final_lookup_does_not_repeat() {
+    late_dispatch_in_group(true, LateReply::Empty).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ambiguous_final_lookup_does_not_bind_either_run() {
+    late_dispatch_in_group(true, LateReply::Ambiguous).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_final_lookup_does_not_bind_a_run() {
+    late_dispatch_in_group(true, LateReply::Incomplete).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fault_during_the_final_lookup_preserves_its_retry() {
+    late_dispatch_in_group(true, LateReply::Limited).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_during_the_final_lookup_does_not_bind_a_run() {
+    late_dispatch_in_group(true, LateReply::Stop).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_already_completed_sibling_does_not_trigger_a_final_lookup() {
+    late_dispatch_in_group(true, LateReply::NoWait).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_deadline_lookup_does_not_trigger_a_final_lookup() {
+    late_dispatch_in_group(true, LateReply::IncompleteFirst).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ambiguous_deadline_lookup_does_not_trigger_a_final_lookup() {
+    late_dispatch_in_group(true, LateReply::AmbiguousFirst).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_deadline_lookup_does_not_trigger_a_final_lookup() {
+    late_dispatch_in_group(true, LateReply::LimitedFirst).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_decisive_full_result_obviates_a_final_lookup_for_the_first_check() {
+    late_dispatch_in_group(true, LateReply::Decisive).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_decisive_full_result_obviates_a_final_lookup_for_a_full_sibling() {
+    late_dispatch_in_group(false, LateReply::Decisive).await;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LateReply {
+    Pass,
+    SavedReceipt,
+    Active,
+    Empty,
+    Ambiguous,
+    Incomplete,
+    Limited,
+    Stop,
+    NoWait,
+    Decisive,
+    IncompleteFirst,
+    AmbiguousFirst,
+    LimitedFirst,
+}
+
+async fn late_dispatch_in_group(first_group: bool, reply: LateReply) {
+    let hub = recovery_hub(CLOCK_START + 100).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.runners = vec![HOSTED.into()];
+        ci.fast.checks = vec!["static".into()];
+        ci.full.runners = vec![HOSTED.into()];
+        ci.full.workflows = vec!["ci.yml".into()];
+        if first_group {
+            ci.full.first_checks = vec!["static".into()];
+        } else {
+            ci.full.workflows.push("late.yml".into());
+        }
+    });
+    let github = hub.github();
+    let main = hub.main_on_github();
+    let commit = if reply == LateReply::Decisive {
+        github.moves_main()
+    } else {
+        main.clone()
+    };
+    let given = hub.host.given_cell().get();
+    let ci = given.ci.as_ref().expect("a declaration");
+    let request = Request {
+        work: WorkNumber(1),
+        commit: &commit,
+        asking: Asking::Round(decide::RunId(1), 2),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let named = Named {
+        checks: ci.full.first_checks.clone(),
+        ..Named::default()
+    };
+    let first = Request {
+        runs: Runs::First,
+        ..request
+    };
+    let (workflow, call, job, artifact) = if first_group {
+        (
+            ci.fast.workflow.as_str(),
+            hub.host.fast_call(first, &ci.fast.workflow, &Selection::new(&named)),
+            "static",
+            &ci.fast.results,
+        )
+    } else {
+        ("late.yml", hub.host.call(request, "late.yml"), "test", &ci.full.results)
+    };
+    let late = plan(workflow, &call);
+    let full = plan("ci.yml", &hub.host.call(request, "ci.yml"));
+    let passed = br#"<testsuite name="core"><testcase name="check"/></testsuite>"#;
+    if reply == LateReply::Decisive {
+        github.of_workflow(
+            full.workflow,
+            &main,
+            vec![check("test", Outcome::Passed)],
+            Some((&ci.full.results, vec![("result.xml".into(), passed.to_vec())])),
+        );
+        github.goes_on_from(full.workflow, &commit, 0);
+    } else {
+        github.runs_go_on();
+    }
+    for (workflow, job, artifact) in [(&full, "test", &ci.full.results), (&late, job, artifact)] {
+        if reply == LateReply::AmbiguousFirst && workflow.workflow == late.workflow {
+            github.hide_later_runs();
+        }
+        // A missing artifact needs a comparison of the workflow on main, without rerunning a named test first.
+        let results = (reply != LateReply::Decisive || workflow.workflow != full.workflow)
+            .then(|| (artifact.as_str(), vec![("result.xml".into(), passed.to_vec())]));
+        github.of_workflow(workflow.workflow, &commit, vec![check(job, Outcome::Passed)], results);
+        dispatch(&hub, workflow, &commit, &workflow.call).await;
+    }
+    if reply == LateReply::AmbiguousFirst {
+        dispatch(&hub, &late, &commit, &late.call).await;
+    } else {
+        github.title_run(1001, "workflow".into());
+    }
+    if reply == LateReply::NoWait {
+        github.finish_workflow("ci.yml");
+    }
+    if reply == LateReply::IncompleteFirst {
+        github.short_run_window();
+    }
+    if reply == LateReply::LimitedFirst {
+        github.refuse_run_window_once(Failed::held(
+            "rate limited",
+            Obstacle::Limit,
+            Some(decide::Retry::In(60)),
+        ));
+    }
+    let mut kept = kept_dispatch_on(&late, Some(HOSTED));
+    let (stop, tell, mut messages) = journal(2, &kept);
+    let (finish_journal, mut journal_finished) = tokio::sync::oneshot::channel();
+    let journal = tokio::spawn(async move {
+        let mut at = 2;
+        loop {
+            let message = tokio::select! {
+                _ = &mut journal_finished => break,
+                message = messages.recv() => message.expect("the check still owns its journal"),
+            };
+            if let service::Message::HappenedAndKept {
+                event: engine::Event::CheckCi { run, round, operation },
+                kept: saved,
+                ..
+            } = message
+            {
+                kept.keep_check_ci(work::CheckCi {
+                    at: decide::Seq(at),
+                    run,
+                    round,
+                    operation,
+                });
+                at += 1;
+                saved.send(true).unwrap();
+            }
+        }
+        kept
+    });
+    let (began, release) = github.hold_next_run_window();
+    let judging = hub.host.judge_full(request, &main, &stop);
+    tokio::pin!(judging);
+    tokio::select! {
+        looked = began => looked.expect("the original discovery deadline causes a dated lookup"),
+        result = &mut judging => panic!("the check ended before the deadline lookup: {:?}", result.err()),
+    }
+    if reply != LateReply::NoWait {
+        // The sibling is already observed running when the initial dated lookup returns its miss.
+        let observed = async {
+            while !github.calls().contains(&"jobs") {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        tokio::select! {
+            observed = tokio::time::timeout(Duration::from_secs(2), observed) =>
+                observed.expect("the sibling is observed before the deadline lookup returns"),
+            result = &mut judging => panic!("the check ended before observing the sibling: {:?}", result.err()),
+        }
+    }
+    release.send(()).unwrap();
+    let asking = EarlyRun {
+        workflow: late.workflow.into(),
+        call: call.clone(),
+    };
+    if reply == LateReply::NoWait {
+        let failure = judging.await.err().expect("the round pauses after the original miss");
+        assert!(failure.why.contains("no eligible run"), "{failure:?}");
+        assert_eq!(github.windows_read(), [CLOCK_START - 60_000]);
+        finish_journal.send(()).unwrap();
+        journal.await.unwrap();
+        return;
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(2), &mut judging)
+            .await
+            .is_err()
+    );
+    assert!(stop.awaits_listing(&asking));
+    let confirmed = work::CheckCiRun {
+        repository: "o/r".into(),
+        id: 1001,
+    };
+    if reply == LateReply::SavedReceipt {
+        stop.keep_check_ci(work::CheckCiOperation::DispatchReceipt {
+            workflow: workflow.into(),
+            call: call.clone(),
+            run: confirmed.clone(),
+        })
+        .await
+        .unwrap();
+        stop.note_confirmation(&asking, &confirmed);
+    } else if !matches!(reply, LateReply::Empty | LateReply::Decisive) {
+        github.title_run(1001, format!("{workflow} {call} on github"));
+    }
+    if reply == LateReply::Ambiguous {
+        dispatch(&hub, &late, &commit, &late.call).await;
+    }
+    if reply == LateReply::Incomplete {
+        github.short_run_window();
+    }
+    if reply == LateReply::Limited {
+        github.refuse_run_window_once(Failed::held(
+            "rate limited",
+            Obstacle::Limit,
+            Some(decide::Retry::In(60)),
+        ));
+    }
+    let final_read = (reply == LateReply::Stop).then(|| github.hold_next_run_window());
+    if reply == LateReply::Active {
+        github.finish_workflow(full.workflow);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut judging)
+                .await
+                .is_err()
+        );
+        assert_eq!(stop.dispatch_run(&asking).unwrap().id, 1001);
+        assert_eq!(github.going_on(&commit), [1001]);
+        github.finish_workflow(workflow);
+    } else {
+        github.finish_runs();
+    }
+    if let Some((began, reply)) = final_read {
+        tokio::select! {
+            looked = began => looked.expect("the last read starts"),
+            result = &mut judging => panic!("the round ended without the last read: {:?}", result.err()),
+        }
+        tell.send_replace(true);
+        assert!(judging.await.unwrap().is_none());
+        drop(reply);
+    } else {
+        let result = judging.await;
+        match reply {
+            LateReply::Decisive => {
+                let judged = result.expect("the decisive workflow supplies the verdict").unwrap();
+                assert!(judged.verdict.failed.is_some() && judged.verdict.held.is_none());
+            }
+            LateReply::Pass | LateReply::Active | LateReply::SavedReceipt => {
+                let judged = result
+                    .unwrap_or_else(|why| panic!("the visible result should be adopted: {why}"))
+                    .unwrap();
+                assert!(
+                    judged.verdict.failed.is_none() && judged.verdict.held.is_none(),
+                    "failed: {:?}; held: {:?}",
+                    judged.verdict.failed,
+                    judged.verdict.held
+                );
+                assert_eq!(stop.dispatch_run(&asking).unwrap().id, 1001);
+                assert_eq!(github.calls().iter().filter(|&&call| call == "artifact").count(), 2);
+            }
+            LateReply::Limited | LateReply::LimitedFirst => {
+                let failure = result.err().expect("the last read is rate limited");
+                let hold = failure.hindrance.unwrap();
+                assert_eq!(hold.obstacle, Obstacle::Limit);
+                assert_eq!(hold.retry, Some(decide::Retry::In(60)));
+            }
+            _ => {
+                let failure = result.err().expect("the last listing cannot identify a run");
+                let expected = match reply {
+                    LateReply::Ambiguous | LateReply::AmbiguousFirst => "2 eligible runs",
+                    LateReply::Incomplete | LateReply::IncompleteFirst => "incomplete",
+                    _ => "no eligible run",
+                };
+                assert!(failure.why.contains(expected), "{failure:?}");
+            }
+        }
+    }
+    finish_journal.send(()).unwrap();
+    let kept = journal.await.unwrap();
+    if matches!(reply, LateReply::Pass | LateReply::Active | LateReply::SavedReceipt) {
+        let run = decide::RunId(1);
+        let operations: Vec<_> = kept
+            .check_ci_of(run)
+            .filter(|entry| entry.round == 2)
+            .filter_map(|entry| match &entry.operation {
+                work::CheckCiOperation::DispatchReceipt { workflow, call, .. }
+                | work::CheckCiOperation::Listed { workflow, call, .. }
+                    if workflow == &asking.workflow && call == &asking.call =>
+                {
+                    Some(&entry.operation)
+                }
+                _ => None,
+            })
+            .collect();
+        let expected = if reply == LateReply::SavedReceipt {
+            work::CheckCiOperation::DispatchReceipt {
+                workflow: workflow.into(),
+                call: call.clone(),
+                run: confirmed.clone(),
+            }
+        } else {
+            work::CheckCiOperation::Listed {
+                workflow: workflow.into(),
+                call: call.clone(),
+                ids: vec![1001],
+                confirmed: Some(confirmed.clone()),
+            }
+        };
+        assert_eq!(operations, [&expected], "the confirmation is kept exactly once");
+        let restored = Stop::never().check_ci(run, 3, &kept);
+        assert_eq!(restored.dispatch_run(&asking), Some(confirmed));
+        assert_eq!(restored.dispatch_runner(&asking).as_deref(), Some(HOSTED));
+        github.title_run(1001, "workflow".into());
+        let replay = Plan {
+            results: artifact,
+            ..late
+        };
+        let ran = hub
+            .host
+            .execute(&replay, &commit, &restored, &Junit)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ran.run.id, 1001);
+        assert_eq!(ran.results.unwrap().cases[0].test.name, "check");
+    } else {
+        assert!(stop.awaits_listing(&asking));
+        assert!(stop.dispatch_run(&asking).is_none());
+        assert!(cancelled(&hub).is_empty());
+    }
+    let looks = if matches!(
+        reply,
+        LateReply::IncompleteFirst
+            | LateReply::AmbiguousFirst
+            | LateReply::LimitedFirst
+            | LateReply::Decisive
+            | LateReply::SavedReceipt
+    ) {
+        1
+    } else {
+        2
+    };
+    assert_eq!(github.windows_read(), vec![CLOCK_START - 60_000; looks]);
+    let dispatched = if matches!(reply, LateReply::Ambiguous | LateReply::AmbiguousFirst) {
+        3
+    } else {
+        2
+    };
+    assert_eq!(
+        github.calls().iter().filter(|&&call| call == "dispatch").count(),
+        dispatched
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_first_check_recovery_resumes_a_required_workflow_before_passing() {
+    complete_a_workflow_interrupted_by_lookup(Required::Pass).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failure_in_the_resumed_required_workflow_prevents_a_pass() {
+    complete_a_workflow_interrupted_by_lookup(Required::Fail).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_workflow_resumes_redispatch_after_a_sibling_is_recovered() {
+    complete_a_workflow_interrupted_by_lookup(Required::Replace).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_offline_runner_still_holds_replacement_after_late_recovery() {
+    complete_a_workflow_interrupted_by_lookup(Required::Offline).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn interrupted_placement_alone_does_not_trigger_a_final_lookup() {
+    complete_a_workflow_interrupted_by_lookup(Required::NoSibling).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_workflow_failure_does_not_restart_interrupted_placement() {
+    complete_a_workflow_interrupted_by_lookup(Required::Decisive).await;
+}
+
+#[derive(Copy, Clone, PartialEq)]
+enum Required {
+    Pass,
+    Fail,
+    Decisive,
+    Replace,
+    Offline,
+    NoSibling,
+}
+
+async fn complete_a_workflow_interrupted_by_lookup(required: Required) {
+    let replacement = matches!(required, Required::Replace | Required::Offline);
+    let full_only = replacement || required == Required::Decisive;
+    let hub = recovery_hub(CLOCK_START + 100).with(|config| {
+        config.runners = vec!["nuc".into(), HOSTED.into()];
+        config.machines.set_engine_only(["nuc".into()]);
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.runners = vec![HOSTED.into()];
+        ci.fast.checks = vec!["static".into()];
+        ci.full.runners = vec!["nuc".into()];
+        ci.full.workflows = vec!["sibling.yml".into(), "needed.yml".into()];
+        if full_only {
+            ci.full.workflows.push("late.yml".into());
+            ci.full.first_checks.clear();
+        } else {
+            ci.full.first_checks = vec!["static".into()];
+        }
+    });
+    let github = hub.github();
+    let main = hub.main_on_github();
+    let commit = github.moves_main();
+    let given = hub.host.given_cell().get();
+    let ci = given.ci.as_ref().expect("a declaration");
+    let request = Request {
+        work: WorkNumber(1),
+        commit: &commit,
+        asking: Asking::Round(decide::RunId(1), 2),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let needed = plan("needed.yml", &hub.host.call(request, "needed.yml"));
+    let sibling = plan("sibling.yml", &hub.host.call(request, "sibling.yml"));
+    let named = Named {
+        checks: ci.full.first_checks.clone(),
+        ..Named::default()
+    };
+    let first = Request {
+        runs: Runs::First,
+        ..request
+    };
+    let (workflow, call, job, artifact) = if full_only {
+        ("late.yml", hub.host.call(request, "late.yml"), "test", &ci.full.results)
+    } else {
+        (
+            ci.fast.workflow.as_str(),
+            hub.host.fast_call(first, &ci.fast.workflow, &Selection::new(&named)),
+            "static",
+            &ci.fast.results,
+        )
+    };
+    let late = plan(workflow, &call);
+    if replacement {
+        github.queue_runs();
+        dispatch(&hub, &needed, &commit, &needed.call).await;
+        github.cancel_runs();
+        github.start_runs();
+    }
+    let sibling_id = if replacement { 1001 } else { 1000 };
+    let late_id = sibling_id + 1;
+    let passed = br#"<testsuite name="core"><testcase name="required"/></testsuite>"#;
+    let failed = br#"<testsuite name="core"><testcase name="required"><failure message="required workflow failed"/></testcase></testsuite>"#;
+    for (plan, job, artifact) in [
+        (&sibling, "test", &ci.full.results),
+        (&late, job, artifact),
+        (&needed, "test", &ci.full.results),
+    ] {
+        let contents: &[u8] = if required == Required::Fail && plan.workflow != sibling.workflow {
+            failed
+        } else {
+            passed
+        };
+        let results = (required != Required::Decisive || plan.workflow != late.workflow)
+            .then(|| (artifact.as_str(), vec![("result.xml".into(), contents.to_vec())]));
+        github.of_workflow(plan.workflow, &commit, vec![check(job, Outcome::Passed)], results);
+    }
+    if required == Required::Fail {
+        github.of_workflow(
+            &ci.fast.workflow,
+            &main,
+            vec![check("static", Outcome::Passed)],
+            Some((&ci.fast.results, vec![("result.xml".into(), passed.to_vec())])),
+        );
+    }
+    if required != Required::NoSibling {
+        github.goes_on_from(sibling.workflow, &commit, 0);
+    }
+    github.goes_on_from(needed.workflow, &commit, usize::from(replacement));
+    dispatch(&hub, &sibling, &commit, &sibling.call).await;
+    dispatch(&hub, &late, &commit, &late.call).await;
+    github.title_run(late_id, "workflow".into());
+    github.lists_runners(
+        Ok(if required == Required::Offline {
+            Vec::new()
+        } else {
+            vec![super::super::api::Runner {
+                name: "runner".into(),
+                online: true,
+                busy: Some(false),
+                labels: vec!["nuc".into()],
+            }]
+        }),
+        None,
+    );
+    let measuring = Stop::never();
+    let turn = if replacement {
+        None
+    } else {
+        hub.host
+            .config
+            .machines
+            .turn("nuc", WorkNumber(2), Duration::from_millis(1), &measuring)
+            .await
+            .unwrap()
+    };
+    let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept_dispatch_on(&late, Some(HOSTED)));
+    let (began, release) = github.hold_next_run_window();
+    let judging = hub.host.judge_full(request, &main, &stop);
+    tokio::pin!(judging);
+    tokio::select! {
+        looked = began => looked.expect("the deadline lookup starts while the required workflow cannot dispatch"),
+        result = &mut judging => panic!("the check ended before the deadline lookup: {:?}", result.err()),
+    }
+    release.send(()).unwrap();
+    let original_dispatches = if replacement { 3 } else { 2 };
+    if required == Required::NoSibling {
+        let failure = judging
+            .await
+            .err()
+            .expect("interrupted placement cannot trigger a second lookup");
+        assert!(failure.why.contains("no eligible run"));
+        assert_eq!(github.windows_read(), [CLOCK_START - 60_000]);
+        assert_eq!(
+            github.calls().iter().filter(|&&call| call == "dispatch").count(),
+            original_dispatches
+        );
+        return;
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(2), &mut judging)
+            .await
+            .is_err()
+    );
+    let (rechecking, finish_recheck) = github.hold_next_run_window();
+    github.title_run(late_id, format!("{workflow} {call} on github"));
+    github.finish_workflow(sibling.workflow);
+    tokio::select! {
+        looked = rechecking => looked.expect("the round is about to pause and rechecks the missing dispatch"),
+        result = &mut judging => panic!("the check ended without the final lookup: {:?}", result.err()),
+    }
+    finish_recheck.send(()).unwrap();
+    if required == Required::Decisive {
+        let judged = judging.await.unwrap().unwrap();
+        assert!(judged.verdict.failed.is_some() && judged.verdict.held.is_none());
+        assert!(
+            !github
+                .asked()
+                .iter()
+                .any(|asked| { matches!(asked, Asked::Dispatch { workflow, .. } if workflow == needed.workflow) })
+        );
+    } else if required == Required::Offline {
+        let failure = judging
+            .await
+            .err()
+            .expect("a cancelled run cannot be replaced with no runner online");
+        assert_eq!(failure.hindrance.unwrap().obstacle, Obstacle::NoRunner);
+        assert_eq!(
+            github.calls().iter().filter(|&&call| call == "dispatch").count(),
+            original_dispatches
+        );
+    } else {
+        let (asking, dispatch_needed) = github.hold_dispatch_on(&commit);
+        if !replacement {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(2), &mut judging)
+                    .await
+                    .is_err(),
+                "a successful first check and sibling cannot pass while the required workflow is unplaced"
+            );
+        }
+        drop(turn);
+        tokio::select! {
+            sent = asking => sent.expect("the missing workflow is the only additional dispatch"),
+            result = &mut judging => panic!("the check ended without the required workflow: {:?}", result.err()),
+        }
+        dispatch_needed.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(2), &mut judging)
+                .await
+                .is_err(),
+            "a required workflow's own result is needed"
+        );
+        assert_eq!(github.going_on(&commit), [late_id + 1]);
+        github.finish_workflow(needed.workflow);
+        let judgment = judging.await.unwrap().unwrap();
+        assert_eq!(
+            judgment.verdict.failed.is_some(),
+            required == Required::Fail,
+            "{:?}",
+            judgment.verdict.by
+        );
+        assert!(judgment.verdict.held.is_none());
+        if required != Required::Fail {
+            assert_eq!(
+                github.calls().iter().filter(|&&call| call == "dispatch").count(),
+                original_dispatches + 1
+            );
+            assert_eq!(github.calls().iter().filter(|&&call| call == "artifact").count(), 3);
+            assert!(judgment.runs.iter().any(|run| run.run == late_id + 1));
+        }
+    }
+    assert_eq!(github.windows_read(), [CLOCK_START - 60_000; 2]);
+    let original = EarlyRun {
+        workflow: workflow.into(),
+        call,
+    };
+    assert_eq!(stop.dispatch_run(&original).unwrap().id, late_id);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LateReview {
+    FlakyFirst,
+    Main,
+    Search,
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_flaky_first_check_reuses_the_full_run_confirmed_at_the_final_lookup() {
+    late_review_group(LateReview::FlakyFirst).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_main_comparison_rechecks_a_dispatch_after_waiting_for_its_sibling() {
+    late_review_group(LateReview::Main).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_search_uses_a_decisive_workflow_without_rechecking_a_missing_sibling() {
+    late_review_group(LateReview::Search).await;
+}
+
+async fn late_review_group(case: LateReview) {
+    let hub = recovery_hub(CLOCK_START + 100).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.runners = vec![HOSTED.into()];
+        ci.fast.checks = vec!["static".into()];
+        ci.full.runners = vec![HOSTED.into()];
+        ci.full.workflows = vec!["ci.yml".into(), "late.yml".into()];
+        if case == LateReview::FlakyFirst {
+            ci.full.first_checks = vec!["static".into()];
+        }
+    });
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let given = hub.host.given_cell().get();
+    let ci = given.ci.as_ref().expect("a declaration");
+    let run = decide::RunId(1);
+    let request = Request {
+        work: WorkNumber(1),
+        commit: &commit,
+        asking: Asking::Round(run, 2),
+        again: 0,
+        runs: match case {
+            LateReview::FlakyFirst => Runs::Own,
+            LateReview::Main => Runs::Main,
+            LateReview::Search => Runs::Search,
+        },
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let sibling = plan("ci.yml", &hub.host.call(request, "ci.yml"));
+    let late = plan("late.yml", &hub.host.call(request, "late.yml"));
+    let passed: &[u8] = br#"<testsuite name="core"><testcase name="check"/></testsuite>"#;
+    let failed: &[u8] = br#"<testsuite name="core"><testcase name="check"><failure message="the search found a failure"/></testcase></testsuite>"#;
+    github.goes_on_from(sibling.workflow, &commit, 0);
+    for workflow in [&sibling, &late] {
+        let results = if case == LateReview::Search && workflow.workflow == sibling.workflow {
+            failed
+        } else {
+            passed
+        };
+        github.of_workflow(
+            workflow.workflow,
+            &commit,
+            vec![check("test", Outcome::Passed)],
+            Some((&ci.full.results, vec![("result.xml".into(), results.to_vec())])),
+        );
+        dispatch(&hub, workflow, &commit, &workflow.call).await;
+    }
+    github.title_run(1001, "workflow".into());
+    let mut kept = kept_dispatch_on(&late, Some(HOSTED));
+    let first_call = if case == LateReview::FlakyFirst {
+        let first_request = Request {
+            runs: Runs::First,
+            ..request
+        };
+        let named = Named {
+            checks: ci.full.first_checks.clone(),
+            ..Named::default()
+        };
+        let first = plan(
+            &ci.fast.workflow,
+            &hub.host
+                .fast_call(first_request, &ci.fast.workflow, &Selection::new(&named)),
+        );
+        github.of_workflow_in_turn(
+            first.workflow,
+            &commit,
+            vec![
+                (vec![check("static", Outcome::Failed("red".into()))], None),
+                (vec![check("static", Outcome::Passed)], None),
+            ],
+        );
+        dispatch(&hub, &first, &commit, &first.call).await;
+        github.title_run(1002, "first checks".into());
+        let operation = work::CheckCiOperation::Dispatch {
+            workflow: first.workflow.into(),
+            call: first.call.clone(),
+            commit: Some(commit.clone()),
+            discovery_ms: Some(100),
+            runner: Some(HOSTED.into()),
+        };
+        kept.keep_check_ci(work::CheckCi {
+            at: decide::Seq(2),
+            run,
+            round: 1,
+            operation,
+        });
+        Some(first.call)
+    } else {
+        None
+    };
+    let stop = Stop::never().check_ci(run, 2, &kept);
+    let (looked, release) = github.hold_next_run_window();
+    let judging = async {
+        match case {
+            LateReview::FlakyFirst => {
+                let judged = hub.host.judge_full(request, &commit, &stop).await?.unwrap();
+                assert!(judged.verdict.failed.is_none() && judged.verdict.held.is_none());
+                assert!(judged.verdict.by.unwrap().contains("/1001"));
+            }
+            LateReview::Main => {
+                let words = hub.host.tool().unwrap().result.as_ref().unwrap();
+                let mut seen = Seen::default();
+                let (full, _) = hub
+                    .host
+                    .full_on_main(
+                        &ci.full,
+                        ci.full.workflows.clone(),
+                        request,
+                        &commit,
+                        words,
+                        &mut seen,
+                        &stop,
+                    )
+                    .await?
+                    .unwrap();
+                assert_eq!(full.ran.iter().map(|one| one.run.id).collect::<Vec<_>>(), [1000, 1001]);
+                assert_eq!(seen.workflows.len(), 2);
+            }
+            LateReview::Search => {
+                let judged = hub
+                    .host
+                    .search_workflows(request, &commit, &ci.full.workflows, &stop)
+                    .await?;
+                let Some(Searched::Judged(verdict)) = judged else {
+                    panic!("the search adopts the decisive result");
+                };
+                assert!(verdict.failed.is_some());
+                assert!(matches!(verdict.part, Some(Part::Workflows(names)) if names == [sibling.workflow]));
+            }
+        }
+        Ok::<(), Failed>(())
+    };
+    tokio::pin!(judging);
+    tokio::select! {
+        looked = looked => looked.expect("the original discovery deadline causes a dated lookup"),
+        result = &mut judging => panic!("the check ended before the dated lookup: {result:?}"),
+    }
+    release.send(()).unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(2), &mut judging)
+            .await
+            .is_err()
+    );
+    let windows_before = 1 + usize::from(case == LateReview::FlakyFirst);
+    if github.windows_read().len() < windows_before {
+        let (looked, release) = github.hold_next_run_window();
+        tokio::select! {
+            looked = tokio::time::timeout(Duration::from_secs(2), looked) =>
+                looked.expect("both original dispatches reach their deadlines").unwrap(),
+            result = &mut judging => panic!("the check ended before both deadline lookups: {result:?}"),
+        }
+        release.send(()).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(2), &mut judging)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(github.windows_read(), vec![CLOCK_START - 60_000; windows_before]);
+    if case != LateReview::Search {
+        github.title_run(1001, format!("late {}", late.call));
+    }
+    if let Some(call) = first_call {
+        github.title_run(1002, format!("first {call}"));
+    }
+    github.finish_workflow(sibling.workflow);
+    judging.await.unwrap();
+    let (windows, dispatches) = match case {
+        LateReview::FlakyFirst => (4, 4),
+        LateReview::Main => (2, 2),
+        LateReview::Search => (1, 2),
+    };
+    assert_eq!(github.windows_read(), vec![CLOCK_START - 60_000; windows]);
+    assert_eq!(
+        github.calls().iter().filter(|&&call| call == "dispatch").count(),
+        dispatches
+    );
+    assert!(cancelled(&hub).is_empty());
 }

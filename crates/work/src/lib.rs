@@ -890,6 +890,9 @@ pub enum CheckCiOperation {
     Dispatch {
         workflow: String,
         call: String,
+        /// The commit the workflow checks, which may differ from the dispatch branch head.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        commit: Option<String>,
         /// How long the check waits to discover this dispatch, in milliseconds.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         discovery_ms: Option<u64>,
@@ -902,6 +905,13 @@ pub enum CheckCiOperation {
         call: String,
         #[serde(default)]
         ids: Vec<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmed: Option<CheckCiRun>,
+    },
+    DispatchReceipt {
+        workflow: String,
+        call: String,
+        run: CheckCiRun,
     },
     DispatchRefused {
         workflow: String,
@@ -928,6 +938,12 @@ pub enum CheckCiOperation {
         attempt: u64,
         error: Option<String>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCiRun {
+    pub repository: String,
+    pub id: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

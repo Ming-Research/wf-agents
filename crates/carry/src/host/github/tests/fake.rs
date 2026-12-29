@@ -14,8 +14,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::api::{
-    Api, Artifact, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull, Pushed, RateLimit,
-    Run, Runners, State, Taken, WINDOW, Window,
+    Api, Artifact, Check, CheckRun, DispatchReceipt, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull,
+    Pushed, RateLimit, Run, Runners, State, Taken, WINDOW, Window,
 };
 use crate::host::Failed;
 
@@ -31,6 +31,9 @@ pub(crate) struct Fake {
 
 #[derive(Default)]
 struct Kept {
+    returns_dispatch_details: bool,
+    invalid_dispatch_details: bool,
+    next_run_reply: Option<Result<u64, Failed>>,
     /// The pull requests, each with its branch.
     pulls: Vec<(String, Pull)>,
     /// Why the deletion of a branch is refused, where it is.
@@ -748,6 +751,10 @@ impl Fake {
             .title = title;
     }
 
+    pub(crate) fn reply_to_next_run_read(&self, reply: Result<u64, Failed>) {
+        self.kept().next_run_reply = Some(reply);
+    }
+
     pub(crate) fn hold_next_run_window(
         &self,
     ) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
@@ -853,6 +860,15 @@ impl Fake {
         (self.kept().asked.iter())
             .filter(|asked| matches!(asked, Asked::Runners))
             .count()
+    }
+
+    /// Includes the ID of newly dispatched runs when the request asks for it.
+    pub(crate) fn return_dispatch_details(&self) {
+        self.kept().returns_dispatch_details = true;
+    }
+
+    pub(crate) fn return_invalid_dispatch_details(&self) {
+        self.kept().invalid_dispatch_details = true;
     }
 
     /// Has every run by hand asked for from now on start and go on until it is finished or cancelled.
@@ -1679,6 +1695,7 @@ impl Api for Fake {
         let mut kept = self.kept();
         let id = at.id;
         kept.asked.push(Asked::One(id));
+        let answer = kept.next_run_reply.take().transpose()?;
         if at.attempt.is_some()
             && let Some(why) = kept.refuses_attempt_once.take()
         {
@@ -1697,6 +1714,9 @@ impl Api for Fake {
             .ok_or_else(|| answered("HTTP 404: Not Found"))?;
         if at.attempt.is_none() && kept.hides_current_attempt {
             run.attempt = None;
+        }
+        if let Some(id) = answer {
+            run.id = id;
         }
         // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
         let mut hasher = std::hash::DefaultHasher::new();
@@ -1807,7 +1827,13 @@ impl Api for Fake {
         })
     }
 
-    async fn dispatch(&self, workflow: &str, branch: &str, inputs: &[(String, String)]) -> Result<(), Failed> {
+    async fn dispatch_request(
+        &self,
+        workflow: &str,
+        branch: &str,
+        inputs: &[(String, String)],
+        return_details: bool,
+    ) -> Result<DispatchReceipt, Failed> {
         self.kept().calls.push("dispatch");
         let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
         let on = input("commit");
@@ -1871,7 +1897,7 @@ impl Api for Fake {
                 jobs: Vec::new(),
                 artifact: None,
             });
-            return Ok(());
+            return Ok(DispatchReceipt::NoDetails);
         }
         drop(kept);
         self.head(branch)
@@ -1880,6 +1906,13 @@ impl Api for Fake {
         let call = input("call").unwrap_or_default();
         let runner = input("runner").unwrap_or_default();
         let mut kept = self.kept();
+        let receipt = if return_details && kept.invalid_dispatch_details {
+            DispatchReceipt::InvalidDetails
+        } else if return_details && kept.returns_dispatch_details {
+            DispatchReceipt::Run(1000 + kept.runs.len() as u64)
+        } else {
+            DispatchReceipt::NoDetails
+        };
         let mut made = vec![(call, false)];
         if kept.another_call {
             made.push(("another".to_string(), true));
@@ -1923,7 +1956,7 @@ impl Api for Fake {
                 shows_in: None,
             });
         }
-        Ok(())
+        Ok(receipt)
     }
 
     async fn cancel(&self, run: u64) -> Result<super::api::CancelReply, Failed> {

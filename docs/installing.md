@@ -715,25 +715,36 @@ full workflows with the inputs it had before.
 
 ### Recovering an unlisted merge check run
 
-If a merge check cannot find a dispatch in the latest runs, it makes one dated lookup at the original dispatch's
-discovery deadline. The lookup uses the workflow, branch and dispatch event, and matches the original call in the run's
-display title. The check follows the run by ID if the dated list is complete and names exactly one eligible run, even
-if the original runner cannot be identified. A resumed check keeps the original discovery limit even if the setting
-changes, and follows the runner recorded at dispatch without waiting for new runner placement. A workflow that still
-needs a dispatch waits for an available placement.
+The engine asks GitHub for the run ID when it dispatches a merge check workflow. It saves a usable ID from the response
+before following the run. Waiting, recovery and cancellation use that ID, including when a queued run has no jobs and
+its display title only gives the workflow name.
+
+When no usable receipt was saved, the engine looks for the original call in the display titles of dispatches of the
+workflow on the dispatch branch. It excludes earlier known IDs and requires one distinct eligible match. If the recent
+list has none, the check makes a dated lookup at the original discovery deadline and also requires the list to be
+complete. The engine saves the confirmed ID and uses it on subsequent reads. The dispatch branch's commit and the time
+of a run do not establish its ownership. A resumed check keeps its original discovery limit and follows the runner
+recorded at dispatch without waiting for new placement.
+
+A complete dated lookup with no match ends that workflow's lookup and can interrupt workflows waiting to dispatch.
+If another running check finishes while the round is still waiting and the missing run would cause a pause, the engine
+uses any confirmation saved meanwhile. If none was saved, it checks the same dated window once more without adding a wait.
+Once the engine knows which run belongs to the dispatch, it follows that run and keeps the other results. The engine
+completes any required checks that were interrupted before it can report a pass. A decisive failure may make those
+checks unnecessary.
+
 Older records read the discovery limit from the settings in force when the dispatch was kept and the runner from the
 workflow's title. When those settings are unavailable, the engine says that any dated lookup will use the current
-discovery limit. If a complete
-lookup finds no eligible run or several, or GitHub reports more runs than it supplied, the work pauses and says what the
-lookup found. If GitHub is temporarily unreadable, the existing retry rules apply to the check and it reuses the original
-dispatch.
+discovery limit. If the lookup finds several eligible runs, GitHub reports more runs than it supplied, or no match is
+found and there is no further lookup, the engine explains the outcome when it pauses for the missing run. If GitHub is
+temporarily unreadable, the existing retry rules apply to the check and it reuses the original dispatch.
 
-If a first check fails or a verdict is already certain, the check reads and cancels visible runs as usual and can
-proceed without confirming an unlisted dispatch. It reports any cancellation it could not confirm.
+If a first check fails or a verdict is already certain, the check can proceed with its verdict and report any dispatch
+it could not confirm for cancellation. When several candidates match an outstanding dispatch, cleanup can still cancel
+previously identified runs.
 
-A workflow cancelled in an earlier round waits for outstanding dispatches to be identified and for already ended results
-to be read before it is dispatched again. If a dispatch lookup fails, waits for new placement end across the full
-workflows and the fast workflow running the first checks. The check can then report the failure and its retry timing.
+A cancellation response acknowledges the request. A run that completes during cancellation supplies its actual result.
+Only a confirmed terminal cancellation can make that run eligible for the existing redispatch rules.
 
 ### The runs a lot's check was judged by
 

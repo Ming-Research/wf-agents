@@ -99,10 +99,12 @@ Waiting works run the named workflows on the lot checked, as many as declared; a
 - rejected: an agent proposed letting a run end though a work beneath did not land; the architect rejected it for the owner, because all 14 runs that ended on a lot the same workflow failed had failed too (data: `research/checked-works-first-replayed.md`).
 
 ### decision a-run-is-found-by-the-time-its-call-began
-Search by date if the latest misses the cutoff in ordinary discovery, or once at an unlisted recorded merge dispatch's deadline, where one eligible call match in a complete list is required.
+Read by date if recent runs miss the cutoff or merge discovery expires, use saved IDs, and recheck a complete miss once in the same window if a running sibling then ends and the miss would pause work.
 - replaced: Reading every page of the workflow's list of runs was on main; the owner changed it, because main held 2,500 runs and GitHub gives only the latest 1,000, so the read failed and no `run_tests` or check could run.
 - replaced: Reading only the latest 100 runs of the workflow was on main; the owner changed it, because 100 newer runs push a run out of them, and the engine, finding none, could not tell its own run from one never made.
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
+- replaced: Finding merge runs only through listings was on main; the architect changed it for the owner, because a queued run can lack a call in its title through the discovery deadline, and saving the receipt identifies it before jobs exist and after a restart.
+- replaced: Looking by date only at the deadline was on main; the architect changed it for the owner, because a run can become identifiable while another check finishes, and one more read of the original window before pausing can save another round without waiting longer.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
 A retry reads earlier runs by work, check run, workflow, commit, retry kind, selection, manifest; asks for missing ones unless first check or sure failure stops it, or cancelled with no runner online.

@@ -17,8 +17,9 @@ use serde_json::{Value, json};
 
 use super::Credential;
 use super::api::{
-    Api, Artifact, COMMITS, CancelReply, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, OPEN_PULLS,
-    One, Outcome, Past, Pull, Pushed, RateLimit, Run, RunAt, Runner, Runners, State, Step, Taken, WINDOW, Window,
+    Api, Artifact, COMMITS, CancelReply, Check, CheckRun, DispatchReceipt, File, Jobs, Latest, Layer, Listed,
+    NewCheckRun, OPEN_PULLS, One, Outcome, Past, Pull, Pushed, RateLimit, Run, RunAt, Runner, Runners, State, Step,
+    Taken, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -529,6 +530,14 @@ impl Api for Gh {
                 let value = read_json(&answer.body, |e| {
                     format!("GitHub's answer to GET {path} is not JSON: {e}")
                 })?;
+                if let Some(repository) = value["repository"]["full_name"].as_str()
+                    && !repository.eq_ignore_ascii_case(&self.repository)
+                {
+                    return Err(Failed::passing(format!(
+                        "GitHub's answer to GET {path} names repository {repository}, expected {}",
+                        self.repository
+                    )));
+                }
                 // A run just made may not be filled in yet: the failure is one in passing, as [`read_all`] gives.
                 let run = run(&value).ok_or_else(|| {
                     Failed::passing(format!(
@@ -596,13 +605,37 @@ impl Api for Gh {
         }
     }
 
-    async fn dispatch(&self, workflow: &str, branch: &str, inputs: &[(String, String)]) -> Result<(), Failed> {
+    async fn dispatch_request(
+        &self,
+        workflow: &str,
+        branch: &str,
+        inputs: &[(String, String)],
+        return_details: bool,
+    ) -> Result<DispatchReceipt, Failed> {
         let path = format!("repos/{}/actions/workflows/{workflow}/dispatches", self.repository);
         let inputs: serde_json::Map<String, Value> = (inputs.iter())
             .map(|(name, value)| (name.clone(), Value::String(value.clone())))
             .collect();
-        let asked = json!({ "ref": branch, "inputs": inputs });
-        self.want("POST", &path, Some(asked), &[200, 204]).await.map(|_| ())
+        let mut asked = json!({ "ref": branch, "inputs": inputs });
+        if return_details {
+            asked["return_run_details"] = Value::Bool(true);
+        }
+        let answer = self.ask("POST", &path, Some(asked)).await?;
+        match answer.status {
+            200 if return_details => {
+                let body = match serde_json::from_str::<Value>(&answer.body) {
+                    Ok(body) => body,
+                    // default: GitHub accepted the dispatch even though it did not provide readable details.
+                    Err(_) => return Ok(DispatchReceipt::InvalidDetails),
+                };
+                Ok(match body["workflow_run_id"].as_u64() {
+                    Some(id) if id != 0 => DispatchReceipt::Run(id),
+                    _ => DispatchReceipt::InvalidDetails,
+                })
+            }
+            200 | 204 => Ok(DispatchReceipt::NoDetails),
+            _ => Err(refused(&answer)),
+        }
     }
 
     async fn cancel(&self, run: u64) -> Result<CancelReply, Failed> {

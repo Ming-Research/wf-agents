@@ -2732,6 +2732,7 @@ async fn stop_check(
                 workflow: "proof.yml".to_string(),
                 call,
                 ids: vec![1000],
+                confirmed: None,
             },
         });
         Acts::new(
@@ -2851,6 +2852,7 @@ async fn a_restarted_check_reports_an_unanswered_cancellation_before_returning()
             workflow: workflow.into(),
             call: call.into(),
             ids: vec![id],
+            confirmed: None,
         },
         Cancel {
             workflow: workflow.into(),

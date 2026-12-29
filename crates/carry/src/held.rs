@@ -142,10 +142,25 @@ pub(crate) struct Stop {
 struct CheckCancellations {
     rerun_attempts: BTreeMap<u64, u64>,
     dispatch_runners: BTreeMap<crate::host::EarlyRun, String>,
+    dispatch_commits: BTreeMap<crate::host::EarlyRun, String>,
     listed_runs: BTreeMap<crate::host::EarlyRun, Vec<u64>>,
+    confirmed_runs: BTreeMap<crate::host::EarlyRun, BTreeMap<u64, work::CheckCiRun>>,
+    dispatch_runs: BTreeMap<crate::host::EarlyRun, u64>,
+    sending_dispatches: BTreeSet<crate::host::EarlyRun>,
     requests: BTreeMap<(u64, u64), CheckCancellation>,
     look_failures: BTreeMap<crate::host::EarlyRun, String>,
-    id_look_failures: BTreeMap<(crate::host::EarlyRun, u64), String>,
+    id_look_failures: BTreeMap<(crate::host::EarlyRun, u64), crate::host::Failed>,
+}
+
+pub(crate) struct SendingDispatch<'a> {
+    stop: &'a Stop,
+    run: crate::host::EarlyRun,
+}
+
+impl Drop for SendingDispatch<'_> {
+    fn drop(&mut self) {
+        self.stop.cancellations().sending_dispatches.remove(&self.run);
+    }
 }
 
 struct CheckCancellation {
@@ -629,6 +644,81 @@ impl Stop {
         awaited.entry(run).or_insert(time);
     }
 
+    pub(crate) fn begin_dispatch(
+        &self,
+        workflow: &str,
+        call: &str,
+        time: DispatchTime,
+        runner: Option<&str>,
+        commit: Option<&str>,
+    ) {
+        let run = crate::host::EarlyRun {
+            workflow: workflow.into(),
+            call: call.into(),
+        };
+        {
+            let mut kept = self.cancellations();
+            kept.dispatch_runs.remove(&run);
+            kept.dispatch_runners.remove(&run);
+            kept.dispatch_commits.remove(&run);
+            if let Some(commit) = commit {
+                kept.dispatch_commits.insert(run.clone(), commit.to_string());
+            }
+        }
+        self.note_listed(workflow, call);
+        self.note_dispatch(workflow, call, time, runner);
+    }
+
+    pub(crate) fn dispatch_commit(&self, run: &crate::host::EarlyRun) -> Option<String> {
+        self.cancellations().dispatch_commits.get(run).cloned()
+    }
+
+    pub(crate) fn dispatch_run(&self, run: &crate::host::EarlyRun) -> Option<work::CheckCiRun> {
+        let kept = self.cancellations();
+        let id = kept.dispatch_runs.get(run)?;
+        kept.confirmed_runs.get(run)?.get(id).cloned()
+    }
+
+    /// Keeps cleanup from choosing a listing candidate while this process may still receive the receipt.
+    pub(crate) fn sending_dispatch(&self, workflow: &str, call: &str) -> SendingDispatch<'_> {
+        let run = crate::host::EarlyRun {
+            workflow: workflow.into(),
+            call: call.into(),
+        };
+        self.cancellations().sending_dispatches.insert(run.clone());
+        SendingDispatch { stop: self, run }
+    }
+
+    pub(crate) fn dispatch_in_flight(&self, run: &crate::host::EarlyRun) -> bool {
+        self.cancellations().sending_dispatches.contains(run)
+    }
+
+    pub(crate) fn confirmed_run(&self, run: &crate::host::EarlyRun, id: u64) -> Option<work::CheckCiRun> {
+        self.cancellations().confirmed_runs.get(run)?.get(&id).cloned()
+    }
+
+    /// Applies both a new and a restored confirmation to the current unresolved dispatch.
+    pub(crate) fn note_confirmation(&self, asking: &crate::host::EarlyRun, run: &work::CheckCiRun) {
+        // default: a poisoned lock retains its own map, as for dispatch and listing.
+        let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
+        if !awaited.contains_key(asking) {
+            return;
+        }
+        let mut kept = self.cancellations();
+        let known = kept.listed_runs.entry(asking.clone()).or_default();
+        if known.contains(&run.id) {
+            return;
+        }
+        known.push(run.id);
+        known.sort_unstable();
+        kept.confirmed_runs
+            .entry(asking.clone())
+            .or_default()
+            .insert(run.id, run.clone());
+        kept.dispatch_runs.insert(asking.clone(), run.id);
+        awaited.remove(asking);
+    }
+
     pub(crate) fn dispatch_runner(&self, run: &crate::host::EarlyRun) -> Option<String> {
         self.cancellations().dispatch_runners.get(run).cloned()
     }
@@ -701,9 +791,10 @@ impl Stop {
                 Dispatch {
                     workflow,
                     call,
+                    commit,
                     discovery_ms,
                     runner,
-                } => self.note_dispatch(
+                } => self.begin_dispatch(
                     workflow,
                     call,
                     DispatchTime {
@@ -712,12 +803,35 @@ impl Stop {
                         limit: discovery_ms.map(std::time::Duration::from_millis),
                     },
                     runner.as_deref(),
+                    commit.as_deref(),
                 ),
-                Listed { workflow, call, ids } => {
+                Listed {
+                    workflow,
+                    call,
+                    ids,
+                    confirmed,
+                } => {
                     self.note_run(workflow, call);
-                    self.note_listed(workflow, call);
+                    if let Some(confirmed) = confirmed {
+                        self.note_confirmation(
+                            &crate::host::EarlyRun {
+                                workflow: workflow.clone(),
+                                call: call.clone(),
+                            },
+                            confirmed,
+                        );
+                    } else {
+                        self.note_listed(workflow, call);
+                    }
                     self.note_run_ids(workflow, call, ids.clone());
                 }
+                DispatchReceipt { workflow, call, run } => self.note_confirmation(
+                    &crate::host::EarlyRun {
+                        workflow: workflow.clone(),
+                        call: call.clone(),
+                    },
+                    run,
+                ),
                 DispatchRefused { workflow, call } => self.forget_check_dispatch(workflow, call),
                 Rerun { id, attempt } => self.expect_rerun_attempt(*id, *attempt),
                 RerunRefused { id, attempt } => self.forget_rerun_attempt(*id, *attempt),
@@ -767,12 +881,18 @@ impl Stop {
     pub(crate) fn forget_check_dispatch(&self, workflow: &str, call: &str) {
         // default: as in [`Stop::note_run`].
         let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
-        ran.retain(|run| run.workflow != workflow || run.call != call);
+        if self.listed_run_ids(workflow, call).is_empty() {
+            ran.retain(|run| run.workflow != workflow || run.call != call);
+        }
         self.note_listed(workflow, call);
-        self.cancellations().dispatch_runners.remove(&crate::host::EarlyRun {
+        let asking = crate::host::EarlyRun {
             workflow: workflow.to_string(),
             call: call.to_string(),
-        });
+        };
+        let mut kept = self.cancellations();
+        kept.dispatch_runners.remove(&asking);
+        kept.dispatch_commits.remove(&asking);
+        kept.dispatch_runs.remove(&asking);
     }
 
     fn cancellations(&self) -> MutexGuard<'_, CheckCancellations> {
@@ -802,7 +922,11 @@ impl Stop {
                 workflow: workflow.to_string(),
                 call: call.to_string(),
             };
-            self.cancellations().listed_runs.insert(run, ids);
+            let mut kept = self.cancellations();
+            let listed = kept.listed_runs.entry(run).or_default();
+            listed.extend(ids);
+            listed.sort_unstable();
+            listed.dedup();
         }
     }
 
@@ -849,22 +973,39 @@ impl Stop {
         self.cancellations().look_failures.remove(run);
     }
 
-    pub(crate) fn note_cancel_id_lookup(&self, run: &crate::host::EarlyRun, id: u64, failure: Option<&str>) {
+    pub(crate) fn note_cancel_id_lookup(
+        &self,
+        run: &crate::host::EarlyRun,
+        id: u64,
+        failure: Option<crate::host::Failed>,
+    ) {
         let mut kept = self.cancellations();
         let key = (run.clone(), id);
-        if let Some(why) = failure {
-            kept.id_look_failures.insert(key, why.to_string());
+        if let Some(failure) = failure {
+            kept.id_look_failures.insert(key, failure);
         } else {
             kept.id_look_failures.remove(&key);
         }
     }
 
-    pub(crate) fn cancel_id_lookup_problem(&self, run: &crate::host::EarlyRun) -> Option<crate::host::Failed> {
+    pub(crate) fn cancel_id_lookup_problem(
+        &self,
+        run: &crate::host::EarlyRun,
+        id: Option<u64>,
+    ) -> Option<crate::host::Failed> {
+        let (first, last) = match id {
+            Some(id) => (id, id),
+            None => (0, u64::MAX),
+        };
         self.cancellations()
             .id_look_failures
-            .range((run.clone(), 0)..=(run.clone(), u64::MAX))
+            .range((run.clone(), first)..=(run.clone(), last))
             .next()
-            .map(|((_, id), why)| crate::host::Failed::passing(format!("Could not read GitHub run {id}: {why}")))
+            .map(|((_, id), failure)| {
+                failure
+                    .clone()
+                    .said(|why| format!("Could not read GitHub run {id}: {why}"))
+            })
     }
 
     /// What was unresolved when the round ends, including a request interrupted before a reply was received.
@@ -1411,6 +1552,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_dispatch_does_not_inherit_a_previous_id() {
+        use work::CheckCiOperation::{Dispatch, DispatchReceipt, Listed};
+
+        let asking = crate::host::EarlyRun {
+            workflow: "ci.yml".into(),
+            call: "same-call".into(),
+        };
+        let old_listing: work::CheckCiOperation =
+            serde_json::from_str(r#"{"Listed":{"workflow":"ci.yml","call":"same-call","ids":[40,41]}}"#).unwrap();
+        let dispatch = Dispatch {
+            workflow: asking.workflow.clone(),
+            call: asking.call.clone(),
+            commit: None,
+            discovery_ms: Some(10),
+            runner: Some("nuc".into()),
+        };
+        let receipt = work::CheckCiRun {
+            repository: "o/r".into(),
+            id: 42,
+        };
+        let mut kept = work::Work::default();
+        let run = RunId(1);
+        for (at, operation) in [
+            old_listing,
+            dispatch.clone(),
+            DispatchReceipt {
+                workflow: asking.workflow.clone(),
+                call: asking.call.clone(),
+                run: receipt.clone(),
+            },
+            dispatch,
+            Listed {
+                workflow: asking.workflow.clone(),
+                call: asking.call.clone(),
+                ids: vec![receipt.id],
+                confirmed: Some(receipt.clone()),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            kept.keep_check_ci(work::CheckCi {
+                at: decide::Seq(at as u64 + 1),
+                run,
+                round: 1,
+                operation,
+            });
+        }
+        let stop = Stop::never().check_ci(run, 2, &kept);
+        assert!(stop.awaits_listing(&asking));
+        assert!(stop.dispatch_run(&asking).is_none());
+        assert_eq!(stop.confirmed_run(&asking, 42), Some(receipt));
+        assert!(stop.confirmed_run(&asking, 41).is_none());
+        assert_eq!(stop.listed_run_ids(&asking.workflow, &asking.call), [40, 41, 42]);
+    }
+
+    #[test]
     fn restoring_a_check_reads_only_its_run_and_keeps_earlier_rounds() {
         use decide::Seq;
         use work::CheckCiOperation::{Dispatch, Listed};
@@ -1426,6 +1624,7 @@ mod tests {
                     Dispatch {
                         workflow: workflow.into(),
                         call: "current".into(),
+                        commit: None,
                         discovery_ms: None,
                         runner: None,
                     },
@@ -1437,6 +1636,7 @@ mod tests {
                         workflow: workflow.into(),
                         call: "current".into(),
                         ids: vec![1000],
+                        confirmed: None,
                     },
                 ),
                 _ => (
@@ -1445,6 +1645,7 @@ mod tests {
                     Dispatch {
                         workflow: workflow.into(),
                         call: "another".into(),
+                        commit: None,
                         discovery_ms: None,
                         runner: None,
                     },

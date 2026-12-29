@@ -1617,6 +1617,66 @@ async fn a_workflow_dispatch_sends_a_json_manifest_as_one_string_input() {
     assert_eq!(asked, json!({"ref":"main","inputs":{"review_manifest":value}}));
 }
 
+#[tokio::test]
+async fn a_dispatch_receipt_is_requested_at_the_top_level_and_needs_a_positive_run_id() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let inputs = [("call".to_string(), "merge-check".to_string())];
+    for (status, response, expected) in [
+        ("200 OK", r#"{"workflow_run_id":42}"#, DispatchReceipt::Run(42)),
+        ("204 No Content", "", DispatchReceipt::NoDetails),
+        ("200 OK", "bad JSON", DispatchReceipt::InvalidDetails),
+        ("200 OK", "{}", DispatchReceipt::InvalidDetails),
+        ("200 OK", r#"{"workflow_run_id":0}"#, DispatchReceipt::InvalidDetails),
+        ("200 OK", r#"{"workflow_run_id":"42"}"#, DispatchReceipt::InvalidDetails),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("gh");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\ncat > '{}/body'\nprintf '%s\\r\\n\\r\\n%s' 'HTTP/2 {status}' '{response}'\n",
+                dir.path().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let gh = Gh::new(
+            &script.display().to_string(),
+            "o/r",
+            Credential::Given("token".into()),
+            dir.path(),
+        );
+        assert_eq!(
+            gh.dispatch_request("ci.yml", "main", &inputs, true).await.unwrap(),
+            expected
+        );
+        let sent: Value = serde_json::from_slice(&std::fs::read(dir.path().join("body")).unwrap()).unwrap();
+        assert_eq!(
+            sent,
+            json!({"ref":"main","inputs":{"call":"merge-check"},"return_run_details":true})
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_dispatch_with_no_response_is_distinct_from_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_pages(
+        dir.path(),
+        &[answer("422 Unprocessable Entity", r#"{"message":"No ref found"}"#)],
+    );
+    let failure = gh.dispatch_request("ci.yml", "main", &[], true).await.unwrap_err();
+    assert_eq!(failure.kind, Some(decide::run::Failure::Other));
+    assert!(failure.why.contains("No ref found"), "{failure:?}");
+    std::fs::write(dir.path().join("1.out"), "").unwrap();
+    let failure = gh.dispatch_request("ci.yml", "main", &[], true).await.unwrap_err();
+    assert_ne!(failure.kind, Some(decide::run::Failure::Other));
+    assert!(failure.why.contains("gave no answer"), "{failure:?}");
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 2, "each attempt sent one request");
+}
+
 // Running a job again is a POST to the job's own rerun, by its number, and only GitHub's 201 takes it: a refusal says
 // GitHub's words, and a 204, which GitHub gives no rerun, is no run again. A script stands in for `gh` that writes each
 // call's arguments to a file; it runs in milliseconds, and no other test holds what is sent to run a job again.

@@ -1495,7 +1495,7 @@ fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_ver
 
 #[test]
 fn a_merge_checks_workflow_operations_load_back_in_order() {
-    use work::CheckCiOperation::{Cancel, CancelReply, Dispatch, Listed};
+    use work::CheckCiOperation::{Cancel, CancelReply, Dispatch, DispatchReceipt, Listed};
 
     let mut driver = Driver::saved();
     driver.wrote("request", Outsider::Person, None);
@@ -1506,6 +1506,7 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
         Dispatch {
             workflow: "ci.yml".into(),
             call: "old-check".into(),
+            commit: None,
             discovery_ms: Some(600_000),
             runner: Some("nuc".into()),
         },
@@ -1513,6 +1514,31 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
             workflow: "ci.yml".into(),
             call: "old-check".into(),
             ids: vec![42],
+            confirmed: None,
+        },
+        Dispatch {
+            workflow: "ci.yml".into(),
+            call: "new-check".into(),
+            commit: None,
+            discovery_ms: Some(600_000),
+            runner: Some("nuc".into()),
+        },
+        DispatchReceipt {
+            workflow: "ci.yml".into(),
+            call: "new-check".into(),
+            run: work::CheckCiRun {
+                repository: "o/r".into(),
+                id: 43,
+            },
+        },
+        Listed {
+            workflow: "second.yml".into(),
+            call: "second-check".into(),
+            ids: vec![44],
+            confirmed: Some(work::CheckCiRun {
+                repository: "o/r".into(),
+                id: 44,
+            }),
         },
         Cancel {
             workflow: "ci.yml".into(),
@@ -1530,7 +1556,7 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
     ] {
         driver.on(Event::CheckCi { run, round, operation });
     }
-    assert_eq!(driver.work.check_ci.len(), 4);
+    assert_eq!(driver.work.check_ci.len(), 7);
 }
 
 #[test]

@@ -178,6 +178,12 @@ impl Looks {
         let sent = Instant::now();
         match api.one_run(id, seen.tag.as_deref()).await? {
             One::Run { run, tag } => {
+                if run.id != id.id {
+                    return Err(Failed::passing(format!(
+                        "GitHub returned run {} when asked for run {}.",
+                        run.id, id.id
+                    )));
+                }
                 seen.run = Some(run);
                 seen.tag = tag;
             }

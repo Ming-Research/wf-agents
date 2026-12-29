@@ -51,7 +51,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use driver::load::{RunnersSeen, Seen as OfMachine, UnreadableLayer};
@@ -64,7 +64,7 @@ use flow::agents::{
 use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, WorkNumber};
 use uuid::Uuid;
 
-use super::api::{Api, Artifact, CancelReply, Check, File, Outcome, Run, Runners, WINDOW};
+use super::api::{Api, Artifact, CancelReply, Check, DispatchReceipt, File, Outcome, Run, Runners, WINDOW};
 use super::lot::LotInput;
 use super::machines::{HoldOf, Idle, Placed, RunnerWatch, Why};
 use super::metrics::{self, Table};
@@ -313,19 +313,113 @@ async fn called_off(early: Option<(&mut tokio::sync::watch::Receiver<Reds>, usiz
     std::future::pending::<()>().await;
 }
 
-async fn dispatch_lookup_failed(failure: Option<&tokio::sync::watch::Sender<bool>>) {
+/// The results that must survive joining the first check and the full workflows.
+#[derive(Default)]
+struct Lookup {
+    failed: tokio::sync::watch::Sender<bool>,
+    progress: Mutex<LookupProgress>,
+}
+
+#[derive(Default)]
+struct LookupProgress {
+    active: BTreeSet<usize>,
+    ended: Vec<usize>,
+    missing: BTreeMap<usize, DispatchMiss>,
+    interrupted: BTreeSet<usize>,
+    full: Option<DeferredFull>,
+    decisive: bool,
+    recovering: BTreeSet<usize>,
+    original_again: Option<u32>,
+    completing: BTreeSet<usize>,
+}
+
+#[derive(Clone)]
+struct DispatchMiss {
+    asking: EarlyRun,
+    commit: String,
+    since: u64,
+    failure: Failed,
+    waiting_for: BTreeSet<usize>,
+    ended_before: usize,
+}
+
+struct DeferredFull {
+    ran: Vec<Option<Settled>>,
+    failed: BTreeMap<usize, Failed>,
+}
+
+impl LookupProgress {
+    fn only_misses(&self, deferred: &DeferredFull) -> bool {
+        deferred.failed.keys().all(|part| self.missing.contains_key(part))
+    }
+}
+
+fn search_is_decisive(settled: &[Option<Settled>]) -> bool {
+    let mut adopted = settled.iter().flatten().map(Settled::adopted);
+    adopted.clone().all(|run| run.results.is_ok()) && adopted.any(Ran::red)
+}
+
+impl Lookup {
+    fn progress(&self) -> MutexGuard<'_, LookupProgress> {
+        // default: a poisoned lock retains the completed updates to the progress of this check.
+        self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn observe(&self, part: usize, run: &Run) {
+        let mut progress = self.progress();
+        if run.completed {
+            if progress.active.remove(&part) {
+                progress.ended.push(part);
+            }
+        } else if run.started {
+            progress.active.insert(part);
+        }
+    }
+
+    fn miss(&self, part: usize, asking: &EarlyRun, commit: &str, since: u64, failure: Failed) {
+        let mut progress = self.progress();
+        let mut waiting_for = progress.active.clone();
+        waiting_for.remove(&part);
+        let ended_before = progress.ended.len();
+        progress.missing.insert(
+            part,
+            DispatchMiss {
+                asking: asking.clone(),
+                commit: commit.into(),
+                since,
+                failure,
+                waiting_for,
+                ended_before,
+            },
+        );
+    }
+
+    fn late(&self, part: usize) -> Option<DispatchMiss> {
+        let mut progress = self.progress();
+        let miss = progress.missing.remove(&part)?;
+        progress.ended[miss.ended_before..]
+            .iter()
+            .any(|part| miss.waiting_for.contains(part))
+            .then_some(miss)
+    }
+}
+
+async fn dispatch_lookup_failed(failure: Option<&Lookup>, part: Option<usize>) {
     if let Some(failure) = failure {
-        let mut seen = failure.subscribe();
+        let mut seen = failure.failed.subscribe();
         // The sender outlives the waits for it.
         let _seen = seen.wait_for(|failed| *failed).await;
+        if let Some(part) = part {
+            failure.progress().interrupted.insert(part);
+        }
     } else {
         std::future::pending::<()>().await;
     }
 }
 
-fn note_dispatch_lookup_failure(failure: Option<&tokio::sync::watch::Sender<bool>>) {
+fn note_dispatch_lookup_failure(failure: Option<&Lookup>) {
     if let Some(failure) = failure {
-        failure.send_replace(true);
+        failure.failed.send_replace(true);
     }
 }
 
@@ -343,14 +437,14 @@ enum Came {
 struct Notes<'a> {
     checks: &'a [String],
     red: &'a FirstRed,
-    lookup_failed: &'a tokio::sync::watch::Sender<bool>,
+    lookup_failed: &'a Lookup,
 }
 
 /// The checks run first and the full workflows share the signal that ends new placement waits.
 #[derive(Clone, Copy)]
 struct BesideFirst<'a> {
     red: &'a FirstRedSeen,
-    lookup_failed: &'a tokio::sync::watch::Sender<bool>,
+    lookup_failed: &'a Lookup,
 }
 
 /// The call to make and what GitHub already has for it. Keep the two together from lookup to dispatch.
@@ -377,14 +471,20 @@ async fn first_fails(seen: Option<&mut FirstRedSeen>) {
     std::future::pending::<()>().await;
 }
 
-fn note_unlisted_cancellation(asking: &EarlyRun, stop: &Stop) {
-    stop.note_cancel_lookup_failed(
-        asking,
-        &format!(
-            "GitHub did not list the run of {} for {}, so cancellation could not be confirmed.",
-            asking.workflow, asking.call
-        ),
+fn dispatch_unconfirmed(asking: &EarlyRun, commit: &str, why: String) -> String {
+    format!(
+        "GitHub did not list {} on {commit} for call {}. The dispatch could not be confirmed. No usable dispatch receipt was kept. {why}",
+        asking.workflow, asking.call
+    )
+}
+
+fn note_unlisted_cancellation(asking: &EarlyRun, stop: &Stop) -> Failed {
+    let why = format!(
+        "No usable dispatch receipt or matching GitHub listing identifies the run of {} for call {}, so the dispatch could not be confirmed and its run could not be cancelled.",
+        asking.workflow, asking.call
     );
+    stop.note_cancel_lookup_failed(asking, &why);
+    Failed::passing(why)
 }
 
 /// Notes in `red` each of the checks that failed in these jobs, with those noted before, in the order `checks` gives
@@ -455,7 +555,7 @@ struct Plan<'a> {
     /// its jobs and once it has ended; none for any other run.
     notes: Option<Notes<'a>>,
     /// A dispatch lookup failure ends new placement waits in this group of checks.
-    lookup_failed: Option<&'a tokio::sync::watch::Sender<bool>>,
+    lookup: Option<(&'a Lookup, usize)>,
     /// For a full workflow's run beside the checks the project runs first, what it reads of them: once one has failed,
     /// the run is cancelled, and waited for until GitHub ends it; none for any other run.
     beside_first: Option<&'a FirstRedSeen>,
@@ -919,8 +1019,8 @@ struct Wait<'a> {
     beside_first: Option<&'a FirstRedSeen>,
     /// Where the check is judged early, what its runs say and read of that ([`Reds`]).
     early: Option<&'a Early>,
-    /// A lookup for a previously dispatched workflow ended the round before further dispatches can start.
-    lookup_failed: &'a tokio::sync::watch::Sender<bool>,
+    /// A lookup failure interrupts waits for placement or redispatch while already running workflows can finish.
+    lookup_failed: &'a Lookup,
 }
 
 #[derive(Clone, Copy)]
@@ -2667,7 +2767,16 @@ impl<A: Api> GitHub<A> {
         declared: &[String],
         stop: &Stop,
     ) -> Result<Option<(Option<String>, Vec<Run>)>, Failed> {
-        if let Some(asked) = self.looks.recovered(workflow, &self.project.main, call) {
+        let asking = EarlyRun {
+            workflow: workflow.into(),
+            call: call.into(),
+        };
+        let pending = stop.records_check_ci() && stop.awaits_listing(&asking);
+        let binding = stop.dispatch_run(&asking);
+        if !pending
+            && binding.is_none()
+            && let Some(asked) = self.looks.recovered(workflow, &self.project.main, call)
+        {
             return Ok(Some((machine_found(&asked, declared), asked)));
         }
         let Some((asked, _, _)) = self
@@ -2676,7 +2785,15 @@ impl<A: Api> GitHub<A> {
         else {
             return Ok(None);
         };
-        Ok(Some((machine_found(&asked, declared), asked)))
+        let machine = if pending {
+            None
+        } else if binding.is_some() && asked.iter().any(|run| !run.cancelled()) {
+            stop.dispatch_runner(&asking)
+                .or_else(|| machine_found(&asked, declared))
+        } else {
+            machine_found(&asked, declared)
+        };
+        Ok(Some((machine, asked)))
     }
 
     /// Places the runs of a request on one of the machines declared, as `runs`, the workflows with their calls, which go
@@ -2715,7 +2832,7 @@ impl<A: Api> GitHub<A> {
         declared: &[String],
         listed: Vec<Run>,
         part: Option<usize>,
-        lookup_failed: Option<&tokio::sync::watch::Sender<bool>>,
+        lookup_failed: Option<&Lookup>,
         stop: &Stop,
     ) -> Result<Option<Pick>, Failed> {
         if let Some(machine) = machine_found(&listed, declared) {
@@ -2727,7 +2844,7 @@ impl<A: Api> GitHub<A> {
         }
         tokio::select! {
             biased;
-            () = dispatch_lookup_failed(lookup_failed) => Ok(None),
+            () = dispatch_lookup_failed(lookup_failed, part) => Ok(None),
             picked = self.place_anew(declared, vec![Some(listed)], part, stop) => picked,
         }
     }
@@ -3023,7 +3140,7 @@ impl<A: Api> GitHub<A> {
             earlier: Some(asked),
             part: None,
             notes: None,
-            lookup_failed: None,
+            lookup: None,
             beside_first: None,
             early: None,
             rerun: None,
@@ -3454,7 +3571,14 @@ impl<A: Api> GitHub<A> {
         let (placed, earlier) =
             if let Some(dispatch) = stop.unlisted_dispatch(&asking).filter(|_| stop.records_check_ci()) {
                 let Some((runner, run)) = self
-                    .resume_dispatch_for_placement(&asking, commit, &fast.runners, Some(listed), dispatch, stop)
+                    .resume_dispatch_for_placement(
+                        &asking,
+                        commit,
+                        &fast.runners,
+                        Some(listed),
+                        (dispatch, lookup_failed.zip(part)),
+                        stop,
+                    )
                     .await
                     .inspect_err(|_| note_dispatch_lookup_failure(lookup_failed))?
                 else {
@@ -3521,7 +3645,7 @@ impl<A: Api> GitHub<A> {
             earlier,
             part,
             notes,
-            lookup_failed,
+            lookup: lookup_failed.zip(part),
             beside_first: None,
             early: None,
             rerun: None,
@@ -3577,191 +3701,273 @@ impl<A: Api> GitHub<A> {
         main: &str,
         beside_first: Option<BesideFirst<'_>>,
         early: Option<&Early>,
-        mut from: Vec<Option<Settled>>,
+        from: Vec<Option<Settled>>,
         stop: &Stop,
     ) -> Result<Option<Vec<Option<Settled>>>, Failed> {
-        from.resize_with(full.workflows.len(), || None);
-        if from
-            .iter()
-            .all(|settled| settled.as_ref().is_some_and(|settled| settled.whole))
-        {
-            return Ok(Some(from));
+        let local = Lookup::default();
+        // default: full workflows without a first check share a lookup signal of their own.
+        let lookup = beside_first.map(|first| first.lookup_failed).unwrap_or(&local);
+        let result = self
+            .collect_full(full, request, main, beside_first, early, from, lookup, stop)
+            .await;
+        if beside_first.is_some() || early.is_some() || stop.was_told() {
+            return result;
         }
-        let read: BTreeSet<RunAttempt> = from.iter().flatten().flat_map(Settled::runs).collect();
-        let limit = flow::agents::span(&full.too_long).map_err(|why| format!("ci.full.too_long: {why}"))?;
-        // New dispatches share a placement. Each recovered workflow follows its own runner.
-        let calls: Vec<String> = (full.workflows.iter()).map(|w| self.call(request, w)).collect();
-        let runs: Vec<(&str, &str)> = (full.workflows.iter())
-            .map(String::as_str)
-            .zip(calls.iter().map(String::as_str))
-            .collect();
-        let place = (!matches!(request.runs, Runs::Main)).then_some(0);
-        let (shared, mut earlier) = if stop.records_check_ci() {
-            (None, vec![None; runs.len()])
-        } else {
-            let Some(Pick { placed, earlier }) = self.place_run(&full.runners, &runs, place, stop).await? else {
-                return Ok(None);
+        let Err(failure) = result else {
+            return result;
+        };
+        let deferred = {
+            let mut progress = lookup.progress();
+            let Some(deferred) = progress.full.take() else {
+                return Err(failure);
             };
-            (Some(placed), earlier)
-        };
-        let fresh = tokio::sync::OnceCell::new();
-        let placement = match shared.as_ref() {
-            Some(placed) => FullPlacement::Shared(placed),
-            None => FullPlacement::NewDispatches(&fresh),
-        };
-        // A round tried again after runs were called off must not ask for them anew before it has judged the runs that
-        // showed the commit failed: which runs had ended, and which workflows stand only cancelled, is read first.
-        let (mut ended, mut cancelled) = (BTreeSet::new(), BTreeSet::new());
-        let mut discovering = BTreeSet::new();
-        if early.is_some() {
-            for (part, ((workflow, call), listed)) in runs.iter().zip(&mut earlier).enumerate() {
-                let asking = EarlyRun {
-                    workflow: (*workflow).into(),
-                    call: (*call).into(),
-                };
-                if stop.records_check_ci() && stop.awaits_listing(&asking) {
-                    discovering.insert(part);
-                    continue;
-                }
-                if listed.is_none() {
-                    let found = self.runs_for(workflow, call, Duration::ZERO, Seeking::Earlier, stop);
-                    let Some((found, _, _)) = found.await? else {
-                        return Ok(None);
-                    };
-                    *listed = Some(found);
-                }
-                let listed = listed.iter().flatten();
-                if listed.clone().any(|run| run.completed && !run.cancelled()) {
-                    ended.insert(part);
-                } else if listed.clone().next().is_some() {
-                    if listed.clone().all(Run::cancelled) {
-                        cancelled.insert(part);
-                    }
-                } else if let Some(early) = stop.follows(workflow) {
-                    // A run started early and cancelled for a failure found before stands as the workflow's own would.
-                    let found = self.runs_for(workflow, &early.call, Duration::ZERO, Seeking::Earlier, stop);
-                    let Some((found, _, _)) = found.await? else {
-                        return Ok(None);
-                    };
-                    if !found.is_empty() && found.iter().all(Run::cancelled) {
-                        cancelled.insert(part);
-                    }
-                }
+            if matches!(request.runs, Runs::Search)
+                && progress.only_misses(&deferred)
+                && search_is_decisive(&deferred.ran)
+            {
+                return Ok(Some(deferred.ran));
             }
-        }
-        let waits_to_redispatch = !ended.is_empty() || !discovering.is_empty();
-        if let Some(early) = early {
-            early.send_modify(|reds| {
-                reds.listed_ended = ended;
-                reds.discovering = discovering;
-            });
-        }
-        let (earlier, cancelled) = (&earlier, &cancelled);
-        let local_failure;
-        let (beside_first, lookup_failed) = match beside_first {
-            Some(first) => (Some(first.red), first.lookup_failed),
-            None => {
-                local_failure = tokio::sync::watch::Sender::new(false);
-                (None, &local_failure)
-            }
+            deferred
         };
-        let named = Self::fast_checks(request.given);
-        let named = &named;
-        let waits = (full.workflows.iter())
-            .zip(from)
-            .enumerate()
-            .map(|(part, (workflow, from))| {
-                let on = Wait {
-                    full,
-                    workflow,
-                    part,
-                    placement,
-                    limit,
-                    named,
-                    beside_first,
-                    early,
-                    lookup_failed,
-                };
-                let earlier = earlier.get(part).cloned().flatten();
-                async move {
-                    if let Some(early) = early
-                        && waits_to_redispatch
-                        && cancelled.contains(&part)
-                    {
-                        let mut seen = early.subscribe();
-                        tokio::select! {
-                            biased;
-                            () = stop.told() => return Ok(None),
-                            () = dispatch_lookup_failed(Some(lookup_failed)) => return Ok(Some(None)),
-                            // default: the sender outlives the waits, and a closed one leaves nothing to wait for.
-                            _ = seen.wait_for(|reds| reds.broken || reds.may_ask(part)) => {}
-                        }
-                    }
-                    if early.is_some_and(|early| early.borrow().broken) && cancelled.contains(&part) {
-                        return Ok(Some(None));
-                    }
-                    let waited = self.settle(on, request, main, earlier, from, stop).await;
-                    if let Some(early) = early {
-                        early.send_modify(|reds| {
-                            // default: a wait stopped or failed settled nothing, and is handled below.
-                            if let Ok(Some(Some(settled))) = &waited {
-                                if settled.adopted().red() {
-                                    reds.shown.insert(part);
-                                }
-                                reds.settled.insert(part, settled.clone());
-                            }
-                            reds.discovering.remove(&part);
-                            reds.finished.insert(part);
-                        });
-                    }
-                    waited
-                }
-            });
-        // Every wait goes on to its end, so that no run is left unread and each that ended says its time.
-        let waited = futures_util::future::join_all(waits).await;
-        if waited.iter().any(|one| matches!(one, Ok(None))) {
+        let next = Lookup::default();
+        if !self.recover_full_misses(lookup, &deferred, &next, stop).await? {
             return Ok(None);
         }
-        let mut ended = Vec::new();
-        let mut failed = None;
-        for (workflow, one) in full.workflows.iter().zip(waited) {
-            match one {
-                Ok(Some(settled)) => {
-                    if let Some(Settled { first, again, .. }) = &settled {
-                        if !read.contains(&run_attempt(&first.run)) {
-                            stop.timed(reading(
-                                first,
-                                request.runs.source(true),
-                                workflow,
-                                request,
-                                named,
-                                None,
-                            ));
+        let Some(ran) = self
+            .collect_full(full, request, main, None, None, deferred.ran, &next, stop)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Self::require_full(full, request.commit, &ran)?;
+        Ok(Some(ran))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect_full<'a>(
+        &'a self,
+        full: &'a CiFull,
+        request: Request<'a>,
+        main: &'a str,
+        beside_first: Option<BesideFirst<'a>>,
+        early: Option<&'a Early>,
+        mut from: Vec<Option<Settled>>,
+        lookup_failed: &'a Lookup,
+        stop: &'a Stop,
+    ) -> impl Future<Output = Result<Option<Vec<Option<Settled>>>, Failed>> + 'a {
+        // The initial and resumed waits share this path. Keep its async state out of the enclosing check.
+        Box::pin(async move {
+            from.resize_with(full.workflows.len(), || None);
+            if from
+                .iter()
+                .all(|settled| settled.as_ref().is_some_and(|settled| settled.whole))
+            {
+                return Ok(Some(from));
+            }
+            let read: BTreeSet<RunAttempt> = from.iter().flatten().flat_map(Settled::runs).collect();
+            let limit = flow::agents::span(&full.too_long).map_err(|why| format!("ci.full.too_long: {why}"))?;
+            let (recovering, completing, original_again) = {
+                let progress = lookup_failed.progress();
+                (
+                    progress.recovering.clone(),
+                    progress.completing.clone(),
+                    progress.original_again,
+                )
+            };
+            // Only the recovered workflows keep the original request when the first checks passed on a rerun.
+            let requests: Vec<Request<'_>> = (0..full.workflows.len())
+                .map(|part| match original_again {
+                    Some(again) if recovering.contains(&part) => Request { again, ..request },
+                    _ => request,
+                })
+                .collect();
+            // New dispatches share a placement. Each recovered workflow follows its own runner.
+            let calls: Vec<String> = full
+                .workflows
+                .iter()
+                .zip(&requests)
+                .map(|(w, request)| self.call(*request, w))
+                .collect();
+            let runs: Vec<(&str, &str)> = (full.workflows.iter())
+                .map(String::as_str)
+                .zip(calls.iter().map(String::as_str))
+                .collect();
+            let place = (!matches!(request.runs, Runs::Main)).then_some(0);
+            let (shared, mut earlier) = if stop.records_check_ci() {
+                (None, vec![None; runs.len()])
+            } else {
+                let Some(Pick { placed, earlier }) = self.place_run(&full.runners, &runs, place, stop).await? else {
+                    return Ok(None);
+                };
+                (Some(placed), earlier)
+            };
+            let fresh = tokio::sync::OnceCell::new();
+            let placement = match shared.as_ref() {
+                Some(placed) => FullPlacement::Shared(placed),
+                None => FullPlacement::NewDispatches(&fresh),
+            };
+            // A round tried again after runs were called off must not ask for them anew before it has judged the runs that
+            // showed the commit failed: which runs had ended, and which workflows stand only cancelled, is read first.
+            let (mut ended, mut cancelled) = (BTreeSet::new(), BTreeSet::new());
+            let mut discovering = recovering;
+            if early.is_some() {
+                for (part, ((workflow, call), listed)) in runs.iter().zip(&mut earlier).enumerate() {
+                    if from[part].as_ref().is_some_and(|settled| settled.whole) {
+                        continue;
+                    }
+                    let asking = EarlyRun {
+                        workflow: (*workflow).into(),
+                        call: (*call).into(),
+                    };
+                    if stop.records_check_ci() && stop.awaits_listing(&asking) {
+                        discovering.insert(part);
+                        continue;
+                    }
+                    if listed.is_none() {
+                        let found = self.runs_for(workflow, call, Duration::ZERO, Seeking::Earlier, stop);
+                        let Some((found, _, _)) = found.await? else {
+                            return Ok(None);
+                        };
+                        *listed = Some(found);
+                    }
+                    let listed = listed.iter().flatten();
+                    if listed.clone().any(|run| run.completed && !run.cancelled()) {
+                        ended.insert(part);
+                    } else if listed.clone().next().is_some() {
+                        if listed.clone().all(Run::cancelled) {
+                            cancelled.insert(part);
                         }
-                        if let Some((second, _)) = again
-                            .as_ref()
-                            .filter(|(second, _)| !read.contains(&run_attempt(&second.run)))
-                        {
-                            let again = Request {
-                                again: request.again + 1,
-                                ..request
-                            };
-                            stop.timed(reading(second, request.runs.source(true), workflow, again, named, None));
+                    } else if let Some(early) = stop.follows(workflow) {
+                        // A run started early and cancelled for a failure found before stands as the workflow's own would.
+                        let found = self.runs_for(workflow, &early.call, Duration::ZERO, Seeking::Earlier, stop);
+                        let Some((found, _, _)) = found.await? else {
+                            return Ok(None);
+                        };
+                        if !found.is_empty() && found.iter().all(Run::cancelled) {
+                            cancelled.insert(part);
                         }
                     }
-                    ended.push(settled);
-                }
-                Ok(None) => {}
-                // The first of the workflows, as they are declared, that failed is the one said.
-                Err(why) => {
-                    failed.get_or_insert(why);
                 }
             }
-        }
-        match failed {
-            Some(failed) => Err(failed),
-            None => Ok(Some(ended)),
-        }
+            let waits_to_redispatch = !ended.is_empty() || !discovering.is_empty();
+            if let Some(early) = early {
+                early.send_modify(|reds| {
+                    reds.listed_ended = ended;
+                    reds.discovering = discovering;
+                });
+            }
+            let (earlier, cancelled, completing) = (&earlier, &cancelled, &completing);
+            let beside_first = beside_first.map(|first| first.red);
+            let named = Self::fast_checks(request.given);
+            let named = &named;
+            let waits = (full.workflows.iter())
+                .zip(from)
+                .enumerate()
+                .map(|(part, (workflow, from))| {
+                    let on = Wait {
+                        full,
+                        workflow,
+                        part,
+                        placement,
+                        limit,
+                        named,
+                        beside_first,
+                        early,
+                        lookup_failed,
+                    };
+                    let earlier = earlier.get(part).cloned().flatten();
+                    let request = requests[part];
+                    async move {
+                        if let Some(early) = early
+                            && (waits_to_redispatch && cancelled.contains(&part) || completing.contains(&part))
+                        {
+                            let mut seen = early.subscribe();
+                            tokio::select! {
+                                biased;
+                                () = stop.told() => return Ok(None),
+                                () = dispatch_lookup_failed(Some(lookup_failed), Some(part)) => return Ok(Some(None)),
+                                // default: the sender outlives the waits, and a closed one leaves nothing to wait for.
+                                _ = seen.wait_for(|reds| reds.broken || reds.may_ask(part)) => {}
+                            }
+                        }
+                        if early.is_some_and(|early| early.borrow().broken)
+                            && (cancelled.contains(&part) || completing.contains(&part))
+                        {
+                            return Ok(Some(None));
+                        }
+                        let waited = self.settle(on, request, main, earlier, from, stop).await;
+                        if let Some(early) = early {
+                            early.send_modify(|reds| {
+                                // default: a wait stopped or failed settled nothing, and is handled below.
+                                if let Ok(Some(Some(settled))) = &waited {
+                                    if settled.adopted().red() {
+                                        reds.shown.insert(part);
+                                    }
+                                    reds.settled.insert(part, settled.clone());
+                                }
+                                reds.discovering.remove(&part);
+                                reds.finished.insert(part);
+                            });
+                        }
+                        waited
+                    }
+                });
+            // Every wait goes on to its end, so that no run is left unread and each that ended says its time.
+            let waited = futures_util::future::join_all(waits).await;
+            if waited.iter().any(|one| matches!(one, Ok(None))) {
+                return Ok(None);
+            }
+            let mut ended = Vec::new();
+            let mut failed = BTreeMap::new();
+            for (part, (workflow, one)) in full.workflows.iter().zip(waited).enumerate() {
+                let request = requests[part];
+                match one {
+                    Ok(Some(settled)) => {
+                        if let Some(Settled { first, again, .. }) = &settled {
+                            if !read.contains(&run_attempt(&first.run)) {
+                                stop.timed(reading(
+                                    first,
+                                    request.runs.source(true),
+                                    workflow,
+                                    request,
+                                    named,
+                                    None,
+                                ));
+                            }
+                            if let Some((second, _)) = again
+                                .as_ref()
+                                .filter(|(second, _)| !read.contains(&run_attempt(&second.run)))
+                            {
+                                let again = Request {
+                                    again: request.again + 1,
+                                    ..request
+                                };
+                                stop.timed(reading(second, request.runs.source(true), workflow, again, named, None));
+                            }
+                        }
+                        ended.push(settled);
+                    }
+                    Ok(None) => {}
+                    // The first of the workflows, as they are declared, that failed is the one said.
+                    Err(why) => {
+                        failed.insert(part, why);
+                        ended.push(None);
+                    }
+                }
+            }
+            let failure = failed.values().next().cloned();
+            let mut progress = lookup_failed.progress();
+            if failure.is_some() || !progress.interrupted.is_empty() {
+                progress.full = Some(DeferredFull {
+                    ran: ended.clone(),
+                    failed,
+                });
+            }
+            match failure {
+                Some(failure) => Err(failure),
+                None => Ok(Some(ended)),
+            }
+        })
     }
 
     /// One full workflow's run, asked for and waited for, and, where it ended with a job red that nothing explains
@@ -4152,7 +4358,7 @@ impl<A: Api> GitHub<A> {
         let main = &self.project.main;
         let said = self.run_words()?;
         let Some(reply) = self
-            .dispatch_check(asked.workflow, asked.call, asked.runner, &inputs, stop)
+            .dispatch_check(asked.workflow, asked.call, asked.commit, asked.runner, &inputs, stop)
             .await?
         else {
             return Ok(false);
@@ -4177,15 +4383,17 @@ impl<A: Api> GitHub<A> {
         &self,
         workflow: &str,
         call: &str,
+        commit: &str,
         runner: &str,
         inputs: &[(String, String)],
         stop: &Stop,
     ) -> Result<Option<Result<(), Failed>>, Failed> {
-        use work::CheckCiOperation::{Dispatch, DispatchRefused};
+        use work::CheckCiOperation::{Dispatch, DispatchReceipt as Receipt, DispatchRefused};
         let discovery = stop.records_check_ci().then(|| self.tuned().start);
         stop.keep_check_ci(Dispatch {
             workflow: workflow.to_string(),
             call: call.to_string(),
+            commit: discovery.map(|_| commit.to_string()),
             discovery_ms: discovery.map(|limit| limit.as_millis().min(u128::from(u64::MAX)) as u64),
             runner: discovery.map(|_| runner.to_string()),
         })
@@ -4198,10 +4406,11 @@ impl<A: Api> GitHub<A> {
             stop.keep_check_ci(refused).await?;
             return Ok(None);
         }
+        let _sending = discovery.map(|_| stop.sending_dispatch(workflow, call));
         if let Some(limit) = discovery {
             // default: an unreadable wall clock cannot date a later lookup, but need not stop regular discovery.
             let at = self.config.machines.now().ok();
-            stop.note_dispatch(
+            stop.begin_dispatch(
                 workflow,
                 call,
                 DispatchTime {
@@ -4210,16 +4419,38 @@ impl<A: Api> GitHub<A> {
                     limit: Some(limit),
                 },
                 Some(runner),
+                Some(commit),
             );
         }
-        let reply = self.api.dispatch(workflow, &self.project.main, inputs).await;
+        let reply = self
+            .api
+            .dispatch_request(workflow, &self.project.main, inputs, discovery.is_some())
+            .await;
         if reply.as_ref().is_err_and(|why| !may_have_been_taken(why)) {
             stop.keep_check_ci(refused).await?;
             if stop.records_check_ci() {
                 stop.forget_check_dispatch(workflow, call);
             }
         }
-        Ok(Some(reply))
+        // default: a missing receipt leaves discovery to the listing, and an error is returned below.
+        if let Ok(DispatchReceipt::Run(id)) = reply {
+            let run = work::CheckCiRun {
+                repository: self.api.repository().to_ascii_lowercase(),
+                id,
+            };
+            let asking = EarlyRun {
+                workflow: workflow.into(),
+                call: call.into(),
+            };
+            stop.keep_check_ci(Receipt {
+                workflow: workflow.into(),
+                call: call.into(),
+                run: run.clone(),
+            })
+            .await?;
+            stop.note_confirmation(&asking, &run);
+        }
+        Ok(Some(reply.map(|_| ())))
     }
 
     async fn keep_listed(&self, workflow: &str, call: &str, ids: Vec<u64>, stop: &Stop) -> Result<(), Failed> {
@@ -4227,12 +4458,58 @@ impl<A: Api> GitHub<A> {
             workflow: workflow.to_string(),
             call: call.to_string(),
             ids: ids.clone(),
+            confirmed: None,
         })
         .await?;
         stop.note_run(workflow, call);
         stop.note_listed(workflow, call);
         stop.note_run_ids(workflow, call, ids);
         Ok(())
+    }
+
+    fn dispatch_candidates(asking: &EarlyRun, runs: Vec<Run>, stop: &Stop) -> BTreeMap<u64, Run> {
+        let known = stop.listed_run_ids(&asking.workflow, &asking.call);
+        runs.into_iter()
+            .filter(|run| !run.cancelled() && run.title.contains(&asking.call) && !known.contains(&run.id))
+            .map(|run| (run.id, run))
+            .collect()
+    }
+
+    fn recent_dispatch(asking: &EarlyRun, commit: &str, runs: Vec<Run>, stop: &Stop) -> Result<Option<Run>, Failed> {
+        let candidates = Self::dispatch_candidates(asking, runs, stop);
+        if candidates.len() > 1 {
+            return Err(Failed::refused(format!(
+                "The dispatch of {} on {commit} for call {} could not be confirmed. The recent listing found {} eligible runs.",
+                asking.workflow,
+                asking.call,
+                candidates.len(),
+            )));
+        }
+        Ok(candidates.into_values().next())
+    }
+
+    /// Keeps a unique listing match before the check uses it or issues a cancellation.
+    async fn keep_confirmation(&self, asking: &EarlyRun, id: u64, stop: &Stop) -> Result<(), Failed> {
+        let confirmed = work::CheckCiRun {
+            repository: self.api.repository().to_ascii_lowercase(),
+            id,
+        };
+        stop.keep_check_ci(work::CheckCiOperation::Listed {
+            workflow: asking.workflow.clone(),
+            call: asking.call.clone(),
+            ids: vec![id],
+            confirmed: Some(confirmed.clone()),
+        })
+        .await?;
+        stop.note_confirmation(asking, &confirmed);
+        if stop.dispatch_run(asking).as_ref() == Some(&confirmed) {
+            Ok(())
+        } else {
+            Err(Failed::passing(format!(
+                "The listing for {} and call {} no longer identifies its outstanding dispatch.",
+                asking.workflow, asking.call,
+            )))
+        }
     }
 
     /// Asks for each of these runs of a step of a lot's search, the request and the workflow of each, that GitHub lists
@@ -4252,8 +4529,12 @@ impl<A: Api> GitHub<A> {
             })
             .collect();
         let calls: Vec<(&str, &str)> = (runs.iter())
+            .filter(|run| !stop.records_check_ci() || !stop.awaits_listing(run) && stop.dispatch_run(run).is_none())
             .map(|run| (run.workflow.as_str(), run.call.as_str()))
             .collect();
+        if calls.is_empty() {
+            return Ok(());
+        }
         let Some(Pick { placed, .. }) = self.place_run(&full.runners, &calls, None, stop).await? else {
             return Ok(());
         };
@@ -4272,8 +4553,16 @@ impl<A: Api> GitHub<A> {
                     continue;
                 }
             };
+            if stop.records_check_ci() && stop.awaits_listing(&run) {
+                match Self::recent_dispatch(&run, request.commit, listed, stop) {
+                    Ok(Some(found)) => self.keep_confirmation(&run, found.id, stop).await?,
+                    Ok(None) => {}
+                    Err(why) => failed.push(why.why),
+                }
+                continue;
+            }
             if !listed.is_empty() {
-                if listed.iter().any(|listed| !listed.cancelled()) {
+                if stop.dispatch_run(&run).is_none() && listed.iter().any(|listed| !listed.cancelled()) {
                     self.keep_listed(
                         &run.workflow,
                         &run.call,
@@ -4299,7 +4588,7 @@ impl<A: Api> GitHub<A> {
                 lot_input: request.lot_input,
                 kind: request.runs.kind(),
             };
-            if self.dispatch_unwaited(full, &asked, failed, stop).await? {
+            if self.dispatch_unwaited(full, &asked, failed, stop).await? && !stop.records_check_ci() {
                 stop.note_asked(&run.workflow, &run.call);
             }
         }
@@ -4324,16 +4613,65 @@ impl<A: Api> GitHub<A> {
 
     async fn cancel_one(&self, run: &EarlyRun, just_asked: bool, stop: &Stop) -> Result<(), Failed> {
         let began = tokio::time::Instant::now();
+        let start = self.tuned().start;
+        let deadline = match stop.unlisted_dispatch(run) {
+            Some(dispatch) if stop.records_check_ci() && just_asked => {
+                self.discovery_deadline(dispatch, began, start)?
+            }
+            _ => began + start,
+        };
         let mut within = Duration::ZERO;
         let mut failure = None;
         loop {
-            let Some((listed, _, _)) = self
+            let before = stop.dispatch_run(run);
+            let lookup = self
                 .runs_for(&run.workflow, &run.call, within, Seeking::Cleanup, stop)
-                .await
-                .inspect_err(|why| stop.note_cancel_lookup_failed(run, &why.why))?
+                .await;
+            let sending = stop.dispatch_in_flight(run);
+            if stop.dispatch_run(run) != before {
+                // The receipt was saved during the look. Reuse its listing and read the exact ID if needed.
+                within = self.config.fast_poll;
+                continue;
+            }
+            let Some((mut listed, _, _)) = lookup.inspect_err(|why| stop.note_cancel_lookup_failed(run, &why.why))?
             else {
                 return Ok(());
             };
+            let unresolved = stop.records_check_ci() && stop.awaits_listing(run);
+            if unresolved || sending {
+                let known = stop.listed_run_ids(&run.workflow, &run.call);
+                let (owned, candidates): (Vec<_>, Vec<_>) =
+                    listed.into_iter().partition(|candidate| known.contains(&candidate.id));
+                listed = owned;
+                let commit = stop.dispatch_commit(run);
+                // default: legacy dispatch records do not name the checked commit.
+                let commit = commit.as_deref().unwrap_or("(checked commit unavailable)");
+                let confirmed = if sending {
+                    Ok(None)
+                } else {
+                    Self::recent_dispatch(run, commit, candidates, stop)
+                };
+                let confirmed = match (confirmed, stop.unlisted_dispatch(run)) {
+                    (Ok(None), Some(dispatch)) if !sending && just_asked && tokio::time::Instant::now() >= deadline => {
+                        self.recover_dispatch(run, commit, dispatch.at, None, stop).await
+                    }
+                    (confirmed, _) => confirmed,
+                };
+                match confirmed {
+                    Ok(Some(confirmed)) => match self.keep_confirmation(run, confirmed.id, stop).await {
+                        Ok(()) => listed.push(confirmed),
+                        Err(why) => {
+                            stop.note_cancel_lookup_failed(run, &why.why);
+                            failure.get_or_insert(why);
+                        }
+                    },
+                    Ok(None) => {}
+                    Err(why) => {
+                        stop.note_cancel_lookup_failed(run, &why.why);
+                        failure.get_or_insert(why);
+                    }
+                }
+            }
             let mut waiting_for_attempts = Vec::new();
             for found in &listed {
                 if found.completed && (found.attempt.is_some() || stop.expected_rerun_attempt(found.id).is_none()) {
@@ -4348,29 +4686,50 @@ impl<A: Api> GitHub<A> {
                 }
             }
             // A cancelled run of the same call, asked for before, is not the one just asked for.
-            let shown = listed.iter().any(|listed| !listed.cancelled());
+            let binding = stop.dispatch_run(run);
+            if let Some(bound) = &binding
+                && binding != before
+                && !listed.iter().any(|run| run.id == bound.id)
+            {
+                // The receipt was saved while cleanup waited for an earlier run's cancellation.
+                within = self.config.fast_poll;
+                continue;
+            }
+            let shown = (!stop.records_check_ci() || !stop.awaits_listing(run))
+                && listed.iter().any(|listed| match &binding {
+                    Some(bound) => bound.id == listed.id,
+                    None => !listed.cancelled(),
+                });
             if shown {
                 stop.note_listed(&run.workflow, &run.call);
                 stop.note_cancel_lookup_read(run);
+            }
+            // Once the dispatch has an ID, a failed read of that run takes precedence over the discovery deadline.
+            if let Some(bound) = &binding
+                && let Some(why) = stop.cancel_id_lookup_problem(run, Some(bound.id))
+            {
+                return Err(why);
             }
             if !waiting_for_attempts.is_empty() {
                 if began.elapsed() >= self.tuned().start {
                     for (id, attempt) in waiting_for_attempts {
                         let why =
                             format!("GitHub did not show attempt {attempt}, so cancellation could not be confirmed.");
-                        stop.note_cancel_id_lookup(run, id, Some(&why));
+                        stop.note_cancel_id_lookup(run, id, Some(Failed::passing(why)));
                     }
                     break;
                 }
-            } else if shown {
+            } else if shown || failure.is_some() && unresolved {
                 break;
             } else if !just_asked {
-                if !listed.is_empty() && !stop.awaits_listing(run) {
+                if unresolved || sending {
+                    failure.get_or_insert_with(|| note_unlisted_cancellation(run, stop));
+                } else if !listed.is_empty() && !stop.awaits_listing(run) {
                     stop.note_cancel_lookup_read(run);
                 } else if listed.is_empty()
                     && stop.records_check_ci()
                     && !stop.awaits_listing(run)
-                    && stop.cancel_id_lookup_problem(run).is_none()
+                    && stop.cancel_id_lookup_problem(run, None).is_none()
                 {
                     let why = format!(
                         "GitHub no longer lists the run of {} for {}, so cancellation could not be confirmed.",
@@ -4380,7 +4739,7 @@ impl<A: Api> GitHub<A> {
                     return Err(Failed::passing(why));
                 }
                 break;
-            } else if began.elapsed() >= self.tuned().start {
+            } else if tokio::time::Instant::now() >= deadline {
                 let why = format!(
                     "GitHub did not list the run of {} for {}, so cancellation could not be confirmed.",
                     run.workflow, run.call
@@ -4388,10 +4747,16 @@ impl<A: Api> GitHub<A> {
                 stop.note_cancel_lookup_failed(run, &why);
                 return Err(Failed::passing(why));
             }
-            tokio::time::sleep(self.config.fast_poll).await;
+            let next = tokio::time::Instant::now() + self.config.fast_poll;
+            let next = if stop.records_check_ci() && waiting_for_attempts.is_empty() {
+                next.min(deadline)
+            } else {
+                next
+            };
+            tokio::time::sleep_until(next).await;
             within = self.config.fast_poll;
         }
-        match failure.or_else(|| stop.cancel_id_lookup_problem(run)) {
+        match failure.or_else(|| stop.cancel_id_lookup_problem(run, None)) {
             Some(why) => Err(why),
             None => Ok(()),
         }
@@ -4526,7 +4891,14 @@ impl<A: Api> GitHub<A> {
             if let Some(dispatch) = stop.unlisted_dispatch(&asking).filter(|_| stop.records_check_ci()) {
                 let mut first = beside_first.cloned();
                 let mut seen = on.early.map(Early::subscribe);
-                let discovering = self.find_dispatched_run(&asking, request.commit, earlier.clone(), dispatch, stop);
+                let discovering = self.find_dispatched_run(
+                    &asking,
+                    request.commit,
+                    earlier.clone(),
+                    dispatch,
+                    Some((on.lookup_failed, part)),
+                    stop,
+                );
                 let run = tokio::select! {
                     biased;
                     () = stop.told() => return Ok(None),
@@ -4560,23 +4932,25 @@ impl<A: Api> GitHub<A> {
                             return Ok(Some(None));
                         }
                     };
-                    let Some(run) = listed
-                        .into_iter()
-                        .filter(|run| !run.cancelled())
-                        .min_by_key(|run| run.id)
-                    else {
-                        note_unlisted_cancellation(&asking, stop);
-                        return Ok(Some(None));
-                    };
-                    run
+                    match Self::recent_dispatch(&asking, request.commit, listed, stop) {
+                        Ok(Some(run)) => run,
+                        Ok(None) => {
+                            note_unlisted_cancellation(&asking, stop);
+                            return Ok(Some(None));
+                        }
+                        Err(why) => {
+                            stop.note_cancel_lookup_failed(&asking, &why.why);
+                            return Ok(Some(None));
+                        }
+                    }
                 };
                 if stop.was_told() {
                     return Ok(None);
                 }
-                let runner = Self::dispatched_runner(&asking, &full.runners, &run, stop);
-                self.keep_listed(workflow, &asking.call, vec![run.id], stop)
+                self.keep_confirmation(&asking, run.id, stop)
                     .await
                     .inspect_err(|_| note_dispatch_lookup_failure(Some(on.lookup_failed)))?;
+                let runner = Self::dispatched_runner(&asking, &full.runners, &run, stop);
                 if let Some(early) = on.early {
                     early.send_modify(|reds| {
                         if reds.discovering.remove(&part) && run.completed {
@@ -4632,7 +5006,7 @@ impl<A: Api> GitHub<A> {
                 });
                 tokio::select! {
                     biased;
-                    () = dispatch_lookup_failed(Some(on.lookup_failed)) => return Ok(Some(None)),
+                    () = dispatch_lookup_failed(Some(on.lookup_failed), Some(on.part)) => return Ok(Some(None)),
                     () = first_fails(first.as_mut()) => return Ok(Some(None)),
                     () = called_off(seen.as_mut().map(|seen| (seen, on.part))) => return Ok(Some(None)),
                     placed = placing => match placed? {
@@ -4676,7 +5050,7 @@ impl<A: Api> GitHub<A> {
             // A reading of main's head may go on beside the check's own runs, whose places these are.
             part: (!matches!(request.runs, Runs::Main)).then_some(part),
             notes: None,
-            lookup_failed: Some(on.lookup_failed),
+            lookup: Some((on.lookup_failed, part)),
             beside_first,
             early: on.early,
             rerun,
@@ -4789,16 +5163,22 @@ impl<A: Api> GitHub<A> {
             ..request
         };
         let (red, seen) = tokio::sync::watch::channel(Vec::new());
-        let lookup_failed = &tokio::sync::watch::Sender::new(false);
+        let lookup_failed = &Lookup::default();
         // What the round before found of the checks is read before any full workflow is asked for.
         let Some(runs) = self.fast_runs(fast, first, named, stop).await? else {
             return Ok(None);
         };
-        if let Some(before) = runs
-            .listed
-            .iter()
-            .filter(|run| !run.cancelled())
-            .min_by_key(|run| run.id)
+        let asking = EarlyRun {
+            workflow: fast.workflow.clone(),
+            call: runs.call.clone(),
+        };
+        // execute_fast confirms an outstanding dispatch before its jobs can signal a failure.
+        if !(stop.records_check_ci() && stop.awaits_listing(&asking))
+            && let Some(before) = runs
+                .listed
+                .iter()
+                .filter(|run| !run.cancelled())
+                .min_by_key(|run| run.id)
         {
             let Some(jobs) = self.jobs_of(before.id, Duration::ZERO, stop).await? else {
                 return Ok(None);
@@ -4835,11 +5215,98 @@ impl<A: Api> GitHub<A> {
                 stop
             ),
         );
-        // The full workflows' failure is said before the first checks', as their parts come first.
-        let full_ran = full_ran?;
-        let (Some(full_ran), Some(first_ran)) = (full_ran, first_ran?) else {
+        if stop.was_told() {
+            return Ok(None);
+        }
+        let first_part = full.workflows.len();
+        let next = Lookup::default();
+        let deferred = lookup_failed.progress().full.take();
+        let full_failed = full_ran.is_err();
+        let Some(mut full_ran) = (match full_ran {
+            Ok(came) => came,
+            Err(failure) => {
+                let Some(deferred) = deferred else {
+                    return Err(failure);
+                };
+                if lookup_failed.progress().decisive || !red.borrow().is_empty() || deferred.failed.is_empty() {
+                    return Err(failure);
+                }
+                if !self.recover_full_misses(lookup_failed, &deferred, &next, stop).await? {
+                    return Ok(None);
+                }
+                Some(Came::Ran(deferred.ran))
+            }
+        }) else {
             return Ok(None);
         };
+        let first_interrupted = lookup_failed.progress().interrupted.contains(&first_part);
+        let first_again = match &first_ran {
+            Ok(first) => first.is_none() && first_interrupted && full_failed,
+            Err(failure) => {
+                if lookup_failed.progress().missing.contains_key(&first_part)
+                    && let Came::Sure(judged) = full_ran
+                {
+                    return Ok(Some(*judged));
+                }
+                let Some(miss) = lookup_failed.late(first_part) else {
+                    return Err(failure.clone());
+                };
+                if !self.read_late_dispatch(&miss, stop).await? {
+                    return Ok(None);
+                }
+                true
+            }
+        };
+        if first_interrupted
+            && full_failed
+            && let Came::Ran(from) = full_ran
+        {
+            let Some(recovered) = self
+                .finish_recovered_full(full, full, request, main, from, None, &next, stop)
+                .await?
+            else {
+                return Ok(None);
+            };
+            if let Came::Sure(judged) = recovered {
+                return Ok(Some(*judged));
+            }
+            full_ran = recovered;
+        }
+        let first_ran = if first_again {
+            let Some(runs) = self.fast_runs(fast, first, named, stop).await? else {
+                return Ok(None);
+            };
+            let resumed = FirstRun {
+                part: first_part,
+                runs,
+                notes: Notes {
+                    checks: &full.first_checks,
+                    red: &red,
+                    lookup_failed: &next,
+                },
+            };
+            self.execute_fast(fast, first, named, None, Some(resumed), stop).await?
+        } else {
+            first_ran?
+        };
+        let Some(first_ran) = first_ran else {
+            return Ok(None);
+        };
+
+        if !first_interrupted
+            && (first_again || full_failed)
+            && red.borrow().is_empty()
+            && let Came::Ran(from) = full_ran
+        {
+            next.progress().completing = lookup_failed.progress().interrupted.clone();
+            let Some(recovered) = self
+                .finish_recovered_full(full, full, request, main, from, None, &next, stop)
+                .await?
+            else {
+                return Ok(None);
+            };
+            full_ran = recovered;
+        }
         let named_checks = |names: &[String]| {
             let named: Vec<String> = (names.iter())
                 .map(|name| fill(&check.check_named, &[("check", name)]))
@@ -4870,6 +5337,13 @@ impl<A: Api> GitHub<A> {
                 .filter(|name| check_came(&first_ran, name) != CheckCame::Passed)
                 .cloned()
                 .collect();
+            if first_again && !unjudged.is_empty() && judged.verdict.failed.is_none() && judged.verdict.held.is_none() {
+                return Err(Failed::refused(format!(
+                    "{} on {commit} did not supply its required checks after dispatch recovery: {}.",
+                    fast.workflow,
+                    named_checks(&unjudged)
+                )));
+            }
             if !unjudged.is_empty() {
                 let checks = named_checks(&unjudged);
                 let slots = [("checks", checks.as_str()), ("commit", commit), ("url", &urls)];
@@ -4931,10 +5405,21 @@ impl<A: Api> GitHub<A> {
                     again: request.again + 2,
                     ..request
                 };
-                let Some(came) = self
-                    .run_checks(full, full, anew, main, None, full_ran, None, stop)
-                    .await?
-                else {
+                let recovered = {
+                    let mut progress = next.progress();
+                    if progress.recovering.is_empty() {
+                        false
+                    } else {
+                        progress.original_again = Some(request.again);
+                        true
+                    }
+                };
+                let Some(came) = (if recovered {
+                    Box::pin(self.finish_recovered_full(full, full, anew, main, full_ran, None, &next, stop)).await?
+                } else {
+                    self.run_checks(full, full, anew, main, None, full_ran, None, stop)
+                        .await?
+                }) else {
                     return Ok(None);
                 };
                 let judged = match came {
@@ -4985,95 +5470,240 @@ impl<A: Api> GitHub<A> {
         again_for_time: Option<&ForTime>,
         stop: &Stop,
     ) -> Result<Option<Came>, Failed> {
-        let early = Early::default();
-        let count = run.workflows.len();
-        // The runs started early that the waits follow, which each wait lets go of once it has followed one.
-        let followed: Vec<EarlyRun> = (run.workflows.iter())
-            .filter_map(|workflow| stop.follows(workflow))
-            .collect();
-        let running = self.execute_full(run, request, main, beside_first, Some(&early), from, stop);
-        let judging = async {
-            let judged = self
-                .judge_early(
-                    full,
-                    request,
-                    main,
-                    beside_first.map(|first| first.red),
-                    again_for_time,
-                    (&early, count),
-                    stop,
-                )
-                .await;
-            early.send_modify(|reds| match &judged {
-                Ok(_) => reds.judged = true,
-                // default: the fault is what the round says, once the runs not held back have ended.
-                Err(_) => reds.broken = true,
-            });
-            judged
-        };
-        let running = async {
-            let ran = running.await;
-            // Every wait has ended, those never begun included.
-            early.send_modify(|reds| reds.finished.extend(0..count));
-            ran
-        };
-        let (ran, judged) = tokio::join!(running, judging);
-        let Some(mut ran) = ran? else {
-            return Ok(None);
-        };
-        let Some((mut judged, red)) = judged? else {
-            return Ok(Some(Came::Ran(ran)));
-        };
-        let mut unjudged = Vec::new();
-        let mut ended: Vec<(&String, u64)> = Vec::new();
-        for (part, one) in ran.iter_mut().enumerate() {
-            // Cancelled for this verdict, or by a check run first that failed meanwhile: either way it has no result.
-            if one.as_ref().is_none_or(|one| one.adopted().cut == Cut::CalledOff) {
-                *one = None;
-                unjudged.push(run.workflows[part].as_str());
-            }
-            if let Some(took) = one.as_ref().and_then(|one| run_span(one.adopted())) {
-                ended.push((&run.workflows[part], took));
-            }
+        let local = Lookup::default();
+        // default: full workflows without a first check share a lookup signal of their own.
+        let lookup = beside_first.map(|first| first.lookup_failed).unwrap_or(&local);
+        let result = self
+            .run_checks_wave(
+                run,
+                full,
+                request,
+                main,
+                beside_first,
+                from,
+                again_for_time,
+                lookup,
+                stop,
+            )
+            .await;
+        if beside_first.is_some() || stop.was_told() {
+            return result;
         }
-        let now: BTreeSet<usize> = (ran.iter().enumerate())
-            .filter(|(_, one)| one.as_ref().is_some_and(|one| one.adopted().red()))
-            .map(|(part, _)| part)
-            .collect();
-        if now != red {
-            let ran = Full::of(&full.workflows, ran);
-            let Some(again) = self.judge_ran(full, request, main, ran, again_for_time, stop).await? else {
+        let Err(failure) = result else {
+            return result;
+        };
+        let deferred = {
+            let mut progress = lookup.progress();
+            if progress.decisive {
+                return Err(failure);
+            }
+            progress.full.take()
+        };
+        let Some(deferred) = deferred else {
+            return Err(failure);
+        };
+        let next = Lookup::default();
+        if !self.recover_full_misses(lookup, &deferred, &next, stop).await? {
+            return Ok(None);
+        }
+        self.finish_recovered_full(run, full, request, main, deferred.ran, again_for_time, &next, stop)
+            .await
+    }
+
+    async fn recover_full_misses(
+        &self,
+        lookup: &Lookup,
+        deferred: &DeferredFull,
+        next: &Lookup,
+        stop: &Stop,
+    ) -> Result<bool, Failed> {
+        for (part, failure) in &deferred.failed {
+            let Some(miss) = lookup.late(*part) else {
+                return Err(failure.clone());
+            };
+            if !self.read_late_dispatch(&miss, stop).await? {
+                return Ok(false);
+            }
+            next.progress().recovering.insert(*part);
+        }
+        next.progress().completing = lookup.progress().interrupted.clone();
+        Ok(true)
+    }
+
+    async fn read_late_dispatch(&self, miss: &DispatchMiss, stop: &Stop) -> Result<bool, Failed> {
+        if stop.was_told() {
+            return Ok(false);
+        }
+        if stop.dispatch_run(&miss.asking).is_some() {
+            return Ok(true);
+        }
+        if !stop.awaits_listing(&miss.asking) {
+            return Err(miss.failure.clone());
+        }
+        let Some(run) = self
+            .dated_dispatch(&miss.asking, &miss.commit, miss.since, None, stop)
+            .await?
+        else {
+            return Ok(false);
+        };
+        if stop.was_told() {
+            return Ok(false);
+        }
+        self.keep_confirmation(&miss.asking, run.id, stop).await?;
+        Ok(!stop.was_told())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_recovered_full(
+        &self,
+        run: &CiFull,
+        full: &CiFull,
+        request: Request<'_>,
+        main: &str,
+        from: Vec<Option<Settled>>,
+        again_for_time: Option<&ForTime>,
+        lookup: &Lookup,
+        stop: &Stop,
+    ) -> Result<Option<Came>, Failed> {
+        let came = self
+            .run_checks_wave(run, full, request, main, None, from, again_for_time, lookup, stop)
+            .await?;
+        if let Some(Came::Ran(ran)) = &came {
+            Self::require_full(run, request.commit, ran)?;
+        }
+        Ok(came)
+    }
+
+    fn require_full(run: &CiFull, commit: &str, ran: &[Option<Settled>]) -> Result<(), Failed> {
+        if let Some((_, workflow)) = run
+            .workflows
+            .iter()
+            .enumerate()
+            .find(|(part, _)| !ran.get(*part).and_then(Option::as_ref).is_some_and(|one| one.whole))
+        {
+            return Err(Failed::refused(format!(
+                "{workflow} on {commit} did not supply its required result after dispatch recovery."
+            )));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_checks_wave<'a>(
+        &'a self,
+        run: &'a CiFull,
+        full: &'a CiFull,
+        request: Request<'a>,
+        main: &'a str,
+        beside_first: Option<BesideFirst<'a>>,
+        from: Vec<Option<Settled>>,
+        again_for_time: Option<&'a ForTime>,
+        lookup: &'a Lookup,
+        stop: &'a Stop,
+    ) -> impl Future<Output = Result<Option<Came>, Failed>> + 'a {
+        // The enclosing lot check can wait on several groups at once. Keep each group's async state on the heap.
+        Box::pin(async move {
+            let early = Early::default();
+            let count = run.workflows.len();
+            // The runs started early that the waits follow, which each wait lets go of once it has followed one.
+            let followed: Vec<EarlyRun> = (run.workflows.iter())
+                .filter_map(|workflow| stop.follows(workflow))
+                .collect();
+            let running = self.collect_full(run, request, main, beside_first, Some(&early), from, lookup, stop);
+            let judging = async {
+                let judged = self
+                    .judge_early(
+                        full,
+                        request,
+                        main,
+                        beside_first.map(|first| first.red),
+                        again_for_time,
+                        (&early, count, lookup),
+                        stop,
+                    )
+                    .await;
+                early.send_modify(|reds| match &judged {
+                    Ok(_) => reds.judged = true,
+                    // default: the fault is what the round says, once the runs not held back have ended.
+                    Err(_) => reds.broken = true,
+                });
+                judged
+            };
+            let running = async {
+                let ran = running.await;
+                // Every wait has ended, those never begun included.
+                early.send_modify(|reds| reds.finished.extend(0..count));
+                ran
+            };
+            let (ran, judged) = tokio::join!(running, judging);
+            let ran = if matches!(&judged, Ok(Some(_))) {
+                let mut progress = lookup.progress();
+                progress.decisive = true;
+                match (ran, &progress.full) {
+                    // default: a decisive failure settles the check without the workflows whose dispatches are still missing.
+                    (Err(_), Some(deferred)) if progress.only_misses(deferred) => Ok(Some(deferred.ran.clone())),
+                    (ran, _) => ran,
+                }
+            } else {
+                ran
+            };
+            let Some(mut ran) = ran? else {
                 return Ok(None);
             };
-            // A commit found failed stays failed: a test that passes on a later run again is flaky, and a workflow
-            // cancelled for that failure came to no result, so no later judging passes or holds the commit.
-            if again.verdict.failed.is_some() {
-                judged = again;
-            } else {
-                self.add_new(&mut judged.verdict, again.verdict)?;
+            let Some((mut judged, red)) = judged? else {
+                return Ok(Some(Came::Ran(ran)));
+            };
+            let mut unjudged = Vec::new();
+            let mut ended: Vec<(&String, u64)> = Vec::new();
+            for (part, one) in ran.iter_mut().enumerate() {
+                // Cancelled for this verdict, or by a check run first that failed meanwhile: either way it has no result.
+                if one.as_ref().is_none_or(|one| one.adopted().cut == Cut::CalledOff) {
+                    *one = None;
+                    unjudged.push(run.workflows[part].as_str());
+                }
+                if let Some(took) = one.as_ref().and_then(|one| run_span(one.adopted())) {
+                    ended.push((&run.workflows[part], took));
+                }
             }
-        }
-        // A run that ended after the early judging looked, and was not cancelled, has its own time.
-        for (workflow, took) in ended {
-            judged.verdict.took.entry(workflow.clone()).or_insert(took);
-        }
-        let counted = self.note_ran_at_least(&mut judged.verdict, &run.workflows, &followed, request, stop);
-        if counted.await?.is_none() {
-            return Ok(None);
-        }
-        if !unjudged.is_empty() {
-            let check = (self.config.check.as_ref())
-                .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
-            let named: Vec<String> = (unjudged.iter())
-                .map(|workflow| fill(&check.check_named, &[("check", workflow)]))
+            let now: BTreeSet<usize> = (ran.iter().enumerate())
+                .filter(|(_, one)| one.as_ref().is_some_and(|one| one.adopted().red()))
+                .map(|(part, _)| part)
                 .collect();
-            let slots = [
-                ("commit", request.commit),
-                ("workflows", &named.join(&check.tests_between)),
-            ];
-            judged.verdict.notes.push(fill(&check.called_off, &slots));
-        }
-        Ok(Some(Came::Sure(Box::new(judged))))
+            if now != red {
+                let ran = Full::of(&full.workflows, ran);
+                let Some(again) = self.judge_ran(full, request, main, ran, again_for_time, stop).await? else {
+                    return Ok(None);
+                };
+                // A commit found failed stays failed: a test that passes on a later run again is flaky, and a workflow
+                // cancelled for that failure came to no result, so no later judging passes or holds the commit.
+                if again.verdict.failed.is_some() {
+                    judged = again;
+                } else {
+                    self.add_new(&mut judged.verdict, again.verdict)?;
+                }
+            }
+            // A run that ended after the early judging looked, and was not cancelled, has its own time.
+            for (workflow, took) in ended {
+                judged.verdict.took.entry(workflow.clone()).or_insert(took);
+            }
+            let counted = self.note_ran_at_least(&mut judged.verdict, &run.workflows, &followed, request, stop);
+            if counted.await?.is_none() {
+                return Ok(None);
+            }
+            if !unjudged.is_empty() {
+                let check = (self.config.check.as_ref())
+                    .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
+                let named: Vec<String> = (unjudged.iter())
+                    .map(|workflow| fill(&check.check_named, &[("check", workflow)]))
+                    .collect();
+                let slots = [
+                    ("commit", request.commit),
+                    ("workflows", &named.join(&check.tests_between)),
+                ];
+                judged.verdict.notes.push(fill(&check.called_off, &slots));
+            }
+            Ok(Some(Came::Sure(Box::new(judged))))
+        })
     }
 
     /// Keeps in `verdict`, for each of the workflows it holds no time of, how long a run of it on the request's commit had
@@ -5116,6 +5746,13 @@ impl<A: Api> GitHub<A> {
         let early = followed.iter().filter(|early| early.workflow == workflow);
         let mut longest = None;
         for call in std::iter::once(&own).chain(early.map(|early| &early.call)) {
+            let asking = EarlyRun {
+                workflow: workflow.into(),
+                call: call.clone(),
+            };
+            if stop.records_check_ci() && stop.awaits_listing(&asking) {
+                continue;
+            }
             let found = self.runs_for(workflow, call, Duration::ZERO, Seeking::Earlier, stop);
             let Some((runs, _, _)) = found.await? else {
                 return Ok(None);
@@ -5167,7 +5804,7 @@ impl<A: Api> GitHub<A> {
         main: &str,
         beside_first: Option<&FirstRedSeen>,
         again_for_time: Option<&ForTime>,
-        (early, count): (&Early, usize),
+        (early, count, lookup): (&Early, usize, &Lookup),
         stop: &Stop,
     ) -> Result<Option<(Judgment, BTreeSet<usize>)>, Failed> {
         let mut seen = early.subscribe();
@@ -5177,9 +5814,10 @@ impl<A: Api> GitHub<A> {
                 let Ok(reds) = seen.wait_for(|reds| reds.finished.len() == count || reds.due()).await else {
                     return Ok(None);
                 };
-                if reds.finished.len() == count {
+                if reds.finished.len() == count && (!reds.due() || lookup.progress().missing.is_empty()) {
                     return Ok(None);
                 }
+                // At a discovery miss, the last workflow may already supply a failure that settles the check.
                 (0..count).map(|part| reds.settled.get(&part).cloned()).collect()
             };
             if beside_first.is_some_and(|red| !red.borrow().is_empty()) {
@@ -6521,14 +7159,33 @@ impl<A: Api> GitHub<A> {
             need = Some(attempt);
             Vec::new()
         } else {
-            let asked = match &plan.earlier {
-                Some(listed) => listed.clone(),
-                None => {
+            let binding = stop.dispatch_run(&asking);
+            let asked = match (&plan.earlier, &binding) {
+                (Some(listed), None) => listed.clone(),
+                (Some(listed), Some(bound))
+                    if bound.repository.eq_ignore_ascii_case(self.api.repository())
+                        && listed.len() == 1
+                        && listed[0].id == bound.id
+                        && unseen_rerun_attempt(&listed[0], stop).is_none() =>
+                {
+                    listed.clone()
+                }
+                _ => {
                     let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
                         return Ok(None);
                     };
                     asked
                 }
+            };
+            let asked = if stop.records_check_ci() && stop.awaits_listing(&asking) {
+                let found = Self::recent_dispatch(&asking, commit, asked, stop)
+                    .inspect_err(|_| note_dispatch_lookup_failure(plan.lookup.map(|(lookup, _)| lookup)))?;
+                if let Some(run) = &found {
+                    self.keep_confirmation(&asking, run.id, stop).await?;
+                }
+                found.into_iter().collect()
+            } else {
+                asked
             };
             // A run cancelled judged nothing, and is passed over: the request asks for another.
             let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled()).map(|r| r.id).collect();
@@ -6565,11 +7222,14 @@ impl<A: Api> GitHub<A> {
                 }
                 // The inputs are made last, so that the time they may hold is that of the dispatch itself.
                 let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;
-                let Some(asked) = self.dispatch_check(workflow, &plan.call, runner, &inputs, stop).await? else {
+                let Some(asked) = self
+                    .dispatch_check(workflow, &plan.call, commit, runner, &inputs, stop)
+                    .await?
+                else {
                     return Ok(None);
                 };
                 // default: a dispatch with no failure was taken, and one that got no answer may have been.
-                if asked.as_ref().map_or_else(may_have_been_taken, |()| true) {
+                if !stop.records_check_ci() && asked.as_ref().map_or_else(may_have_been_taken, |()| true) {
                     stop.note_asked(workflow, &plan.call);
                 }
                 asked.map_err(|failed| {
@@ -6585,6 +7245,7 @@ impl<A: Api> GitHub<A> {
                         )
                     })
                 })?;
+                *found = stop.dispatch_run(&asking).map(|run| run.id);
             } else if asked.len() != cancelled.len() {
                 // The run asked for before is found: it is followed by its number from here, which the latest runs may
                 // not hold, and not looked for again among the runs made since the call began at each look.
@@ -6655,16 +7316,20 @@ impl<A: Api> GitHub<A> {
             let Some((runs, at, usual)) = self.runs_of(plan, poll, seeking, stop).await? else {
                 return Ok(None);
             };
-            let mut ids = runs.iter().map(|run| run.id).collect();
-            let mut mine = runs
-                .into_iter()
-                .filter(|r| !cancelled.contains(&r.id) && (found.is_some() || dispatch.is_none() || !r.cancelled()))
-                .min_by_key(|r| r.id);
+            let ids = runs.iter().map(|run| run.id).collect();
+            let mut mine = if found.is_none() && dispatch.is_some() {
+                Self::recent_dispatch(&asking, commit, runs, stop)
+                    .inspect_err(|_| note_dispatch_lookup_failure(plan.lookup.map(|(lookup, _)| lookup)))?
+            } else {
+                runs.into_iter()
+                    .filter(|r| !cancelled.contains(&r.id))
+                    .min_by_key(|r| r.id)
+            };
             if mine.is_none()
                 && found.is_none()
                 && let Some(dispatch) = dispatch.filter(|_| tokio::time::Instant::now() >= discovery_deadline)
             {
-                let recovery = self.recover_dispatch(&asking, commit, dispatch.at, &cancelled, stop);
+                let recovery = self.recover_dispatch(&asking, commit, dispatch.at, plan.lookup, stop);
                 let Some(run) = (tokio::select! {
                     biased;
                     () = stop.told() => return Ok(None),
@@ -6676,18 +7341,24 @@ impl<A: Api> GitHub<A> {
                         note_unlisted_cancellation(&asking, stop);
                         return Ok(None);
                     }
-                    recovered = recovery => recovered.inspect_err(|_| note_dispatch_lookup_failure(plan.lookup_failed))?,
+                    recovered = recovery => recovered.inspect_err(|_| note_dispatch_lookup_failure(plan.lookup.map(|(lookup, _)| lookup)))?,
                 }) else {
                     return Ok(None);
                 };
-                ids = vec![run.id];
                 mine = Some(run);
             }
             if let Some(run) = &mine {
-                *found = Some(run.id);
-                if stop.awaits_listing(&asking) {
-                    self.keep_listed(workflow, &plan.call, ids, stop).await?;
+                if let Some((lookup, part)) = plan.lookup {
+                    lookup.observe(part, run);
                 }
+                if stop.awaits_listing(&asking) {
+                    if dispatch.is_some() {
+                        self.keep_confirmation(&asking, run.id, stop).await?;
+                    } else {
+                        self.keep_listed(workflow, &plan.call, ids, stop).await?;
+                    }
+                }
+                *found = Some(run.id);
             }
             under_way |= mine.as_ref().is_some_and(|run| run.started);
             // A job of the run that has taken a runner is no longer counted among the machine's runners left idle.
@@ -7238,17 +7909,19 @@ impl<A: Api> GitHub<A> {
         commit: &str,
         declared: &[String],
         listed: Option<Vec<Run>>,
-        dispatch: DispatchTime,
+        discovery: (DispatchTime, Option<(&Lookup, usize)>),
         stop: &Stop,
     ) -> Result<Option<(Option<String>, Run)>, Failed> {
-        let Some(run) = self.find_dispatched_run(asking, commit, listed, dispatch, stop).await? else {
+        let Some(run) = self
+            .find_dispatched_run(asking, commit, listed, discovery.0, discovery.1, stop)
+            .await?
+        else {
             return Ok(None);
         };
         if stop.was_told() {
             return Ok(None);
         }
-        self.keep_listed(&asking.workflow, &asking.call, vec![run.id], stop)
-            .await?;
+        self.keep_confirmation(asking, run.id, stop).await?;
         let runner = Self::dispatched_runner(asking, declared, &run, stop);
         Ok(Some((runner, run)))
     }
@@ -7259,6 +7932,7 @@ impl<A: Api> GitHub<A> {
         commit: &str,
         mut listed: Option<Vec<Run>>,
         dispatch: DispatchTime,
+        lookup: Option<(&Lookup, usize)>,
         stop: &Stop,
     ) -> Result<Option<Run>, Failed> {
         let EarlyRun { workflow, call } = asking;
@@ -7274,11 +7948,11 @@ impl<A: Api> GitHub<A> {
                     (runs, at)
                 }
             };
-            if let Some(run) = runs.into_iter().filter(|run| !run.cancelled()).min_by_key(|run| run.id) {
+            if let Some(run) = Self::recent_dispatch(asking, commit, runs, stop)? {
                 return Ok(Some(run));
             }
             if tokio::time::Instant::now() >= deadline {
-                return self.recover_dispatch(asking, commit, dispatch.at, &[], stop).await;
+                return self.recover_dispatch(asking, commit, dispatch.at, lookup, stop).await;
             }
             tokio::select! {
                 biased;
@@ -7299,22 +7973,31 @@ impl<A: Api> GitHub<A> {
         asking: &EarlyRun,
         commit: &str,
         dispatched_at: Option<work::Time>,
-        cancelled: &[u64],
+        lookup: Option<(&Lookup, usize)>,
         stop: &Stop,
     ) -> Result<Option<Run>, Failed> {
-        let EarlyRun { workflow, call } = asking;
-        let context = |why: String| {
-            format!(
-                "GitHub did not list {workflow} on {commit} for call {call}. The dispatch could not be confirmed. {why}"
-            )
-        };
-        let unconfirmed = |why| Failed::refused(context(why));
         let Some(dispatched_at) = dispatched_at else {
-            return Err(unconfirmed(
+            return Err(Failed::refused(dispatch_unconfirmed(
+                asking,
+                commit,
                 "The dispatch time is missing, so GitHub could not be checked by date.".into(),
-            ));
+            )));
         };
         let since = dispatched_at.0.saturating_sub(RUN_CLOCK_MARGIN.as_millis() as u64);
+        self.dated_dispatch(asking, commit, since, lookup, stop).await
+    }
+
+    async fn dated_dispatch(
+        &self,
+        asking: &EarlyRun,
+        commit: &str,
+        since: u64,
+        lookup: Option<(&Lookup, usize)>,
+        stop: &Stop,
+    ) -> Result<Option<Run>, Failed> {
+        let EarlyRun { workflow, .. } = asking;
+        let context = |why| dispatch_unconfirmed(asking, commit, why);
+        let unconfirmed = |why| Failed::refused(context(why));
         let window = tokio::select! {
             biased;
             () = stop.told() => return Ok(None),
@@ -7326,15 +8009,16 @@ impl<A: Api> GitHub<A> {
             return Ok(None);
         }
         let read = window.runs.len();
-        let matches: BTreeMap<_, _> = window
-            .runs
-            .into_iter()
-            .filter(|run| run.title.contains(call) && !run.cancelled() && !cancelled.contains(&run.id))
-            .map(|run| (run.id, run))
-            .collect();
+        let matches = Self::dispatch_candidates(asking, window.runs, stop);
         match (window.complete, matches.len()) {
             (true, 1) => Ok(matches.into_values().next()),
-            (true, 0) => Err(unconfirmed("The dated listing found no eligible run.".into())),
+            (true, 0) => {
+                let failure = unconfirmed("The dated listing found no eligible run.".into());
+                if let Some((lookup, part)) = lookup {
+                    lookup.miss(part, asking, commit, since, failure.clone());
+                }
+                Err(failure)
+            }
             (true, count) => Err(unconfirmed(format!("The dated listing found {count} eligible runs."))),
             (false, count) => Err(unconfirmed(format!(
                 "The dated listing was incomplete: GitHub did not confirm that the {read} runs supplied were the whole list. It showed {count} eligible runs."
@@ -7348,26 +8032,52 @@ impl<A: Api> GitHub<A> {
         workflow: &str,
         call: &str,
         within: Duration,
-        seeking: Seeking,
+        mut seeking: Seeking,
         stop: &Stop,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
-        let ids = if matches!(seeking, Seeking::Found(_)) {
+        let asking = EarlyRun {
+            workflow: workflow.into(),
+            call: call.into(),
+        };
+        let binding = stop.dispatch_run(&asking);
+        if let Some(run) = &binding
+            && seeking != Seeking::Cleanup
+            && !matches!(seeking, Seeking::Found(id) if id != run.id)
+        {
+            if !run.repository.eq_ignore_ascii_case(self.api.repository()) {
+                return Err(Failed::refused(format!(
+                    "GitHub run {} for {workflow} and call {call} belongs to {}, expected {}.",
+                    run.id,
+                    run.repository,
+                    self.api.repository()
+                )));
+            }
+            seeking = Seeking::Found(run.id);
+        }
+        let unresolved = stop.records_check_ci() && stop.awaits_listing(&asking);
+        let ids = if matches!(seeking, Seeking::Found(_)) || unresolved && seeking != Seeking::Cleanup {
             Vec::new()
         } else {
             stop.listed_run_ids(workflow, call)
         };
+        let owned_only = seeking == Seeking::Cleanup && !unresolved && !ids.is_empty();
         let found = tokio::select! {
             found = self.looks.runs(&self.api, workflow, &self.project.main, within) => found,
             () = stop.told() => return Ok(None),
         };
         let found = match found {
             Ok(found) => found,
-            // default: cleanup can still read every recorded ID when the workflow listing is unavailable.
-            Err(_) if seeking == Seeking::Cleanup && !ids.is_empty() => super::looks::Found {
-                runs: Vec::new(),
-                all: false,
-                at: tokio::time::Instant::now(),
-            },
+            // default: the exact run can still be read by its recorded ID when the workflow listing is unavailable.
+            Err(_)
+                if seeking == Seeking::Cleanup && !ids.is_empty()
+                    || binding.is_some() && matches!(seeking, Seeking::Found(_)) =>
+            {
+                super::looks::Found {
+                    runs: Vec::new(),
+                    all: false,
+                    at: tokio::time::Instant::now(),
+                }
+            }
             Err(why) => return Err(why),
         };
         let usual = usual(&found.runs);
@@ -7382,20 +8092,40 @@ impl<A: Api> GitHub<A> {
             .collect();
         // A run found before that the latest runs no longer hold.
         if let Seeking::Found(id) = seeking
-            && !found.runs.iter().any(|r| r.id == id)
+            && !mine
+                .iter()
+                .any(|run| run.id == id && (binding.is_none() || unseen_rerun_attempt(run, stop).is_none()))
         {
             let run = tokio::select! {
                 run = self.looks.run(&self.api, id, within) => run?,
                 () = stop.told() => return Ok(None),
             };
-            mine.push(run);
+            mine = vec![run];
         }
         if !ids.is_empty() {
-            let asking = EarlyRun {
-                workflow: workflow.to_string(),
-                call: call.to_string(),
-            };
             for id in ids {
+                let confirmed = stop.confirmed_run(&asking, id);
+                if let Some(run) = &confirmed
+                    && !run.repository.eq_ignore_ascii_case(self.api.repository())
+                {
+                    let why = format!(
+                        "GitHub run {id} belongs to {}, expected {}.",
+                        run.repository,
+                        self.api.repository()
+                    );
+                    mine.retain(|candidate| candidate.id != id);
+                    if seeking == Seeking::Cleanup {
+                        stop.note_cancel_id_lookup(&asking, id, Some(Failed::refused(why)));
+                        continue;
+                    }
+                    return Err(Failed::refused(why));
+                }
+                if confirmed.is_some()
+                    && !mine.iter().any(|run| run.id == id)
+                    && let Some(run) = found.runs.iter().find(|run| run.id == id)
+                {
+                    mine.push(run.clone());
+                }
                 let listed = mine.iter().position(|run| run.id == id);
                 if let Some(index) = listed
                     && (seeking != Seeking::Cleanup || unseen_rerun_attempt(&mine[index], stop).is_none())
@@ -7410,7 +8140,7 @@ impl<A: Api> GitHub<A> {
                     () = stop.told() => return Ok(None),
                 };
                 let run = run.and_then(|run| {
-                    if run.id == id && run.title.contains(call) {
+                    if run.id == id && (confirmed.is_some() || run.title.contains(call)) {
                         Ok(run)
                     } else {
                         Err(Failed::passing(format!(
@@ -7433,10 +8163,14 @@ impl<A: Api> GitHub<A> {
                             mine.push(run);
                         }
                     }
-                    Err(why) if seeking == Seeking::Cleanup => stop.note_cancel_id_lookup(&asking, id, Some(&why.why)),
+                    Err(why) if seeking == Seeking::Cleanup => stop.note_cancel_id_lookup(&asking, id, Some(why)),
                     Err(why) => return Err(why),
                 }
             }
+        }
+        if owned_only {
+            let known = stop.listed_run_ids(workflow, call);
+            mine.retain(|run| known.contains(&run.id));
         }
         if mine.is_empty()
             && !found.all
@@ -9207,7 +9941,7 @@ mod deadline {
             beside: None,
             part: None,
             notes: None,
-            lookup_failed: None,
+            lookup: None,
             beside_first: None,
             early: None,
             rerun: None,

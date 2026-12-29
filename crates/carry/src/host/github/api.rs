@@ -220,6 +220,14 @@ impl Run {
     }
 }
 
+/// The details available after GitHub accepted a workflow dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DispatchReceipt {
+    Run(u64),
+    NoDetails,
+    InvalidDetails,
+}
+
 /// What GitHub answered to a look at the runs of a workflow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Listed {
@@ -510,7 +518,18 @@ pub trait Api: Send + Sync + 'static {
         workflow: &str,
         branch: &str,
         inputs: &[(String, String)],
-    ) -> impl Future<Output = Result<(), Failed>> + Send;
+    ) -> impl Future<Output = Result<(), Failed>> + Send {
+        async move { self.dispatch_request(workflow, branch, inputs, false).await.map(|_| ()) }
+    }
+
+    /// Asks GitHub to include the run ID in the response when the check can keep it.
+    fn dispatch_request(
+        &self,
+        workflow: &str,
+        branch: &str,
+        inputs: &[(String, String)],
+        return_details: bool,
+    ) -> impl Future<Output = Result<DispatchReceipt, Failed>> + Send;
 
     /// Cancels the run, where it is not complete; one complete already is left as it is.
     fn cancel(&self, run: u64) -> impl Future<Output = Result<CancelReply, Failed>> + Send;

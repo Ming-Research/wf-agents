@@ -89,6 +89,7 @@ fn every_list() -> Work {
         operation: work::CheckCiOperation::Dispatch {
             workflow: "ci.yml".to_string(),
             call: "merge-check".to_string(),
+            commit: None,
             discovery_ms: None,
             runner: None,
         },
