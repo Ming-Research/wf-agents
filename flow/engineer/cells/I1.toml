@@ -26,8 +26,10 @@ meets acceptance, hand in `work_result = no_change` with the conclusion in `code
 checks the acceptance requires. The plan and existing decisions supply permission for this result.
 If a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.
 
-If main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists
-on, or have the owner rule on it. For an ordinary submission, if what the item asks needs no change, ask the owner.
+Each merge of main makes the checks build again all that main changed. Merge it into the branch only where it
+conflicts, where the work needs something main now has, and once when the change is done, before the `run_tests` you
+first hand in `code` on. Fix a point the check's judge insists on, or have the owner rule on it. For an ordinary
+submission, if what the item asks needs no change, ask the owner.
 '''
 watches = [
   "plan",

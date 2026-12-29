@@ -1791,6 +1791,17 @@ fn main_taken_in_is_told_to_a_cell_that_takes_it_in_in_one_line_in_the_words_of_
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
+    let left_out = Main::LeftOut {
+        name: name.clone(),
+        main: "beef".to_string(),
+    };
+    let entered = sim.enter_with(&round, Some(left_out), false);
+    let left = fill(spoken(&main.left_out), &[("name", "main"), ("main", "beef")]);
+    assert!(
+        entered.text.contains(&format!("\n{left}\n")),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
     let entered = sim.enter_with(&round, Some(Main::Failed { name }), false);
     let failed = fill(spoken(&main.failed), &[("name", "main")]);
     assert!(

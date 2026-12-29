@@ -4252,6 +4252,8 @@ pub struct MessagePart {
     /// Of the part `main`, what it says in place of `text` where main was merged and the engine moved files out of the
     /// worktree to merge it: `{files}` where each now stands, as `conflict` says its files, and the places of `text`.
     pub set_aside: Option<String>,
+    /// Of the part `main`, what it says in place of `text` where main merges without a conflict and was left out.
+    pub left_out: Option<String>,
     pub uncommitted: Option<String>,
     pub merging: Option<String>,
     pub failed: Option<String>,

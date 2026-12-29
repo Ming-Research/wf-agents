@@ -627,7 +627,13 @@ async fn main_taken_in_as_a_run_starts() {
     let place = repo.place(WORK);
     let (caught, starts) = counted(
         &repo,
-        crate::catch_up::take_in(&repo.project, &place, "refs/heads/main", decide::RunId(1), WHOSE),
+        crate::catch_up::take_in(
+            &repo.project,
+            &place,
+            "refs/heads/main",
+            (decide::RunId(1), true),
+            WHOSE,
+        ),
     )
     .await;
     assert!(
@@ -647,7 +653,13 @@ async fn main_found_held_as_a_run_starts() {
     let place = repo.place(WORK);
     let (caught, starts) = counted(
         &repo,
-        crate::catch_up::take_in(&repo.project, &place, "refs/heads/main", decide::RunId(1), WHOSE),
+        crate::catch_up::take_in(
+            &repo.project,
+            &place,
+            "refs/heads/main",
+            (decide::RunId(1), true),
+            WHOSE,
+        ),
     )
     .await;
     assert!(
