@@ -16,9 +16,8 @@ Write the plan: `plan_owner`, `plan_agent` and `acceptance`. In `plan_owner` say
 solution conflicts with the design tree, do not bend it: say there what it goes against and why. Settle from the facts
 what they settle, decide the rest, and keep the plan to each option taken.
 
-Keep the solution one work: every part costs a plan, reviews and merge checks of its own, and size is no reason to
-split. Only where merging parts on their own brings more than that costs, ask the owner in a question named `split`
-that waits, listing as few parts as that needs, in order, and saying what the split brings.
+If the research shows far more work than `background` expects, ask the owner how to go on, in a question named `split`
+that waits: say what makes it more, how much is done and left, and which parts do not need each other.
 '''
 when = { deep_needed = "yes" }
 watches = [
@@ -45,8 +44,8 @@ outputs = [
   "tree_review",
   "plan_doubts",
 ]
-# The name the task gives the question that asks how the work is to be split, so that it is told from the cell's other
-# questions.
+# The name the task gives the question asked when the work grows far past what was expected, which may end in a split,
+# so that it is told from the cell's other questions.
 split_question = "split"
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
