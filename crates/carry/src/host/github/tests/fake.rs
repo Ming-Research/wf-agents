@@ -48,6 +48,9 @@ struct Kept {
     refuses_runs_next: Option<(String, String)>,
     /// The workflow and why the next read of its runs is refused.
     refuses_runs_once: Option<(String, String)>,
+    refuses_run_window_once: Option<Failed>,
+    short_run_window: bool,
+    held_run_window: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
     /// Why the read of one pull request by its number is refused, where it is.
     refuses_pull: Option<String>,
     /// The attempt GitHub says a run by hand is, by its workflow and by how many runs of the same workflow on the same
@@ -725,6 +728,33 @@ impl Fake {
     pub(crate) fn hide_later_runs(&self) {
         let mut kept = self.kept();
         kept.unlisted_from = Some(kept.runs.len());
+    }
+
+    pub(crate) fn refuse_run_window_once(&self, failure: Failed) {
+        self.kept().refuses_run_window_once = Some(failure);
+    }
+
+    pub(crate) fn short_run_window(&self) {
+        self.kept().short_run_window = true;
+    }
+
+    pub(crate) fn title_run(&self, id: u64, title: String) {
+        self.kept()
+            .runs
+            .iter_mut()
+            .find(|run| run.run.id == id)
+            .expect("the run exists")
+            .run
+            .title = title;
+    }
+
+    pub(crate) fn hold_next_run_window(
+        &self,
+    ) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (began, waiting) = tokio::sync::oneshot::channel();
+        let (release, finish) = tokio::sync::oneshot::channel();
+        self.kept().held_run_window = Some((began, finish));
+        (waiting, release)
     }
 
     pub(crate) fn lists_runs(&self) {
@@ -1585,12 +1615,23 @@ impl Api for Fake {
     }
 
     async fn runs_since(&self, workflow: &str, branch: &str, since: u64) -> Result<Window, Failed> {
-        self.kept().calls.push("runs_since");
+        let hold = {
+            let mut kept = self.kept();
+            kept.calls.push("runs_since");
+            kept.asked.push(Asked::Since {
+                workflow: workflow.to_string(),
+                since,
+            });
+            kept.held_run_window.take()
+        };
+        if let Some((began, finish)) = hold {
+            let _ = began.send(());
+            let _ = finish.await;
+        }
         let mut kept = self.kept();
-        kept.asked.push(Asked::Since {
-            workflow: workflow.to_string(),
-            since,
-        });
+        if let Some(failure) = kept.refuses_run_window_once.take() {
+            return Err(failure);
+        }
         let hidden = kept.hides_runs;
         // As GitHub's, to the second, newest first, and no more than the first thousand.
         let made: Vec<Run> = (kept.runs.iter().rev())
@@ -1598,8 +1639,10 @@ impl Api for Fake {
             .map(|d| d.run.clone())
             .collect();
         // Exactly the window is not known to be all, as the real host cannot tell it from more.
-        let complete = made.len() < WINDOW;
+        let complete = made.len() < WINDOW && !kept.short_run_window;
         Ok(Window {
+            pages: (made.len() / PAGE + 1).min(WINDOW / PAGE),
+            page_limit: made.len() >= WINDOW,
             runs: made.into_iter().take(WINDOW).collect(),
             complete,
         })
@@ -1618,6 +1661,8 @@ impl Api for Fake {
                 .filter(|d| d.workflow == workflow && d.branch == branch && !d.run.completed)
                 .map(|d| d.run.clone())
                 .collect(),
+            pages: 5,
+            page_limit: false,
             complete: true,
         })
     }

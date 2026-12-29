@@ -236,6 +236,25 @@ async fn a_call_whose_run_is_not_among_all_the_runs_made_since_it_began_asks_for
     assert_eq!(hub.github().windows_read(), [CLOCK_START - 60_000]);
 }
 
+#[tokio::test]
+async fn an_ordinary_lookup_still_uses_a_window_that_ends_short_of_github_s_reported_total() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    others(&hub, 150);
+    hub.github().short_run_window();
+    let asked = named(&["tools::tests::a"], &[]);
+    let result = hub
+        .tests_begun_at(&asked, hub.call(), Some(CLOCK_START))
+        .await
+        .expect("the short page ended the ordinary lookup")
+        .expect("the run was read");
+    assert!(result.starts_with(&said_of(&head, 1150)), "{result}");
+    assert_eq!(hub.dispatched().len(), 1);
+    assert_eq!(hub.github().windows_read(), [CLOCK_START - 60_000]);
+}
+
 // Where the latest runs are not every run there is and do not show the run was not made, and the call's time is not
 // known, the call fails saying so and asks for no run: it does not read what it cannot know as a run not made.
 #[tokio::test]

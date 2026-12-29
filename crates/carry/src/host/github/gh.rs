@@ -448,12 +448,17 @@ impl Api for Gh {
         );
         let mut runs: Vec<Run> = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut reported = 0;
         for page in 1..=PAGES {
             let paged = format!("{path}&page={page}");
             let listed = self.json("GET", &paged, None, &[200]).await?;
             let entries = listed["workflow_runs"]
                 .as_array()
                 .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `workflow_runs`"))?;
+            let total = listed["total_count"]
+                .as_u64()
+                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `total_count`"))?;
+            reported = reported.max(total);
             if entries.len() > PAGE {
                 return Err(format!(
                     "GitHub's answer to GET {paged} holds {} `workflow_runs`, where a page holds {PAGE}",
@@ -462,20 +467,32 @@ impl Api for Gh {
                 .into());
             }
             // A run made while the pages are read moves the later ones back: the run that ends a page begins the next.
-            // Each is kept once, and the count of a page, not the total GitHub says, tells where the list ends.
+            // Keep each once. A short page ends the read, but the total can show that it ended with runs missing.
             let read = read_all(&paged, "workflow_runs", entries, run)?;
             runs.extend(read.into_iter().filter(|r| seen.insert(r.id)));
             if entries.len() < PAGE {
-                return Ok(Window { runs, complete: true });
+                let complete = runs.len() as u64 == reported;
+                return Ok(Window {
+                    runs,
+                    pages: page,
+                    page_limit: false,
+                    complete,
+                });
             }
         }
-        Ok(Window { runs, complete: false })
+        Ok(Window {
+            runs,
+            pages: PAGES,
+            page_limit: true,
+            complete: false,
+        })
     }
 
     async fn nonterminal_runs(&self, workflow: &str, branch: &str) -> Result<Window, Failed> {
         let mut runs = std::collections::BTreeMap::new();
         let mut complete = true;
-        for status in ["queued", "in_progress", "waiting", "pending", "requested"] {
+        let statuses = ["queued", "in_progress", "waiting", "pending", "requested"];
+        for status in statuses {
             let path = format!(
                 "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&status={status}&per_page={PAGE}",
                 self.repository
@@ -496,6 +513,8 @@ impl Api for Gh {
         }
         Ok(Window {
             runs: runs.into_values().collect(),
+            pages: statuses.len(),
+            page_limit: false,
             complete,
         })
     }

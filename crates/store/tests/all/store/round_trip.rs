@@ -1506,6 +1506,8 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
         Dispatch {
             workflow: "ci.yml".into(),
             call: "old-check".into(),
+            discovery_ms: Some(600_000),
+            runner: Some("nuc".into()),
         },
         Listed {
             workflow: "ci.yml".into(),

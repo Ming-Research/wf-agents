@@ -106,7 +106,7 @@ fn online(label: &str) -> Runner {
 
 /// What GitHub answers to a request for a list of runs: a page of these runs, each completed and made at the same time;
 /// and, where there are `more`, a total of 2,500 and a link to the next page, as for a list that is cut.
-fn runs_answer(ids: impl Iterator<Item = u64>, more: bool) -> String {
+fn runs_answer(ids: impl Iterator<Item = u64>, total: usize, more: bool) -> String {
     let runs: Vec<serde_json::Value> = ids
         .map(|id| {
             serde_json::json!({
@@ -116,7 +116,6 @@ fn runs_answer(ids: impl Iterator<Item = u64>, more: bool) -> String {
             })
         })
         .collect();
-    let total = if more { 2500 } else { runs.len() };
     let body = serde_json::json!({ "total_count": total, "workflow_runs": runs });
     let link = "Link: <https://api.github.com/repositories/1/actions/workflows/2/runs?page=2>; rel=\"next\"\r\n";
     let link = if more { link } else { "" };
@@ -535,7 +534,7 @@ async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("page"),
-        runs_answer((0..100u64).map(|n| 5000 - n), true),
+        runs_answer((0..100u64).map(|n| 5000 - n), 2500, true),
     )
     .unwrap();
     let gh = gh_script(dir.path(), "cat '{dir}/page'\n");
@@ -554,7 +553,7 @@ async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and
         assert_eq!(said(&what), Ok("100 runs, the latest of more".to_string()), "{what}");
         assert_eq!(
             said(&format!("{what} made since the oldest of the latest")),
-            Ok("100 runs, the most GitHub gives and not every one made since, read in 10 pages".to_string()),
+            Ok("100 runs, incomplete list, read in 10 pages".to_string()),
             "{what}"
         );
         let of_workflow: Vec<&str> = (asked.lines())
@@ -569,30 +568,32 @@ async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and
 }
 
 // The runs made since a time are read page after page, and said to be read in as many pages as there were requests,
-// whether the last page holds fewer than a hundred runs, none, or is the only one: the pages the check says are worked
-// out from the number of runs, since the engine's window holds no count of its pages, so each case is held to the
-// requests the script, standing in for `gh`, was asked. It answers the latest runs as a list that is cut, and each page
-// of the runs since a time with as many runs as the case says. Fails where the pages said are not the requests made, or
-// the runs said are not the runs the pages held.
+// whether the last page holds fewer than a hundred runs, none, or is the only one. The test compares the reported page
+// count with the requests made and checks whether the report accounts for the total GitHub returned.
 #[tokio::test]
 async fn the_pages_said_of_the_runs_made_since_a_time_are_the_requests_made_whether_the_last_is_short_empty_or_alone() {
-    for (sizes, said) in [
-        (vec![100usize, 40], "140 runs, every one made since, read in 2 pages"),
-        (vec![100, 0], "100 runs, every one made since, read in 2 pages"),
-        (vec![30], "30 runs, every one made since, read in 1 page"),
+    for (sizes, total, said) in [
+        (
+            vec![100usize, 40],
+            140,
+            "140 runs, every one made since, read in 2 pages",
+        ),
+        (vec![100, 0], 100, "100 runs, every one made since, read in 2 pages"),
+        (vec![30], 30, "30 runs, every one made since, read in 1 page"),
+        (vec![30], 32, "30 runs, incomplete list, read in 1 page"),
     ] {
         let hub = Hub::new();
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("latest"),
-            runs_answer((0..100u64).map(|n| 5000 - n), true),
+            runs_answer((0..100u64).map(|n| 5000 - n), 2500, true),
         )
         .unwrap();
         for (n, size) in sizes.iter().enumerate() {
             let first = 100_000 + 1_000 * n as u64;
             std::fs::write(
                 dir.path().join(format!("since{}", n + 1)),
-                runs_answer(first..first + *size as u64, false),
+                runs_answer(first..first + *size as u64, total, n + 1 < sizes.len()),
             )
             .unwrap();
         }

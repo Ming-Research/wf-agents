@@ -890,6 +890,12 @@ pub enum CheckCiOperation {
     Dispatch {
         workflow: String,
         call: String,
+        /// How long the check waits to discover this dispatch, in milliseconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        discovery_ms: Option<u64>,
+        /// The runner sent with the dispatch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        runner: Option<String>,
     },
     Listed {
         workflow: String,

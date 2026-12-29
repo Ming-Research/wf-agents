@@ -605,6 +605,90 @@ async fn working_in<'r>(repository: &'r Mutex<()>, stop: &Stop) -> MutexGuard<'r
     stop.waiting(repository.lock()).await
 }
 
+/// Recovers the deadline of a dispatch kept before the check recorded its discovery limit.
+pub(crate) async fn restore_dispatch_limits(
+    data: &Path,
+    project: Option<&str>,
+    run: RunId,
+    kept: &Work,
+    stop: &Stop,
+) -> Result<usize, Failed> {
+    let legacy: BTreeMap<_, _> = kept
+        .check_ci_of(run)
+        .filter_map(|entry| {
+            let work::CheckCiOperation::Dispatch { workflow, call, .. } = &entry.operation else {
+                return None;
+            };
+            let asking = crate::host::EarlyRun {
+                workflow: workflow.clone(),
+                call: call.clone(),
+            };
+            stop.unlisted_dispatch(&asking)
+                .filter(|dispatch| dispatch.limit.is_none())?;
+            let source = kept
+                .launch_of(entry.at)
+                .map(|launch| (launch, kept.applied_of(entry.at)));
+            Some((asking, source))
+        })
+        .collect();
+    let Some(project) = project.filter(|_| legacy.values().any(Option::is_some)) else {
+        return Ok(legacy.len());
+    };
+    let project = project.to_owned();
+    let path = data.join(store::FILE);
+    let limits = tokio::task::spawn_blocking(move || {
+        #[derive(serde::Deserialize)]
+        struct Settings {
+            projects: BTreeMap<String, Project>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Project {
+            github: Option<crate::settings::GitHub>,
+        }
+        let mut cache = BTreeMap::new();
+        let mut limits = Vec::new();
+        for (asking, source) in legacy {
+            let limit = if let Some((launch, applied)) = source {
+                match cache.entry((launch, applied)) {
+                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let text = store::Store::read_launch_settings(&path, launch, applied)
+                            .map_err(|why| Failed::passing(format!("Could not read the dispatch's settings: {why}")))?;
+                        let limit = if let Some(text) = text {
+                            let settings: Settings = toml::from_str(&text).map_err(|_| {
+                                Failed::refused("Could not interpret the GitHub settings kept for the merge dispatch.")
+                            })?;
+                            settings
+                                .projects
+                                .get(&project)
+                                .and_then(|project| project.github.as_ref())
+                                .map(|github| Duration::from_secs(60u64.saturating_mul(github.start_minutes)))
+                        } else {
+                            None
+                        };
+                        *entry.insert(limit)
+                    }
+                }
+            } else {
+                None
+            };
+            limits.push((asking, limit));
+        }
+        Ok::<_, Failed>(limits)
+    })
+    .await
+    .map_err(|why| Failed::passing(format!("Could not restore merge dispatch settings: {why}")))??;
+    let mut unavailable = 0;
+    for (asking, limit) in limits {
+        if let Some(limit) = limit {
+            stop.restore_dispatch_limit(&asking, limit);
+        } else {
+            unavailable += 1;
+        }
+    }
+    Ok(unavailable)
+}
+
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.
 pub(crate) fn prune(held: &Held<(WorkNumber, RunId, usize), RoundReply>, round: &Round) {
     let records = &round.kept.records;
@@ -998,6 +1082,20 @@ impl<H: Host> Inner<H> {
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
             "check" => {
+                let unavailable =
+                    restore_dispatch_limits(&self.data, round.item.project.as_deref(), round.run, &round.kept, stop)
+                        .await?;
+                if unavailable > 0 {
+                    teller.work_observation(
+                        format!("Original merge dispatch settings unavailable for {}", round.work),
+                        format!(
+                            "Merge check run {}, round {} could not recover the original settings of {unavailable} \
+                             unresolved dispatches. If the regular listing misses one, the current limit gives the deadline \
+                             for its dated lookup.",
+                            round.run.0, round.number,
+                        ),
+                    );
+                }
                 // The check reads the branch for its round, and holds the work's head to what the judges that take it
                 // dealt with, as the flow's graph finds them.
                 let mut looking = looking();

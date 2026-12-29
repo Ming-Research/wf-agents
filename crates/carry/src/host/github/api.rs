@@ -251,8 +251,12 @@ pub enum One {
 pub struct Window {
     /// The runs read, each once, newest first as GitHub lists them.
     pub runs: Vec<Run>,
+    /// How many pages GitHub was asked for, including an empty page at the end.
+    pub pages: usize,
+    /// Whether the reader reached the page limit before GitHub returned a short page.
+    pub page_limit: bool,
     /// Whether every run created since the time is among them. It is not where GitHub gave the most it gives of such a
-    /// list, [`WINDOW`], since it says nothing of whether it holds more.
+    /// list, [`WINDOW`], or the distinct runs read do not account for the total GitHub reported.
     pub complete: bool,
 }
 

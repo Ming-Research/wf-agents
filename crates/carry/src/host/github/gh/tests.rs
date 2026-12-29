@@ -2502,9 +2502,23 @@ async fn ten_full_pages_of_the_runs_made_since_a_time_are_not_the_whole_window()
     assert_eq!(paths_asked(dir.path()).len(), 10);
 }
 
+#[tokio::test]
+async fn a_short_dated_list_cannot_confirm_a_run_when_github_reports_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_paging(dir.path(), &[page_of(1, 1, 2)]);
+    let window = gh
+        .runs_since("fast.yml", "main", THEN * 1000)
+        .await
+        .expect("the window");
+    assert_eq!(window.runs.len(), 1);
+    assert!(!window.complete);
+    assert_eq!(paths_asked(dir.path()).len(), 1);
+}
+
 // Runs made while the pages are read move the later ones back: the second page begins with runs the first ended with.
 // Each run is read once, and the oldest of the window is read, which a count of the pages by the total the first page
 // gave would stop short of: it reads 300 entries of the 305 there are, and not the five oldest.
+// The increased total also tells the reader that the five newer runs were not read.
 #[tokio::test]
 async fn runs_made_while_the_window_is_read_do_not_hide_the_oldest_of_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -2522,7 +2536,7 @@ async fn runs_made_while_the_window_is_read_do_not_hide_the_oldest_of_it() {
         .runs_since("fast.yml", "main", THEN * 1000)
         .await
         .expect("the window");
-    assert!(window.complete);
+    assert!(!window.complete);
     let mut ids: Vec<u64> = window.runs.iter().map(|r| r.id).collect();
     ids.sort_unstable();
     assert_eq!(ids, (1..=300).collect::<Vec<_>>(), "each run once, the oldest included");

@@ -713,6 +713,28 @@ the dispatch, which then fails as any refused dispatch does, or ignores the inpu
 kind. The fast workflow and the runs of `run_tests` never carry it. A project that names no `kind_input` dispatches its
 full workflows with the inputs it had before.
 
+### Recovering an unlisted merge check run
+
+If a merge check cannot find a dispatch in the latest runs, it makes one dated lookup at the original dispatch's
+discovery deadline. The lookup uses the workflow, branch and dispatch event, and matches the original call in the run's
+display title. The check follows the run by ID if the dated list is complete and names exactly one eligible run, even
+if the original runner cannot be identified. A resumed check keeps the original discovery limit even if the setting
+changes, and follows the runner recorded at dispatch without waiting for new runner placement. A workflow that still
+needs a dispatch waits for an available placement.
+Older records read the discovery limit from the settings in force when the dispatch was kept and the runner from the
+workflow's title. When those settings are unavailable, the engine says that any dated lookup will use the current
+discovery limit. If a complete
+lookup finds no eligible run or several, or GitHub reports more runs than it supplied, the work pauses and says what the
+lookup found. If GitHub is temporarily unreadable, the existing retry rules apply to the check and it reuses the original
+dispatch.
+
+If a first check fails or a verdict is already certain, the check reads and cancels visible runs as usual and can
+proceed without confirming an unlisted dispatch. It reports any cancellation it could not confirm.
+
+A workflow cancelled in an earlier round waits for outstanding dispatches to be identified and for already ended results
+to be read before it is dispatched again. If a dispatch lookup fails, waits for new placement end across the full
+workflows and the fast workflow running the first checks. The check can then report the failure and its retry timing.
+
 ### The runs a lot's check was judged by
 
 A project whose own check on main is to skip what the engine's check ran already can have the engine record, for each

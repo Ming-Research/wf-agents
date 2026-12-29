@@ -12,9 +12,8 @@ use store::NightlyState;
 use work::Time;
 
 use super::GitHub;
-use super::api::{Api, RateLimit, Run, WINDOW};
+use super::api::{Api, RateLimit, Run};
 use super::fast::{HOSTED, Online, unreadable_said};
-use super::gh::PAGE;
 use super::nightly::Seen;
 
 /// One read of GitHub, and what it came to.
@@ -190,7 +189,7 @@ impl<A: Api> GitHub<A> {
     /// The runs by hand of the workflow made since the oldest of its latest runs, which are not every run there is: read
     /// as the engine reads them where the latest runs do not hold the run it looks for, page after page, which is the read
     /// that failed on 2026-11-30. Said with how many it read, over how many pages, and whether that is every run made
-    /// since or the most GitHub gives.
+    /// since or the list is incomplete.
     async fn runs_made_since(&self, workflow: &str, latest: &[Run]) -> Looked {
         let main = self.project.main.as_str();
         let what = format!("the runs of {workflow} on {main} made since the oldest of the latest");
@@ -200,17 +199,13 @@ impl<A: Api> GitHub<A> {
         match self.api.runs_since(workflow, main, since).await {
             Err(failed) => Looked::unreadable(what, failed.why),
             Ok(window) => {
-                let pages = match window.complete {
-                    true => window.runs.len() / PAGE + 1,
-                    false => WINDOW / PAGE,
-                };
                 let runs = plural(window.runs.len(), "run", "runs");
-                let pages = plural(pages, "page", "pages");
+                let pages = plural(window.pages, "page", "pages");
                 Looked::found(
                     what,
                     match window.complete {
                         true => format!("{runs}, every one made since, read in {pages}"),
-                        false => format!("{runs}, the most GitHub gives and not every one made since, read in {pages}"),
+                        false => format!("{runs}, incomplete list, read in {pages}"),
                     },
                 )
             }

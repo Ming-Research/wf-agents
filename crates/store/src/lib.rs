@@ -1459,6 +1459,26 @@ impl Store {
         Store::read_without_changing(path.as_ref(), scratch, |store| items::works(&store.db))
     }
 
+    /// Reads the settings of a moment in the current store for the engine. The text can contain private paths.
+    pub fn read_launch_settings(path: &Path, launch: LaunchId, applied: Option<u64>) -> Result<Option<String>, Fault> {
+        let snapshot = guarded::snapshot(path)?;
+        let db = &snapshot.db;
+        let text = match applied {
+            Some(applied) => db.query_row(
+                "SELECT text FROM settings_applied JOIN settings_texts ON digest = settings
+                 WHERE launch = ?1 AND n = ?2",
+                rusqlite::params![launch.0, applied],
+                |row| row.get(0),
+            ),
+            None => db.query_row(
+                "SELECT text FROM launches JOIN settings_texts ON digest = settings WHERE n = ?1",
+                [launch.0],
+                |row| row.get(0),
+            ),
+        };
+        Ok(text.optional()?)
+    }
+
     /// What `read` gives of the store at this path, which is opened for reading alone, or of the copy of it brought to
     /// the schema in `scratch` where it lacks migrations the program has.
     fn read_without_changing<T>(

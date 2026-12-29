@@ -107,7 +107,7 @@ pub(crate) struct Stop {
     ran: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
     /// Those of `ran` that were asked for and no look has listed yet: a cancel of one waits for it to be listed, and a
     /// cancel of any other finds it listed already, or never will.
-    awaited: Arc<Mutex<Vec<crate::host::EarlyRun>>>,
+    awaited: Arc<Mutex<BTreeMap<crate::host::EarlyRun, DispatchTime>>>,
     /// Cancellation requests and answers shared by all the cleanup paths of this check.
     cancellations: Arc<Mutex<CheckCancellations>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
@@ -141,6 +141,7 @@ pub(crate) struct Stop {
 #[derive(Default)]
 struct CheckCancellations {
     rerun_attempts: BTreeMap<u64, u64>,
+    dispatch_runners: BTreeMap<crate::host::EarlyRun, String>,
     listed_runs: BTreeMap<crate::host::EarlyRun, Vec<u64>>,
     requests: BTreeMap<(u64, u64), CheckCancellation>,
     look_failures: BTreeMap<crate::host::EarlyRun, String>,
@@ -158,6 +159,14 @@ struct CheckCancellation {
 /// an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history). Shared by the copies taken of it.
 #[derive(Clone, Debug)]
 pub(crate) struct Clock(Arc<Mutex<Ticking>>);
+
+/// The time of a dispatch that still needs to be listed. Only this process knows its monotonic start.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DispatchTime {
+    pub(crate) at: Option<work::Time>,
+    pub(crate) sent: Option<tokio::time::Instant>,
+    pub(crate) limit: Option<std::time::Duration>,
+}
 
 #[derive(Debug)]
 struct Ticking {
@@ -601,30 +610,53 @@ impl Stop {
 
     /// Notes a run just asked for ([`Stop::note_run`]), which no look has listed yet.
     pub(crate) fn note_asked(&self, workflow: &str, call: &str) {
+        self.note_dispatch(workflow, call, DispatchTime::default(), None);
+    }
+
+    pub(crate) fn note_dispatch(&self, workflow: &str, call: &str, time: DispatchTime, runner: Option<&str>) {
         self.note_run(workflow, call);
         let run = crate::host::EarlyRun {
             workflow: workflow.to_string(),
             call: call.to_string(),
         };
-        // default: as in [`Stop::note_run`].
-        let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
-        if !awaited.contains(&run) {
-            awaited.push(run);
+        if let Some(runner) = runner {
+            self.cancellations()
+                .dispatch_runners
+                .insert(run.clone(), runner.to_string());
         }
+        // default: a poisoned lock is taken as it is, since a dispatch time is inserted as one entry.
+        let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
+        awaited.entry(run).or_insert(time);
+    }
+
+    pub(crate) fn dispatch_runner(&self, run: &crate::host::EarlyRun) -> Option<String> {
+        self.cancellations().dispatch_runners.get(run).cloned()
     }
 
     /// A look has listed a run of the workflow by the value of its call.
     pub(crate) fn note_listed(&self, workflow: &str, call: &str) {
         // default: as in [`Stop::note_run`].
         let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
-        awaited.retain(|run| run.workflow != workflow || run.call != call);
+        awaited.retain(|run, _| run.workflow != workflow || run.call != call);
     }
 
     /// Whether the run was asked for and no look has listed it yet ([`Stop::note_asked`]).
     pub(crate) fn awaits_listing(&self, run: &crate::host::EarlyRun) -> bool {
+        self.unlisted_dispatch(run).is_some()
+    }
+
+    pub(crate) fn unlisted_dispatch(&self, run: &crate::host::EarlyRun) -> Option<DispatchTime> {
         // default: as in [`Stop::note_run`].
         let awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
-        awaited.contains(run)
+        awaited.get(run).copied()
+    }
+
+    pub(crate) fn restore_dispatch_limit(&self, run: &crate::host::EarlyRun, limit: std::time::Duration) {
+        // default: as in [`Stop::note_run`].
+        let mut awaited = self.awaited.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(dispatch) = awaited.get_mut(run) {
+            dispatch.limit.get_or_insert(limit);
+        }
     }
 
     /// Notes as this stop's the runs that `step`, a probe of it, noted.
@@ -636,8 +668,8 @@ impl Stop {
 
     /// Takes a probe's run along with whether GitHub still has to list it.
     pub(crate) fn take_run(&self, step: &Stop, run: &crate::host::EarlyRun) {
-        if step.awaits_listing(run) {
-            self.note_asked(&run.workflow, &run.call);
+        if let Some(time) = step.unlisted_dispatch(run) {
+            self.note_dispatch(&run.workflow, &run.call, time, step.dispatch_runner(run).as_deref());
         } else {
             self.note_run(&run.workflow, &run.call);
             self.note_listed(&run.workflow, &run.call);
@@ -666,7 +698,21 @@ impl Stop {
         self.check_round = Some((run, round));
         for entry in kept.check_ci_of(run) {
             match &entry.operation {
-                Dispatch { workflow, call } => self.note_asked(workflow, call),
+                Dispatch {
+                    workflow,
+                    call,
+                    discovery_ms,
+                    runner,
+                } => self.note_dispatch(
+                    workflow,
+                    call,
+                    DispatchTime {
+                        at: kept.time_of(entry.at),
+                        sent: None,
+                        limit: discovery_ms.map(std::time::Duration::from_millis),
+                    },
+                    runner.as_deref(),
+                ),
                 Listed { workflow, call, ids } => {
                     self.note_run(workflow, call);
                     self.note_listed(workflow, call);
@@ -723,6 +769,10 @@ impl Stop {
         let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
         ran.retain(|run| run.workflow != workflow || run.call != call);
         self.note_listed(workflow, call);
+        self.cancellations().dispatch_runners.remove(&crate::host::EarlyRun {
+            workflow: workflow.to_string(),
+            call: call.to_string(),
+        });
     }
 
     fn cancellations(&self) -> MutexGuard<'_, CheckCancellations> {
@@ -1376,6 +1426,8 @@ mod tests {
                     Dispatch {
                         workflow: workflow.into(),
                         call: "current".into(),
+                        discovery_ms: None,
+                        runner: None,
                     },
                 ),
                 250 => (
@@ -1393,6 +1445,8 @@ mod tests {
                     Dispatch {
                         workflow: workflow.into(),
                         call: "another".into(),
+                        discovery_ms: None,
+                        runner: None,
                     },
                 ),
             };
