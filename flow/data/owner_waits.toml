@@ -15,3 +15,12 @@ verifies_dispositions = true
 entry = """
 {reference}
 {item} waits on the owner. {why}"""
+
+woken = """
+{reference}
+{item} waits on the owner. {why}
+This wait is due again. {cause}"""
+overseer_wrote = "The overseer wrote to you."
+architect_wrote = "The architect of {source} wrote to you."
+item_wrote = "A line of {source} wrote to you."
+item_ended = "{source} ended."

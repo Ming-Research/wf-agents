@@ -1169,7 +1169,12 @@ fn the_talk_and_the_remarks_of_the_architect_are_hidden_from_agents_and_a_query_
     let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
     let all = tables(store::SCHEMA);
     let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
-    for name in ["item_talk", "remarks"] {
+    let said = ask(&querying, "SELECT item, version, change FROM wait_wakes LIMIT 1");
+    assert!(
+        said.starts_with("The query failed: ") && said.contains("is prohibited"),
+        "{said}"
+    );
+    for (name, column) in [("item_talk", "text"), ("remarks", "text"), ("wait_wakes", "change")] {
         let table = all
             .iter()
             .find(|t| t.name == name)
@@ -1182,7 +1187,7 @@ fn the_talk_and_the_remarks_of_the_architect_are_hidden_from_agents_and_a_query_
         );
         assert_eq!(rows(&described), Vec::<Value>::new(), "{described}");
         for sql in [
-            format!("SELECT text FROM {name}"),
+            format!("SELECT {column} FROM {name}"),
             format!("SELECT * FROM {name}"),
             format!("SELECT count(*) FROM {name}"),
         ] {

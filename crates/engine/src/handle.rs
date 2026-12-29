@@ -470,7 +470,8 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             spoken::addressed(flow, work, who, line, after, text, effects)?;
         }
         Event::Fyi { who, to, after, text } => spoken::fyi(flow, work, who, to, after, text, effects)?,
-        event @ (Event::Look
+        event @ (Event::WaitWake { .. }
+        | Event::Look
         | Event::Paused { .. }
         | Event::SlotHeld { .. }
         | Event::Followed { .. }
@@ -1067,6 +1068,10 @@ fn cancel(work: &mut Work, why: Option<String>) -> Result<(), Refused> {
 /// any other thing as decided by a flow that no longer decides the work ([`handle_ended`]).
 fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, event: Event) -> Result<(), Refused> {
     match event {
+        Event::WaitWake { mark, change } => {
+            let at = work.tick();
+            work::remark::keep_wake(work, work::remark::Wake { at, mark, change });
+        }
         Event::Look => {}
         Event::Paused {
             by,

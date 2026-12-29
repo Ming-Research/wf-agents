@@ -810,6 +810,7 @@ fn a_branch_is_the_work_whose_number_and_installations_tag_its_name_holds() {
     );
     for name in [
         "work-226-ffffffff",
+        "work-0226-0a1b2c3d",
         "work--0a1b2c3d",
         "work-x-0a1b2c3d",
         "work-2260a1b2c3d",

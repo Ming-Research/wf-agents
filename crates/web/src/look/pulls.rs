@@ -71,7 +71,7 @@ pub(super) fn view(driver: &Driver, said: &Said<'_>, from: &From, room: (usize, 
                 }
                 for pull in open {
                     let next = json!({ "pulls": 0, "after": pull.number });
-                    lines.push((pull_line(said, &own, pull), Some(next)));
+                    lines.push((pull_line(driver, said, &own, pull), Some(next)));
                 }
             }
         }
@@ -164,9 +164,9 @@ fn paged(said: &Said<'_>, lines: &[Line], (room, bound): (usize, usize)) -> Stri
 
 /// The line of an open pull request: its number, title and branch, how long the host has seen nothing happen to it,
 /// and the items that continue it, each marked where its work has ended.
-fn pull_line(said: &Said<'_>, own: &[Shown<'_>], pull: &OpenPull) -> String {
+fn pull_line(driver: &Driver, said: &Said<'_>, own: &[Shown<'_>], pull: &OpenPull) -> String {
     let items: Vec<String> = (own.iter())
-        .filter(|of| continues(of, pull.number))
+        .filter(|of| continues(of, pull.number) || works_branch(driver, pull, of.head().number))
         .map(|of| {
             let item = of.item();
             let named = said.named(item.number.0, &item.title, item.project.as_deref());
@@ -202,6 +202,14 @@ fn pull_line(said: &Said<'_>, own: &[Shown<'_>], pull: &OpenPull) -> String {
 fn continues(of: &Shown<'_>, number: u64) -> bool {
     let kept_as_own = of.pull().is_some_and(|pull| pull.number == number);
     kept_as_own || of.item().continues == Some(Continues::Pull(number))
+}
+
+pub(super) fn works_branch(driver: &Driver, pull: &OpenPull, work: store::WorkNumber) -> bool {
+    pull.own_main
+        && pull.branch_work == Some(work)
+        && driver
+            .work(work)
+            .is_some_and(|kept| driver::changes::placed(kept.flow, kept.work))
 }
 
 /// Whether the branch has an item: it is the branch of a work the driver holds, or an item of the project says it

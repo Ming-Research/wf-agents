@@ -115,6 +115,11 @@ pub trait Rounds: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// Open pull requests into main from this work's branch.
+    fn work_pulls(&self, _project: &str, _work: WorkNumber) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// The branches on the host of this project's repository but main and those the engine pushes a call's commit to
     /// for a while, each with the work it is the branch of, as the carrier that keeps the repository asks the host;
     /// none, as by default, where the host keeps no branches apart from the local repository; or why the host could not
@@ -1097,6 +1102,10 @@ pub struct Pull {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenPull {
     pub number: u64,
+    /// Whether the pull request goes from this repository into its configured main.
+    pub own_main: bool,
+    /// The work assigned this exact branch, when it goes into main.
+    pub branch_work: Option<WorkNumber>,
     pub title: String,
     pub url: String,
     /// The branch its head is on.
@@ -1306,6 +1315,11 @@ pub trait Views: Send + Sync {
     /// Whether the views `input` asks for read the host of the asking work's project: the loop then reads the host
     /// once, off the loop, and works the views out once it has.
     fn reads_host(&self, input: &str) -> bool;
+
+    /// Placed work whose current pull requests an item-only view asks for.
+    fn pull_items(&self, _driver: &driver::Driver, _project: &str, _input: &str) -> Vec<WorkNumber> {
+        Vec::new()
+    }
 
     /// The call's result: the views `input` asks for, worked out from `driver` at `now`, in the words of the tool's
     /// file, for the work that asks, `asking`, whose item is of the project `project`, none where it is of none, with

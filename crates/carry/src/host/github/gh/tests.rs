@@ -844,6 +844,15 @@ fn gh_with_open_pulls(dir: &std::path::Path, count: u64) -> Gh {
         std::fs::write(dir.join(format!("page{page}")), Value::Array(listed).to_string()).unwrap();
         cases += &format!("*pulls?state=open*page={page}) cat '{}/page{page}' ;;\n", dir.display());
     }
+    let branch_page = dir.join("branch");
+    std::fs::write(&branch_page, json!([open_pull(2)]).to_string()).unwrap();
+    cases.insert_str(
+        0,
+        &format!(
+            "*pulls?state=open*head=o:work-2-0a1b2c3d*base=release%2Fmain*) cat '{}' ;;\n",
+            branch_page.display()
+        ),
+    );
     let script = dir.join("gh");
     let text =
         format!("#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n'\ncase \"$*\" in\n{cases}*) printf '[]' ;;\nesac\n");
@@ -889,6 +898,8 @@ async fn as_many_open_pull_requests_as_the_most_are_all_read_and_one_more_is_ref
     assert_eq!(all.len(), OPEN_PULLS);
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_with_open_pulls(dir.path(), OPEN_PULLS as u64 + 1);
+    let branch = gh.open_branch_pulls("work-2-0a1b2c3d", "release/main").await.unwrap();
+    assert_eq!(branch.iter().map(|pull| pull.number).collect::<Vec<_>>(), [2]);
     let refused = gh.open_pulls().await.expect_err("one more than the most");
     assert!(
         refused.why.contains("more than 1000 open pull requests"),

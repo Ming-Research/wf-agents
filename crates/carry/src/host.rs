@@ -1135,6 +1135,10 @@ pub trait Host: Send + Sync + 'static {
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
 
+    fn open_branch_pulls(&self, _branch: &str) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send {
+        async { Ok(None) }
+    }
+
     /// The branches on the host but main and those the engine pushes a call's commit to for a while, each by its name
     /// with the whole name of the commit it is at, in the order of their names; none where the host keeps no branches
     /// apart from the local repository, as the local repository. An `Err` is why the host could not say, which says
@@ -1510,6 +1514,10 @@ impl<H: Host> Host for Arc<H> {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         (**self).open_pulls().await
+    }
+
+    async fn open_branch_pulls(&self, branch: &str) -> Result<Option<Vec<OpenPull>>, String> {
+        (**self).open_branch_pulls(branch).await
     }
 
     async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {

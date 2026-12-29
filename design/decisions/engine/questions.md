@@ -6,6 +6,10 @@ What the engine keeps of the questions put to the owner and of their answers, an
 An early handoff applies when the same question version begins to block work, with a new judgment when the version or the authority it rests on changes.
 - rejected: an agent proposed confirming a handoff only once its question blocks the work; the architect rejected it for the owner, because an already handed-over version would need another check at the merge gate.
 
+### decision a-marked-wait-keeps-its-trigger
+An awaited event and the queueing of its notice are recorded against the exact active mark, so a restart preserves both due waits and their causes.
+- rejected: an agent proposed matching the original messages and endings again when the question blocks; the architect rejected it for the owner, because it would need cross-work ordering and reads to recover which mark was active.
+
 ### decision an-answer-carries-its-reason
 An answer is given to agents as the option taken and, marked as why, the answerer's reason where one was given.
 - replaced: An answer giving only the option taken, its reason kept in the records alone, was on main; the architect changed it for the owner, because an agent could not tell why it was chosen.

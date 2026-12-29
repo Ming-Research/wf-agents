@@ -17,6 +17,10 @@ use crate::spoken::{NoOne, Telling, To};
 /// One thing that happened to a work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
+    WaitWake {
+        mark: work::remark::WaitMark,
+        change: work::remark::WakeChange,
+    },
     /// Nothing new is recorded: the work is looked at again. A new work, or a changed flow.
     Look,
     /// A person or the outside wrote a block. A person's write to a work that merged is refused

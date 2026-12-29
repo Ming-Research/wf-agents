@@ -762,7 +762,18 @@ impl<H: Host> Rounds for Acts<H> {
 
     // The acts keep one project's repository, whatever name the loop asks by.
     fn open_pulls(&self, _: &str) -> Pin<Box<dyn Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send + '_>> {
-        Box::pin(self.inner.host.open_pulls())
+        Box::pin(async move {
+            let pulls = self.inner.host.open_pulls().await?;
+            Ok(self.inner.assign_pull_branches(pulls))
+        })
+    }
+
+    fn work_pulls(&self, _: &str, work: WorkNumber) -> Pin<Box<dyn Future<Output = service::PullsSaid> + Send + '_>> {
+        Box::pin(async move {
+            let branch = git::branch_name(work, &self.inner.tag);
+            let pulls = self.inner.host.open_branch_pulls(&branch).await?;
+            Ok(self.inner.assign_pull_branches(pulls))
+        })
     }
 
     // The acts keep one project's repository, whatever name the loop asks by.
@@ -2742,6 +2753,18 @@ async fn looked_at(host: Arc<dyn service::Network>) -> Result<bool, String> {
     tokio::task::spawn_blocking(move || host.reached())
         .await
         .map_err(|e| e.to_string())
+}
+
+impl<H> Inner<H> {
+    fn assign_pull_branches(&self, pulls: Option<Vec<OpenPull>>) -> Option<Vec<OpenPull>> {
+        let mut pulls = pulls?;
+        for pull in &mut pulls {
+            if pull.own_main {
+                pull.branch_work = git::work_of(&pull.branch, &self.tag);
+            }
+        }
+        Some(pulls)
+    }
 }
 
 #[cfg(test)]

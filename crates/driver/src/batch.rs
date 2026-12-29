@@ -78,7 +78,7 @@ use work::{
 use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
 use crate::owner::{self, Ends};
-use crate::watched::{GivenWaits, WaitKey, current_waits};
+use crate::watched::{BatchWaits, GivenWaits, WaitKey, current_waits};
 use crate::{
     ADDED_UNDER, Dependency, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo, open_items,
 };
@@ -547,6 +547,8 @@ struct Copies {
     adds: usize,
     /// Each work an act reached, as the acts leave it.
     works: BTreeMap<WorkNumber, Held>,
+    /// The waiting marks changed by the acts so far.
+    marks: BatchWaits,
     /// Each item the adds make, in the order of the adds.
     added: Vec<New>,
     /// Each change of an item that changes it, in the order the acts made them.
@@ -850,12 +852,8 @@ impl Driver {
         copies.effects.extend(todos);
         let observation_acts = copies.observation_acts.clone();
         let observations_changed = !copies.observed.is_empty() || !copies.observations.is_empty();
-        let (told, from) = (copies.told.clone(), Awaits::Project(on.project.clone()));
         match self.keep_batch(now, (asking, call), (why, &by), copies)? {
             Keeping::Kept(todos) => {
-                for project in &told {
-                    self.awaited_came(project, &from);
-                }
                 batched.observations_changed = observations_changed;
                 Ok((batched, todos))
             }
@@ -1326,7 +1324,7 @@ fn waited_in_plan(planned: &BTreeMap<ItemNumber, Planned>, item: &Item) -> Vec<I
 
 /// Records an act and who did it on a copy of a work. Round admission and automatic session changes read the item
 /// after the batch is kept. A refusal can leave the copy part changed, so its caller discards it on refusal.
-fn on_copy(
+pub(crate) fn on_copy(
     held: &mut Held,
     policy: Option<&Policy>,
     now: Time,
@@ -2260,6 +2258,8 @@ impl OnCopies<'_> {
             }
         };
         let mut trial = held.clone();
+        let reopened = matches!(event, Event::Reopened { .. });
+        let remarks = trial.work.remarks.len();
         driver
             .move_for_reopen(&mut trial, &event, self.now)
             .map_err(BatchRefused::Failed)?;
@@ -2298,6 +2298,13 @@ impl OnCopies<'_> {
         let after = at_initial_limit(&trial);
         if let Some(limit) = limit {
             limit.happened(at, before, after_block, after);
+        }
+        if reopened && trial.standing == Standing::Going {
+            copies.marks.reopened(trial.item.number, &trial.work);
+        } else {
+            for remark in trial.work.remarks.after(remarks) {
+                copies.marks.remarked(trial.item.number, remark);
+            }
         }
         *held = trial;
         let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
@@ -2379,6 +2386,15 @@ impl OnCopies<'_> {
             ),
         };
         self.happened(at, item, event, acted, copies)?;
+        if end.is_some()
+            && let Some(ended_at) = self.held_of(copies, item).and_then(|held| held.ended_at)
+        {
+            copies.effects.extend(
+                self.driver
+                    .remember_awaited_end(self.now, item, ended_at, &copies.marks, &mut copies.works)
+                    .map_err(BatchRefused::Failed)?,
+            );
+        }
         copies.leaves.push(Leave::Ended(item, end));
         copies.touched.insert(item);
         copies.dependencies.insert(work);

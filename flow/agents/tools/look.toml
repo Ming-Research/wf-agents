@@ -297,6 +297,9 @@ branch = "the branch {name}"
 pull = "PR{number}"
 # The pull request and the files the work changed.
 pull_request = "Pull request: PR{number}, {url}."
+pull_current = "Current pull request: PR{number}{draft}, {url}."
+pull_previous = "Previously recorded pull request: PR{number}, {url}."
+pull_current_unknown = "Current pull request: unknown. {why}"
 no_pull = "Pull request: none."
 files = "Files changed: not known to this view, which does not read the work's repository."
 # The latest runs: `{run}`, `{cell}`, `{end}` as `run_open`, `run_finished` or `run_abandoned` says it, or

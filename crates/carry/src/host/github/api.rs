@@ -414,6 +414,17 @@ pub trait Api: Send + Sync + 'static {
     /// Every pull request open in the repository, whatever its branch, each page of GitHub's list read; it is an `Err`
     /// where the repository holds more than [`OPEN_PULLS`] of them, which a list cut short would hide.
     fn open_pulls(&self) -> impl Future<Output = Result<Vec<Pull>, Failed>> + Send;
+
+    fn open_branch_pulls(&self, branch: &str, base: &str) -> impl Future<Output = Result<Vec<Pull>, Failed>> + Send {
+        async move {
+            Ok(self
+                .pulls(branch)
+                .await?
+                .into_iter()
+                .filter(|pull| pull.state == State::Open && pull.base == base && !pull.from_fork)
+                .collect())
+        }
+    }
     /// The pull request of this number; none where the repository has none so numbered.
     fn pull(&self, number: u64) -> impl Future<Output = Result<Option<Pull>, Failed>> + Send;
 

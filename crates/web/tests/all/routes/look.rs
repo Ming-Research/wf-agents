@@ -1512,6 +1512,8 @@ fn the_tree_draws_an_item_several_wait_for_once_points_to_it_elsewhere_and_folds
 /// A pull request open on the host of the project, updated at `updated`.
 fn open_pull(number: u64, title: &str, branch: &str, draft: bool, updated: u64) -> OpenPull {
     OpenPull {
+        own_main: false,
+        branch_work: None,
         number,
         title: title.to_string(),
         url: format!("https://github.com/o/r/pull/{number}"),
@@ -1573,6 +1575,179 @@ fn the_view_of_the_host_gives_the_open_pull_requests_with_their_items_and_the_br
              - work-99-0a1b2c3d, at dddddddddddd"
         )
     );
+}
+
+#[test]
+fn a_new_open_pull_on_a_works_branch_is_shown_with_its_item_in_both_views() {
+    let dir = in_memory_dir();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut source = crate::routes::placing_flow();
+    source.files.insert(
+        "blocks/running.toml".to_string(),
+        include_str!("../../../../service/tests/trial/flow/blocks/running.toml").to_string(),
+    );
+    let placing = flow::compile(&source, &trial_has(&source)).unwrap();
+    let mut driver = driver_over_with(store, [placing]);
+    let trial = home(&mut driver, "trial");
+    let new = driver::NewItem {
+        title: "Write the greeting".to_string(),
+        level: Some("2".to_string()),
+        default_level: "2".to_string(),
+        project: "trial".to_string(),
+        flow: "placing".to_string(),
+        continues: Some(store::Continues::Pull(9)),
+        under: vec![trial],
+        ..driver::NewItem::default()
+    };
+    let (item, work, _, _) = driver.add(work::Time(START), new, &work::Actor::Owner).unwrap();
+    let branch = format!("work-{}-0a1b2c3d", work.0);
+    let now = START + 4 * S;
+    let mut replacement = open_pull(13, "Greet the user", &branch, true, now);
+    replacement.own_main = true;
+    replacement.branch_work = Some(work);
+    let lookalike = format!("work-0{}-0a1b2c3d", work.0);
+    let mut unrelated = open_pull(14, "A separate branch", &lookalike, false, now);
+    unrelated.own_main = true;
+    let mut second_current = open_pull(15, "Alternative greeting", &branch, false, now);
+    second_current.own_main = true;
+    second_current.branch_work = Some(work);
+    let branch_read = HostRead {
+        project: "trial".to_string(),
+        pulls: Ok(Some(vec![second_current.clone(), replacement.clone()])),
+        branches: Ok(None),
+    };
+    let retargeted = open_pull(12, "Greet users of the maintenance branch", &branch, false, now);
+    let explicit = open_pull(9, "An explicitly continued change", "greet", false, now);
+    let ineligible = open_pull(
+        16,
+        "An unrelated request on a branch of the same name",
+        &branch,
+        false,
+        now,
+    );
+    let host = HostRead {
+        project: "trial".to_string(),
+        pulls: Ok(Some(vec![
+            second_current,
+            replacement,
+            unrelated,
+            retargeted,
+            explicit,
+            ineligible,
+        ])),
+        branches: Ok(Some(vec![host_branch(&branch, 'a', Some(work))])),
+    };
+    let looking = looking(|_| {});
+    let pulls_query = r#"[{"pulls": 0}]"#;
+    let unplaced = look_hosted(&driver, &looking, START, &host, pulls_query);
+    let replacement_line = |view: &str| {
+        view.lines()
+            .find(|line| line.starts_with("- PR13 "))
+            .expect("PR13 is listed")
+            .to_string()
+    };
+    assert!(
+        replacement_line(&unplaced).ends_with("no item continues it"),
+        "{unplaced}"
+    );
+    let query = format!(r#"[{{"item": {}, "part": "pull"}}]"#, item.0);
+    assert!(looking.pull_items(&driver, "trial", &query).is_empty());
+
+    let todos = crate::routes::open_work(&mut driver, work::Time(START + S), work);
+    let start = todos
+        .into_iter()
+        .find_map(|todo| match todo.effect {
+            engine::Effect::Round { run, cell, .. } if todo.work == work && cell.0 == "place" => Some(run),
+            _ => None,
+        })
+        .expect("placing the work was scheduled");
+    happened(
+        &mut driver,
+        START + 2 * S,
+        work,
+        engine::Event::Returned {
+            run: start,
+            came: engine::Came::hands_in(vec![engine::Handed {
+                block: decide::BlockId("place".to_string()),
+                content: branch.clone(),
+                matters: true,
+                value: None,
+            }]),
+            spent: engine::Spent::NOTHING,
+        },
+    );
+    let placed = driver.work(work).unwrap();
+    assert!(driver::changes::placed(placed.flow, placed.work));
+    happened(
+        &mut driver,
+        START + 3 * S,
+        work,
+        engine::Event::Pulled {
+            number: 12,
+            url: "https://github.com/o/r/pull/12".to_string(),
+        },
+    );
+    driver
+        .change(
+            work::Time(now),
+            Some("Wait for the benchmark."),
+            &work::Actor::Owner,
+            vec![(
+                item,
+                driver::Asked::Item(store::ItemChange::Hold(Some("Wait for the benchmark.".to_string()))),
+            )],
+        )
+        .unwrap();
+    let pull = look_hosted(&driver, &looking, now, &host, pulls_query);
+    assert_eq!(looking.pull_items(&driver, "trial", &query), [work]);
+    assert!(looking.pull_items(&driver, "other", &query).is_empty());
+    let now_query = format!(r#"[{{"item": {}, "part": "now"}}]"#, item.0);
+    assert!(looking.pull_items(&driver, "trial", &now_query).is_empty());
+    let missing = r#"[{"item": 999, "part": "pull"}]"#;
+    assert!(looking.pull_items(&driver, "trial", missing).is_empty());
+    let details = look_hosted(&driver, &looking, now, &branch_read, &query);
+    let combined_query = format!(r#"[{{"item": {}, "part": "pull"}}, {{"pulls": 0}}]"#, item.0);
+    let combined = look_hosted(&driver, &looking, now, &host, &combined_query);
+    assert!(combined.starts_with(&details), "{combined}");
+    for number in [9, 12, 13, 15] {
+        let line = pull
+            .lines()
+            .find(|line| line.starts_with(&format!("- PR{number} ")))
+            .unwrap();
+        assert!(
+            line.ends_with(&format!("continued by {item} \"Write the greeting\"")),
+            "{pull}"
+        );
+    }
+    for number in [14, 16] {
+        let line = pull
+            .lines()
+            .find(|line| line.starts_with(&format!("- PR{number} ")))
+            .unwrap();
+        assert!(line.ends_with("no item continues it"), "{pull}");
+    }
+    let current: Vec<_> = details
+        .lines()
+        .filter_map(|line| line.strip_prefix("Current pull request: "))
+        .map(|line| line.split_once(',').unwrap().0)
+        .collect();
+    assert_eq!(current, ["PR13 (draft)", "PR15"], "{details}");
+    assert!(details.contains("Previously recorded pull request: PR12"), "{details}");
+    let unavailable = HostRead {
+        project: "trial".to_string(),
+        pulls: Err("the host did not answer".to_string()),
+        branches: Ok(None),
+    };
+    let unknown = look_hosted(&driver, &looking, now, &unavailable, &query);
+    assert!(
+        unknown.contains("Current pull request: unknown. the host did not answer"),
+        "{unknown}"
+    );
+    assert!(unknown.contains("Previously recorded pull request: PR12"), "{unknown}");
+    let kept = driver.work(work).unwrap();
+    assert_eq!(kept.item.hold.as_deref(), Some("Wait for the benchmark."));
+    assert_eq!(kept.item.continues, Some(store::Continues::Pull(9)));
+    assert_eq!(kept.work.pulls.last().unwrap().number, 12);
 }
 
 // What the host could not say is said with why, never as none: the open pull requests not known, and then every

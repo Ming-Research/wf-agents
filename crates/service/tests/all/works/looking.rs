@@ -34,6 +34,8 @@ fn script_asking(request: &str) -> Script {
 /// the loop read it for the call.
 type Call = (WorkNumber, Option<String>, Time, String, Option<HostRead>);
 
+const ITEM_PULL: &str = r#"{"item": 2, "part": "pull"}"#;
+
 /// Views that say what each call asked of them, and keep it; a request that names `pulls` reads the host.
 #[derive(Default)]
 struct Asked {
@@ -43,6 +45,14 @@ struct Asked {
 impl service::Views for Asked {
     fn reads_host(&self, input: &str) -> bool {
         input.contains("pulls")
+    }
+
+    fn pull_items(&self, _: &driver::Driver, _: &str, input: &str) -> Vec<WorkNumber> {
+        if input == ITEM_PULL {
+            vec![WorkNumber(2)]
+        } else {
+            Vec::new()
+        }
     }
 
     fn look(
@@ -156,6 +166,16 @@ impl Rounds for Hosting {
         Box::pin(async move { said })
     }
 
+    fn work_pulls(&self, project: &str, work: WorkNumber) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
+        self.host
+            .asked
+            .lock()
+            .expect("the reads")
+            .push(("work_pulls", format!("{project}/{work}")));
+        let said = self.host.pulls.clone();
+        Box::pin(std::future::ready(said))
+    }
+
     fn branches(&self, project: &str) -> Pin<Box<dyn Future<Output = BranchesSaid> + Send + '_>> {
         self.host
             .asked
@@ -267,8 +287,10 @@ async fn a_cells_call_of_look_is_answered_by_the_loop_through_the_views_for_the_
 // of another project, or where the views are worked out before the host was read.
 #[tokio::test(start_paused = true)]
 async fn a_call_of_look_whose_views_read_the_host_reads_it_once_for_the_asking_project_and_gives_it_to_the_views() {
-    let request = r#"[{"pulls": 0}, {"pulls": 0}]"#;
+    let request = r#"[{"pulls": 0}, {"item": 2, "part": "pull"}]"#;
     let pulls: PullsSaid = Ok(Some(vec![OpenPull {
+        own_main: false,
+        branch_work: None,
         number: 12,
         title: "Greet the user".to_string(),
         url: "https://host.example/pull/12".to_string(),
@@ -315,6 +337,40 @@ async fn a_call_of_look_whose_views_read_the_host_reads_it_once_for_the_asking_p
         branches,
     };
     assert_eq!(calls[0].4, Some(read));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_item_pull_view_reads_only_the_works_branch() {
+    let request = ITEM_PULL;
+    let views = Arc::new(Asked::default());
+    let host = Arc::new(HostAsked::new(Ok(Some(Vec::new())), Ok(None)));
+    let forks = Forks {
+        views: Some(views.clone()),
+        host: Some(host.clone()),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    trial
+        .until(work, |_| !views.calls.lock().expect("the calls").is_empty())
+        .await;
+    let project = trial
+        .service
+        .driver()
+        .work(work)
+        .unwrap()
+        .item
+        .project
+        .as_deref()
+        .unwrap();
+    assert_eq!(host.asked(), [("work_pulls", format!("{project}/{}", WorkNumber(2)))]);
+    let calls = views.calls.lock().expect("the calls");
+    let read = calls[0].4.as_ref().expect("the view receives the branch read");
+    assert_eq!(read.pulls, Ok(Some(Vec::new())));
+    assert_eq!(read.branches, Ok(None));
 }
 
 /// What a trial whose store keeps no result of `look`, as its file says, shows of a call of `look` made by this request

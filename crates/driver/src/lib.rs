@@ -370,7 +370,17 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
             ]),
         ),
         (ANSWERING, keys(&ANSWERING_WORDS)),
-        (entries::OWNER_WAITS, keys(&["entry"])),
+        (
+            entries::OWNER_WAITS,
+            keys(&[
+                "entry",
+                "woken",
+                "overseer_wrote",
+                "architect_wrote",
+                "item_wrote",
+                "item_ended",
+            ]),
+        ),
         (SESSION, keys(&SESSION_WORDS)),
         (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
         (HANDED_IN, keys(&[TEXT])),
@@ -1375,6 +1385,8 @@ struct Brief {
     passed: Vec<Arc<flow::Outline>>,
     /// How the work stands. Worked out again each time the work grows.
     standing: Standing,
+    /// The place of the current ending, stable while the work stays ended.
+    ended_at: Option<Seq>,
     /// Whether no cell of the work will write what it waits for, as the walk decides ([`Decision::Stalled`]): worked
     /// out with how it stands, and read by what the architect of its project watches ([`watched`]).
     stalled: bool,
@@ -3266,6 +3278,7 @@ impl Driver {
         let mut items: Vec<(ItemNumber, ItemChange)> = Vec::new();
         let mut works: BTreeMap<WorkNumber, Held> = BTreeMap::new();
         let mut effects: Vec<Todo> = Vec::new();
+        let mut marks = watched::BatchWaits::default();
         // The works to look at again once the changes are kept, as nothing else that follows them steps them.
         let mut looked: BTreeSet<WorkNumber> = BTreeSet::new();
         for ((item, asked), changes) in asked.into_iter().zip(&changed) {
@@ -3308,12 +3321,13 @@ impl Driver {
                 _ => (self.room(Some(work), true, now), self.gate_of(work)),
             };
             let held = works.entry(work).or_insert_with(|| self.works[&work].clone());
+            let was_ended = matches!(held.standing, Standing::Ended(_));
             self.move_for_reopen(held, &event, now)?;
             let brief = &held.brief;
-            let (number, item, policy) = (work, &brief.item, self.policy.as_ref());
+            let (number, work_item, policy) = (work, &brief.item, self.policy.as_ref());
             let (tally, on, passed) = (&mut held.tally, &brief.on, &brief.passed);
             let mut then = |flow: &Compiled, work: &Work| {
-                follows(flow, work, (&mut *tally, on, passed), number, item, policy, None)
+                follows(flow, work, (&mut *tally, on, passed), number, work_item, policy, None)
             };
             let before = held.work.tick();
             let done = handle_then(
@@ -3335,6 +3349,12 @@ impl Driver {
             held.update(policy)
                 .map_err(|refused| Failed::refused(&held.flow, refused))?;
             effects.extend(done.into_iter().map(|effect| held.todo(effect)));
+            if was_ended && held.standing == Standing::Going {
+                marks.reopened(held.item.number, &held.work);
+            }
+            if !was_ended && let Some(at) = held.ended_at {
+                effects.extend(self.remember_awaited_end(now, item, at, &marks, &mut works)?);
+            }
         }
         if items.is_empty() && works.is_empty() {
             return Ok((changed, Vec::new(), crowded));
@@ -9928,6 +9948,7 @@ impl Held {
                 on,
                 passed,
                 standing: Standing::Going,
+                ended_at: None,
                 stalled: false,
                 limited: None,
                 gathered: None,
@@ -10179,11 +10200,17 @@ impl Held {
             .end()
             .is_none()
             .then(|| decide(&self.flow.flow, &self.work.records));
+        let stood = self.standing.clone();
         (self.standing, self.stalled, self.limited, self.gathered) = match (self.on.end(), &decision) {
             (Some(end), _) => (Standing::Ended(end), false, None, None),
             (None, Some(decision)) => standing_by(&self.flow, &self.work, decision),
             // default: a work that has not ended is decided above.
             (None, None) => (Standing::Going, false, None, None),
+        };
+        self.ended_at = match self.standing {
+            Standing::Ended(_) if stood == self.standing && self.ended_at.is_some() => self.ended_at,
+            Standing::Ended(end) => decide::ended_at(end, &self.work.records),
+            _ => None,
         };
         self.tally_up(policy, forks)?;
         // A round whose cell the version the work was on as it began cannot place is no history the engine can read: the

@@ -389,6 +389,7 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
 fn event_name(event: &Event) -> &'static str {
     match event {
         Event::Look => "Look",
+        Event::WaitWake { .. } => "WaitWake",
         Event::Wrote { .. } => "Wrote",
         Event::WroteForRound { .. } => "WroteForRound",
         Event::AdoptedMain { .. } => "AdoptedMain",
@@ -4293,30 +4294,49 @@ impl Service {
     fn views(&self, now: Time, asking: (WorkNumber, Option<&str>), call: HaltId, input: &str) -> Option<Event> {
         // default: the caller names the tool only where the carriers have what works out its views.
         let views = self.carriers.views.as_ref()?;
-        if let (true, Some(project)) = (views.reads_host(input), asking.1) {
-            let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
-            let (work, project, input) = (asking.0, project.to_string(), input.to_string());
-            tokio::spawn(async move {
-                let (for_pulls, for_branches) = (acts.clone(), acts);
-                let (of_pulls, of_branches) = (project.clone(), project.clone());
-                let pulls = tokio::spawn(async move { for_pulls.open_pulls(&of_pulls).await });
-                let branches = tokio::spawn(async move { for_branches.branches(&of_branches).await });
-                let pulls = (pulls.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
-                let branches = (branches.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
-                let read = HostRead {
-                    project,
-                    pulls,
-                    branches,
-                };
-                // default: the send fails only where the loop has ended, and then no round waits for the call.
-                let _ = to.send(Message::HostRead {
-                    work,
-                    call,
-                    input,
-                    read,
+        let list = views.reads_host(input);
+        if let Some(project) = asking.1 {
+            let items = if list {
+                Vec::new()
+            } else {
+                views.pull_items(&self.driver, project, input)
+            };
+            if list || !items.is_empty() {
+                let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
+                let (work, project, input) = (asking.0, project.to_string(), input.to_string());
+                tokio::spawn(async move {
+                    let (for_pulls, for_branches) = (acts.clone(), acts);
+                    let (of_pulls, of_branches) = (project.clone(), project.clone());
+                    let pulls = tokio::spawn(async move {
+                        match items.as_slice() {
+                            [work] => for_pulls.work_pulls(&of_pulls, *work).await,
+                            _ => for_pulls.open_pulls(&of_pulls).await,
+                        }
+                    });
+                    let branches = tokio::spawn(async move {
+                        if list {
+                            for_branches.branches(&of_branches).await
+                        } else {
+                            Ok(None)
+                        }
+                    });
+                    let pulls = (pulls.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
+                    let branches = (branches.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
+                    let read = HostRead {
+                        project,
+                        pulls,
+                        branches,
+                    };
+                    // default: the send fails only where the loop has ended, and then no round waits for the call.
+                    let _ = to.send(Message::HostRead {
+                        work,
+                        call,
+                        input,
+                        read,
+                    });
                 });
-            });
-            return None;
+                return None;
+            }
         }
         let (result, waits) = views.look_call(&self.driver, now, asking, call, input, None);
         Some(Event::tool_result(call, result, waits, false))

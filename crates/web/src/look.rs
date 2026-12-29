@@ -165,8 +165,8 @@ enum View {
 }
 
 impl service::Views for Looking {
-    // Only `pulls` reads the host. A request that cannot be read reads nothing, and says why at once; a view past the
-    // most views of a request is not run, and reads nothing either.
+    // A `pulls` view asks for the project's host snapshot. Item queries that show the current pull request select
+    // their branches in `pull_items`. A view past the request limit is not run.
     fn reads_host(&self, input: &str) -> bool {
         match serde_json::from_str::<Value>(input) {
             Ok(Value::Array(views)) => (views.iter().take(self.bounds.views)).any(|view| view.get("pulls").is_some()),
@@ -174,6 +174,39 @@ impl service::Views for Looking {
             // default: a request that is no list of views is answered at once with why, and reads nothing.
             _ => false,
         }
+    }
+
+    fn pull_items(&self, driver: &Driver, project: &str, input: &str) -> Vec<WorkNumber> {
+        let views = match serde_json::from_str::<Value>(input) {
+            Ok(Value::Array(views)) => views,
+            Ok(view @ Value::Object(_)) => vec![view],
+            // default: the view parser gives the error without asking the host.
+            _ => return Vec::new(),
+        };
+        let said = Said {
+            tool: &self.tool,
+            bounds: &self.bounds,
+            now: Time(0),
+            project: Some(project),
+            host: None,
+            automatic: false,
+            shared: OnceCell::new(),
+        };
+        let works: std::collections::BTreeSet<_> = views
+            .iter()
+            .take(self.bounds.views)
+            // default: invalid views will get their refusal from the view parser without a host read.
+            .filter_map(|view| match read(&said, view).ok()? {
+                View::Item { item, part } if part.as_ref().is_none_or(|part| part.name == "pull") => {
+                    let work = driver.work_of_item(ItemNumber(item))?;
+                    let kept = driver.work(work)?;
+                    (said.own(kept.item.project.as_deref()) && driver::changes::placed(kept.flow, kept.work))
+                        .then_some(work)
+                }
+                _ => None,
+            })
+            .collect();
+        works.into_iter().collect()
     }
 
     fn look(

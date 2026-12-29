@@ -45,13 +45,99 @@ fn one_of_each() -> Watched {
         owner_waits: BTreeMap::new(),
         stood: BTreeSet::new(),
         awaiting: BTreeMap::new(),
-        come: BTreeSet::new(),
+        come: BTreeMap::new(),
         questions: [question(5, "scope", 6, false)].into(),
         observed: [(item(6), 1)].into(),
         cancelled_elsewhere: [(item(7), item(70))].into(),
         on_hold: true,
         review: Some(review(0, 1)),
     }
+}
+
+// Reopening restores only current unanswered marks. History must not become a batch candidate.
+#[test]
+fn reopening_restores_only_active_marks_on_current_unanswered_questions() {
+    use work::remark::{Remark, Reservation, keep};
+
+    let mut work = Work::default();
+    for (name, at) in [
+        ("answered", 1),
+        ("reasked", 2),
+        ("reserved", 3),
+        ("active", 4),
+        ("reasked", 10),
+    ] {
+        work.records.push_questions(decide::Questioned {
+            name: name.to_string(),
+            cell: "write".into(),
+            run: RunId(1),
+            engine: false,
+            waits: true,
+            withdrawn: false,
+            at: Seq(at),
+        });
+    }
+    for (name, version, at) in [
+        ("answered", 1, 5),
+        ("reasked", 2, 6),
+        ("reserved", 3, 7),
+        ("active", 4, 8),
+    ] {
+        keep(
+            &mut work,
+            Remark {
+                at: Seq(at),
+                question: name.to_string(),
+                version: Seq(version),
+                text: "Await the item.".to_string(),
+                reservation: None,
+                awaits: Some(Awaits::Item(12)),
+            },
+        );
+    }
+    keep(
+        &mut work,
+        Remark {
+            at: Seq(9),
+            question: "reserved".to_string(),
+            version: Seq(3),
+            text: "The owner decides.".to_string(),
+            reservation: Some(Reservation::OwnerDecision),
+            awaits: None,
+        },
+    );
+    work.records.push_answers(decide::Answered {
+        question: "answered".to_string(),
+        version: Seq(1),
+        option: 1,
+        why: None,
+        at: Seq(11),
+    });
+
+    let read = |work: &Work| {
+        let before = decide::entries_read();
+        let mut waits = BatchWaits::default();
+        waits.reopened(item(1), work);
+        let reads = decide::entries_read() - before;
+        assert_eq!(waits.0, [((item(1), Seq(4)), Some((Seq(8), Awaits::Item(12))))].into(),);
+        reads
+    };
+    read(&work); // Build the question index before counting reads of either history.
+    let before = read(&work);
+    for at in 12..76 {
+        keep(
+            &mut work,
+            Remark {
+                at: Seq(at),
+                question: "answered".to_string(),
+                version: Seq(1),
+                text: "An older question's remark.".to_string(),
+                reservation: None,
+                awaits: None,
+            },
+        );
+    }
+    assert_eq!(read(&work), before, "extra history adds no reads on reopen");
 }
 
 /// The review of the holds that began `passed` reviews of four hours after the time `from`.

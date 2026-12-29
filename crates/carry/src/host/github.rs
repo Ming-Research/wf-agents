@@ -304,6 +304,22 @@ pub struct GitHub<A> {
 }
 
 impl<A: Api> GitHub<A> {
+    fn open_pull_views(&self, pulls: Vec<Pull>) -> Vec<service::OpenPull> {
+        pulls
+            .into_iter()
+            .map(|pull| service::OpenPull {
+                number: pull.number,
+                title: pull.title,
+                url: pull.url,
+                branch: pull.branch,
+                draft: pull.draft,
+                updated: pull.updated,
+                own_main: !pull.from_fork && pull.base == self.project.main,
+                branch_work: None,
+            })
+            .collect()
+    }
+
     /// Fetches main from GitHub and moves the local main on to it ([`git::follow_main`]), keeping what that could not do
     /// for [`Host::checkout_left`]; gives main's head and what the move came to. Why where main could not be fetched.
     async fn read_main(&self) -> Result<(String, Result<git::Followed, String>), String> {
@@ -1340,19 +1356,15 @@ impl<A: Api> Host for GitHub<A> {
     }
 
     async fn open_pulls(&self) -> Result<Option<Vec<service::OpenPull>>, String> {
-        let open = self.api.open_pulls().await?;
-        Ok(Some(
-            open.into_iter()
-                .map(|pull| service::OpenPull {
-                    number: pull.number,
-                    title: pull.title,
-                    url: pull.url,
-                    branch: pull.branch,
-                    draft: pull.draft,
-                    updated: pull.updated,
-                })
-                .collect(),
-        ))
+        Ok(Some(self.open_pull_views(self.api.open_pulls().await?)))
+    }
+
+    async fn open_branch_pulls(&self, branch: &str) -> Result<Option<Vec<service::OpenPull>>, String> {
+        let mut pulls = self.api.open_branch_pulls(branch, &self.project.main).await?;
+        pulls.retain(|pull| {
+            pull.state == State::Open && pull.branch == branch && !pull.from_fork && pull.base == self.project.main
+        });
+        Ok(Some(self.open_pull_views(pulls)))
     }
 
     /// Lists GitHub branches, excluding main and the trial branches of `run_tests` ([`trial_branch`]).

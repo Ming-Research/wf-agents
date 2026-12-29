@@ -2162,6 +2162,37 @@ fn read(db: &Connection, work: WorkNumber, part: Part, source: Option<&TextsAt>)
             },
         );
     }
+    for (at, item, version, remark, change) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, item, version, remark, change FROM wait_wakes WHERE work = ?1 ORDER BY at",
+            End::at("wait_wakes"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        },
+    )? {
+        work::remark::keep_wake(
+            &mut out,
+            work::remark::Wake {
+                at: Seq(at),
+                mark: work::remark::WaitMark {
+                    item,
+                    version: Seq(version),
+                    remark: Seq(remark),
+                },
+                change: parse("wait_wakes", &change)?,
+            },
+        );
+    }
     // In the order they were kept, which their numbers keep.
     let observed = rows(
         db,
@@ -2366,6 +2397,7 @@ pub(crate) fn save(
     let short_of_time = after("short_of_time", &held.short_of_time, &given.short_of_time, |s| s.at)?;
     let on_flow = after("on_flow", &held.flows, &given.flows, |f| f.at)?;
     let kept_time = after("kept_time", &held.kept_time, &given.kept_time, |k| k.at)?;
+    let wait_wakes = after("wait_wakes", &held.wait_wakes, &given.wait_wakes, |r| r.at)?;
     let remarks = after("remarks", &held.remarks, &given.remarks, |r| r.at)?;
     let talked = after("item_talk", &held.talked, &given.talked, |t| t.at)?;
     let item_answers = after("item_talk_answers", &held.item_answers, &given.item_answers, |answer| {
@@ -2557,6 +2589,20 @@ pub(crate) fn save(
             db,
             "INSERT INTO answers (work, at, question, version, option, why) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![w, a.at.0, a.question, a.version.0, a.option, a.why],
+        )?;
+    }
+    for wake in wait_wakes {
+        execute(
+            db,
+            "INSERT INTO wait_wakes (work, at, item, version, remark, change) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                w,
+                wake.at.0,
+                wake.mark.item,
+                wake.mark.version.0,
+                wake.mark.remark.0,
+                json("wait_wakes", &wake.change)?
+            ],
         )?;
     }
     for r in remarks {

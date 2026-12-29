@@ -52,7 +52,10 @@ fn rebuilt(work: &Work) -> Work {
         item_withdrawals: work.item_withdrawals.clone(),
         talk_questions: work.talk_questions.clone(),
         remarks: work.remarks.clone(),
+        wait_wakes: work.wait_wakes.clone(),
+        pending_wakes: work.pending_wakes.clone(),
         remark_reservations: work.remark_reservations.clone(),
+        remark_marks: work.remark_marks.clone(),
         acted: work.acted.clone(),
     }
 }

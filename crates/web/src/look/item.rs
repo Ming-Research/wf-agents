@@ -318,7 +318,7 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, befo
         dependencies(driver, said, &page),
         questions(said, kept, &page, own),
         course,
-        pull(said, &page),
+        pull(driver, said, kept, &page),
         runs(said, &page),
     ]);
     parts
@@ -886,16 +886,58 @@ pub(super) fn changed(said: &Said<'_>, what: &ItemChanged) -> String {
 }
 
 /// Its pull request, and the files its work changed, which this view does not read.
-fn pull(said: &Said<'_>, page: &WorkPage) -> Part {
-    let pull = match &page.summary.pull {
-        Some(pull) => said.text(
-            "pull_request",
-            &[("number", &pull.number.to_string()), ("url", &pull.url)],
-        ),
-        None => said.text("no_pull", &[]),
-    };
+fn pull(driver: &Driver, said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
+    let saved = page.summary.pull.as_ref();
+    let say_pull = |key, number: u64, url: &str| said.text(key, &[("number", &number.to_string()), ("url", url)]);
+    let mut lines = Vec::new();
+    if let Some(host) = said
+        .host
+        .filter(|host| kept.item.project.as_deref() == Some(host.project.as_str()))
+        && driver::changes::placed(kept.flow, kept.work)
+    {
+        match &host.pulls {
+            Ok(Some(pulls)) => {
+                let mut open: Vec<_> = pulls
+                    .iter()
+                    .filter(|pull| super::pulls::works_branch(driver, pull, kept.head.number))
+                    .collect();
+                open.sort_by_key(|pull| pull.number);
+                lines.extend(open.iter().map(|pull| {
+                    let draft = if pull.draft {
+                        said.text("pull_draft", &[])
+                    } else {
+                        String::new()
+                    };
+                    said.text(
+                        "pull_current",
+                        &[
+                            ("number", &pull.number.to_string()),
+                            ("url", &pull.url),
+                            ("draft", &draft),
+                        ],
+                    )
+                }));
+                if let Some(saved) = saved.filter(|saved| open.iter().all(|pull| pull.number != saved.number)) {
+                    lines.push(say_pull("pull_previous", saved.number, &saved.url));
+                }
+            }
+            Err(why) => {
+                lines.push(said.text("pull_current_unknown", &[("why", why)]));
+                if let Some(saved) = saved {
+                    lines.push(say_pull("pull_previous", saved.number, &saved.url));
+                }
+            }
+            Ok(None) => {}
+        }
+    }
+    if lines.is_empty() {
+        lines.push(match saved {
+            Some(pull) => say_pull("pull_request", pull.number, &pull.url),
+            None => said.text("no_pull", &[]),
+        });
+    }
     let files = said.text("files", &[]);
-    Part::whole("pull", format!("{pull}\n{files}\n"), Vec::new())
+    Part::whole("pull", format!("{}\n{files}\n", lines.join("\n")), Vec::new())
 }
 
 /// Its runs, the earliest first, each with its cell, how it ended, the first line of why its last round failed, how

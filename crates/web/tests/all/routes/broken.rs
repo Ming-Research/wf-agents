@@ -987,6 +987,8 @@ impl Rounds for Hosting {
     ) -> Pin<Box<dyn Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send + '_>> {
         let said = match project {
             "trial" => Ok(Some(vec![OpenPull {
+                own_main: false,
+                branch_work: None,
                 number: 12,
                 title: "Greet the user".to_string(),
                 url: "https://github.com/o/r/pull/12".to_string(),

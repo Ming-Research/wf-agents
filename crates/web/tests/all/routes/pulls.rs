@@ -17,6 +17,8 @@ type Said = Result<Option<Vec<OpenPull>>, String>;
 
 fn open(number: u64, title: &str, draft: bool) -> OpenPull {
     OpenPull {
+        own_main: false,
+        branch_work: None,
         number,
         title: title.to_string(),
         url: format!("https://github.com/o/r/pull/{number}"),

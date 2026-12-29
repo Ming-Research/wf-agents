@@ -145,6 +145,8 @@ impl Rounds for Scripted {
         let open = (self.inner.script.pulls.iter())
             .filter(|pull| pull.project == project)
             .map(|pull| OpenPull {
+                own_main: false,
+                branch_work: None,
                 number: pull.number,
                 title: pull.title.clone(),
                 url: format!("https://host.example/pull/{}", pull.number),

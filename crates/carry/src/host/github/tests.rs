@@ -1600,6 +1600,8 @@ async fn the_open_pull_requests_are_the_open_ones_and_a_list_github_refuses_is_s
     assert_eq!(
         hub.host.open_pulls().await,
         Ok(Some(vec![service::OpenPull {
+            own_main: true,
+            branch_work: None,
             number: 1,
             title: "Greet the user".to_string(),
             url: "https://github.example/pull/1".to_string(),
@@ -1608,7 +1610,50 @@ async fn the_open_pull_requests_are_the_open_ones_and_a_list_github_refuses_is_s
             updated: kept[0].updated,
         }]))
     );
-    hub.github().close(1);
+    let fork = Pull {
+        from_fork: true,
+        ..kept[0].clone()
+    };
+    let other_base = Pull {
+        base: "release".to_string(),
+        ..kept[0].clone()
+    };
+    for view in hub.host.open_pull_views(vec![fork, other_base]) {
+        assert!(!view.own_main);
+    }
+    let branch = &kept[0].branch;
+    let similar = branch.replacen("work-1-", "work-01-", 1);
+    let base = &hub.repo.project.main;
+    let expected = kept[0].number;
+    let other = hub.github().pull_of(&similar, base, State::Open, false);
+    let acts = crate::acts::Acts::new(
+        hub.host.clone(),
+        hub.repo.project.clone(),
+        hub.repo.data.clone(),
+        crate::git::tests::TAG.to_string(),
+        crate::acts::words(),
+    );
+    let pulls = service::Rounds::open_pulls(&acts, "trial").await.unwrap().unwrap();
+    for (number, owner) in [(expected, Some(WORK)), (other, None)] {
+        assert_eq!(
+            pulls.iter().find(|pull| pull.number == number).unwrap().branch_work,
+            owner
+        );
+    }
+    let scoped = service::Rounds::work_pulls(&acts, "trial", WORK)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        scoped
+            .iter()
+            .map(|pull| (pull.number, pull.branch_work))
+            .collect::<Vec<_>>(),
+        [(expected, Some(WORK))]
+    );
+    for number in [expected, other] {
+        hub.github().close(number);
+    }
     assert_eq!(hub.host.open_pulls().await, Ok(Some(Vec::new())));
     hub.github().refuse_listing("HTTP 403: API rate limit exceeded");
     let refused = hub.host.open_pulls().await.expect_err("GitHub refuses the list");

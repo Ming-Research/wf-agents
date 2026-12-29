@@ -427,6 +427,8 @@ impl Rounds for Hosted {
         let title = project.to_string();
         Box::pin(async move {
             Ok(Some(vec![OpenPull {
+                own_main: false,
+                branch_work: None,
                 number: 7,
                 title,
                 url: "https://host.example/pull/7".to_string(),

@@ -50,6 +50,42 @@ impl Awaits {
     }
 }
 
+/// The exact mark on an unanswered question in a project's work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WaitMark {
+    pub item: u64,
+    pub version: Seq,
+    pub remark: Seq,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WakeCause {
+    Message(Awaits),
+    ItemEnded(u64, Seq),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WakeChange {
+    Arrived(WakeCause),
+    Queued,
+}
+
+/// A trigger for a marked wait or the queueing of the notice it caused, recorded by the receiving work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wake {
+    pub at: Seq,
+    pub mark: WaitMark,
+    pub change: WakeChange,
+}
+
+pub fn keep_wake(work: &mut Work, wake: Wake) {
+    match &wake.change {
+        WakeChange::Arrived(cause) => work.pending_wakes.insert(wake.mark, cause.clone()),
+        WakeChange::Queued => work.pending_wakes.remove(&wake.mark),
+    };
+    work.wait_wakes.push(wake);
+}
+
 /// A remark on a version of a question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remark {
@@ -64,10 +100,15 @@ pub struct Remark {
     pub awaits: Option<Awaits>,
 }
 
-/// Keep the remark and index the latest explicit reservation decision on its version.
+/// Keep the remark and update the reservation and waiting mark indexes for its version.
 pub fn keep(work: &mut Work, remark: Remark) {
     if remark.reservation.is_some() {
         work.remark_reservations.insert(remark.version, work.remarks.len());
+    }
+    if remark.reservation.is_some_and(Reservation::is_active) {
+        work.remark_marks.remove(&remark.version);
+    } else if remark.awaits.is_some() {
+        work.remark_marks.insert(remark.version, work.remarks.len());
     }
     work.remarks.push(remark);
 }
@@ -88,10 +129,8 @@ pub fn awaits_on(work: &Work, version: Seq) -> Option<&Awaits> {
 /// What this version of a question awaits ([`awaits_on`]), with the place of the remark that says so, which tells one
 /// saying of it from the next.
 pub fn marked(work: &Work, version: Seq) -> Option<(Seq, &Awaits)> {
-    (work.remarks.iter().rev())
-        .filter(|remark| remark.version == version)
-        .take_while(|remark| !remark.reservation.is_some_and(Reservation::is_active))
-        .find_map(|remark| Some((remark.at, remark.awaits.as_ref()?)))
+    let remark = work.remarks.get(*work.remark_marks.get(&version)?)?;
+    Some((remark.at, remark.awaits.as_ref()?))
 }
 
 /// The remark that stands on this version of a question, by its place: the last on it. None where it has none.

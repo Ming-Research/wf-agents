@@ -300,7 +300,6 @@ impl Driver {
         {
             return Err(self.stop(fault, false));
         }
-        self.awaited_came(project, &from);
         match self.filled(now, todos) {
             Ok(todos) => Ok(Told { message, todos }),
             // What was said is kept, and the driver stopped on what followed from it.
@@ -426,9 +425,6 @@ impl Driver {
             Writing::Entry
         };
         self.entry_in_open_scope(now, (talk.project.as_str(), TALKS), writing, &said, back, todos)?;
-        if let Some(from) = &from {
-            self.awaited_came(&talk.project, from);
-        }
         Ok(())
     }
 

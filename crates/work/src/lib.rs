@@ -197,8 +197,12 @@ pub struct Work {
     pub talk_questions: talk::Questions,
     /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
     pub remarks: List<Remark>,
+    pub wait_wakes: List<remark::Wake>,
+    pub pending_wakes: decide::SharedMap<remark::WaitMark, remark::WakeCause>,
     /// Positions of the latest explicit reservation decisions, indexed by question version.
     pub remark_reservations: decide::SharedMap<Seq, usize>,
+    /// Positions of active waiting marks, indexed by question version.
+    pub remark_marks: decide::SharedMap<Seq, usize>,
     /// Who did each thing a person did to the work, and why where they gave a reason of the thing's own, by the place
     /// its moment begins at ([`Moment::from`]): a thing the engine did has none, and so has one a person did before who
     /// did it was kept. Read an entry's by [`Work::acted_for`].
@@ -338,6 +342,7 @@ macro_rules! own_lists {
             $w.item_answers,
             $w.item_withdrawals,
             $w.remarks,
+            $w.wait_wakes,
             $w.made_again,
             $w.end_asked,
             $w.measures_cancelled,
@@ -436,7 +441,10 @@ impl Work {
             item_withdrawals,
             talk_questions,
             remarks,
+            wait_wakes,
+            pending_wakes,
             remark_reservations,
+            remark_marks,
             acted,
         } = self;
         Work {
@@ -487,7 +495,10 @@ impl Work {
             item_withdrawals: item_withdrawals.clone(),
             talk_questions: talk_questions.clone(),
             remarks: remarks.clone(),
+            wait_wakes: wait_wakes.clone(),
+            pending_wakes: pending_wakes.clone(),
             remark_reservations: remark_reservations.clone(),
+            remark_marks: remark_marks.clone(),
             acted: acted.clone(),
         }
     }
@@ -546,6 +557,7 @@ impl Work {
         hold(&mut self.item_answers, place, |e| e.at);
         hold(&mut self.item_withdrawals, place, |e| e.at);
         hold(&mut self.remarks, place, |e| e.at);
+        hold(&mut self.wait_wakes, place, |e| e.at);
         let r = &self.records;
         self.asked_at_finish
             .hold_from(key(r.questions.first_held().map(|q| q.at)));
@@ -590,6 +602,7 @@ impl Work {
             && self.item_answers.held_from() == 0
             && self.item_withdrawals.held_from() == 0
             && self.remarks.held_from() == 0
+            && self.wait_wakes.held_from() == 0
             && self.asked_at_finish.held_from().is_none()
             && self.why_cancelled.held_from().is_none()
             && self.why_reopened.held_from().is_none()

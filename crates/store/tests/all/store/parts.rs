@@ -70,6 +70,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.talked.iter().map(|e| e.at));
     places.extend(part.item_withdrawals.iter().map(|e| e.at));
     places.extend(part.remarks.iter().map(|e| e.at));
+    places.extend(part.wait_wakes.iter().map(|e| e.at));
     places
 }
 
@@ -116,14 +117,30 @@ fn every_list() -> Work {
         at: answered,
     });
     let place = at(&w);
-    w.remarks.push(work::Remark {
-        reservation: None,
-        awaits: None,
-        at: place,
-        question: "way".to_string(),
+    work::remark::keep(
+        &mut w,
+        work::Remark {
+            reservation: None,
+            awaits: Some(work::remark::Awaits::Overseer),
+            at: place,
+            question: "way".to_string(),
+            version: asked,
+            text: "Take the first.".to_string(),
+        },
+    );
+    let mark = work::remark::WaitMark {
+        item: 1,
         version: asked,
-        text: "Take the first.".to_string(),
-    });
+        remark: place,
+    };
+    for change in [
+        work::remark::WakeChange::Arrived(work::remark::WakeCause::Message(work::remark::Awaits::Overseer)),
+        work::remark::WakeChange::Queued,
+        work::remark::WakeChange::Arrived(work::remark::WakeCause::ItemEnded(1, decide::Seq(2))),
+    ] {
+        let at = at(&w);
+        work::remark::keep_wake(&mut w, work::remark::Wake { at, mark, change });
+    }
     let place = at(&w);
     w.records.push_held(decide::Held {
         halt: call,
@@ -648,7 +665,10 @@ fn put(made: &mut Work, part: Work) {
         item_withdrawals,
         talk_questions: _,
         remarks,
+        wait_wakes,
+        pending_wakes: _,
         remark_reservations: _,
+        remark_marks: _,
         acted,
     } = part;
     // The part's lists, copied out of its records, which are read as their lists and cannot be taken apart.
@@ -801,6 +821,9 @@ fn put(made: &mut Work, part: Work) {
     for remark in remarks {
         work::remark::keep(made, remark);
     }
+    for wake in wait_wakes {
+        work::remark::keep_wake(made, wake);
+    }
     made.acted.extend(acted);
 }
 
@@ -866,6 +889,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.talked.len(),
         whole.item_withdrawals.len(),
         whole.remarks.len(),
+        whole.wait_wakes.len(),
         whole.observed.positions().len(),
         whole.acted.len(),
     ];

@@ -68,9 +68,13 @@ pub fn tag(installation: &Uuid) -> String {
 pub fn place(data: &Path, tag: &str, work: WorkNumber) -> Place {
     let name = format!("{}-{tag}", work.0);
     Place {
-        branch: format!("{BRANCH_PREFIX}{name}"),
+        branch: branch_name(work, tag),
         dir: data.join(WORKTREES).join(name),
     }
+}
+
+pub(crate) fn branch_name(work: WorkNumber, tag: &str) -> String {
+    format!("{BRANCH_PREFIX}{}-{tag}", work.0)
 }
 
 /// The work whose branch this is, as the installation of this tag names its works' branches ([`place`]); none for a
@@ -81,7 +85,8 @@ pub(crate) fn work_of(name: &str, tag: &str) -> Option<WorkNumber> {
         return None;
     }
     // default: a number too large for a work's is no work's, as no work is numbered so.
-    number.parse().ok().map(WorkNumber)
+    let work = WorkNumber(number.parse().ok()?);
+    (name == branch_name(work, tag)).then_some(work)
 }
 
 /// Whether the name is one the engine gives a work's branch, `work-<the work's number>-<an installation's tag>`, of any

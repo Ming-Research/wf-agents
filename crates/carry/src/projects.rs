@@ -29,7 +29,7 @@ use service::{
     CallReply, Changes, Diff, MeasureCancel, OfWork, OpenPull, PullMergedSaid, PullUnasked, RecoveryCall,
     RecoveryReply, Release, ReleaseReply, Round, RoundReply, Rounds, Seen, Swap, ToolCall, Tools,
 };
-use store::{Item, Recovery, RecoveryTarget};
+use store::{Item, Recovery, RecoveryTarget, WorkNumber};
 use work::Spent;
 
 use crate::host::github::Machines;
@@ -542,6 +542,23 @@ impl Rounds for ByProject<dyn Rounds> {
                 let why = format!("the installation's settings do not name the project {project}");
                 Box::pin(async move { Err(why) })
             }
+        }
+    }
+
+    fn work_pulls(
+        &self,
+        project: &str,
+        work: WorkNumber,
+    ) -> Pin<Box<dyn Future<Output = service::PullsSaid> + Send + '_>> {
+        match self.table().get(project).cloned() {
+            Some(Ok(rounds)) => {
+                let project = project.to_string();
+                Box::pin(async move { rounds.work_pulls(&project, work).await })
+            }
+            Some(Err(why)) => Box::pin(std::future::ready(Err(format!("the project {project} is held: {why}")))),
+            None => Box::pin(std::future::ready(Err(format!(
+                "the installation's settings do not name the project {project}"
+            )))),
         }
     }
 

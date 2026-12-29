@@ -318,6 +318,30 @@ impl Gh {
     }
 }
 
+impl Gh {
+    async fn list_open_pulls(&self, filters: &str) -> Result<Vec<Pull>, Failed> {
+        let mut open = Vec::new();
+        for page in 1.. {
+            let path = format!(
+                "repos/{}/pulls?state=open&per_page=100&page={page}{filters}",
+                self.repository
+            );
+            let listed = self.json("GET", &path, None, &[200]).await?;
+            let listed = listed
+                .as_array()
+                .ok_or("GitHub's list of pull requests is not a list")?;
+            open.extend(listed.iter().map(pull).collect::<Result<Vec<_>, String>>()?);
+            if open.len() > OPEN_PULLS {
+                return Err(format!("the repository holds more than {OPEN_PULLS} open pull requests").into());
+            }
+            if listed.len() < 100 {
+                break;
+            }
+        }
+        Ok(open)
+    }
+}
+
 impl Api for Gh {
     fn repository(&self) -> &str {
         &self.repository
@@ -353,22 +377,23 @@ impl Api for Gh {
     }
 
     async fn open_pulls(&self) -> Result<Vec<Pull>, Failed> {
-        let mut open = Vec::new();
-        for page in 1.. {
-            let path = format!("repos/{}/pulls?state=open&per_page=100&page={page}", self.repository);
-            let listed = self.json("GET", &path, None, &[200]).await?;
-            let listed = listed
-                .as_array()
-                .ok_or("GitHub's list of pull requests is not a list")?;
-            open.extend(listed.iter().map(pull).collect::<Result<Vec<_>, String>>()?);
-            if open.len() > OPEN_PULLS {
-                return Err(format!("the repository holds more than {OPEN_PULLS} open pull requests").into());
-            }
-            if listed.len() < 100 {
-                break;
+        self.list_open_pulls("").await
+    }
+
+    async fn open_branch_pulls(&self, branch: &str, base: &str) -> Result<Vec<Pull>, Failed> {
+        // default: a split always yields the first part of the repository name.
+        let owner = self.repository.split('/').next().unwrap_or_default();
+        let mut target = String::new();
+        for byte in base.bytes() {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                target.push(char::from(byte));
+            } else {
+                use std::fmt::Write as _;
+                write!(target, "%{byte:02X}").expect("writing to a string cannot fail");
             }
         }
-        Ok(open)
+        let filters = format!("&head={owner}:{branch}&base={target}");
+        self.list_open_pulls(&filters).await
     }
 
     async fn open(&self, branch: &str, base: &str, title: &str, body: &str) -> Result<Pull, Failed> {
