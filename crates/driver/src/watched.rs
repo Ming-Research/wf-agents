@@ -2168,12 +2168,10 @@ impl Driver {
             return past;
         };
         let mut kept = self.judgments.borrow_mut();
-        if kept.of != (policy.samples, self.applied) {
-            // The count of values read goes on over the judging anew, so that what it costs is seen.
-            let read = kept.read;
-            *kept = judged::kept::Judgments::default();
-            kept.read = read;
-            kept.of = (policy.samples, self.applied);
+        // A judgment reads what the works add and how many values a line is worked out from, and nothing else of the
+        // settings: a model's name is the one its program gives it, which no setting says ([`crate::Policy::model_of`]).
+        if kept.samples != policy.samples {
+            *kept = kept.anew(policy.samples);
         }
         let model = crate::model_of(Some(policy));
         let (changed, seen) = self.works.changed_since(kept.seen);
@@ -2189,22 +2187,23 @@ impl Driver {
             .filter(|flow| !kept.taken.contains(*flow))
             .collect();
         if !new.is_empty() {
-            // A flow asked of for the first time: every work of it is taken in, and the works asked of are judged all
-            // at once. A work of a flow no one is asked of has nothing of it worked out.
-            let of = self.judged_of(|flow| new.contains(flow), model);
-            for work in &of {
+            // A flow asked of for the first time: every work of it is taken in. A work of a flow no one is asked of has
+            // nothing of it worked out.
+            for work in self.judged_of(|flow| new.contains(flow), model) {
                 kept.put(work.number, work.flow, work.part);
             }
-            kept.seed(&of, works, now);
             kept.taken.extend(new.iter().map(|flow| flow.to_string()));
         }
-        for &number in works {
-            if let Some(seen) = self.works.seen(&number).filter(|_| self.fault().is_none()) {
-                kept.judge(number, &seen.brief().head.flow, seen.part(model), now);
-                let rounds: Vec<Past> = kept.past(number).collect();
-                if !rounds.is_empty() {
-                    past.insert(number, rounds);
-                }
+        let asked: Vec<judged::Of<'_>> = (works.iter())
+            .filter(|_| self.fault().is_none())
+            .filter_map(|number| self.works.seen(number))
+            .map(|seen| judged::Of::seen(seen, model))
+            .collect();
+        kept.judge(&asked, now);
+        for of in &asked {
+            let rounds: Vec<Past> = kept.past(of.number).collect();
+            if !rounds.is_empty() {
+                past.insert(of.number, rounds);
             }
         }
         past

@@ -3,6 +3,11 @@
 //! that had ended as it began, as [`super::judged`] judges it. A judgment of an ended round reads only what had ended
 //! by then, so it stands. A round of an act of the engine's own is not judged here (decision
 //! the-architect-is-told-only-of-agents-rounds-past-their-lines).
+//!
+//! The lists of a flow hold the values that had ended by one moment, and the rounds to judge are gone through in the
+//! order they began, the lists moved from one's beginning to the next's. So each value joins and leaves them once
+//! however many rounds are judged together: the first time every round of the flow, later the one that ended, or all
+//! the old rounds of a work not judged before.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +15,8 @@ use decide::{CellId, RunId, Seq};
 use store::WorkNumber;
 use work::Time;
 
-use super::{Against, Kind, Of, Part, What};
+use super::{Against, Judging, Kind, Of, Part, What};
+use crate::history::Sorted;
 
 /// A list of a flow's history, as [`super::History`] makes them.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,37 +54,168 @@ fn counts(kind: &Kind) -> Vec<(List, f64)> {
 /// Where a value ended: when, in which work, and where in its order.
 type Ended = (u64, WorkNumber, Seq);
 
-/// One flow's history: its values in the order they ended, and each list of them smallest first.
+/// What a value of the history counts in: the place of each list ([`Lists::held`]), with what it counts there.
+type Counted = Vec<(usize, f64)>;
+
+/// The most values a stretch of a list holds before it is cut in two ([`Ranked`]): so a value that joins or leaves moves
+/// at most 4 KB, and a list of a hundred thousand rounds has only some hundreds of stretches to go over.
+const STRETCH: usize = 512;
+
+/// The values of a list, smallest first, in stretches of at most [`STRETCH`]: so a value joins or leaves it, and the
+/// value at a place is read, without moving or reading all of them. Unlike [`super::Ordered`] it need not know
+/// beforehand which values it may come to hold. No stretch is empty.
 #[derive(Default)]
-struct Flow {
-    ended: BTreeMap<Ended, Vec<(List, f64)>>,
-    lists: BTreeMap<List, Vec<f64>>,
+struct Ranked {
+    stretches: Vec<Vec<f64>>,
+    count: usize,
 }
 
-impl Flow {
-    fn join(&mut self, counted: &[(List, f64)]) {
-        for (list, value) in counted {
-            let values = self.lists.entry(list.clone()).or_default();
-            let place = values.partition_point(|v| v.total_cmp(value).is_lt());
-            values.insert(place, *value);
+impl Ranked {
+    /// The first stretch that ends at the value or past it, where the value is if the list holds it.
+    fn stretch_of(&self, value: f64) -> usize {
+        (self.stretches).partition_point(|stretch| stretch.last().is_some_and(|last| last.total_cmp(&value).is_lt()))
+    }
+
+    fn join(&mut self, value: f64) {
+        self.count += 1;
+        // A value past every other joins the last stretch.
+        let at = self.stretch_of(value).min(self.stretches.len().saturating_sub(1));
+        let Some(stretch) = self.stretches.get_mut(at) else {
+            self.stretches.push(vec![value]);
+            return;
+        };
+        let place = stretch.partition_point(|v| v.total_cmp(&value).is_lt());
+        stretch.insert(place, value);
+        if stretch.len() > STRETCH {
+            let rest = stretch.split_off(STRETCH / 2);
+            self.stretches.insert(at + 1, rest);
         }
     }
 
-    fn leave(&mut self, counted: &[(List, f64)]) {
-        for (list, value) in counted {
-            let Some(values) = self.lists.get_mut(list) else {
-                continue;
-            };
-            // default: only values that joined a list leave it, so each is found.
-            if let Ok(place) = values.binary_search_by(|v| v.total_cmp(value)) {
-                values.remove(place);
+    fn leave(&mut self, value: f64) {
+        let at = self.stretch_of(value);
+        // Only values that joined a list leave it, so each is found.
+        if let Some(stretch) = self.stretches.get_mut(at)
+            && let Ok(place) = stretch.binary_search_by(|v| v.total_cmp(&value))
+        {
+            stretch.remove(place);
+            self.count -= 1;
+            if stretch.is_empty() {
+                self.stretches.remove(at);
             }
         }
     }
+}
 
-    fn list(&self, list: &List) -> &[f64] {
+impl Sorted for Ranked {
+    fn count(&self) -> usize {
+        self.count
+    }
+
+    fn nth(&self, place: usize) -> f64 {
+        let mut left = place;
+        for stretch in &self.stretches {
+            if let Some(value) = stretch.get(left) {
+                return *value;
+            }
+            left -= stretch.len();
+        }
+        panic!(
+            "the list holds {} values and was asked for the one at {place}",
+            self.count
+        )
+    }
+}
+
+/// The lists of one flow's history.
+#[derive(Default)]
+struct Lists {
+    /// The place of each list in `held`.
+    places: BTreeMap<List, usize>,
+    held: Vec<Ranked>,
+    /// A list that holds nothing, for a kind of value the history has none of.
+    empty: Ranked,
+    /// How many times a value of the history joined or left its lists, since last taken.
+    moved: usize,
+}
+
+impl Lists {
+    /// What a value of this kind counts in, each list made where there is none yet.
+    fn counted(&mut self, kind: &Kind) -> Counted {
+        (counts(kind).into_iter())
+            .map(|(list, value)| {
+                let place = *self.places.entry(list).or_insert_with(|| {
+                    self.held.push(Ranked::default());
+                    self.held.len() - 1
+                });
+                (place, value)
+            })
+            .collect()
+    }
+
+    fn join(&mut self, counted: &[(usize, f64)]) {
+        self.moved += 1;
+        for &(list, value) in counted {
+            self.held[list].join(value);
+        }
+    }
+
+    fn leave(&mut self, counted: &[(usize, f64)]) {
+        self.moved += 1;
+        for &(list, value) in counted {
+            self.held[list].leave(value);
+        }
+    }
+
+    fn list(&self, list: &List) -> &Ranked {
         // default: a kind of value the history has none of is an empty list, which gives no line.
-        self.lists.get(list).map_or(&[], Vec::as_slice)
+        self.places.get(list).map_or(&self.empty, |place| &self.held[*place])
+    }
+}
+
+/// The moment the lists stand at between judgings: every value had ended before it.
+const END: u64 = u64::MAX;
+
+/// One flow's history: its values in the order they ended, and its lists as they stood at a moment.
+#[derive(Default)]
+struct Flow {
+    ended: BTreeMap<Ended, Counted>,
+    lists: Lists,
+    /// The lists hold the values that ended before this moment, and no other: none of a history not judged by yet.
+    stands: u64,
+}
+
+impl Flow {
+    /// The value ended then joins the history.
+    fn put(&mut self, at: Ended, counted: Counted) {
+        if at.0 < self.stands {
+            self.lists.join(&counted);
+        }
+        self.ended.insert(at, counted);
+    }
+
+    /// The value ended then leaves the history.
+    fn take(&mut self, at: Ended) {
+        if let Some(counted) = self.ended.remove(&at)
+            && at.0 < self.stands
+        {
+            self.lists.leave(&counted);
+        }
+    }
+
+    /// Has the lists hold what ended before the moment: each value that ended between where they stood and it joins or
+    /// leaves them.
+    fn stand_at(&mut self, moment: u64) {
+        let first = |moment: u64| (moment, WorkNumber(0), Seq(0));
+        let between = first(self.stands.min(moment))..first(self.stands.max(moment));
+        for counted in self.ended.range(between).map(|(_, counted)| counted) {
+            if moment > self.stands {
+                self.lists.join(counted);
+            } else {
+                self.lists.leave(counted);
+            }
+        }
+        self.stands = moment;
     }
 }
 
@@ -87,123 +224,117 @@ impl Flow {
 pub(crate) struct Judgments {
     /// The place in the works' changes up to which they have been taken in.
     pub(crate) seen: u64,
-    /// How many values a line is worked out from, and the settings in force, as they were when this was made.
-    pub(crate) of: (usize, Option<u64>),
+    /// How many values a line is worked out from, as it was when this was made: of the policy, all a judgment reads
+    /// beside what the works add.
+    pub(crate) samples: usize,
     /// The flows whose works have been taken in: those of the works asked of so far.
     pub(crate) taken: BTreeSet<String>,
     flows: BTreeMap<String, Flow>,
     /// The flow each work's values were put in, and where each ended.
     works: BTreeMap<WorkNumber, (String, Vec<Ended>)>,
-    /// How many values of the histories have been taken in or set aside to judge a round, which the test of what a
-    /// returned round costs reads.
+    /// How many times a value joined or left the lists of its history, as it was taken in or to judge a round, which
+    /// the tests of what judging costs read.
     pub(crate) read: usize,
     /// Each ended round of an agent judged: whether its cost, and whether its time, went past its line.
     done: BTreeMap<(WorkNumber, RunId, usize), (bool, bool)>,
 }
 
 impl Judgments {
+    /// Judgments with nothing taken in or judged yet, by lines worked out from this many values. The count of values
+    /// read goes on, so that what judging anew costs is seen.
+    pub(crate) fn anew(&self, samples: usize) -> Judgments {
+        Judgments {
+            samples,
+            read: self.read,
+            ..Judgments::default()
+        }
+    }
+
     /// Takes in what the work adds, in place of what it added before.
     pub(crate) fn put(&mut self, number: WorkNumber, flow: &str, part: &Part) {
         if let Some((was, ended)) = self.works.remove(&number)
             && let Some(history) = self.flows.get_mut(&was)
         {
             for at in ended {
-                if let Some(counted) = history.ended.remove(&at) {
-                    history.leave(&counted);
-                }
+                history.take(at);
             }
+            self.read += std::mem::take(&mut history.lists.moved);
         }
         let history = self.flows.entry(flow.to_string()).or_default();
         let mut ended = Vec::new();
         for value in &part.values {
-            let counted = counts(&value.kind);
+            let counted = history.lists.counted(&value.kind);
             if counted.is_empty() {
                 continue;
             }
             let at = (value.ended, number, value.at);
-            history.join(&counted);
-            history.ended.insert(at, counted);
+            history.put(at, counted);
             ended.push(at);
         }
-        self.read += ended.len();
+        self.read += std::mem::take(&mut history.lists.moved);
         self.works.insert(number, (flow.to_string(), ended));
     }
 
-    /// Judges the agents' rounds of these works all at once, from everything the works of their flows add.
-    pub(crate) fn seed(&mut self, of: &[Of<'_>], picked: &BTreeSet<WorkNumber>, now: Time) {
-        let judged = super::judged(of, |number| picked.contains(&number), self.of.0, now);
-        for work in of.iter().filter(|work| picked.contains(&work.number)) {
-            for one in &work.part.judging {
-                if let (
-                    What::Round {
-                        run,
-                        number,
-                        act: false,
-                        ..
-                    },
-                    Some(_),
-                ) = (&one.what, one.ended)
-                {
-                    let past = judged.rounds.get(&(work.number, *run, *number)).map(|round| {
-                        (
-                            round.cost.is_some_and(|cost| cost.past()),
-                            round.time.is_some_and(|time| time.past()),
-                        )
-                    });
-                    // default: a round with too few values for a line went past none.
-                    self.done.insert((work.number, *run, *number), past.unwrap_or_default());
-                }
-            }
-        }
-    }
-
-    /// Judges the agents' rounds of the work that ended and were not judged yet.
-    pub(crate) fn judge(&mut self, number: WorkNumber, flow: &str, part: &Part, now: Time) {
-        let least = self.of.0;
-        let history = self.flows.entry(flow.to_string()).or_default();
-        for one in &part.judging {
-            let What::Round {
-                run,
-                number: round,
-                cell,
-                act: false,
-                model,
-                cost,
-            } = &one.what
-            else {
-                continue;
-            };
-            if one.ended.is_none() || self.done.contains_key(&(number, *run, *round)) {
-                continue;
-            }
-            // What had not ended as it began, and of its own work what did not end before it in the work's order,
-            // leaves the lists while it is judged.
-            let later: Vec<Vec<(List, f64)>> = (history.ended.range((one.began, WorkNumber(0), Seq(0))..))
-                .filter(|((ended, work, at), _)| *ended > one.began || (*work == one.work && *at >= one.at))
-                .map(|(_, counted)| counted.clone())
-                .collect();
-            self.read += later.len();
-            for counted in &later {
-                history.leave(counted);
-            }
-            let time = one.time(now);
-            let costs = model.as_ref().map(|model| {
-                let own = history.list(&List::CostOf(cell.clone(), model.clone()));
-                (own, history.list(&List::Cost(model.clone())))
+    /// Judges the agents' rounds of these works that ended and were not judged yet, those of a flow together.
+    pub(crate) fn judge(&mut self, works: &[Of<'_>], now: Time) {
+        let least = self.samples;
+        let mut asked: BTreeMap<&str, Vec<(WorkNumber, &Judging)>> = BTreeMap::new();
+        for of in works {
+            let rounds = (of.part.judging.iter()).filter(|one| {
+                one.ended.is_some()
+                    && matches!(&one.what, What::Round { run, number, act: false, .. }
+                        if !self.done.contains_key(&(of.number, *run, *number)))
             });
-            let (own, every) = (history.list(&List::TimeOf(cell.clone())), history.list(&List::Time));
-            let (cost_line, time_line) = super::round_lines(false, costs, own, every, least);
-            let past = |value: f64, line: Option<crate::history::Line>| {
-                line.is_some_and(|line| Against { value, line }.past())
-            };
-            let judged = (
-                cost.zip(cost_line).is_some_and(|(cost, line)| past(cost, Some(line))),
-                past(time, time_line),
-            );
-            for counted in &later {
-                history.join(counted);
+            (asked.entry(of.flow).or_default()).extend(rounds.map(|one| (of.number, one)));
+        }
+        for (flow, mut rounds) in asked {
+            rounds.sort_by_key(|(_, one)| (one.began, one.work, one.at));
+            let history = self.flows.entry(flow.to_string()).or_default();
+            for (work, one) in rounds {
+                let What::Round {
+                    run,
+                    number,
+                    cell,
+                    model,
+                    cost,
+                    ..
+                } = &one.what
+                else {
+                    continue;
+                };
+                history.stand_at(one.began);
+                // What ended as it began is history too, but of its own work only what did so before it in the work's
+                // order.
+                let from = (one.began, WorkNumber(0), Seq(0));
+                let ties: Vec<Counted> = (history.ended.range(from..))
+                    .take_while(|((ended, ..), _)| *ended == one.began)
+                    .filter(|((_, work, at), _)| *work != one.work || *at < one.at)
+                    .map(|(_, counted)| counted.clone())
+                    .collect();
+                for counted in &ties {
+                    history.lists.join(counted);
+                }
+                let lists = &history.lists;
+                let costs = model.as_ref().map(|model| {
+                    let own = lists.list(&List::CostOf(cell.clone(), model.clone()));
+                    (own, lists.list(&List::Cost(model.clone())))
+                });
+                let (own, every) = (lists.list(&List::TimeOf(cell.clone())), lists.list(&List::Time));
+                let (cost_line, time_line) = super::round_lines(false, costs, own, every, least);
+                let past = |value: f64, line: Option<crate::history::Line>| {
+                    line.is_some_and(|line| Against { value, line }.past())
+                };
+                let judged = (
+                    cost.is_some_and(|cost| past(cost, cost_line)),
+                    past(one.time(now), time_line),
+                );
+                for counted in &ties {
+                    history.lists.leave(counted);
+                }
+                self.done.insert((work, *run, *number), judged);
             }
-            self.done.insert((number, *run, *round), judged);
+            history.stand_at(END);
+            self.read += std::mem::take(&mut history.lists.moved);
         }
     }
 
@@ -219,7 +350,7 @@ impl Judgments {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::{Judging, Value, judged};
+    use super::super::{Value, judged};
     use super::*;
 
     /// The next number of a sequence that is the same on every run.
@@ -351,21 +482,21 @@ pub(crate) mod tests {
             }]
         }
         let new = || Judgments {
-            of: (3, None),
+            samples: 3,
             ..Judgments::default()
         };
         let past = |kept: &Judgments| kept.past(work).map(|(run, ..)| run.0).collect::<Vec<_>>();
 
         let mut at_first = new();
         at_first.put(work, "f", &part);
-        at_first.seed(&of(&part), &BTreeSet::from([work]), Time(5_000));
+        at_first.judge(&of(&part), Time(5_000));
         assert_eq!(past(&at_first), [7], "judged all at once");
 
         let mut growing = new();
         growing.put(work, "f", &short);
-        growing.seed(&of(&short), &BTreeSet::from([work]), Time(700));
+        growing.judge(&of(&short), Time(700));
         growing.put(work, "f", &part);
-        growing.judge(work, "f", &part, Time(5_000));
+        growing.judge(&of(&part), Time(5_000));
         assert_eq!(past(&growing), [7], "judged as the work grew");
     }
 
@@ -379,7 +510,7 @@ pub(crate) mod tests {
             let mut parts = vec![Part::default(), Part::default(), Part::default()];
             let mut free = [0_u64; 3];
             let mut kept = Judgments {
-                of: (3, None),
+                samples: 3,
                 ..Judgments::default()
             };
             let mut now = 100;
@@ -391,16 +522,12 @@ pub(crate) mod tests {
                 round(&mut parts[w], number, step, began, now, &mut seed);
                 free[w] = now;
                 kept.put(number, "f", &parts[w]);
-                if step == 0 {
-                    let of = [Of {
-                        number,
-                        flow: "f",
-                        part: &parts[w],
-                    }];
-                    kept.seed(&of, &BTreeSet::from([number]), Time(now));
-                } else {
-                    kept.judge(number, "f", &parts[w], Time(now));
-                }
+                let of = [Of {
+                    number,
+                    flow: "f",
+                    part: &parts[w],
+                }];
+                kept.judge(&of, Time(now));
                 let found: BTreeSet<(WorkNumber, u64, bool, bool)> = (1..=3)
                     .map(WorkNumber)
                     .flat_map(|work| {
@@ -411,5 +538,74 @@ pub(crate) mod tests {
                 assert_eq!(found, afresh(&parts, 3, now), "run {run_of_test}, step {step}");
             }
         }
+    }
+    // The rounds of works whose histories had grown long before they were first asked of are judged as every round
+    // judged at once: a work alone after another's were judged, and two works together. Fails where the lists are left
+    // short of a value, or with one too many, as the rounds are gone through from the first again.
+    #[test]
+    fn old_rounds_judged_together_are_judged_as_all_judged_at_once() {
+        let mut seed = 23;
+        for run_of_test in 0..20 {
+            let mut parts = vec![Part::default(), Part::default(), Part::default()];
+            let mut free = [0_u64; 3];
+            let mut now = 100;
+            for step in 0..60 {
+                now += next(&mut seed, 4) * 25;
+                let w = next(&mut seed, 3) as usize;
+                let began = free[w] + next(&mut seed, now - free[w] + 1);
+                round(&mut parts[w], WorkNumber(w as u64 + 1), step, began, now, &mut seed);
+                free[w] = now;
+            }
+            let of: Vec<Of<'_>> = (parts.iter().zip(1..))
+                .map(|(part, n)| Of {
+                    number: WorkNumber(n),
+                    flow: "f",
+                    part,
+                })
+                .collect();
+            let mut kept = Judgments {
+                samples: 3,
+                ..Judgments::default()
+            };
+            for of in &of {
+                kept.put(of.number, of.flow, of.part);
+            }
+            kept.judge(&of[2..], Time(now));
+            kept.judge(&of[..2], Time(now));
+            let found: BTreeSet<(WorkNumber, u64, bool, bool)> = (of.iter())
+                .flat_map(|of| (kept.past(of.number)).map(|(run, _, cost, time)| (of.number, run.0, cost, time)))
+                .collect();
+            assert_eq!(found, afresh(&parts, 3, now), "run {run_of_test}");
+        }
+    }
+
+    // A list long enough to be cut into stretches gives the value at each place as the same values sorted do, equal
+    // values among them, as values join it and as they leave it until none is left. Fails where a value is put in or
+    // looked for in the wrong stretch, or an empty stretch is left.
+    #[test]
+    fn a_list_in_stretches_reads_as_its_values_sorted() {
+        let mut seed = 5;
+        let mut list = Ranked::default();
+        let mut values: Vec<f64> = (0..3 * STRETCH).map(|_| next(&mut seed, 400) as f64).collect();
+        let reads_as = |list: &Ranked, values: &[f64]| {
+            let mut sorted = values.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            let read: Vec<f64> = (0..list.count()).map(|place| list.nth(place)).collect();
+            assert_eq!(read, sorted);
+        };
+        for value in &values {
+            list.join(*value);
+        }
+        assert!(list.stretches.len() > 1, "the list is cut");
+        reads_as(&list, &values);
+        while values.len() > STRETCH / 2 {
+            let gone = values.swap_remove(next(&mut seed, values.len() as u64) as usize);
+            list.leave(gone);
+        }
+        reads_as(&list, &values);
+        for value in values.drain(..) {
+            list.leave(value);
+        }
+        assert_eq!((list.count(), list.stretches.len()), (0, 0));
     }
 }

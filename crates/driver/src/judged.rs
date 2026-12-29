@@ -55,6 +55,18 @@ pub struct Of<'a> {
     pub part: &'a Part,
 }
 
+impl<'a> Of<'a> {
+    /// The work as a pass over the works reads it.
+    pub(crate) fn seen(seen: crate::works::Seen<'a>, model_of: ModelOf<'_>) -> Of<'a> {
+        let head = &seen.brief().head;
+        Of {
+            number: head.number,
+            flow: &head.flow,
+            part: seen.part(model_of),
+        }
+    }
+}
+
 /// What a work adds to the judgments of its flow, worked out from its records alone: its values of the history, and
 /// its rounds and calls of tools to judge, each where the records tell when. What is under way is judged by how long it
 /// has taken as of the time the judgments are read.
