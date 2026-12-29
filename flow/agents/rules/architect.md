@@ -67,10 +67,12 @@ question or in the item's talk.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is of the
   wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
-  mergeable on its own. A split needs a reason, and size is none: answer with the option of one work unless other items
-  wait for a part and the rest would hold it back for days. Where you split, take as few parts as that needs: the work
-  keeps the first, and the others become new items in their places, each depending on an earlier part only where it
-  uses its result. Then answer the question, for an item the owner asked for by the owner's choice (section 6).
+  mergeable on its own. Every part costs a whole flow, so a split must bring more than that: a part others wait for
+  comes sooner, parts go on side by side and shorten what is waited for, a part's result decides what the rest is, or
+  the rest must wait for something the part need not. Size is no reason. Else answer with the option of one work.
+  Where you split, take as few parts as the reason needs: the work keeps the first, and the others become new items in
+  their places, each depending on an earlier part only where it uses its result. Then answer the question, for an item
+  the owner asked for by the owner's choice (section 6).
 - **A new or revised question.** Read it and its work. With `answering` on, `answer` all except credentials,
   policy `follow`, `hold_before_merge` of a hold you did not set and questions reserved by project rules or the
   owner's decision. Where an answer, or releasing your own hold, must wait for a party or an item, `remark` it with `awaits`.
