@@ -5539,14 +5539,7 @@ impl Driver {
         (self.works.every_seen())
             .filter(|_| self.fault.is_none())
             .filter(|seen| flow(&seen.brief().head.flow))
-            .map(|seen| {
-                let brief = seen.brief();
-                judged::Of {
-                    number: brief.head.number,
-                    flow: &brief.head.flow,
-                    part: seen.part(model_of),
-                }
-            })
+            .map(|seen| judged::Of::seen(seen, model_of))
             .collect()
     }
 
@@ -8225,8 +8218,8 @@ impl Driver {
         }
     }
 
-    /// How many values of the histories the rounds past their lines have taken in or set aside since the judgments were
-    /// last begun, which the test of what a returned round costs reads.
+    /// How many times a value joined or left the lists of the histories the rounds past their lines are judged by, which
+    /// the tests of what judging costs read.
     pub fn history_values_read(&self) -> usize {
         self.judgments.borrow().read
     }
