@@ -339,15 +339,14 @@ async fn a_failure_of_another_workflow_cancels_the_early_runs() {
     let main = hub.main_on_github();
     red_on(&hub, "ci.yml", &commits[1..]);
     // The last commit fails only once its run on main's head has ended, so that the early runs are seen going first.
-    // It is ended after the last commit's own runs, so that none of those is called off for the failure.
+    // The last commit's check has no run going: its runs are complete as they are asked for, so no look can show one
+    // going and call it off for the failure.
     hub.github().goes_on_from("ci.yml", &main, 0);
     hub.github().goes_on_from(PROOF, &commits[0], 0);
     hub.github().goes_on_from(PROOF, &commits[1], 0);
-    hub.github().goes_on_from(PROOF, &commits[2], 0);
     let (found, early) = judged_while(&hub, &commits, async {
-        under_way(&hub, &[&commits[0], &commits[1], &commits[2], &main]).await;
+        under_way(&hub, &[&commits[0], &commits[1], &main]).await;
         let early = going(&hub, &commits[..2]);
-        hub.github().finish_commit(&commits[2]);
         hub.github().finish_commit(&main);
         early
     })
@@ -450,9 +449,10 @@ async fn a_new_list_during_the_search_waits_for_no_early_run_already_cancelled()
     let main = hub.main_on_github();
     red_on(&hub, "ci.yml", &commits[1..]);
     // The last commit fails only once its run on main's head has ended, so that the early runs are seen going first.
-    // It is ended after the last commit's own runs, so that none of those is called off for the failure.
+    // The last commit's check has no run going: its runs are complete as they are asked for, so no look can show one
+    // going and call it off for the failure.
     hub.github().goes_on_from("ci.yml", &main, 0);
-    for commit in &commits {
+    for commit in &commits[..2] {
         hub.github().goes_on_from(PROOF, commit, 0);
     }
     hub.github().goes_on_from("ci.yml", &commits[0], 0);
@@ -461,8 +461,7 @@ async fn a_new_list_during_the_search_waits_for_no_early_run_already_cancelled()
     let mut stop = Stop::told_by(told);
     let verdict = judged(&hub, &commits, hub.round(), &mut stop);
     let stopping = async {
-        under_way(&hub, &[&commits[0], &commits[1], &commits[2], &main]).await;
-        hub.github().finish_commit(&commits[2]);
+        under_way(&hub, &[&commits[0], &commits[1], &main]).await;
         hub.github().finish_commit(&main);
         // Both steps of the search have asked for their runs.
         dispatches(&hub, 8).await;
