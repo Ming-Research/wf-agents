@@ -4621,11 +4621,19 @@ impl<A: Api> GitHub<A> {
             _ => began + start,
         };
         let mut within = Duration::ZERO;
+        let mut listing_wait = Duration::ZERO;
         let mut failure = None;
         loop {
             let before = stop.dispatch_run(run);
             let lookup = self
-                .runs_for(&run.workflow, &run.call, within, Seeking::Cleanup, stop)
+                .runs_for_counting_listing_wait(
+                    &run.workflow,
+                    &run.call,
+                    within,
+                    Seeking::Cleanup,
+                    stop,
+                    Some(&mut listing_wait),
+                )
                 .await;
             let sending = stop.dispatch_in_flight(run);
             if stop.dispatch_run(run) != before {
@@ -4711,7 +4719,7 @@ impl<A: Api> GitHub<A> {
                 return Err(why);
             }
             if !waiting_for_attempts.is_empty() {
-                if began.elapsed() >= self.tuned().start {
+                if began.elapsed().saturating_sub(listing_wait) >= self.tuned().start {
                     for (id, attempt) in waiting_for_attempts {
                         let why =
                             format!("GitHub did not show attempt {attempt}, so cancellation could not be confirmed.");
@@ -8032,8 +8040,21 @@ impl<A: Api> GitHub<A> {
         workflow: &str,
         call: &str,
         within: Duration,
+        seeking: Seeking,
+        stop: &Stop,
+    ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
+        self.runs_for_counting_listing_wait(workflow, call, within, seeking, stop, None)
+            .await
+    }
+
+    async fn runs_for_counting_listing_wait(
+        &self,
+        workflow: &str,
+        call: &str,
+        within: Duration,
         mut seeking: Seeking,
         stop: &Stop,
+        listing_wait: Option<&mut Duration>,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
         let asking = EarlyRun {
             workflow: workflow.into(),
@@ -8062,7 +8083,7 @@ impl<A: Api> GitHub<A> {
         };
         let owned_only = seeking == Seeking::Cleanup && !unresolved && !ids.is_empty();
         let found = tokio::select! {
-            found = self.looks.runs(&self.api, workflow, &self.project.main, within) => found,
+            found = self.looks.runs_counting_wait(&self.api, workflow, &self.project.main, within, listing_wait) => found,
             () = stop.told() => return Ok(None),
         };
         let found = match found {

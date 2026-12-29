@@ -330,10 +330,8 @@ async fn cancellation_reports_a_dispatch_that_git_hub_never_lists() {
     assert!(stop.cancellation_problems()[0].contains("unlisted-prefix"));
 }
 
-// The last commit fails by another workflow than the named one: the early runs are of no use to the search and are
-// cancelled. Fails where they are left to run.
-#[tokio::test]
-async fn a_failure_of_another_workflow_cancels_the_early_runs() {
+/// The tail fails by another workflow after its comparison with main, leaving both early runs active.
+async fn failing_with_unwanted_runs() -> (Hub, [String; 3], String) {
     let hub = Hub::new().with(proof_early);
     let commits = lot(&hub).await;
     let main = hub.main_on_github();
@@ -344,16 +342,147 @@ async fn a_failure_of_another_workflow_cancels_the_early_runs() {
     hub.github().goes_on_from("ci.yml", &main, 0);
     hub.github().goes_on_from(PROOF, &commits[0], 0);
     hub.github().goes_on_from(PROOF, &commits[1], 0);
-    let (found, early) = judged_while(&hub, &commits, async {
+    (hub, commits, main)
+}
+
+#[tokio::test]
+async fn a_failure_of_another_workflow_cancels_the_early_runs() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (hub, commits, main) = failing_with_unwanted_runs().await;
+    let github = hub.github();
+    let mut stop = Stop::never();
+    let cancellations = stop.cleanup();
+    let entering_search = Arc::new(AtomicBool::new(false));
+    stop.tells_failed(entering_search.clone());
+    let verdict = judged(&hub, &commits, hub.round(), &mut stop);
+    let cleanup = async {
         under_way(&hub, &[&commits[0], &commits[1], &main]).await;
         let early = going(&hub, &commits[..2]);
-        hub.github().finish_commit(&main);
-        early
-    })
-    .await;
+        assert_eq!(early.len(), 2);
+        let before_search = hub.dispatched().len();
+        let (first_list, release_first) = github.hold_run_list_for(PROOF);
+        let (first_cancel, first_reply) = github.hold_next_cancel_reply();
+        github.finish_commit(&main);
+
+        first_list.await.expect("the first cleanup lookup starts");
+        let (mut second_list, release_second) = github.hold_run_list_for(PROOF);
+        tokio::task::yield_now().await;
+        assert_eq!(
+            second_list.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        );
+        release_first.send(()).expect("the first lookup is held");
+        let refused = first_cancel.await.expect("the first cancellation starts");
+        tokio::time::timeout(Duration::from_secs(2), second_list)
+            .await
+            .expect("a second fresh lookup starts while the first cancellation reply is held")
+            .expect("the second cleanup lookup starts");
+        assert_eq!(
+            cancelled(&hub),
+            [refused],
+            "the second lookup is still awaiting its reply"
+        );
+        let (second_cancel, second_reply) = github.hold_next_cancel_reply();
+        release_second.send(()).expect("the second lookup is held");
+        let other = tokio::time::timeout(Duration::from_secs(2), second_cancel)
+            .await
+            .expect("the second cancellation starts while the first reply is held")
+            .expect("the second cancellation is requested");
+        assert_ne!(refused, other);
+        assert_eq!(cancelled(&hub), [refused, other]);
+        assert_eq!(
+            hub.dispatched().len(),
+            before_search,
+            "both cancellation replies are held"
+        );
+        let reason = "HTTP 403: cancellation refused";
+        assert!(
+            first_reply
+                .send(Some(super::super::api::CancelReply::Refused(reason.to_string())))
+                .is_ok(),
+            "the first cancellation waits for its reply"
+        );
+        let refusal = format!("GitHub run {refused}, attempt 1): {reason}");
+        until_within(
+            "the check records the refused cancellation",
+            Duration::from_secs(2),
+            || {
+                cancellations
+                    .cancellation_problems()
+                    .iter()
+                    .any(|problem| problem.ends_with(&refusal))
+            },
+        )
+        .await;
+        assert!(
+            !entering_search.load(Ordering::SeqCst),
+            "cleanup must finish before entering search"
+        );
+        assert_eq!(hub.dispatched().len(), before_search, "search waits for the last reply");
+        assert!(
+            second_reply.send(None).is_ok(),
+            "cleanup still processes the second reply"
+        );
+        (early, refused)
+    };
+    let (found, (mut early, refused)) =
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(verdict, cleanup) })
+            .await
+            .expect("the check ends");
+    let found = found.expect("not stopped");
+    assert!(entering_search.load(Ordering::SeqCst));
     assert_eq!(found.last.part, Some(Part::Workflows(vec!["ci.yml".to_string()])));
     assert_eq!(found.red.map(|(at, _)| at), Some(1));
-    assert_eq!(cancelled(&hub), early);
+    let mut requested = cancelled(&hub);
+    requested.sort_unstable();
+    early.sort_unstable();
+    assert_eq!(requested, early);
+    assert_eq!(
+        going(&hub, &commits[..2]),
+        [refused],
+        "the other cancellation took effect"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_during_early_run_cancellation_starts_no_search() {
+    let (hub, commits, main) = failing_with_unwanted_runs().await;
+    let github = hub.github();
+    let (tell, told) = tokio::sync::watch::channel(false);
+    let mut stop = Stop::told_by(told);
+    let verdict = judged(&hub, &commits, hub.round(), &mut stop);
+    let stopping = async {
+        under_way(&hub, &[&commits[0], &commits[1], &main]).await;
+        let before_search = hub.dispatched().len();
+        let (cancel, reply) = github.hold_next_cancel_reply();
+        github.finish_commit(&main);
+        cancel.await.expect("the first cancellation starts");
+        tell.send(true).expect("the check listens");
+        assert!(
+            reply.send(Some(super::super::api::CancelReply::Accepted)).is_ok(),
+            "the cancellation waits for its reply"
+        );
+        before_search
+    };
+    let (found, before_search) =
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(verdict, stopping) })
+            .await
+            .expect("the stopped check ends");
+    assert!(found.is_none());
+    assert_eq!(hub.dispatched().len(), before_search);
+
+    let requested = cancelled(&hub);
+    assert!(!requested.is_empty());
+    let cleanup = stop.cleanup();
+    crate::host::cancel_tracked(&hub.host, &cleanup)
+        .await
+        .expect("cleanup finishes");
+    let mut cancelled = cancelled(&hub);
+    cancelled.sort_unstable();
+    assert_eq!(cancelled.len(), 2);
+    assert_ne!(cancelled[0], cancelled[1], "cleanup keeps the accepted attempt");
+    assert_eq!(hub.dispatched().len(), before_search, "cleanup dispatches nothing");
 }
 
 // An early run GitHub refuses leaves the lot's verdict what it is, and the verdict says what could not be started. Fails

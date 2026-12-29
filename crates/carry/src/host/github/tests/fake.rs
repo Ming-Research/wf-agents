@@ -14,8 +14,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::api::{
-    Api, Artifact, Check, CheckRun, DispatchReceipt, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull,
-    Pushed, RateLimit, Run, Runners, State, Taken, WINDOW, Window,
+    Api, Artifact, CancelReply, Check, CheckRun, DispatchReceipt, File, Jobs, Latest, Layer, Listed, NewCheckRun, One,
+    Past, Pull, Pushed, RateLimit, Run, Runners, State, Taken, WINDOW, Window,
 };
 use crate::host::Failed;
 
@@ -127,7 +127,11 @@ struct Kept {
     )>,
     /// Why listing the runs by hand of a workflow is refused, where it is.
     refuses_runs: Option<String>,
-    held_run_list: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
+    held_run_list: Option<(
+        Option<String>,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
     /// Whether another request runs the workflow on the same branch and commit right after each one asked here, as
     /// another check of the same work may.
     another_call: bool,
@@ -149,6 +153,10 @@ struct Kept {
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
+    held_cancel_reply: Option<(
+        tokio::sync::oneshot::Sender<u64>,
+        tokio::sync::oneshot::Receiver<Option<CancelReply>>,
+    )>,
     stop_on_held_cancel: Option<tokio::sync::watch::Sender<bool>>,
     /// The jobs GitHub lists of a run by hand that was cancelled, where they are given: each as the cancel left it, a job
     /// a runner took with the steps it was in. Where none are given, a cancelled run lists one job no runner took.
@@ -708,9 +716,24 @@ impl Fake {
     }
 
     pub(crate) fn hold_next_run_list(&self) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        self.hold_run_list(None)
+    }
+
+    /// Holds the next listing for this workflow until the test releases it.
+    pub(crate) fn hold_run_list_for(
+        &self,
+        workflow: &str,
+    ) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        self.hold_run_list(Some(workflow.to_string()))
+    }
+
+    fn hold_run_list(
+        &self,
+        workflow: Option<String>,
+    ) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
         let (began, waiting) = tokio::sync::oneshot::channel();
         let (release, finish) = tokio::sync::oneshot::channel();
-        self.kept().held_run_list = Some((began, finish));
+        self.kept().held_run_list = Some((workflow, began, finish));
         (waiting, release)
     }
 
@@ -897,6 +920,19 @@ impl Fake {
     /// cancelled and goes on, its jobs as they stand, until [`Fake::finish_runs`] or [`Fake::cancel_runs`] ends it.
     pub(crate) fn hold_cancels(&self) {
         self.kept().holds_cancel = true;
+    }
+
+    /// Reports the next cancellation request, then waits for a reply from the test or for permission to reply as usual.
+    pub(crate) fn hold_next_cancel_reply(
+        &self,
+    ) -> (
+        tokio::sync::oneshot::Receiver<u64>,
+        tokio::sync::oneshot::Sender<Option<CancelReply>>,
+    ) {
+        let (began, waiting) = tokio::sync::oneshot::channel();
+        let (reply, finish) = tokio::sync::oneshot::channel();
+        self.kept().held_cancel_reply = Some((began, finish));
+        (waiting, reply)
     }
 
     /// Stops the check when a cancellation is accepted, leaving the run active until cleanup.
@@ -1572,9 +1608,13 @@ impl Api for Fake {
         let hold = {
             let mut kept = self.kept();
             kept.calls.push("runs");
-            kept.held_run_list.take()
+            let matches = kept
+                .held_run_list
+                .as_ref()
+                .is_some_and(|(of, ..)| of.as_deref().is_none_or(|of| of == workflow));
+            matches.then(|| kept.held_run_list.take()).flatten()
         };
-        if let Some((began, finish)) = hold {
+        if let Some((_, began, finish)) = hold {
             let _ = began.send(());
             let _ = finish.await;
         }
@@ -1960,10 +2000,23 @@ impl Api for Fake {
     }
 
     async fn cancel(&self, run: u64) -> Result<super::api::CancelReply, Failed> {
-        self.kept().calls.push("cancel");
+        let held = {
+            let mut kept = self.kept();
+            kept.calls.push("cancel");
+            kept.asked.push(Asked::Cancel(run));
+            kept.cancelled_at.push((run, tokio::time::Instant::now()));
+            kept.held_cancel_reply.take()
+        };
+        if let Some((began, reply)) = held {
+            let _ = began.send(run);
+            if let Some(reply) = reply
+                .await
+                .map_err(|_| Failed::refused("the test dropped the cancellation reply"))?
+            {
+                return Ok(reply);
+            }
+        }
         let mut kept = self.kept();
-        kept.asked.push(Asked::Cancel(run));
-        kept.cancelled_at.push((run, tokio::time::Instant::now()));
         if let Some(why) = kept.cancellation_refusal {
             return Ok(super::api::CancelReply::Refused(why.to_string()));
         }

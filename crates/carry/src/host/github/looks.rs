@@ -125,6 +125,18 @@ impl Looks {
         branch: &str,
         within: Duration,
     ) -> Result<Found, Failed> {
+        self.runs_counting_wait(api, workflow, branch, within, None).await
+    }
+
+    /// Adds time spent waiting for another listing of this workflow and branch to `waited`.
+    pub(super) async fn runs_counting_wait(
+        &self,
+        api: &impl Api,
+        workflow: &str,
+        branch: &str,
+        within: Duration,
+        waited: Option<&mut Duration>,
+    ) -> Result<Found, Failed> {
         let seen = {
             // default: a poisoned lock is taken over because the map of looks it guards is still sound, and a panic is
             // said elsewhere.
@@ -132,7 +144,11 @@ impl Looks {
             let key = (workflow.to_string(), branch.to_string());
             of.entry(key).or_default().clone()
         };
+        let queued = waited.as_ref().map(|_| Instant::now());
         let mut seen = seen.lock().await;
+        if let Some((waited, queued)) = waited.zip(queued) {
+            *waited += queued.elapsed();
+        }
         if let Some(at) = seen.at
             && at.elapsed() < within
         {

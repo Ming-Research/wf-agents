@@ -2920,6 +2920,65 @@ async fn finished_run(hub: &Hub, plan: &Plan<'_>, commit: &str) -> Rerun {
 }
 
 #[tokio::test(start_paused = true)]
+async fn cleanup_keeps_its_rerun_wait_after_another_listing_holds_the_lock() {
+    use futures_util::FutureExt;
+
+    let start = Duration::from_millis(5);
+    let hub = Hub::new().with(|config| config.start = start);
+    let github = hub.github();
+    let plan = plan("ci.yml", "merge-check");
+    let rerun = finished_run(&hub, &plan, &hub.main_on_github()).await;
+    let run = decide::RunId(1);
+    let mut kept = work::Work::default();
+    for (at, operation) in (1..).zip([
+        work::CheckCiOperation::Listed {
+            workflow: plan.workflow.to_string(),
+            call: plan.call.clone(),
+            ids: vec![rerun.run],
+            confirmed: None,
+        },
+        work::CheckCiOperation::Rerun {
+            id: rerun.run,
+            attempt: 2,
+        },
+    ]) {
+        kept.keep_check_ci(work::CheckCi {
+            at: decide::Seq(at),
+            run,
+            round: 1,
+            operation,
+        });
+    }
+    let stop = Stop::never().check_ci(run, 1, &kept);
+    let early = EarlyRun {
+        workflow: plan.workflow.to_string(),
+        call: plan.call,
+    };
+    let (mut first, release) = github.hold_next_run_list();
+    let listing = hub.host.looks.runs(github, plan.workflow, "main", Duration::ZERO);
+    let cleanup = hub.host.cancel_one(&early, false, &stop);
+    tokio::pin!(listing, cleanup);
+    assert!(listing.as_mut().now_or_never().is_none());
+    first.try_recv().expect("the first listing holds the lock");
+    assert!(cleanup.as_mut().now_or_never().is_none());
+
+    tokio::time::advance(start * 2).await;
+    release.send(()).expect("the first listing is held");
+    listing.await.expect("the first listing finishes");
+    assert!(
+        cleanup.as_mut().now_or_never().is_none(),
+        "the queued lookup still has time to wait for attempt 2"
+    );
+    github.reruns_go_on();
+    github.rerun_job(rerun.job).await.expect("attempt 2 now appears");
+    tokio::time::timeout(start * 4, cleanup)
+        .await
+        .expect("cleanup can see the rerun")
+        .expect("the rerun is cancelled");
+    assert_eq!(cancelled(&hub), [rerun.run]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn stop_cleanup_does_not_repeat_cancellation_when_the_rerun_attempt_becomes_visible() {
     let hub = Hub::new();
     let github = hub.github();

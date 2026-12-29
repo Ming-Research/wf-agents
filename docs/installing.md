@@ -638,7 +638,10 @@ As the check of a lot begins, the engine pushes each commit before the last to t
 and inputs of the search's runs. It waits for none. Where the named workflow fails the last commit, the search finds
 these runs and asks for no second one. The runs that are still going and that no step needs are cancelled: all of them
 where the lot passes, is held, or fails otherwise than by whole workflows; those of the other workflows where it fails by
-workflows. The verdict waits for none of them, so a run GitHub does not list yet may go on to its end.
+workflows. After a lot's failure is confirmed, the next lookup can start while an earlier cancellation request is
+awaiting its reply. Lookups of the same workflow and branch still run one at a time. The search starts after cleanup
+finishes. Time queued behind another listing does not count against the time allowed for a rerun attempt to appear.
+The engine does not wait for these jobs to end, so a run GitHub does not list yet may go on to its end.
 Once the last commit has its verdict, no more are asked for. A run that cannot be started is said beside the lot's
 verdict and changes nothing of it.
 

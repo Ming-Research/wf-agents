@@ -660,7 +660,7 @@ pub(crate) async fn lot_verdict(
         _ => Vec::new(),
     };
     let (wanted, unwanted): (Vec<_>, Vec<_>) = (beside.ran().into_iter()).partition(|run| red.contains(&run.workflow));
-    cancel_earlier(host, branch, &unwanted, stop).await;
+    cancel_earlier(host, branch, &unwanted, stop, last.failed.is_some()).await;
     if stop.was_told() {
         return Ok(None);
     }
@@ -808,7 +808,7 @@ pub(crate) async fn lot_verdict(
         }
         search.judged_late(late);
         if let Some(judged) = search.judged(&came).and_then(|at| held.remove(&at)) {
-            cancel_earlier(host, branch, &wanted, stop).await;
+            cancel_earlier(host, branch, &wanted, stop, false).await;
             return Ok((!stop.was_told()).then_some(LotVerdict {
                 last: judged,
                 red: None,
@@ -818,7 +818,7 @@ pub(crate) async fn lot_verdict(
         }
     }
     // A step the search stopped before it found its run leaves that run to be cancelled here.
-    cancel_earlier(host, branch, &wanted, stop).await;
+    cancel_earlier(host, branch, &wanted, stop, false).await;
     let at = search.found();
     // default: the place found is the last, or one judged failing, each of which `failing` holds.
     let red = failing.remove(&at).unwrap_or_default();
@@ -830,13 +830,24 @@ pub(crate) async fn lot_verdict(
     }))
 }
 
-/// Cancels those of these runs, asked for on a lot's earlier commits, that have not ended and that GitHub lists, at one
-/// look each: the verdict waits for none of them.
-async fn cancel_earlier(host: &impl Host, branch: &Branch<'_>, runs: &[EarlyRun], stop: &Stop) {
+/// Cancels listed runs of a lot's earlier commits without waiting for their jobs to end. Before searching a failed
+/// lot, let the next lookup start while the previous cancellation is awaiting its reply.
+async fn cancel_earlier(host: &impl Host, branch: &Branch<'_>, runs: &[EarlyRun], stop: &Stop, before_search: bool) {
     if runs.is_empty() {
         return;
     }
-    if let Err(why) = host.cancel_ahead(runs, false, stop).await {
+    let failed = if before_search && runs.len() > 1 {
+        let cancellations = runs
+            .iter()
+            .map(|run| host.cancel_ahead(std::slice::from_ref(run), false, stop));
+        futures_util::future::join_all(cancellations)
+            .await
+            .into_iter()
+            .find_map(Result::err)
+    } else {
+        host.cancel_ahead(runs, false, stop).await.err()
+    };
+    if let Some(why) = failed {
         engine_log::say!(
             "a run on an earlier commit of {}'s lot was not cancelled: {}",
             branch.work,
