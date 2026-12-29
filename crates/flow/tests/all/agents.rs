@@ -270,6 +270,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
             (&part.text, "text"),
             (&part.conflict, "conflict"),
             (&part.set_aside, "set_aside"),
+            (&part.left_out, "left_out"),
             (&part.uncommitted, "uncommitted"),
             (&part.merging, "merging"),
             (&part.failed, "failed"),

@@ -260,6 +260,8 @@ pub enum Main {
         merge: String,
         set_aside: Vec<String>,
     },
+    /// It merges without a conflict and was left out, an earlier run of the cell having taken main in.
+    LeftOut { name: String, main: String },
     Conflict {
         name: String,
         main: String,
@@ -282,6 +284,7 @@ impl Main {
         match self {
             Main::TookIn { set_aside, .. } if !set_aside.is_empty() => "set_aside",
             Main::TookIn { .. } => "text",
+            Main::LeftOut { .. } => "left_out",
             Main::Conflict { .. } => "conflict",
             Main::Uncommitted { merging: true, .. } => "merging",
             Main::Uncommitted { .. } => "uncommitted",
@@ -322,7 +325,15 @@ impl HaltHead {
 
 /// The keys of the words of the part `main` of `message.toml`, and of those of a call in `results.toml`, in the
 /// order the files write them.
-pub const MAIN: [&str; 6] = ["text", "set_aside", "conflict", "uncommitted", "merging", "failed"];
+pub const MAIN: [&str; 7] = [
+    "text",
+    "set_aside",
+    "left_out",
+    "conflict",
+    "uncommitted",
+    "merging",
+    "failed",
+];
 pub const CALLS: [&str; 4] = ["tool", "tool_alone", "at_limit", "unknown"];
 
 /// In which of its forms a part is sent.
@@ -782,6 +793,7 @@ impl Build<'_> {
         let text = match key {
             "text" => &part.text,
             "set_aside" => &part.set_aside,
+            "left_out" => &part.left_out,
             "conflict" => &part.conflict,
             "uncommitted" => &part.uncommitted,
             "merging" => &part.merging,
@@ -811,6 +823,7 @@ impl Build<'_> {
                 ("merge", merge.clone()),
                 ("files", set_aside.join(between)),
             ],
+            Main::LeftOut { name, main } => vec![("name", name.clone()), ("main", main.clone())],
             Main::Conflict { name, main, files } => vec![
                 ("name", name.clone()),
                 ("main", main.clone()),

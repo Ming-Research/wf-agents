@@ -117,7 +117,7 @@ async fn the_engines_merge_of_main_is_no_move_of_the_head() {
     let (repo, place, built) = built().await;
     for (file, round) in [("other.txt", 7), ("weather.txt", 8)] {
         commit(&repo.project.repo, file, "Good day.\n");
-        let caught = catch_up::take_in(&repo.project, &place, MAIN, RunId(round), WHOSE).await;
+        let caught = catch_up::take_in(&repo.project, &place, MAIN, (RunId(round), true), WHOSE).await;
         assert!(matches!(caught.outcome, Outcome::TookIn { .. }), "{caught:?}");
         assert_eq!(work_head(&place).await, built);
         assert_eq!(read_branch(&place, Some(&built)).await.unwrap(), None);
@@ -138,7 +138,7 @@ async fn a_merge_of_main_is_judged_by_mains_attributes_not_the_worktrees() {
     let place = started.place;
     let built = commit(&place.dir, "log.md", "Work.\nOld.\n");
     commit(&repo.project.repo, "log.md", "Main.\nOld.\n");
-    let caught = catch_up::take_in(&repo.project, &place, MAIN, RunId(7), WHOSE).await;
+    let caught = catch_up::take_in(&repo.project, &place, MAIN, (RunId(7), true), WHOSE).await;
     assert!(matches!(caught.outcome, Outcome::TookIn { .. }), "{caught:?}");
     std::fs::write(place.dir.join(".gitattributes"), "").unwrap();
     assert_eq!(work_head(&place).await, built);
@@ -158,7 +158,7 @@ async fn a_merge_of_main_is_judged_by_mains_attributes_not_the_worktrees() {
 async fn an_amended_merge_of_the_engines_is_a_move_of_the_head() {
     let (repo, place, built) = built().await;
     commit(&repo.project.repo, "other.txt", "Good day.\n");
-    let caught = catch_up::take_in(&repo.project, &place, MAIN, RunId(7), WHOSE).await;
+    let caught = catch_up::take_in(&repo.project, &place, MAIN, (RunId(7), true), WHOSE).await;
     let Outcome::TookIn { merge, .. } = caught.outcome else {
         panic!("{caught:?}");
     };
@@ -216,7 +216,7 @@ async fn between_two_heads_the_round_is_given_what_the_work_itself_changed() {
     made(&starts, &[("git read", 2)]);
     // Main moves, is taken in, and the work commits again: what main brought is left out.
     commit(&repo.project.repo, "other.txt", "Good day.\n");
-    catch_up::take_in(&repo.project, &place, MAIN, RunId(7), WHOSE).await;
+    catch_up::take_in(&repo.project, &place, MAIN, (RunId(7), true), WHOSE).await;
     let third = commit(&place.dir, "weather.txt", "Sunny.\n");
     let (command, starts) = counted(&repo, shown_between(&place.dir, MAIN, &second, &third)).await;
     let command = command.unwrap();

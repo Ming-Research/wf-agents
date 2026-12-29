@@ -833,8 +833,8 @@ pub struct CellFile {
     pub named_by: Option<String>,
     /// How many times in a row one cell may send this cell back, if not the flow's limit.
     pub limit: Option<i64>,
-    /// Whether the work's branch takes the latest main in as each run of the agent cell starts, but a run entered for
-    /// the results of calls: a cell that changes the code.
+    /// Whether the work's branch takes the latest main in as the agent cell's first run starts. As a later run starts,
+    /// but one entered for the results of calls, main is only tried for a conflict, which the run is told.
     #[serde(default)]
     pub takes_main: bool,
     /// Whether the cell takes the turn of its work's project: the works of a project take turns at the cells that

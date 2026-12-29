@@ -82,8 +82,9 @@
 //! each fault in the forms of the design tree's files, where the work's change against main changes the tree; a look
 //! that cannot be made fails the round ([`tree`](crate::tree)).
 //!
-//! Before the first round of each run of a cell that takes main in, the work's branch takes in main's head as the host
-//! last gave it ([`catch_up`](crate::catch_up)), and what came of it is kept beside the run's rounds before the round
+//! Before the first round of the first run of a cell that takes main in, the work's branch takes in main's head as the
+//! host last gave it; before that of a later run it is only tried for a conflict, and left out where it has none
+//! ([`catch_up`](crate::catch_up)). What came of it is kept beside the run's rounds before the round
 //! is told it; a round of the run given again, or another of its rounds given its task, is told what was kept, and
 //! nothing is taken in again for the run. The branch's data, its design tree and the work's head, are read after that,
 //! in the round that took main in, and after the round's program ended, where they may have changed
@@ -2016,7 +2017,10 @@ impl Inner {
             item: round.item.number,
             work: round.work,
         };
-        let caught = catch_up::take_in(&of.project(), place, &of.main(), round.run, whose).await;
+        // A run entered for the results of calls takes nothing in, but it goes on from an earlier run of its cell.
+        let earlier = |s: &decide::Started| s.cell == round.cell.id && s.run.0 < round.run.0;
+        let first = !round.kept.records.started.iter().any(earlier);
+        let caught = catch_up::take_in(&of.project(), place, &of.main(), (round.run, first), whose).await;
         // The round is told only that main was not taken in; why is for whoever runs the engine.
         let refused_now = match &caught.outcome {
             catch_up::Outcome::Failed { why } => {
@@ -4623,7 +4627,7 @@ enum WithMain {
     /// The work follows main: its directory is moved to the head of main the run is to see, with no merge
     /// ([`follows`]).
     Follows,
-    /// The run's first round takes main into the work's branch by a merge ([`catch_up`]).
+    /// The run's first round takes main into the work's branch by a merge, or only tries it ([`catch_up`]).
     TakesIn,
     /// Nothing: the round works on the work as it stands.
     Nothing,
@@ -5859,7 +5863,8 @@ mod tests {
 
     // A return that asks for calls ends its run, and their results enter a run of their own, at its first round. Main
     // has moved since the work started: that round takes nothing in, so the head stays the commit the calls ran on, and
-    // a round given its task takes it in. Fails where the first moves the branch.
+    // a round given its task takes it in. A later run of the cell leaves main out. Fails where the first or the last
+    // moves the branch.
     #[tokio::test]
     async fn a_run_entered_for_the_results_of_calls_takes_nothing_of_main_in() {
         use crate::git::tests::{Repo, commit, run};
@@ -5886,6 +5891,27 @@ mod tests {
             .expect("main is taken in");
         assert!(matches!(caught.outcome, catch_up::Outcome::TookIn { .. }), "{caught:?}");
         assert_ne!(head(), began);
+        // Main has moved again as a later run of the same cell starts: it is left out.
+        commit(&repo.project.repo, "greeting.txt", "Good evening.\n");
+        let held = head();
+        let mut kept = Work::default();
+        kept.records.push_started(decide::Started {
+            run: round.run,
+            cell: round.cell.id.clone(),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        round.kept = Arc::new(kept);
+        round.run = RunId(round.run.0 + 1);
+        let (caught, _) = (agents.inner.caught_up(&round, &place, &of).await)
+            .expect("caught up")
+            .expect("main is tried");
+        assert!(
+            matches!(caught.outcome, catch_up::Outcome::LeftOut { .. }),
+            "{caught:?}"
+        );
+        assert_eq!(head(), held, "main was merged");
     }
 
     // The check before the merge holds the work to the lists of changed files: a list its judge has not dealt with,

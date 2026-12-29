@@ -144,7 +144,7 @@ export interface Cell {
   act: string | null;
   /// A finished run of this cell ends the work.
   endsWork?: boolean;
-  /// The work's branch takes the latest main in as each run of the cell starts.
+  /// The work's branch takes the latest main in as the cell's first run starts; later runs are told only of a conflict.
   takesMain: boolean;
   /// The cell takes the turn of the work's project: the works of a project check and merge a lot at a time.
   takesTurn: boolean;
