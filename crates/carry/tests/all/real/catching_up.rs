@@ -4,7 +4,7 @@ use carry::ROUNDS;
 use decide::run::Failure;
 use work::Back;
 
-use crate::real::tree::{commit, versions};
+use crate::real::tree::versions;
 use crate::real::{Fake, On, Real, ended, git_in};
 
 /// A check that fails the first time, moving main by a commit of a file of the design tree, `design/other.md`, as it
@@ -14,10 +14,11 @@ const MOVES_MAIN_ONCE: &str = "test -f ../moved || { touch ../moved; \
     printf 'Good day.\\n' > \"$r/design/other.md\"; git -C \"$r\" add design/other.md; \
     git -C \"$r\" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main moved'; exit 1; }";
 
-// Main moves by a file of the design tree, so that the same case holds what the branch taking main in as the run
-// starts makes of the tree: a version, before the round ends.
+// Main moves during the first check, and the check sends the work back to the build, which has run before: the second
+// run leaves main out of the branch, is told so, and makes no version of the design tree, though main moved by a file of
+// it. Fails where the second run merges main, or is not told that main moved.
 #[tokio::test]
-async fn a_run_of_the_build_after_main_moved_takes_it_in_is_told_so_once_and_makes_a_version_of_the_tree() {
+async fn a_second_run_of_the_build_after_main_moved_leaves_it_out_and_is_told_so() {
     let mut real = Real::open(On::Acts, Fake::default(), None, MOVES_MAIN_ONCE);
     let work = real.add().await;
     real.let_on(work);
@@ -37,51 +38,21 @@ async fn a_run_of_the_build_after_main_moved_takes_it_in_is_told_so_once_and_mak
     };
     // The first build's branch held main, as the start made it: it is told nothing of it.
     assert!(!told(builds[0]).contains("merged into the work"), "{}", told(builds[0]));
-    // Main moved during the first check; the second build took it in before its first round, and was told so.
     let second = told(builds[1]);
     let main = git_in(&real.repo, &["log", "-1", "--format=%H", "--grep=Main moved", "main"]);
-    let said = format!("main at {main} was merged into the work's branch as the commit ");
-    let at = second.find(&said).unwrap_or_else(|| panic!("{second}")) + said.len();
-    let merge = &second[at..at + 40];
-    let shows = format!("`git diff --name-only {merge}^1 {merge}` shows what it changed.");
-    assert!(second.contains(&shows), "{second}");
-    // The command shows what main changed.
-    let changed = git_in(&real.repo, &["diff", "--name-only", &format!("{merge}^1"), merge]);
-    assert_eq!(changed, "design/other.md");
+    let said = format!("main at {main} was not merged into the work's branch, though it merges without a conflict.");
+    assert!(second.contains(&said), "{second}");
     // What came of it is kept for the run, once.
     for run in &builds {
         assert!(rounds.join(format!("{}.main.json", run.0)).is_file());
     }
-    // The check after the run took main in judged the commit the merge would land, and says so.
-    let check = real.run_of(work, "check");
-    let finished = (kept.records.finished.iter())
-        .find(|f| f.run == check)
-        .expect("the check finished");
-    let passed = kept.contents[&("passed".into(), finished.at)]
-        .read()
-        .expect("the text is held");
-    assert!(passed.contains("is the one the merge would land"), "{passed}");
-    // The branch holds the engine's merge of main, and the work merged it.
+    // The engine merged main into the branch for no run, and the tree has the start's version alone.
     let place = real.place(work);
-    let log = git_in(&real.repo, &["log", &place.reference(), "--format=%s %ae"]);
-    assert!(
-        log.lines()
-            .any(|l| l.starts_with("Merge main at ") && l.contains(" as run ") && l.ends_with(" tester@example.com")),
-        "{log}"
-    );
-    // The tree has two versions: the start's, and the merge of the catch-up the second build made as its run started,
-    // not the build's own commit that ended the round, which holds nothing of the tree.
+    let log = git_in(&real.repo, &["log", &place.reference(), "--format=%s"]);
+    let as_run = |l: &str| l.starts_with("Merge main at ") && l.contains(" as run ");
+    assert!(!log.lines().any(as_run), "{log}");
     let versions = versions(&real, work);
-    assert_eq!(versions.len(), 2, "{versions:?}");
-    let (subject, parents) = commit(&real, &versions[1].0);
-    assert!(
-        subject.starts_with("Merge main at ") && subject.contains(" as run "),
-        "{subject}"
-    );
-    assert_eq!(parents, 2);
-    // The second build's run took the version in as it began, and was told of it: it is put into the round of its run.
-    let put = kept.records.put_in.iter().filter(|p| p.run == builds[1]);
-    assert_eq!(put.map(|p| p.block.as_str()).collect::<Vec<_>>(), ["tree"]);
+    assert_eq!(versions.len(), 1, "{versions:?}");
 }
 
 /// A check that passes, moving main by a commit the first time, as another work's merge would: what it passed does not
