@@ -67,9 +67,10 @@ question or in the item's talk.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is of the
   wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each
-  mergeable on its own: the work keeps the first part, and the others become new items in their places, each
-  depending on an earlier part only where it uses its result. Then answer the question, for an item the owner asked
-  for by the owner's choice (section 6).
+  mergeable on its own. Every part costs a whole flow, so answer with the option of one work unless other items wait
+  for a part and the rest would hold it back for days. Where you split, take as few parts as that needs: the work keeps
+  the first, and the others become new items in their places, each depending on an earlier part only where it uses its
+  result. Then answer the question, for an item the owner asked for by the owner's choice (section 6).
 - **A new or revised question.** Read it and its work. With `answering` on, `answer` all except credentials,
   policy `follow`, `hold_before_merge` of a hold you did not set and questions reserved by project rules or the
   owner's decision. Where an answer, or releasing your own hold, must wait for a party or an item, `remark` it with `awaits`.
@@ -173,7 +174,7 @@ got in the way and what would have helped.
 ## 6. Size, joining, splitting, narrowing, cancelling
 
 - Every work goes through the whole flow, whatever its size, so work is joined into as few items as it can be. Size
-  bounds a work neither way: its engineer asks how to split one too large (section 2).
+  bounds a work neither way. A gap a work finds in its own topic it closes itself, not in a new item.
 - Items are joined by topic: a part of the system and whom it serves, such as a tool the agents use, a command people
   run, a check or a page. Topics are few and broad. Unrelated things are never joined, however small. A change goes
   into the work item not begun of its topic, and items not begun are
