@@ -1598,6 +1598,81 @@ fn ran_once() -> Work {
     work
 }
 
+/// The policy by which a line is worked out from this many values.
+fn judging_by(samples: usize) -> crate::Policy {
+    crate::Policy {
+        samples,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        new_session_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some("opus".to_string())),
+        changed: None,
+        warm: Default::default(),
+    }
+}
+
+/// A driver of the architect's flow and the plain one that judges rounds by this many values.
+fn opened_judging(dir: &tempfile::TempDir, now: Time, samples: usize) -> Driver {
+    let store = store::Store::open(dir.path().join("store.db")).expect("the store opens");
+    let (driver, _) = Driver::open(
+        Box::new(crate::accounts::with_account_in_use(store, "claude")),
+        vec![keeper(), plain()],
+        [("one".to_string(), 3)].into(),
+        Some(judging_by(samples)),
+        now,
+        crate::Launch::new("test", &["claude"]),
+    )
+    .expect("the driver opens");
+    driver
+}
+
+// A work with many old rounds, none of them judged since the judgments were made anew as lines were to be worked out
+// from more values, has them judged by going through the history once: each value leaves the lists and joins them
+// again at most once, however many the rounds are. What is found past a line is what judging every round at once
+// finds. Fails where each old round takes out and puts back what ended since it began, which held the engine's loop for
+// over a minute.
+#[test]
+fn the_old_rounds_of_a_work_not_judged_before_are_judged_going_through_the_history_once() {
+    const ROUNDS: u64 = 40;
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let now = Time(1_800_000_000_000);
+    let mut driver = opened_judging(&dir, now, 2);
+    let items = installed(&driver, "plain");
+    let (old, other) = (WorkNumber(2), WorkNumber(3));
+    let works = [old, other].map(|number| {
+        let mut part = judged::Part::default();
+        for run in 1..=ROUNDS {
+            // The rounds of the two works by turns, one of each work far longer than the others.
+            let ms = if run == ROUNDS / 2 { 900 } else { 10 };
+            judged::kept::tests::took(&mut part, number, run, false, 1_000 * run + 5 * number.0, ms);
+        }
+        let mut held = held(&items, number.0, Vec::new(), Work::default(), None);
+        held.part = Arc::new(part).into();
+        held
+    });
+    hold(&mut driver, works.into());
+    driver.past_lines(&[old, other].into(), now);
+    driver.policy = Some(judging_by(3));
+    driver.past_lines(&[other].into(), now);
+    let read = driver.history_values_read();
+    let past = driver.past_lines(&[old].into(), now);
+    let read = driver.history_values_read() - read;
+    let values = 2 * ROUNDS as usize;
+    assert!(
+        read <= 2 * values,
+        "{read} values read of a history of {values} to judge {ROUNDS} rounds"
+    );
+    let at_once: Vec<Past> = (driver.judged(Some(old), now).rounds.into_iter())
+        .map(|((_, run, number), round)| {
+            let past = |against: Option<judged::Against>| against.is_some_and(|against| against.past());
+            (run, number, past(round.cost), past(round.time))
+        })
+        .filter(|(_, _, cost, time)| *cost || *time)
+        .collect();
+    assert_eq!(at_once, [(RunId(ROUNDS / 2), 1, false, true)]);
+    assert_eq!(past, BTreeMap::from([(old, at_once)]));
+}
+
 // Where the architect watches a work whose round ended, the rounds past their lines are judged of the works of that
 // work's flow alone: what the architect's own work adds to the judgments, on a flow of its own, is not worked out,
 // though it grew. Fails where every work held has its part worked out, which read every round and call of the
@@ -1606,25 +1681,7 @@ fn ran_once() -> Work {
 fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone() {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let now = Time(1_800_000_000_000);
-    let store = store::Store::open(dir.path().join("store.db")).expect("the store opens");
-    let policy = crate::Policy {
-        samples: 2,
-        program: Some("claude".to_string()),
-        model_of: Box::new(|_, model| model.to_string()),
-        new_session_at: Box::new(|_, _, _| None),
-        model: Box::new(|_, _, _| Some("opus".to_string())),
-        changed: None,
-        warm: Default::default(),
-    };
-    let (mut driver, _) = Driver::open(
-        Box::new(crate::accounts::with_account_in_use(store, "claude")),
-        vec![keeper(), plain()],
-        [("one".to_string(), 3)].into(),
-        Some(policy),
-        now,
-        crate::Launch::new("test", &["claude"]),
-    )
-    .expect("the driver opens");
+    let mut driver = opened_judging(&dir, now, 2);
     let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
     let works = vec![
         held(&keeping, 1, vec![ItemNumber(2)], ran_once(), None),

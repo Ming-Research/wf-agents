@@ -218,7 +218,7 @@ impl Judgments {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::{Judging, Value, judged};
     use super::*;
 
@@ -295,7 +295,7 @@ mod tests {
     }
 
     /// Adds to the part a round of the run, of an act or of an agent's cell, that began then and took so long.
-    fn took(part: &mut Part, work: WorkNumber, run: u64, act: bool, began: u64, ms: u64) {
+    pub(crate) fn took(part: &mut Part, work: WorkNumber, run: u64, act: bool, began: u64, ms: u64) {
         let cell = CellId::from(if act { "merge" } else { "code" });
         let kind = match act {
             true => Kind::Act(cell.clone(), ms as f64),
