@@ -540,7 +540,7 @@ impl Hub {
     }
 
     /// The commit's full workflows pass: every job green, and the one test it reports passed.
-    fn green(&self, commit: &str) {
+    pub(super) fn green(&self, commit: &str) {
         let jobs = vec![passed("lint"), passed("test")];
         self.github()
             .fast(commit, jobs, Some(("test-results", fast::junit_green())));

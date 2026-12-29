@@ -1724,6 +1724,886 @@ fn slow_part() -> Option<Part> {
     Some(Part::Workflows(vec!["slow.yml".to_string()]))
 }
 
+#[tokio::test]
+async fn formal_completion_uses_the_matching_early_first_and_full_runs() {
+    formal_completion_after_early_runs(InputChange::None, false, EarlyDispatch::Accepted).await;
+}
+
+#[tokio::test]
+async fn changing_only_kind_rejects_the_early_full_run_during_live_completion() {
+    formal_completion_after_early_runs(InputChange::FullKind, false, EarlyDispatch::Accepted).await;
+}
+
+#[tokio::test]
+async fn changing_only_kind_rejects_the_early_full_run_after_restart() {
+    formal_completion_after_early_runs(InputChange::FullKind, true, EarlyDispatch::Accepted).await;
+}
+
+#[tokio::test]
+async fn changing_the_fast_work_input_rejects_the_early_first_checks() {
+    formal_completion_after_early_runs(InputChange::FastWork, true, EarlyDispatch::Accepted).await;
+}
+
+// The installation guide requires the formal check to match every dispatch input before reusing an early run.
+#[tokio::test]
+async fn changing_the_test_stop_rejects_the_early_full_run_after_restart() {
+    formal_completion_after_early_runs(InputChange::FullStop, true, EarlyDispatch::Accepted).await;
+}
+
+#[tokio::test]
+async fn changing_the_test_stop_rejects_the_early_first_checks_during_live_completion() {
+    formal_completion_after_early_runs(InputChange::FastStop, false, EarlyDispatch::Accepted).await;
+}
+
+// Decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on applies when formal completion adopts a run.
+#[tokio::test]
+async fn removing_the_recorded_runner_rejects_the_early_full_run_after_restart() {
+    formal_completion_after_early_runs(InputChange::FullRunner, true, EarlyDispatch::Accepted).await;
+}
+
+#[tokio::test]
+async fn formal_completion_dispatches_normally_after_a_definite_early_refusal() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::Refused).await;
+}
+
+#[tokio::test]
+async fn formal_completion_refuses_an_unconfirmed_early_intent_without_dispatching_again() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::Unlisted).await;
+}
+
+#[tokio::test]
+async fn formal_completion_uses_ordinary_calls_after_confirmed_early_runs_are_cancelled() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::Cancelled).await;
+}
+
+#[tokio::test]
+async fn formal_completion_does_not_accept_an_external_rerun_of_an_early_check() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::ExternalRerun).await;
+}
+
+#[tokio::test]
+async fn formal_completion_uses_the_adopted_receipt_even_if_the_listing_fails() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::FailedListing).await;
+}
+
+#[tokio::test]
+async fn cancellation_after_the_opening_listing_uses_an_ordinary_call_in_the_same_round() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::CancelledDuringRead).await;
+}
+
+#[tokio::test]
+async fn external_attempt_before_an_early_job_rerun_requires_an_ordinary_run() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::BeforeJobRerun).await;
+}
+
+#[tokio::test]
+async fn external_attempt_after_an_early_job_rerun_requires_an_ordinary_run() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::AfterJobRerun).await;
+}
+
+#[tokio::test]
+async fn formal_job_rerun_of_an_early_run_uses_its_expected_attempt() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::FormalJobRerun).await;
+}
+
+#[tokio::test]
+async fn a_refused_formal_job_rerun_of_an_early_run_does_not_dispatch_the_workflow_again() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::RefusedFormalJobRerun).await;
+}
+
+#[tokio::test]
+async fn an_external_attempt_with_only_a_saved_intent_holds_after_restart() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::UnconfirmedJobRerun).await;
+}
+
+#[tokio::test]
+async fn a_saved_rerun_receipt_waits_past_the_old_attempt_after_restart() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::RecoveredJobRerun).await;
+}
+
+#[tokio::test]
+async fn a_cancelled_rerun_seen_at_restart_uses_an_ordinary_call() {
+    formal_completion_after_early_runs(
+        InputChange::None,
+        true,
+        EarlyDispatch::CancelledJobRerun { delayed: false },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_rerun_seen_during_recovery_uses_an_ordinary_call() {
+    formal_completion_after_early_runs(
+        InputChange::None,
+        true,
+        EarlyDispatch::CancelledJobRerun { delayed: true },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn formal_completion_recovers_the_unique_early_run_without_a_receipt() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::Dated(Discovery::Unique)).await;
+}
+
+#[tokio::test]
+async fn formal_completion_rejects_ambiguous_early_runs_without_a_receipt() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::Dated(Discovery::Ambiguous)).await;
+}
+
+#[tokio::test]
+async fn formal_completion_rejects_an_incomplete_listing_for_an_early_intent() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::Dated(Discovery::Incomplete)).await;
+}
+
+#[tokio::test]
+async fn an_acknowledged_prefix_intent_without_an_http_send_consumes_the_choice_after_restart() {
+    formal_completion_after_early_runs(InputChange::None, true, EarlyDispatch::CrashAfterIntent).await;
+}
+
+#[tokio::test]
+async fn formal_completion_can_decline_an_already_started_prefix() {
+    formal_completion_after_early_runs(InputChange::None, false, EarlyDispatch::TooLong).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputChange {
+    None,
+    FullKind,
+    FastWork,
+    FullStop,
+    FastStop,
+    FullRunner,
+}
+
+impl InputChange {
+    fn fast(self) -> bool {
+        matches!(self, Self::FastWork | Self::FastStop)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EarlyDispatch {
+    Accepted,
+    Refused,
+    Unlisted,
+    Dated(Discovery),
+    CrashAfterIntent,
+    TooLong,
+    Cancelled,
+    CancelledDuringRead,
+    ExternalRerun,
+    BeforeJobRerun,
+    AfterJobRerun,
+    FormalJobRerun,
+    RefusedFormalJobRerun,
+    UnconfirmedJobRerun,
+    RecoveredJobRerun,
+    CancelledJobRerun { delayed: bool },
+    FailedListing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Discovery {
+    Unique,
+    Ambiguous,
+    Incomplete,
+}
+
+impl EarlyDispatch {
+    fn replaces(self) -> bool {
+        matches!(
+            self,
+            Self::Refused
+                | Self::Cancelled
+                | Self::CancelledDuringRead
+                | Self::ExternalRerun
+                | Self::BeforeJobRerun
+                | Self::AfterJobRerun
+                | Self::CancelledJobRerun { .. }
+        )
+    }
+}
+
+async fn formal_completion_after_early_runs(change: InputChange, restart: bool, early: EarlyDispatch) {
+    use crate::host::prefix::Checks;
+    use work::CheckCiOperation;
+
+    use crate::host::github::fake::CLOCK_START;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct DiscoveryClock(AtomicU64);
+    impl service::Clock for DiscoveryClock {
+        fn now(&self) -> Result<work::Time, String> {
+            Ok(work::Time(self.0.load(Ordering::Relaxed)))
+        }
+    }
+
+    let dated = matches!(early, EarlyDispatch::Dated(_));
+    let clock = Arc::new(DiscoveryClock(AtomicU64::new(CLOCK_START)));
+    let original_limit = Duration::from_secs(30);
+    let restarted_now = CLOCK_START + 120_000;
+    let hub = Hub::new()
+        .with(with_manifest)
+        .with(super::again::two_full)
+        .with(|config| {
+            if dated {
+                config.start = original_limit;
+                config.machines = Arc::new(super::super::machines::Machines::new(clock.clone()));
+            } else if early == EarlyDispatch::Unlisted {
+                config.start = Duration::from_millis(80);
+            }
+            let ci = config.ci.as_mut().unwrap();
+            if change == InputChange::FastStop {
+                ci.full.test_stop_input.clear();
+            } else if change == InputChange::FullStop {
+                ci.fast.test_stop_input.clear();
+            }
+            if change == InputChange::FullRunner {
+                config.runners.push("nuc".into());
+            }
+            let full = &mut ci.full;
+            full.earlier_commits = vec!["slow.yml".to_owned()];
+            full.first_checks = vec!["lint".to_owned()];
+        });
+    if change == InputChange::FullRunner {
+        hub.github().lists_runners(
+            Ok(vec![super::loads::runner("small-1", true, Some(false), "nuc")]),
+            None,
+        );
+    }
+    let job_rerun = matches!(
+        early,
+        EarlyDispatch::BeforeJobRerun
+            | EarlyDispatch::AfterJobRerun
+            | EarlyDispatch::FormalJobRerun
+            | EarlyDispatch::RefusedFormalJobRerun
+            | EarlyDispatch::UnconfirmedJobRerun
+            | EarlyDispatch::RecoveredJobRerun
+            | EarlyDispatch::CancelledJobRerun { .. }
+    );
+    if matches!(
+        early,
+        EarlyDispatch::BeforeJobRerun
+            | EarlyDispatch::AfterJobRerun
+            | EarlyDispatch::FormalJobRerun
+            | EarlyDispatch::RefusedFormalJobRerun
+    ) {
+        hub.with_workflow(super::red::CI);
+    }
+    let first = hub.committed().await;
+    let commits = [first, commit(&hub.place().dir, "two.txt", "Two.\n")];
+    let main = hub.main_on_github();
+    let place = hub.place();
+    let branch = second_branch(&place);
+    let entries = entries_for(&commits[..2]);
+    let manifest = Manifest::new(&main, &entries).unwrap();
+    let asking = Asking::Round(RunId(3), 1);
+    let searched = Asking::Round(RunId(9), 1);
+    let original = hub.host.given();
+    let lot_input = LotInput::new("review_manifest", manifest).unwrap();
+    let original_request = Request {
+        work: SECOND,
+        commit: &commits[1],
+        asking,
+        again: 0,
+        runs: Runs::Own,
+        given: &original,
+        lot_input: Some(&lot_input),
+        reads: None,
+    };
+    let lot = work::PrefixCompletion {
+        tail_work: WORK.0,
+        tail_run: RunId(9),
+        works: vec![1, 2, 3, 4],
+    };
+    let monitor = std::sync::Arc::new(Checks::default());
+    monitor.open(lot.clone());
+    monitor.expect(
+        BTreeMap::from([("slow.yml".to_string(), vec!["search".into()])]),
+        Vec::new(),
+    );
+    if early == EarlyDispatch::Unlisted {
+        hub.github().hide_runs();
+    } else if !matches!(early, EarlyDispatch::Dated(_)) {
+        hub.github().return_dispatch_details();
+    }
+    if early == EarlyDispatch::Refused {
+        hub.github().refuse_dispatch_of("ci.yml", "HTTP 422: no permission");
+        hub.github().refuse_dispatch_of("fast.yml", "HTTP 422: no permission");
+    }
+    if early == EarlyDispatch::ExternalRerun {
+        for workflow in ["ci.yml", "fast.yml"] {
+            hub.github().attempt_of(workflow, 0, Some(2));
+        }
+    }
+
+    let green = || Some(("test-results", fast::junit_green()));
+    hub.github()
+        .of_workflow("slow.yml", &commits[1], vec![passed("proof")], green());
+    hub.github()
+        .of_workflow("ci.yml", &main, vec![passed("lint"), passed("test")], green());
+    hub.green(&commits[1]);
+    hub.green(&main);
+    let sum = check("check", red());
+    let sum_id = sum.id;
+    if job_rerun {
+        let passing = || vec![passed("lint"), passed("test"), passed("check")];
+        hub.github().of_workflow_in_turn(
+            "ci.yml",
+            &commits[1],
+            vec![
+                (vec![passed("lint"), passed("test"), sum], green()),
+                (passing(), green()),
+            ],
+        );
+        hub.github()
+            .after_rerun("ci.yml", &commits[1], vec![(passing(), green())]);
+    }
+    if matches!(
+        change,
+        InputChange::FullKind | InputChange::FullStop | InputChange::FullRunner
+    ) {
+        hub.github().of_workflow_in_turn(
+            "ci.yml",
+            &commits[1],
+            vec![
+                (vec![passed("lint"), passed("test")], green()),
+                (vec![passed("lint"), check("test", red())], green()),
+            ],
+        );
+    }
+    if change.fast() {
+        hub.github().of_workflow_in_turn(
+            "fast.yml",
+            &commits[1],
+            vec![(vec![passed("lint")], green()), (vec![check("lint", red())], green())],
+        );
+    }
+
+    let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let hosting = service::RoundReply::new(SECOND, RunId(3), to).hosting();
+    let mut kept = work::Work::default();
+    let old_stop = matches!(change, InputChange::FullStop | InputChange::FastStop).then_some(10_000.0);
+    let mut stop = Stop::never()
+        .hosting(hosting)
+        .check_ci(RunId(3), 1, &kept)
+        .test_time(old_stop);
+    stop.watch_prefixes(monitor.clone(), false);
+    let starting = async {
+        let notes = hub
+            .host
+            .start_prefix_completion(&branch, manifest, asking, &lot, &stop)
+            .await;
+        assert_eq!(notes.is_empty(), early != EarlyDispatch::Refused, "{notes:?}");
+    };
+    if early == EarlyDispatch::CrashAfterIntent {
+        {
+            tokio::pin!(starting);
+            let (run, round, operation, reply) = loop {
+                let event = tokio::select! {
+                    () = &mut starting => panic!("the dispatch must wait for the write"),
+                    event = events.recv() => event.expect("the dispatch intent"),
+                };
+                if let service::Message::HappenedAndKept {
+                    event: engine::Event::CheckCi { run, round, operation },
+                    kept: reply,
+                    ..
+                } = event
+                {
+                    break (run, round, operation, reply);
+                }
+            };
+            assert!(
+                hub.dispatched().is_empty(),
+                "HTTP must wait for the intent acknowledgement"
+            );
+            assert!(
+                matches!(&operation, CheckCiOperation::Dispatch { prefix_completion: Some(owned), .. } if *owned == lot)
+            );
+            let at = kept.tick();
+            kept.keep_check_ci(work::CheckCi {
+                at,
+                run,
+                round,
+                operation,
+            });
+            reply.send(true).expect("the original send still waits");
+        }
+        assert!(hub.dispatched().is_empty(), "the process stopped before sending HTTP");
+        let recovered = Stop::never().check_ci(RunId(3), 2, &kept);
+        assert_prefix_choice_is_spent(&recovered, lot).await;
+        return;
+    }
+    let written_at = work::Time(if dated { CLOCK_START } else { 1 });
+    keep_check_operations_at(starting, &mut events, &mut kept, written_at).await;
+    assert_eq!(hub.dispatched().len(), 2);
+    assert!(kept.check_ci_of(RunId(3)).any(|entry| matches!(
+        &entry.operation, CheckCiOperation::Dispatch { prefix_completion: Some(kept), .. } if *kept == lot
+    )));
+    assert_eq!(
+        kept.check_ci_of(RunId(3))
+            .filter(|entry| matches!(entry.operation, CheckCiOperation::DispatchReceipt { .. }))
+            .count(),
+        if matches!(
+            early,
+            EarlyDispatch::Refused | EarlyDispatch::Unlisted | EarlyDispatch::Dated(_)
+        ) {
+            0
+        } else {
+            2
+        }
+    );
+    if let EarlyDispatch::Dated(how) = early {
+        match how {
+            Discovery::Unique => {}
+            Discovery::Incomplete => hub.github().short_run_window(),
+            Discovery::Ambiguous => {
+                use crate::host::github::api::Api;
+                let (branch, inputs) = hub
+                    .dispatched()
+                    .into_iter()
+                    .find_map(|asked| match asked {
+                        Asked::Dispatch {
+                            workflow,
+                            branch,
+                            inputs,
+                        } if workflow == "ci.yml" => Some((branch, inputs)),
+                        _ => None,
+                    })
+                    .expect("the speculative dispatch");
+                hub.github().dispatch("ci.yml", &branch, &inputs).await.unwrap();
+            }
+        }
+        hub.github().list_existing_runs_only_by_date();
+    }
+    if early == EarlyDispatch::Refused {
+        assert_prefix_choice_is_spent(&Stop::never().check_ci(RunId(3), 2, &kept), lot.clone()).await;
+        hub.github().allow_dispatch_of("ci.yml");
+        hub.github().allow_dispatch_of("fast.yml");
+    }
+    if early == EarlyDispatch::Cancelled {
+        for workflow in ["fast.yml", "ci.yml"] {
+            hub.github().finish_dispatched(workflow, &commits[1], "cancelled");
+        }
+    }
+    if early == EarlyDispatch::CancelledDuringRead {
+        hub.github().cancel_after_listing("ci.yml", &commits[1]);
+    }
+    if early == EarlyDispatch::FailedListing {
+        hub.github()
+            .refuse_runs_once("ci.yml", "HTTP 503: workflow listing is unavailable");
+    }
+
+    if early == EarlyDispatch::BeforeJobRerun {
+        hub.github().rerun_after_artifact_read("ci.yml", &commits[1]);
+    }
+    if early == EarlyDispatch::AfterJobRerun {
+        hub.github().extra_attempt_after_rerun();
+    }
+    if early == EarlyDispatch::RefusedFormalJobRerun {
+        hub.github().refuse_rerun("HTTP 422: job rerun refused", false);
+    }
+
+    if matches!(
+        change,
+        InputChange::FullKind | InputChange::FastWork | InputChange::FullRunner
+    ) {
+        let cell = hub.host.given_cell();
+        let mut given = (*cell.get()).clone();
+        let ci = given.ci.as_mut().unwrap();
+        match change {
+            InputChange::FullKind => ci.full.kind_input = "kind".into(),
+            InputChange::FastWork => ci.fast.work_input = "owner_work".into(),
+            InputChange::FullRunner => ci.full.runners = vec!["nuc".into()],
+            InputChange::None | InputChange::FullStop | InputChange::FastStop => unreachable!(),
+        }
+        cell.set(given);
+        let refreshed = hub.host.given();
+        let refreshed_request = Request {
+            given: &refreshed,
+            ..original_request
+        };
+        assert_eq!(
+            hub.host.call(original_request, "ci.yml"),
+            hub.host.call(refreshed_request, "ci.yml"),
+            "the ordinary full call is unchanged",
+        );
+    }
+    let mut recovered_rerun = None;
+    let cancelled_rerun = matches!(early, EarlyDispatch::CancelledJobRerun { .. });
+    if matches!(
+        early,
+        EarlyDispatch::UnconfirmedJobRerun | EarlyDispatch::RecoveredJobRerun | EarlyDispatch::CancelledJobRerun { .. }
+    ) {
+        use crate::host::github::api::Api;
+
+        let id = kept
+            .check_ci_of(RunId(3))
+            .find_map(|entry| match &entry.operation {
+                CheckCiOperation::DispatchReceipt { workflow, run, .. } if workflow == "ci.yml" => Some(run.id),
+                _ => None,
+            })
+            .expect("the original workflow receipt");
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            at,
+            run: RunId(3),
+            round: 1,
+            operation: CheckCiOperation::Rerun { id, attempt: 2 },
+        });
+        if early == EarlyDispatch::UnconfirmedJobRerun {
+            hub.github().rerun_externally(id);
+        } else {
+            let delayed = early != (EarlyDispatch::CancelledJobRerun { delayed: false });
+            if delayed {
+                hub.github().rerun_shows_after(24);
+            }
+            if cancelled_rerun {
+                hub.github().reruns_are_cancelled();
+            }
+            hub.github()
+                .rerun_job(sum_id)
+                .await
+                .expect("GitHub acknowledges the job rerun");
+            let at = kept.tick();
+            kept.keep_check_ci(work::CheckCi {
+                at,
+                run: RunId(3),
+                round: 1,
+                operation: CheckCiOperation::RerunAccepted { id, attempt: 2 },
+            });
+            use crate::host::github::api::{One, RunAt};
+            let One::Run { run, .. } = hub.github().one_run(RunAt { id, attempt: None }, None).await.unwrap() else {
+                panic!("the attempt must be visible when recovery starts");
+            };
+            assert!(run.completed);
+            assert_eq!(run.attempt, Some(if delayed { 1 } else { 2 }));
+            assert_eq!(run.cancelled(), !delayed);
+            recovered_rerun = Some(id);
+        }
+    }
+    monitor.close();
+    if dated {
+        clock.0.store(restarted_now, Ordering::Relaxed);
+        let mut tuned = (*hub.host.tuned()).clone();
+        tuned.start = Duration::from_secs(600);
+        hub.host.take(tuned);
+        assert!(kept.check_ci_of(RunId(3)).any(|entry| matches!(
+            &entry.operation, CheckCiOperation::Dispatch { workflow, discovery_ms: Some(30_000), .. } if workflow == "ci.yml"
+        ) && kept.time_of(entry.at) == Some(written_at)));
+    }
+    if restart {
+        let (to, received) = tokio::sync::mpsc::unbounded_channel();
+        events = received;
+        let hosting = service::RoundReply::new(SECOND, RunId(3), to).hosting();
+        stop = Stop::never().hosting(hosting).check_ci(RunId(3), 2, &kept);
+        let monitor = std::sync::Arc::new(Checks::default());
+        monitor.remember(1, stop.prefix_history());
+        monitor.open(lot);
+        stop.watch_prefixes(monitor, false);
+    }
+    if old_stop.is_some() {
+        stop = stop.test_time(Some(20_000.0));
+    }
+    let asking = if restart { Asking::Round(RunId(3), 2) } else { asking };
+    let ci_time = if early == EarlyDispatch::TooLong {
+        900_000
+    } else {
+        60_000
+    };
+    let last = took(&[("ci.yml", ci_time), ("slow.yml", 600_000)], slow_part());
+    let before = took(&[("slow.yml", 600_000)], None);
+    let settings = hub.host.check_settings();
+    let repository = Mutex::new(());
+    let found = Found {
+        last: &last,
+        before: &before,
+        searched: (WORK, searched),
+    };
+    let completing = keep_check_operations(
+        hub.host
+            .complete(&branch, manifest, &settings, found, asking, &repository, &mut stop),
+        &mut events,
+        &mut kept,
+    );
+    let completion = if dated {
+        tokio::time::timeout(Duration::from_secs(5), completing)
+            .await
+            .expect("the original 30 s discovery window expired before the engine restarted")
+    } else {
+        completing.await
+    };
+    if early == EarlyDispatch::RefusedFormalJobRerun {
+        let failed = completion.expect_err("GitHub's refusal must be reported");
+        assert!(failed.why.contains("HTTP 422: job rerun refused"), "{failed:?}");
+        assert_eq!(hub.github().reruns_asked(), [sum_id]);
+        assert_eq!(
+            counted(&hub).get(&("ci.yml".to_owned(), commits[1].clone())),
+            Some(&1),
+            "the original dispatch is the only full workflow"
+        );
+        assert!(
+            kept.check_ci_of(RunId(3))
+                .any(|entry| matches!(entry.operation, CheckCiOperation::RerunRefused { attempt: 2, .. }))
+        );
+        assert!(
+            !kept
+                .check_ci_of(RunId(3))
+                .any(|entry| matches!(entry.operation, CheckCiOperation::RerunAccepted { .. }))
+        );
+        return;
+    }
+    if early == EarlyDispatch::TooLong {
+        assert_eq!(completion.unwrap(), Completion::Unrun);
+        assert_eq!(hub.dispatched().len(), 2, "only the speculative requests were sent");
+        return;
+    }
+    if let EarlyDispatch::Dated(how) = early {
+        match how {
+            Discovery::Unique => {
+                let Completion::Judged(verdict) = completion.unwrap() else {
+                    panic!("the only eligible run is read");
+                };
+                assert!(verdict.failed.is_none() && verdict.held.is_none(), "{verdict:?}");
+                assert!(kept.check_ci_of(RunId(3)).any(|entry| matches!(&entry.operation,
+                    CheckCiOperation::Listed { workflow, confirmed: Some(_), .. } if workflow == "ci.yml")));
+            }
+            Discovery::Ambiguous | Discovery::Incomplete => {
+                let failed = completion.expect_err("the dated listing does not prove ownership");
+                let expected = if how == Discovery::Ambiguous {
+                    "2 eligible runs"
+                } else {
+                    "dated listing was incomplete"
+                };
+                assert!(failed.why.contains(expected), "{failed:?}");
+                assert!(!kept.check_ci_of(RunId(3)).any(|entry| matches!(&entry.operation,
+                    CheckCiOperation::Listed { workflow, confirmed: Some(_), .. } if workflow == "ci.yml")));
+            }
+        }
+        let c = counted(&hub);
+        assert_eq!(
+            c.get(&("ci.yml".to_owned(), commits[1].clone())),
+            Some(&(if how == Discovery::Ambiguous { 2 } else { 1 }))
+        );
+        let since = CLOCK_START - super::super::fast::RUN_CLOCK_MARGIN.as_millis() as u64;
+        let ci_windows: Vec<_> = hub
+            .github()
+            .asked()
+            .into_iter()
+            .filter_map(|asked| match asked {
+                Asked::Since { workflow, since } if workflow == "ci.yml" => Some(since),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ci_windows,
+            [since],
+            "the dated request starts from the original dispatch time"
+        );
+        assert!(cancelled(&hub).is_empty());
+        return;
+    }
+    if early == EarlyDispatch::Unlisted {
+        let failed = completion.expect_err("a matching intent without a provable run holds formal completion");
+        assert!(failed.why.contains("no eligible run"), "{failed:?}");
+        let counts = counted(&hub);
+        for workflow in ["fast.yml", "ci.yml"] {
+            assert_eq!(counts.get(&(workflow.to_owned(), commits[1].clone())), Some(&1));
+        }
+        assert!(cancelled(&hub).is_empty());
+        return;
+    }
+    if early == EarlyDispatch::UnconfirmedJobRerun {
+        let failed = completion.expect_err("a matching attempt is not proof the job rerun was sent");
+        assert!(
+            failed.why.contains("GitHub did not confirm the job rerun"),
+            "{failed:?}"
+        );
+        assert!(hub.github().reruns_asked().is_empty());
+        assert_eq!(
+            counted(&hub).get(&("ci.yml".to_owned(), commits[1].clone())),
+            Some(&1),
+            "formal completion does not dispatch the workflow with the unconfirmed rerun again"
+        );
+        return;
+    }
+    let completion = completion.expect("the host answers");
+    let Completion::Judged(verdict) = completion else {
+        panic!("formal completion did not judge: {completion:?}");
+    };
+    assert_eq!(verdict.failed.is_some(), change != InputChange::None, "{verdict:?}");
+    assert!(verdict.held.is_none());
+    if let Some(id) = recovered_rerun {
+        let reads: Vec<_> = hub
+            .github()
+            .jobs_requested_at()
+            .into_iter()
+            .filter(|read| read.id == id)
+            .map(|read| read.attempt)
+            .collect();
+        if cancelled_rerun {
+            assert!(reads.is_empty(), "a cancelled rerun supplies no results: {reads:?}");
+        } else {
+            assert!(!reads.is_empty());
+            assert!(reads.iter().all(|attempt| *attempt == Some(2)), "{reads:?}");
+        }
+    }
+    if change.fast() {
+        let mut fast = hub.dispatched().into_iter().filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, inputs, .. }
+                if workflow == "fast.yml"
+                    && inputs
+                        .iter()
+                        .any(|(key, value)| key == "commit" && value == &commits[1]) =>
+            {
+                Some(inputs)
+            }
+            _ => None,
+        });
+        let early = fast.next().expect("an early first check");
+        let formal = fast.next().expect("a fresh first check");
+        assert_ne!(early[1].1, formal[1].1);
+        if change == InputChange::FastStop {
+            assert_eq!(values_named(&hub, "fast.yml", "test_stop")[..2], [["10"], ["20"]]);
+        } else {
+            assert!(formal.iter().any(|(key, value)| key == "owner_work" && value == "2"));
+        }
+        return;
+    }
+    if job_rerun {
+        let expected: &[u64] = if early == EarlyDispatch::BeforeJobRerun {
+            &[]
+        } else {
+            std::slice::from_ref(&sum_id)
+        };
+        assert_eq!(hub.github().reruns_asked(), expected);
+        let recorded: Vec<_> = kept
+            .check_ci_of(RunId(3))
+            .filter_map(|entry| match entry.operation {
+                CheckCiOperation::Rerun { attempt, .. } => Some(attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(recorded, if expected.is_empty() { vec![] } else { vec![2] });
+        let accepted: Vec<_> = kept
+            .check_ci_of(RunId(3))
+            .filter_map(|entry| match entry.operation {
+                CheckCiOperation::RerunAccepted { attempt, .. } => Some(attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(accepted, recorded);
+    }
+    let counts = counted(&hub);
+    let expected = if early.replaces() && !job_rerun && early != EarlyDispatch::CancelledDuringRead {
+        2
+    } else {
+        1
+    };
+    assert_eq!(
+        counts.get(&("fast.yml".to_string(), commits[1].clone())),
+        Some(&expected)
+    );
+    assert_eq!(counts.get(&("slow.yml".to_string(), commits[1].clone())), Some(&1));
+    let ci = hub
+        .dispatched()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, inputs, .. }
+                if workflow == "ci.yml"
+                    && inputs
+                        .iter()
+                        .any(|(key, value)| key == "commit" && value == &commits[1]) =>
+            {
+                Some(inputs)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if matches!(
+        change,
+        InputChange::FullKind | InputChange::FullStop | InputChange::FullRunner
+    ) {
+        assert!(ci.len() > 1);
+        assert_ne!(ci[0][1].1, ci[1][1].1);
+        match change {
+            InputChange::FullKind => {
+                assert!(ci[1].iter().any(|(key, value)| key == "kind" && value == "check"));
+            }
+            InputChange::FullStop => {
+                assert_eq!(values_named(&hub, "ci.yml", "test_stop")[..2], [["10"], ["20"]]);
+            }
+            InputChange::FullRunner => {
+                assert_eq!(values_named(&hub, "ci.yml", "runner")[..2], [["github"], ["nuc"]]);
+            }
+            _ => unreachable!(),
+        }
+    } else if early.replaces() {
+        assert_eq!(ci.len(), 2);
+        assert_ne!(ci[0][1].1, ci[1][1].1);
+    } else {
+        assert_eq!(ci.len(), 1);
+    }
+}
+
+/// Restores the owner's recorded choice before presenting a different candidate from refreshed workflow settings.
+async fn assert_prefix_choice_is_spent(recovered: &Stop, lot: work::PrefixCompletion) {
+    use crate::host::prefix::{Checks, Evidence};
+    let monitor = Checks::default();
+    assert!(recovered.prefix_history().contains(&lot));
+    monitor.remember(1, recovered.prefix_history());
+    monitor.open(lot);
+    let workflow = "after-settings-refresh.yml";
+    monitor.expect(
+        BTreeMap::from([(workflow.into(), vec!["passing".into(), "red".into()])]),
+        vec!["first".into(), "second".into()],
+    );
+    monitor.read(workflow, |call| {
+        if call == "passing" {
+            Evidence::Passed
+        } else {
+            Evidence::Failed
+        }
+    });
+    assert_eq!(monitor.reserved_branch(1).as_deref(), Some("second"));
+    assert!(monitor.closed());
+    assert_eq!(monitor.selected(0).await, None);
+}
+
+pub(super) async fn keep_check_operations<T>(
+    asked: impl Future<Output = T>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>,
+    work: &mut work::Work,
+) -> T {
+    keep_check_operations_at(asked, events, work, work::Time(1)).await
+}
+
+async fn keep_check_operations_at<T>(
+    asked: impl Future<Output = T>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>,
+    work: &mut work::Work,
+    written_at: work::Time,
+) -> T {
+    tokio::pin!(asked);
+    loop {
+        tokio::select! {
+            result = &mut asked => return result,
+            event = events.recv() => {
+                if let service::Message::HappenedAndKept {
+                    event: engine::Event::CheckCi { run, round, operation },
+                    kept,
+                    ..
+                } = event.expect("the owner is listening") {
+                    let at = work.tick();
+                    work.moments.push(work::Moment { from: at, at: written_at, launch: None, applied: None });
+                    work.keep_check_ci(work::CheckCi { at, run, round, operation });
+                    kept.send(true).expect("the dispatch is waiting for this write");
+                }
+            }
+        }
+    }
+}
+
 // A lot of four whose third commit is the first that fails `slow.yml`: the whole check of the second commit asks only
 // for `ci.yml`, which the search did not run there, reads the search's run of `slow.yml`, passes, and records both runs
 // on the commit. Fails where `slow.yml` is run again on a commit it passed, where `ci.yml` is not run there, or where

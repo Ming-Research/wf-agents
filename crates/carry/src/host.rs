@@ -20,6 +20,7 @@ mod continuing;
 pub mod github;
 mod local;
 pub(crate) mod output;
+pub(crate) mod prefix;
 
 #[cfg(test)]
 #[path = "host/tests/fake.rs"]
@@ -639,6 +640,9 @@ pub(crate) async fn lot_verdict(
             let last = host
                 .verdict(branch, manifest, &settings, asking, repository, stop)
                 .await;
+            if let Some(prefixes) = stop.prefixes() {
+                prefixes.close();
+            }
             judged_last.send_replace(true);
             last
         },
@@ -667,7 +671,12 @@ pub(crate) async fn lot_verdict(
     if last.failed.is_none() && started.pushed {
         // No search judges these commits, so nothing else deletes the branches they were pushed to.
         for place in 0..earlier.len() {
-            host.let_go(branch, place, asking, &Stop::never()).await;
+            if !stop
+                .prefixes()
+                .is_some_and(|prefixes| prefixes.reserved_branch(place).is_some())
+            {
+                host.let_go(branch, place, asking, &Stop::never()).await;
+            }
         }
     }
     last.notes.extend(started.failed);
@@ -975,6 +984,22 @@ pub trait Host: Send + Sync + 'static {
         _stop: &Stop,
     ) -> impl Future<Output = EarlierStart> + Send {
         async { EarlierStart::default() }
+    }
+
+    /// Starts the remaining checks on a selected earlier commit, leaving judgment to formal completion.
+    fn start_prefix_completion(
+        &self,
+        _branch: &Branch<'_>,
+        _manifest: Manifest<'_>,
+        _asking: Asking,
+        _lot: &work::PrefixCompletion,
+        _stop: &Stop,
+    ) -> impl Future<Output = Vec<String>> + Send {
+        async { Vec::new() }
+    }
+
+    fn drop_prefix_branch(&self, _branch: &str) -> impl Future<Output = ()> + Send {
+        async {}
     }
 
     /// Cancels each of these runs that has not ended. Those `just_asked` for may not be listed yet, and are waited for.
@@ -1396,6 +1421,23 @@ impl<H: Host> Host for Arc<H> {
         stop: &Stop,
     ) -> EarlierStart {
         (**self).run_earlier(branch, commits, settings, asking, stop).await
+    }
+
+    async fn start_prefix_completion(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        asking: Asking,
+        lot: &work::PrefixCompletion,
+        stop: &Stop,
+    ) -> Vec<String> {
+        (**self)
+            .start_prefix_completion(branch, manifest, asking, lot, stop)
+            .await
+    }
+
+    async fn drop_prefix_branch(&self, branch: &str) {
+        (**self).drop_prefix_branch(branch).await
     }
 
     async fn cancel_ahead(&self, runs: &[EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {

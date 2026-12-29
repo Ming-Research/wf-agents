@@ -1495,7 +1495,7 @@ fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_ver
 
 #[test]
 fn a_merge_checks_workflow_operations_load_back_in_order() {
-    use work::CheckCiOperation::{Cancel, CancelReply, Dispatch, DispatchReceipt, Listed};
+    use work::CheckCiOperation::{Cancel, CancelReply, Dispatch, DispatchReceipt, Listed, Rerun, RerunAccepted};
 
     let mut driver = Driver::saved();
     driver.wrote("request", Outsider::Person, None);
@@ -1509,6 +1509,7 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
             commit: None,
             discovery_ms: Some(600_000),
             runner: Some("nuc".into()),
+            prefix_completion: None,
         },
         Listed {
             workflow: "ci.yml".into(),
@@ -1522,6 +1523,11 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
             commit: None,
             discovery_ms: Some(600_000),
             runner: Some("nuc".into()),
+            prefix_completion: Some(work::PrefixCompletion {
+                tail_work: 4,
+                tail_run: decide::RunId(7),
+                works: vec![2, 3, 4],
+            }),
         },
         DispatchReceipt {
             workflow: "ci.yml".into(),
@@ -1540,6 +1546,8 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
                 id: 44,
             }),
         },
+        Rerun { id: 43, attempt: 2 },
+        RerunAccepted { id: 43, attempt: 2 },
         Cancel {
             workflow: "ci.yml".into(),
             call: "old-check".into(),
@@ -1556,7 +1564,7 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
     ] {
         driver.on(Event::CheckCi { run, round, operation });
     }
-    assert_eq!(driver.work.check_ci.len(), 7);
+    assert_eq!(driver.work.check_ci.len(), 9);
 }
 
 #[test]

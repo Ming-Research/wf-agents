@@ -37,6 +37,7 @@ fn kept_dispatch_on(plan: &Plan<'_>, runner: Option<&str>) -> work::Work {
             commit: None,
             discovery_ms: None,
             runner: runner.map(str::to_string),
+            prefix_completion: None,
         },
     });
     kept
@@ -670,7 +671,7 @@ async fn a_dispatch_receipt_survives_a_stop_before_the_first_lookup() {
     let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
     let (reply, ()) = tokio::join!(
         hub.host
-            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop),
+            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, None, &stop),
         async {
             for at in 1..=2 {
                 let (operation, reply) = next_operation(&mut messages).await;
@@ -818,7 +819,7 @@ async fn cleanup_follows_a_receipt_saved_during(pause: CleanupPause) {
     };
     let dispatching = hub
         .host
-        .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop);
+        .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, None, &stop);
     tokio::pin!(dispatching);
     let posted = async {
         let (operation, saved) = next_operation(&mut messages).await;
@@ -1176,7 +1177,7 @@ async fn a_failed_receipt_write_leaves_the_dispatch_unresolved() {
     let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
     let (result, ()) = tokio::join!(
         hub.host
-            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop),
+            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, None, &stop),
         async {
             let (intent, saved) = next_operation(&mut messages).await;
             assert!(matches!(intent, work::CheckCiOperation::Dispatch { .. }));
@@ -1229,7 +1230,7 @@ async fn invalid_dispatch_details_leave_recovery_to_the_original_call() {
     let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
     let (result, ()) = tokio::join!(
         hub.host
-            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, &stop),
+            .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, None, &stop),
         async {
             let (intent, saved) = next_operation(&mut messages).await;
             assert!(matches!(intent, work::CheckCiOperation::Dispatch { .. }));
@@ -1437,6 +1438,7 @@ async fn cleanup_reports_two_candidates_without_cancelling_either() {
                 commit: None,
                 discovery_ms: Some(100),
                 runner: Some(HOSTED.into()),
+                prefix_completion: None,
             },
         ),
     ] {
@@ -1543,6 +1545,7 @@ async fn a_merge_check_recovers_its_dispatch_when_only_the_dated_listing_shows_i
                 commit: Some(commit.clone()),
                 discovery_ms: Some(100),
                 runner: Some(HOSTED.into()),
+                prefix_completion: None,
             }
         );
         kept.send(true).expect("the dispatch waits for the store");
@@ -2077,6 +2080,7 @@ async fn full_workflows_resume_by_their_own_deadlines_beside_a_fresh_dispatch() 
             commit: None,
             discovery_ms: Some(100),
             runner: Some("nuc".into()),
+            prefix_completion: None,
         },
     });
     let stop = Stop::never().check_ci(decide::RunId(1), 2, &kept);
@@ -2793,7 +2797,7 @@ async fn stopping_while_the_dispatch_is_being_kept_records_that_it_was_never_sen
     let (stop, tell, mut messages) = journal(1, &work::Work::default());
     let (reply, ()) = tokio::join!(
         hub.host
-            .dispatch_check("ci.yml", "old-check", "checked", HOSTED, &[], &stop),
+            .dispatch_check("ci.yml", "old-check", "checked", HOSTED, &[], None, &stop),
         async {
             let (intent, kept) = next_operation(&mut messages).await;
             assert!(matches!(
@@ -3837,6 +3841,7 @@ async fn late_review_group(case: LateReview) {
             commit: Some(commit.clone()),
             discovery_ms: Some(100),
             runner: Some(HOSTED.into()),
+            prefix_completion: None,
         };
         kept.keep_check_ci(work::CheckCi {
             at: decide::Seq(2),

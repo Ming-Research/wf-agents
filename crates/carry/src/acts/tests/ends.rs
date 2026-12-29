@@ -2173,7 +2173,7 @@ async fn changing(file: &str) -> (Repo, String) {
 }
 
 /// An entry of the outside's write of the block at the next place of the work, with what it says.
-fn write_outside(kept: &mut Work, block: &str, content: &str) -> decide::Seq {
+pub(crate) fn write_outside(kept: &mut Work, block: &str, content: &str) -> decide::Seq {
     let at = kept.tick();
     kept.records.push_written(Written {
         block: block.into(),
@@ -2190,7 +2190,7 @@ fn write_outside(kept: &mut Work, block: &str, content: &str) -> decide::Seq {
 }
 
 /// The first round of run 5 of the cell of this act, of the work as it is kept with the head written to it.
-fn listed_round(act: &str, mut kept: Work, head: &str) -> Round {
+pub(crate) fn listed_round(act: &str, mut kept: Work, head: &str) -> Round {
     write_outside(&mut kept, "head", head);
     let at = kept.tick();
     kept.records.push_rounds(decide::Round { run: RunId(5), at });
@@ -2802,6 +2802,85 @@ async fn a_relisted_check_recovers_cleanup_when_the_carrier_restarts() {
     )
     .await;
     assert_eq!(cancelled.iter().flatten().count(), 1);
+}
+
+#[tokio::test]
+async fn a_prefix_branch_survives_interruption_and_is_released_when_the_lot_changes() {
+    use work::CheckCiOperation::{Dispatch, DispatchReceipt};
+
+    let repo = Repo::new("true");
+    let lot = "Checked and merged together, in this order: W1, W2, W3.";
+    let mut kept = Work::default();
+    write_outside(&mut kept, "lot", lot);
+    let mut round = checking(item("Greet the user"), kept);
+    round.flow = Arc::new(acts_flow_with_lists());
+    round.cell = round
+        .flow
+        .cells
+        .iter()
+        .find(|cell| cell.act.as_deref() == Some("check"))
+        .unwrap()
+        .clone();
+    let kept = Arc::make_mut(&mut round.kept);
+    let prefix = work::PrefixCompletion {
+        tail_work: 3,
+        tail_run: RunId(8),
+        works: vec![1, 2, 3],
+    };
+    for operation in [
+        Dispatch {
+            workflow: "ci.yml".into(),
+            call: "early".into(),
+            commit: Some("prefix".into()),
+            discovery_ms: Some(100),
+            runner: Some("github".into()),
+            prefix_completion: Some(prefix),
+        },
+        DispatchReceipt {
+            workflow: "ci.yml".into(),
+            call: "early".into(),
+            run: work::CheckCiRun {
+                id: 42,
+                repository: "o/r".into(),
+            },
+        },
+    ] {
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            at,
+            run: round.run,
+            round: round.number,
+            operation,
+        });
+    }
+    for relisted in [false, true] {
+        let mut stopped = round.clone();
+        if relisted {
+            write_outside(
+                Arc::make_mut(&mut stopped.kept),
+                "lot",
+                "Checked and merged together, in this order: W1.",
+            );
+        }
+        let acts = acts(&repo, Fake::new("main"));
+        let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
+        acts.stop(stopped, RoundReply::new(WORK, round.run, to));
+        assert!(matches!(
+            events.recv().await,
+            Some(service::Message::Happened {
+                event: engine::Event::Returned { .. },
+                ..
+            })
+        ));
+        if relisted {
+            let branch = format!("wf-check/{}/run/8-0", git::branch_name(WorkNumber(3), TAG));
+            assert_eq!(acts.inner.host.asked(), [Asked::DropPrefix(branch)]);
+            assert_eq!(acts.inner.host.cancelled_ahead(), [vec!["early".to_string()]]);
+        } else {
+            assert!(acts.inner.host.asked().is_empty());
+            assert!(acts.inner.host.cancelled_ahead().is_empty());
+        }
+    }
 }
 
 #[tokio::test]

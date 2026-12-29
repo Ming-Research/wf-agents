@@ -73,7 +73,7 @@ use super::{GitHub, Given, log, pushed};
 use crate::comparing;
 use crate::dropping::Dropped;
 use crate::git;
-use crate::held::{DispatchTime, Stop};
+use crate::held::{DispatchTime, PrefixDispatch, Stop};
 use crate::host::output;
 use crate::host::{
     Asking, Budgets, EarlyRun, EarlyStart, Failed, Failure, Measure, Named, NewTest, Part, RunKind, Verdict,
@@ -242,6 +242,16 @@ impl Reds {
             && red != self.unsure
             && self.shown.iter().all(|part| self.settled.contains_key(part))
             && self.listed_ended.is_subset(&self.finished)
+    }
+
+    /// Drops the opening scan and failure evidence for an abandoned request before its replacement starts.
+    fn abandon_prefix(&mut self, part: usize) {
+        self.discovering.remove(&part);
+        self.listed_ended.remove(&part);
+        self.shown.remove(&part);
+        self.settled.remove(&part);
+        self.finished.remove(&part);
+        self.unsure.remove(&part);
     }
 
     /// A cancelled workflow can run again after outstanding dispatches are found and ended runs are read.
@@ -587,6 +597,19 @@ fn cancel_attempt(run: &Run, stop: &Stop) -> (u64, u64) {
     let attempt = run.attempt.or_else(|| stop.expected_rerun_attempt(run.id));
     // default: without a listed attempt or a known rerun, the cancellation is for the original run.
     (run.id, attempt.unwrap_or(1))
+}
+
+fn unconfirmed_prefix_rerun(workflow: &str, id: u64, attempt: u64) -> Failed {
+    Failed::refused(format!(
+        "GitHub did not confirm the job rerun of {workflow} (run {id}, attempt {attempt}). Its result cannot be attributed to this check."
+    ))
+}
+
+fn prefix_jobs(run: &Run, asking: &EarlyRun, stop: &Stop) -> super::api::RunAt {
+    super::api::RunAt {
+        id: run.id,
+        attempt: if stop.is_prefix_call(asking) { run.attempt } else { None },
+    }
 }
 
 fn unseen_rerun_attempt(run: &Run, stop: &Stop) -> Option<u64> {
@@ -2167,6 +2190,61 @@ fn full_inputs(full: &CiFull, asked: &FullRun<'_>, stop: &Stop) -> Result<Vec<(S
     Ok(inputs)
 }
 
+fn fast_inputs(
+    fast: &CiFast,
+    request: Request<'_>,
+    named: &Named,
+    call: &str,
+    runner: &str,
+    budget: Option<u64>,
+    stop: &Stop,
+) -> Result<Vec<(String, String)>, Failed> {
+    let selection = Selection::new(named);
+    let mut inputs = vec![
+        (fast.commit_input.clone(), request.commit.to_string()),
+        (fast.call_input.clone(), call.to_string()),
+        (fast.runner_input.clone(), runner.to_string()),
+        (fast.tests_input.clone(), selection.tests),
+    ];
+    if let Some(checks) = selection.checks {
+        inputs.push((fast.checks_input.clone(), checks));
+    }
+    inputs.extend(test_stop(&fast.test_stop_input, stop));
+    if let Some(budget) = budget
+        && !fast.budget_input.is_empty()
+    {
+        inputs.push((fast.budget_input.clone(), budget.to_string()));
+    }
+    inputs.extend(work_number(&fast.work_input, request));
+    if let Some(lot) = request.lot_input {
+        lot.add(&fast.workflow, &mut inputs)?;
+    }
+    Ok(inputs)
+}
+
+fn prefix_evidence(listed: &[Run], call: &str, bound: Option<u64>, stop: &Stop) -> crate::host::prefix::Evidence {
+    use crate::host::prefix::Evidence;
+    let mut matching = listed.iter().filter(|run| {
+        // default: without a receipt the exact call identifying the prefix must be in the listing.
+        bound.map_or_else(|| run.title.contains(call), |id| run.id == id)
+    });
+    let Some(run) = matching.next() else {
+        return Evidence::Unknown;
+    };
+    if matching.next().is_some()
+        || !run.completed
+        || run.attempt != Some(1)
+        || unseen_rerun_attempt(run, stop).is_some()
+    {
+        return Evidence::Unknown;
+    }
+    match run.conclusion.as_deref() {
+        Some("success") => Evidence::Passed,
+        Some("failure") => Evidence::Failed,
+        _ => Evidence::Unknown,
+    }
+}
+
 /// A test a request names whose median, by the project's earlier fast runs, is over the budget, or which a request is
 /// refused with: its name, and its median in milliseconds, none where no fast run timed it.
 #[derive(Clone, Debug, PartialEq)]
@@ -3264,7 +3342,21 @@ impl<A: Api> GitHub<A> {
         named: &Named,
         stop: &Stop,
     ) -> Result<Option<FastRuns>, Failed> {
-        let call = self.fast_call(request, &fast.workflow, &Selection::new(named));
+        let ordinary = self.fast_call(request, &fast.workflow, &Selection::new(named));
+        let mut call = self
+            .adopt_prefix(&fast.workflow, &fast.runners, request, &ordinary, stop, |runner| {
+                let budget = self.budget(request.given, request.asking)?;
+                fast_inputs(fast, request, named, &ordinary, runner, budget, stop)
+            })
+            // default: without a matching early request the ordinary fast call is used.
+            .unwrap_or_else(|| ordinary.clone());
+        let asking = EarlyRun {
+            workflow: fast.workflow.clone(),
+            call: call.clone(),
+        };
+        if call != ordinary && !self.prefix_sent(&asking, stop).await {
+            call = ordinary;
+        }
         let found = self
             .runs_for(&fast.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
             .await?;
@@ -3517,6 +3609,228 @@ impl<A: Api> GitHub<A> {
         call.simple().to_string()
     }
 
+    fn prefix_call(
+        &self,
+        lot: &work::PrefixCompletion,
+        ordinary: &str,
+        inputs: &[(String, String)],
+    ) -> Result<String, Failed> {
+        let input = serde_json::to_vec(&(lot, ordinary, inputs)).map_err(|why| why.to_string())?;
+        let mut name = b"prefix-completion/v1/".to_vec();
+        name.extend(input);
+        Ok(Uuid::new_v5(&self.config.installation, &name).simple().to_string())
+    }
+
+    fn adopt_prefix(
+        &self,
+        workflow: &str,
+        runners: &[String],
+        request: Request<'_>,
+        ordinary: &str,
+        stop: &Stop,
+        inputs: impl Fn(&str) -> Result<Vec<(String, String)>, Failed>,
+    ) -> Option<String> {
+        let search = request.reads?;
+        if request.again != 0
+            || !matches!(request.runs, Runs::Own | Runs::First)
+            || matches!(request.runs, Runs::Own) && search.workflows.iter().any(|name| name == workflow)
+        {
+            return None;
+        }
+        let prefixes = stop.prefixes()?;
+        let matches = stop.prefix_calls().into_iter().filter(|(asking, dispatch)| {
+            asking.workflow == workflow
+                && !dispatch.retired
+                && dispatch.commit.as_deref() == Some(request.commit)
+                && prefixes.is_current(&dispatch.lot)
+                && dispatch
+                    .runner
+                    .as_ref()
+                    .filter(|runner| runners.contains(runner))
+                    // default: inputs that cannot be rebuilt cannot prove a match.
+                    .and_then(|runner| inputs(runner).ok())
+                    // default: a call that cannot be reconstructed cannot prove a match.
+                    .and_then(|inputs| self.prefix_call(&dispatch.lot, ordinary, &inputs).ok())
+                    .as_deref()
+                    == Some(&asking.call)
+        });
+        let mut matches = matches;
+        let (asking, _) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        // Definite refusal clears the commit. An uncertain acknowledgement leaves it for normal discovery.
+        (stop.dispatch_commit(&asking).is_some() || stop.prefix_reply(&asking).is_some()).then_some(asking.call)
+    }
+
+    async fn prefix_sent(&self, asking: &EarlyRun, stop: &Stop) -> bool {
+        if let Some(mut reply) = stop.prefix_reply(asking) {
+            tokio::select! {
+                biased;
+                () = stop.told() => return false,
+                // default: the sender closes after recording the outcome.
+                _ = reply.changed() => {}
+            }
+        }
+        !stop.is_prefix_call(asking) || stop.dispatch_commit(asking).is_some()
+    }
+
+    fn full_call(&self, full: &CiFull, request: Request<'_>, workflow: &str, stop: &Stop) -> String {
+        let ordinary = self.call(request, workflow);
+        let own = EarlyRun {
+            workflow: workflow.into(),
+            call: ordinary.clone(),
+        };
+        if stop.dispatch_commit(&own).as_deref() == Some(request.commit) {
+            return ordinary;
+        }
+        self.adopt_prefix(workflow, &full.runners, request, &ordinary, stop, |runner| {
+            let asked = FullRun {
+                workflow,
+                commit: request.commit,
+                call: &ordinary,
+                runner,
+                work: request.work,
+                lot_input: request.lot_input,
+                kind: request.runs.kind(),
+            };
+            full_inputs(full, &asked, stop)
+        })
+        // default: the ordinary call is used if no speculative request matches.
+        .unwrap_or(ordinary)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_prefix(
+        &self,
+        workflow: &str,
+        request: Request<'_>,
+        runner: &str,
+        ordinary: &str,
+        mut inputs: Vec<(String, String)>,
+        lot: &work::PrefixCompletion,
+        stop: &Stop,
+    ) -> Result<(), Failed> {
+        let call = self.prefix_call(lot, ordinary, &inputs)?;
+        // Both input builders place the call second, after the commit.
+        inputs[1].1.clone_from(&call);
+        let (_sent, pending) = tokio::sync::watch::channel(false);
+        let asking = EarlyRun {
+            workflow: workflow.to_owned(),
+            call: call.clone(),
+        };
+        stop.note_prefix_dispatch(
+            asking,
+            PrefixDispatch {
+                lot: lot.clone(),
+                commit: Some(request.commit.to_owned()),
+                runner: Some(runner.to_owned()),
+                pending: Some(pending),
+                adopted: false,
+                retired: false,
+            },
+        );
+        if let Some(reply) = self
+            .dispatch_check(workflow, &call, request.commit, runner, &inputs, Some(lot), stop)
+            .await?
+        {
+            reply?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn start_prefix_checks(
+        &self,
+        full: &CiFull,
+        request: Request<'_>,
+        lot: &work::PrefixCompletion,
+        notes: &mut Vec<String>,
+        stop: &Stop,
+    ) -> Result<(), Failed> {
+        let Some(prefixes) = stop.prefixes() else {
+            return Ok(());
+        };
+        let place = |runners| async move {
+            tokio::select! {
+                biased;
+                () = prefixes.done() => Ok(None),
+                placed = self.place_anew(runners, Vec::new(), None, stop) => placed,
+            }
+        };
+        let first = async {
+            if full.first_checks.is_empty() {
+                return Ok(());
+            }
+            let named = Named {
+                checks: full.first_checks.clone(),
+                ..Named::default()
+            };
+            let fast = match self.fast_role(request.given.ci.as_ref(), &named)? {
+                Ok(fast) => fast,
+                Err(refused) => return Err(Failed::refused(refused.why().to_string())),
+            };
+            let Some(Pick { placed, .. }) = place(&fast.runners).await? else {
+                return Ok(());
+            };
+            let request = Request {
+                runs: Runs::First,
+                ..request
+            };
+            let call = self.fast_call(request, &fast.workflow, &Selection::new(&named));
+            let budget = self.budget(request.given, request.asking)?;
+            let inputs = fast_inputs(fast, request, &named, &call, placed.machine(), budget, stop)?;
+            self.send_prefix(&fast.workflow, request, placed.machine(), &call, inputs, lot, stop)
+                .await
+        };
+        let remaining = async {
+            let searched = prefixes.workflows();
+            let missing: Vec<_> = full
+                .workflows
+                .iter()
+                .filter(|workflow| !searched.contains(workflow))
+                .collect();
+            let mut notes = Vec::new();
+            if missing.is_empty() {
+                return Ok(notes);
+            }
+            let Some(Pick { placed, .. }) = place(&full.runners).await? else {
+                return Ok::<_, Failed>(notes);
+            };
+            for workflow in missing {
+                if prefixes.closed() || stop.was_told() {
+                    break;
+                }
+                let call = self.call(request, workflow);
+                let asked = FullRun {
+                    workflow,
+                    commit: request.commit,
+                    call: &call,
+                    runner: placed.machine(),
+                    work: request.work,
+                    lot_input: request.lot_input,
+                    kind: request.runs.kind(),
+                };
+                let result = match full_inputs(full, &asked, stop) {
+                    Ok(inputs) => {
+                        self.send_prefix(workflow, request, placed.machine(), &call, inputs, lot, stop)
+                            .await
+                    }
+                    Err(why) => Err(why),
+                };
+                if let Err(why) = result {
+                    notes.push(format!("{workflow}: {}", why.why));
+                }
+            }
+            Ok(notes)
+        };
+        let (first, remaining) = tokio::join!(first, remaining);
+        if let Err(why) = first {
+            notes.push(why.why);
+        }
+        notes.extend(remaining?);
+        Ok(())
+    }
+
     /// Runs the fast workflow, once, and gives what it came to; none where it was told to stop. A run that judges the time
     /// of tests ([`Judging`]) keeps each that took longer than its limit as such. The run of the checks the project runs
     /// first goes on beside the full workflows ([`FirstRun`]), and is kept as such ([`Source::First`]).
@@ -3606,29 +3920,12 @@ impl<A: Api> GitHub<A> {
                 (Some(placed), earlier.into_iter().next().flatten())
             };
         let budget = self.budget(request.given, request.asking)?;
-        let mut inputs = Vec::new();
-        if let Some(placed) = &placed {
-            let selection = Selection::new(named);
-            inputs.extend([
-                (fast.commit_input.clone(), commit.to_string()),
-                (fast.call_input.clone(), call.clone()),
-                (fast.runner_input.clone(), placed.machine().to_string()),
-                (fast.tests_input.clone(), selection.tests),
-            ]);
-            if let Some(checks) = selection.checks {
-                inputs.push((fast.checks_input.clone(), checks));
-            }
-            inputs.extend(test_stop(&fast.test_stop_input, stop));
-            if let Some(budget) = budget
-                && !fast.budget_input.is_empty()
-            {
-                inputs.push((fast.budget_input.clone(), budget.to_string()));
-            }
-            inputs.extend(work_number(&fast.work_input, request));
-            if let Some(lot) = request.lot_input {
-                lot.add(&fast.workflow, &mut inputs)?;
-            }
-        }
+        let inputs = placed
+            .as_ref()
+            .map(|placed| fast_inputs(fast, request, named, &call, placed.machine(), budget, stop))
+            .transpose()?
+            // default: a saved run with unknown placement is read without new dispatch inputs.
+            .unwrap_or_default();
         let limit = flow::agents::span(&fast.too_long).map_err(|why| format!("ci.fast.too_long: {why}"))?;
         let plan = Plan {
             workflow: &fast.workflow,
@@ -3671,6 +3968,22 @@ impl<A: Api> GitHub<A> {
                     stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
                 }
                 ran.push(one);
+            }
+            None if !stop.was_told() && stop.prefix_call_retired(&asking) => {
+                let Some(runs) = self.fast_runs(fast, request, named, stop).await? else {
+                    return Ok(None);
+                };
+                return Box::pin(self.execute_fast_on(
+                    fast,
+                    request,
+                    named,
+                    judging,
+                    part.zip(notes),
+                    base,
+                    runs,
+                    stop,
+                ))
+                .await;
             }
             None => return Ok(None),
         }
@@ -3782,11 +4095,11 @@ impl<A: Api> GitHub<A> {
                 })
                 .collect();
             // New dispatches share a placement. Each recovered workflow follows its own runner.
-            let calls: Vec<String> = full
+            let calls: Vec<_> = full
                 .workflows
                 .iter()
                 .zip(&requests)
-                .map(|(w, request)| self.call(*request, w))
+                .map(|(workflow, request)| self.full_call(full, *request, workflow, stop))
                 .collect();
             let runs: Vec<(&str, &str)> = (full.workflows.iter())
                 .map(String::as_str)
@@ -3819,7 +4132,7 @@ impl<A: Api> GitHub<A> {
                         workflow: (*workflow).into(),
                         call: (*call).into(),
                     };
-                    if stop.records_check_ci() && stop.awaits_listing(&asking) {
+                    if stop.records_check_ci() && stop.awaits_listing(&asking) || stop.prefix_reply(&asking).is_some() {
                         discovering.insert(part);
                         continue;
                     }
@@ -3877,6 +4190,7 @@ impl<A: Api> GitHub<A> {
                     };
                     let earlier = earlier.get(part).cloned().flatten();
                     let request = requests[part];
+                    let call = calls[part].as_str();
                     async move {
                         if let Some(early) = early
                             && (waits_to_redispatch && cancelled.contains(&part) || completing.contains(&part))
@@ -3895,7 +4209,7 @@ impl<A: Api> GitHub<A> {
                         {
                             return Ok(Some(None));
                         }
-                        let waited = self.settle(on, request, main, earlier, from, stop).await;
+                        let waited = self.settle(on, request, main, earlier, from, call, stop).await;
                         if let Some(early) = early {
                             early.send_modify(|reds| {
                                 // default: a wait stopped or failed settled nothing, and is handled below.
@@ -3975,6 +4289,7 @@ impl<A: Api> GitHub<A> {
     /// beside a check the project runs first that failed (`from`), as [`GitHub::execute_full`] says. None where it was
     /// told to stop; within it, none where a check the project runs first had failed beside it, or it was called off, and
     /// no run of it stood ([`GitHub::run_full`]).
+    #[allow(clippy::too_many_arguments)]
     async fn settle(
         &self,
         on: Wait<'_>,
@@ -3982,6 +4297,7 @@ impl<A: Api> GitHub<A> {
         main: &str,
         earlier: Option<Vec<Run>>,
         from: Option<Settled>,
+        call: &str,
         stop: &Stop,
     ) -> Result<Option<Option<Settled>>, Failed> {
         let named = on.named;
@@ -3992,17 +4308,21 @@ impl<A: Api> GitHub<A> {
             _ => {
                 let asking = EarlyRun {
                     workflow: on.workflow.into(),
-                    call: self.call(request, on.workflow),
+                    call: call.to_string(),
                 };
-                let earlier = if stop.records_check_ci() && stop.awaits_listing(&asking) {
+                let earlier = if stop.records_check_ci() && stop.awaits_listing(&asking) || stop.is_prefix_call(&asking)
+                {
                     earlier
                 } else {
                     self.after_early(&on, request, earlier, stop).await?
                 };
-                let Some(first) = self.run_full(&on, request, earlier, None, stop).await? else {
+                let Some(first) = self.run_full(&on, request, earlier, None, call, stop).await? else {
                     return Ok(None);
                 };
                 let Some(first) = first else {
+                    if stop.prefix_call_retired(&asking) {
+                        return self.settle_replacement(on, request, main, stop).await;
+                    }
                     return Ok(Some(None));
                 };
                 (first, None)
@@ -4081,12 +4401,24 @@ impl<A: Api> GitHub<A> {
             },
         };
         let rerun_on = rerun.map(|rerun| (first.machine.as_str(), rerun));
-        let Some(second) = self.run_full(&on, asking, None, rerun_on, stop).await? else {
+        let first_call = EarlyRun {
+            workflow: on.workflow.into(),
+            call: call.into(),
+        };
+        let call = if rerun_on.is_some() && !stop.prefix_call_retired(&first_call) {
+            call.to_string()
+        } else {
+            self.call(asking, on.workflow)
+        };
+        let Some(second) = self.run_full(&on, asking, None, rerun_on, &call, stop).await? else {
             return Ok(None);
         };
         // A check the project runs first failed beside the run again, or the workflow was called off, before it was asked
         // for: the first run is what the workflow came to, short of its rule.
         let Some(second) = second else {
+            if rerun_on.is_some() && call == first_call.call && stop.prefix_call_retired(&first_call) {
+                return self.settle_replacement(on, request, main, stop).await;
+            }
             return Ok(Some(Some(Settled {
                 first,
                 again: None,
@@ -4174,8 +4506,9 @@ impl<A: Api> GitHub<A> {
 
     /// Asks GitHub to run a job of a run again in the run, unless the run shows a later attempt than the one the job was
     /// read in already that was not cancelled, and gives the attempt the run must show before it is taken as ended. A
-    /// refusal is followed by a look at the run: GitHub may refuse a job of a run it took again already. None where it
-    /// was told to stop.
+    /// refusal of an ordinary check is followed by a look at the run: GitHub may refuse a job of a run it took again
+    /// already. For an adopted prefix run, an attempt needs an acknowledgement, and a definite refusal fails the request.
+    /// None where it was told to stop.
     async fn rerun_asked(
         &self,
         plan: &Plan<'_>,
@@ -4183,18 +4516,63 @@ impl<A: Api> GitHub<A> {
         commit: &str,
         stop: &Stop,
     ) -> Result<Option<u64>, Failed> {
-        use work::CheckCiOperation::{Rerun as RerunIntent, RerunRefused};
+        use work::CheckCiOperation::{Rerun as RerunIntent, RerunAccepted, RerunRefused};
         let said = self.run_words()?;
+        let refusal = |failed: Failed| {
+            failed.said(|why| {
+                fill(
+                    &said.dispatch_refused,
+                    &[
+                        ("workflow", plan.workflow),
+                        ("main", &self.project.main),
+                        ("commit", commit),
+                        ("why", &why),
+                    ],
+                )
+            })
+        };
         let look = || self.runs_of(plan, Duration::ZERO, Seeking::Found(rerun.run), stop);
         let of_run = |runs: &[Run]| {
             (runs.iter())
                 .find(|r| r.id == rerun.run)
                 .map(|r| (r.attempt, r.completed && r.cancelled()))
         };
-        let Some((runs, _, _)) = look().await? else {
-            return Ok(None);
+        let asking = EarlyRun {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
         };
-        let current = of_run(&runs);
+        let prefix = stop.is_prefix_call(&asking);
+        if prefix && let Some(attempt) = stop.unconfirmed_rerun(rerun.run) {
+            return Err(unconfirmed_prefix_rerun(plan.workflow, rerun.run, attempt));
+        }
+        let current = if prefix {
+            // An earlier workflow listing can still show attempt 1 after GitHub has replaced it.
+            let run = tokio::select! {
+                () = stop.told() => return Ok(None),
+                run = self.looks.run(&self.api, rerun.run, Duration::ZERO) => run?,
+            };
+            Some((run.attempt, run.completed && run.cancelled()))
+        } else {
+            let Some((runs, _, _)) = look().await? else {
+                return Ok(None);
+            };
+            of_run(&runs)
+        };
+        if prefix {
+            if let Some(expected) = stop.expected_rerun_attempt(rerun.run) {
+                if current.is_some_and(|(attempt, cancelled)| {
+                    attempt.is_some_and(|attempt| attempt > expected || attempt == expected && cancelled)
+                }) {
+                    stop.retire_prefix_call(&asking);
+                    return Ok(None);
+                }
+                return Ok(Some(expected));
+            }
+            if current != Some((Some(1), false)) {
+                stop.retire_prefix_call(&asking);
+                return Ok(None);
+            }
+        }
         if let Some(expected) = stop.expected_rerun_attempt(rerun.run)
             && !current.is_some_and(|(seen, cancelled)| seen.is_some_and(|seen| seen >= expected) && cancelled)
         {
@@ -4234,7 +4612,25 @@ impl<A: Api> GitHub<A> {
         }
         stop.expect_rerun_attempt(rerun.run, expected);
         match self.api.rerun_job(rerun.job).await {
-            Ok(()) => Ok(Some(expected)),
+            Ok(()) => {
+                if prefix {
+                    stop.keep_check_ci(RerunAccepted {
+                        id: rerun.run,
+                        attempt: expected,
+                    })
+                    .await?;
+                    stop.accept_rerun(rerun.run, expected);
+                }
+                Ok(Some(expected))
+            }
+            Err(failed) if prefix => {
+                if may_have_been_taken(&failed) {
+                    return Err(unconfirmed_prefix_rerun(plan.workflow, rerun.run, expected));
+                }
+                stop.keep_check_ci(refused).await?;
+                stop.forget_rerun_attempt(rerun.run, expected);
+                Err(refusal(failed))
+            }
             Err(failed) => {
                 let Some((runs, _, _)) = look().await? else {
                     return Ok(None);
@@ -4254,17 +4650,7 @@ impl<A: Api> GitHub<A> {
                     _ => {
                         stop.keep_check_ci(refused).await?;
                         stop.forget_rerun_attempt(rerun.run, expected);
-                        Err(failed.said(|why| {
-                            fill(
-                                &said.dispatch_refused,
-                                &[
-                                    ("workflow", plan.workflow),
-                                    ("main", &self.project.main),
-                                    ("commit", commit),
-                                    ("why", &why),
-                                ],
-                            )
-                        }))
+                        Err(refusal(failed))
                     }
                 }
             }
@@ -4358,7 +4744,15 @@ impl<A: Api> GitHub<A> {
         let main = &self.project.main;
         let said = self.run_words()?;
         let Some(reply) = self
-            .dispatch_check(asked.workflow, asked.call, asked.commit, asked.runner, &inputs, stop)
+            .dispatch_check(
+                asked.workflow,
+                asked.call,
+                asked.commit,
+                asked.runner,
+                &inputs,
+                None,
+                stop,
+            )
             .await?
         else {
             return Ok(false);
@@ -4379,6 +4773,7 @@ impl<A: Api> GitHub<A> {
     }
 
     /// Keeps ownership before sending a dispatch that recovery may have to cancel.
+    #[allow(clippy::too_many_arguments)]
     async fn dispatch_check(
         &self,
         workflow: &str,
@@ -4386,23 +4781,27 @@ impl<A: Api> GitHub<A> {
         commit: &str,
         runner: &str,
         inputs: &[(String, String)],
+        prefix_completion: Option<&work::PrefixCompletion>,
         stop: &Stop,
     ) -> Result<Option<Result<(), Failed>>, Failed> {
         use work::CheckCiOperation::{Dispatch, DispatchReceipt as Receipt, DispatchRefused};
-        let discovery = stop.records_check_ci().then(|| self.tuned().start);
+        let discovery = (stop.records_check_ci() || prefix_completion.is_some()).then(|| self.tuned().start);
         stop.keep_check_ci(Dispatch {
             workflow: workflow.to_string(),
             call: call.to_string(),
             commit: discovery.map(|_| commit.to_string()),
             discovery_ms: discovery.map(|limit| limit.as_millis().min(u128::from(u64::MAX)) as u64),
             runner: discovery.map(|_| runner.to_string()),
+            prefix_completion: prefix_completion.cloned(),
         })
         .await?;
         let refused = DispatchRefused {
             workflow: workflow.to_string(),
             call: call.to_string(),
         };
-        if stop.was_told() {
+        if stop.was_told()
+            || prefix_completion.is_some() && stop.prefixes().is_some_and(crate::host::prefix::Checks::closed)
+        {
             stop.keep_check_ci(refused).await?;
             return Ok(None);
         }
@@ -4682,6 +5081,14 @@ impl<A: Api> GitHub<A> {
             }
             let mut waiting_for_attempts = Vec::new();
             for found in &listed {
+                if stop.is_prefix_call(run)
+                    && let Some(attempt) = stop.unconfirmed_rerun(found.id)
+                {
+                    let why = unconfirmed_prefix_rerun(&run.workflow, found.id, attempt);
+                    stop.note_cancel_lookup_failed(run, &why.why);
+                    failure.get_or_insert(why);
+                    continue;
+                }
                 if found.completed && (found.attempt.is_some() || stop.expected_rerun_attempt(found.id).is_none()) {
                     stop.note_cancel_ended(cancel_attempt(found, stop));
                 }
@@ -4877,6 +5284,7 @@ impl<A: Api> GitHub<A> {
         request: Request<'_>,
         earlier: Option<Vec<Run>>,
         rerun_on: Option<(&str, Rerun)>,
+        call: &str,
         stop: &Stop,
     ) -> Result<Option<Option<Ran>>, Failed> {
         let Wait {
@@ -4888,11 +5296,18 @@ impl<A: Api> GitHub<A> {
             beside_first,
             ..
         } = *on;
+        if rerun_on.is_some() && on.off() {
+            return Ok(Some(None));
+        }
         let asking = EarlyRun {
             workflow: workflow.into(),
-            call: self.call(request, workflow),
+            call: call.to_string(),
         };
-        if rerun_on.is_some() && on.off() {
+        if stop.is_prefix_call(&asking) && !self.prefix_sent(&asking, stop).await {
+            if stop.was_told() {
+                return Ok(None);
+            }
+            stop.retire_prefix_call(&asking);
             return Ok(Some(None));
         }
         let (original, earlier) =
@@ -5046,7 +5461,7 @@ impl<A: Api> GitHub<A> {
             workflow,
             results: &full.results,
             inputs: Inputs::Fixed(inputs),
-            call: asking.call,
+            call: asking.call.clone(),
             limit,
             runner: placed.map(Placed::machine),
             // default: a run without an identified runner has no placement to report.
@@ -5066,9 +5481,71 @@ impl<A: Api> GitHub<A> {
             found_only: request.again == 0 && matches!(request.runs, Runs::Precheck) && stop.found_only(),
         };
         match self.execute(&plan, request.commit, stop, &Junit).await? {
+            None if !stop.was_told() && stop.prefix_call_retired(&asking) => Ok(Some(None)),
             None if !stop.was_told() && on.off() => Ok(Some(None)),
             ran => Ok(ran.map(Some)),
         }
+    }
+
+    /// Looks for the ordinary request before letting an early verdict call off a new dispatch.
+    async fn settle_replacement(
+        &self,
+        on: Wait<'_>,
+        request: Request<'_>,
+        main: &str,
+        stop: &Stop,
+    ) -> Result<Option<Option<Settled>>, Failed> {
+        let call = self.call(request, on.workflow);
+        let part = on.part;
+        if let Some(early) = on.early {
+            early.send_modify(|reds| {
+                reds.abandon_prefix(part);
+                // Hold the early verdict until the opening scan of the replacement is complete.
+                reds.listed_ended.insert(part);
+            });
+        }
+        let asking = EarlyRun {
+            workflow: on.workflow.into(),
+            call: call.clone(),
+        };
+        let pending = stop.records_check_ci() && stop.awaits_listing(&asking);
+        let earlier = if pending {
+            None
+        } else {
+            let Some((runs, _, _)) = self
+                .runs_for(on.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
+                .await?
+            else {
+                return Ok(None);
+            };
+            Some(runs)
+        };
+        if let Some(early) = on.early {
+            early.send_modify(|reds| {
+                if !earlier.iter().flatten().any(|run| run.completed && !run.cancelled()) {
+                    reds.listed_ended.remove(&part);
+                }
+                if pending {
+                    reds.discovering.insert(part);
+                }
+            });
+            if !pending && earlier.iter().flatten().all(Run::cancelled) {
+                let mut seen = early.subscribe();
+                let mut first = on.beside_first.cloned();
+                tokio::select! {
+                    biased;
+                    () = stop.told() => return Ok(None),
+                    () = dispatch_lookup_failed(Some(on.lookup_failed), Some(part)) => return Ok(Some(None)),
+                    () = first_fails(first.as_mut()) => return Ok(Some(None)),
+                    // default: the sender outlives the waits, and a closed one leaves nothing to wait for.
+                    _ = seen.wait_for(|reds| reds.broken || reds.may_ask(part)) => {}
+                }
+                if early.borrow().broken {
+                    return Ok(Some(None));
+                }
+            }
+        }
+        Box::pin(self.settle(on, request, main, earlier, None, &call, stop)).await
     }
 
     /// The verdict of the check before a merge on the commit, pushed already, which holds the head of main `main`: the
@@ -5181,7 +5658,8 @@ impl<A: Api> GitHub<A> {
             call: runs.call.clone(),
         };
         // execute_fast confirms an outstanding dispatch before its jobs can signal a failure.
-        if !(stop.records_check_ci() && stop.awaits_listing(&asking))
+        if !stop.is_prefix_call(&asking)
+            && !(stop.records_check_ci() && stop.awaits_listing(&asking))
             && let Some(before) = runs
                 .listed
                 .iter()
@@ -7154,6 +7632,19 @@ impl<A: Api> GitHub<A> {
             workflow: workflow.to_string(),
             call: plan.call.clone(),
         };
+        let prefix = stop.is_prefix_call(&asking);
+        let missing_attempt = |run: &Run, attempt| {
+            let why = format!(
+                "GitHub did not show attempt {attempt} of run {} ({}) for {workflow}. \
+                 The rerun request could not be confirmed. Check that attempt in GitHub before resuming.",
+                run.id, run.url
+            );
+            if stop.records_check_ci() {
+                Failed::refused(why)
+            } else {
+                Failed::passing(why)
+            }
+        };
         // The attempt a run that a job of it was asked to run again in must show before it is taken as ended: none for a run
         // asked for anew, which has only the one.
         let mut need: Option<u64> = None;
@@ -7196,13 +7687,27 @@ impl<A: Api> GitHub<A> {
                 asked
             };
             // A run cancelled judged nothing, and is passed over: the request asks for another.
-            let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled()).map(|r| r.id).collect();
+            let cancelled: Vec<u64> = asked
+                .iter()
+                .filter(|run| {
+                    run.cancelled()
+                        && !(prefix
+                            && stop
+                                .accepted_rerun_attempt(run.id)
+                                .is_some_and(|attempt| run.attempt.is_none_or(|seen| seen < attempt)))
+                })
+                .map(|run| run.id)
+                .collect();
             if plan.found_only && asked.len() == cancelled.len() {
                 return Ok(None);
             }
             if asked.len() == cancelled.len() && !stop.awaits_listing(&asking) {
                 // The lookup can finish before the push. A stop during the rest of the push still rules out a new run.
                 if stop.was_told() {
+                    return Ok(None);
+                }
+                if stop.is_prefix_call(&asking) {
+                    stop.retire_prefix_call(&asking);
                     return Ok(None);
                 }
                 let runner = plan.runner.ok_or("A new dispatch needs a declared runner.")?;
@@ -7231,7 +7736,7 @@ impl<A: Api> GitHub<A> {
                 // The inputs are made last, so that the time they may hold is that of the dispatch itself.
                 let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;
                 let Some(asked) = self
-                    .dispatch_check(workflow, &plan.call, commit, runner, &inputs, stop)
+                    .dispatch_check(workflow, &plan.call, commit, runner, &inputs, None, stop)
                     .await?
                 else {
                     return Ok(None);
@@ -7356,9 +7861,6 @@ impl<A: Api> GitHub<A> {
                 mine = Some(run);
             }
             if let Some(run) = &mine {
-                if let Some((lookup, part)) = plan.lookup {
-                    lookup.observe(part, run);
-                }
                 if stop.awaits_listing(&asking) {
                     if dispatch.is_some() {
                         self.keep_confirmation(&asking, run.id, stop).await?;
@@ -7367,6 +7869,35 @@ impl<A: Api> GitHub<A> {
                     }
                 }
                 *found = Some(run.id);
+                if prefix {
+                    if let Some(attempt) = stop.unconfirmed_rerun(run.id) {
+                        return Err(unconfirmed_prefix_rerun(workflow, run.id, attempt));
+                    }
+                    let accepted = stop.accepted_rerun_attempt(run.id);
+                    if let Some(attempt) = accepted
+                        && run.attempt.is_none_or(|seen| seen < attempt)
+                    {
+                        let until = began + start;
+                        if tokio::time::Instant::now() >= until {
+                            return Err(missing_attempt(run, attempt));
+                        }
+                        tokio::select! {
+                            () = stop.told() => return Ok(None),
+                            () = tokio::time::sleep_until((at + fast).min(until)) => {}
+                        }
+                        continue;
+                    }
+                    // default: an adopted run without a formal rerun is judged on the original attempt.
+                    let expected = accepted.unwrap_or(1);
+                    if run.attempt != Some(expected) || cancelled_at.is_none() && run.cancelled() {
+                        stop.retire_prefix_call(&asking);
+                        return Ok(None);
+                    }
+                    stop.adopt_prefix_call(&asking);
+                }
+                if let Some((lookup, part)) = plan.lookup {
+                    lookup.observe(part, run);
+                }
             }
             under_way |= mine.as_ref().is_some_and(|run| run.started);
             // A job of the run that has taken a runner is no longer counted among the machine's runners left idle.
@@ -7393,7 +7924,7 @@ impl<A: Api> GitHub<A> {
                 Some(run) if run.completed => (false, None, Vec::new()),
                 Some(run) => {
                     let within = if listing.is_some() { Duration::ZERO } else { poll };
-                    let Some(jobs) = self.jobs_of(run.id, within, stop).await? else {
+                    let Some(jobs) = self.jobs_of(prefix_jobs(run, &asking, stop), within, stop).await? else {
                         return Ok(None);
                     };
                     (!run.started || waits_for_a_runner(&jobs), queued_since(&jobs), jobs)
@@ -7486,16 +8017,7 @@ impl<A: Api> GitHub<A> {
                         && !run.attempt.is_some_and(|seen| seen >= attempt)
                     {
                         if began.elapsed() >= start {
-                            let why = format!(
-                                "GitHub did not show attempt {attempt} of run {} ({}) for {workflow}. \
-                                 The rerun request could not be confirmed. Check that attempt in GitHub before resuming.",
-                                run.id, run.url
-                            );
-                            return Err(if stop.records_check_ci() {
-                                Failed::refused(why)
-                            } else {
-                                Failed::passing(why)
-                            });
+                            return Err(missing_attempt(&run, attempt));
                         }
                     } else {
                         stop.note_cancel_ended(cancel_attempt(&run, stop));
@@ -7533,7 +8055,8 @@ impl<A: Api> GitHub<A> {
                 }
                 Some(run) if cancelled_at.is_none() && queued && waiting.due(now, start) => {
                     if !under_way && listing.is_none() {
-                        let Some(latest_jobs) = self.jobs_of(run.id, poll, stop).await? else {
+                        let Some(latest_jobs) = self.jobs_of(prefix_jobs(&run, &asking, stop), poll, stop).await?
+                        else {
                             return Ok(None);
                         };
                         jobs = latest_jobs;
@@ -7640,10 +8163,11 @@ impl<A: Api> GitHub<A> {
         let download = self.api.artifact(run.id, plan.results);
         tokio::pin!(download);
         let mut downloaded = None;
+        let attempt = prefix_jobs(&run, &asking, stop);
         let jobs = if unended {
-            self.jobs_of(run.id, Duration::ZERO, stop).await?
+            self.jobs_of(attempt, Duration::ZERO, stop).await?
         } else {
-            let ending = self.ended_jobs(run.id, plan.limit, fast, stop);
+            let ending = self.ended_jobs(attempt, plan.limit, fast, stop);
             tokio::pin!(ending);
             tokio::select! {
                 biased;
@@ -7682,6 +8206,17 @@ impl<A: Api> GitHub<A> {
                     files = download => files,
                 },
             };
+            if attempt.attempt.is_some() {
+                // Artifacts are listed by run ID, so recheck the attempt after the download.
+                let current = tokio::select! {
+                    () = stop.told() => return Ok(None),
+                    run = self.looks.run(&self.api, run.id, Duration::ZERO) => run?,
+                };
+                if current.attempt != attempt.attempt {
+                    stop.retire_prefix_call(&asking);
+                    return Ok(None);
+                }
+            }
             match files {
                 Ok(Some(artifacts)) => {
                     // The seconds of the steps are read whether or not the tests' results are, as a run that only linted
@@ -8101,6 +8636,25 @@ impl<A: Api> GitHub<A> {
             }
             Err(why) => return Err(why),
         };
+        if stop.observes_prefixes()
+            && let Some(prefixes) = stop.prefixes()
+        {
+            use crate::host::prefix::Evidence;
+            prefixes.read(workflow, |call| {
+                let asking = EarlyRun {
+                    workflow: workflow.to_owned(),
+                    call: call.to_owned(),
+                };
+                let binding = stop.dispatch_run(&asking);
+                if binding
+                    .as_ref()
+                    .is_some_and(|bound| !bound.repository.eq_ignore_ascii_case(self.api.repository()))
+                {
+                    return Evidence::Unknown;
+                }
+                prefix_evidence(&found.runs, call, binding.map(|bound| bound.id), stop)
+            });
+        }
         let usual = usual(&found.runs);
         let mut mine: Vec<Run> = found
             .runs
@@ -10187,6 +10741,372 @@ mod budgets {
 
 #[cfg(test)]
 mod early_judging {
+    #[tokio::test]
+    async fn a_failed_job_and_a_failed_tail_attempt_supply_no_signal_or_extra_listing() {
+        use crate::host::github::tests::Hub;
+        use crate::host::prefix::Checks;
+        use std::sync::Arc;
+
+        let hub = Hub::new();
+        let github = hub.github();
+        let commit = hub.main_on_github();
+        github.runs_go_on();
+        github.attempt_of("ci.yml", 2, Some(2));
+        for call in ["pass", "pending", "tail"] {
+            github
+                .dispatch(
+                    "ci.yml",
+                    "main",
+                    &[("commit".into(), commit.clone()), ("call".into(), call.into())],
+                )
+                .await
+                .unwrap();
+        }
+        github.title_run(1000, "a [pass]".into());
+        github.title_run(1001, "a [pending]".into());
+        github.title_run(1002, "a [tail]".into());
+        github.set_run_conclusion(1000, "success");
+        github.of_workflow(
+            "ci.yml",
+            &commit,
+            vec![Check {
+                id: 1,
+                name: "proof".into(),
+                outcome: Outcome::Failed("failure".into()),
+                url: None,
+                took: Some(1),
+                queued: Some(0),
+                labels: Vec::new(),
+                runner: None,
+                created: None,
+                failed_step: None,
+                unsettled: None,
+                steps: Vec::new(),
+                cut_after: None,
+            }],
+            None,
+        );
+        let jobs = hub
+            .host
+            .jobs_of(1001_u64, Duration::ZERO, &Stop::never())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(jobs.iter().any(red_job));
+
+        let checks = Arc::new(Checks::default());
+        checks.open(work::PrefixCompletion {
+            tail_work: 4,
+            tail_run: decide::RunId(9),
+            works: vec![2, 3, 4],
+        });
+        checks.expect(
+            BTreeMap::from([("ci.yml".into(), vec!["[pass]".into(), "[pending]".into()])]),
+            vec!["prefix".into(), "second".into()],
+        );
+        let mut observing = Stop::never();
+        observing.watch_prefixes(checks.clone(), true);
+        let ordinary = Stop::never();
+        for stop in [&ordinary, &observing] {
+            let before = github.calls().len();
+            let (runs, _, _) = hub
+                .host
+                .runs_for("ci.yml", "[tail]", Duration::ZERO, Seeking::Asked, stop)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(runs.len(), 1);
+            assert!(!runs[0].completed);
+            assert_eq!(&github.calls()[before..], ["runs"]);
+            assert_eq!(checks.reserved_branch(0), None);
+        }
+        github.set_run_conclusion(1001, "success");
+        github.set_run_conclusion(1002, "failure");
+        let before = github.calls().len();
+        let (runs, _, _) = hub
+            .host
+            .runs_for("ci.yml", "[tail]", Duration::ZERO, Seeking::Asked, &observing)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(runs[0].attempt, Some(2));
+        assert!(runs[0].completed && runs[0].conclusion.as_deref() == Some("failure"));
+        assert_eq!(&github.calls()[before..], ["runs"]);
+        assert_eq!(checks.reserved_branch(0), None);
+
+        github.set_run_conclusion(1001, "failure");
+        hub.host
+            .runs_for("ci.yml", "[tail]", Duration::ZERO, Seeking::Asked, &observing)
+            .await
+            .unwrap();
+        assert_eq!(checks.reserved_branch(0).as_deref(), Some("prefix"));
+    }
+
+    #[tokio::test]
+    async fn replacement_reads_an_ended_ordinary_run_even_when_called_off() {
+        let hub = crate::host::github::tests::Hub::new();
+        let given = hub.host.given();
+        let full = &given.ci.as_ref().unwrap().full;
+        let commit = hub.main_on_github();
+        hub.green(&commit);
+        let request = Request {
+            work: WorkNumber(3),
+            commit: &commit,
+            asking: Asking::Round(decide::RunId(7), 2),
+            again: 0,
+            runs: Runs::Own,
+            given: &given,
+            lot_input: None,
+            reads: None,
+        };
+        let call = hub.host.call(request, "ci.yml");
+        hub.github()
+            .dispatch(
+                "ci.yml",
+                "main",
+                &[("commit".into(), commit.clone()), ("call".into(), call)],
+            )
+            .await
+            .unwrap();
+        let (early, _) = tokio::sync::watch::channel(Reds {
+            called_off: BTreeSet::from([0]),
+            listed_ended: BTreeSet::from([0]),
+            ..Reds::default()
+        });
+        let fresh = tokio::sync::OnceCell::new();
+        let on = Wait {
+            full,
+            workflow: "ci.yml",
+            part: 0,
+            placement: FullPlacement::NewDispatches(&fresh),
+            limit: Duration::from_secs(30),
+            named: &[],
+            beside_first: None,
+            early: Some(&early),
+            lookup_failed: &Lookup::default(),
+        };
+        let settled = hub
+            .host
+            .settle_replacement(on, request, &commit, &Stop::never())
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("the ended ordinary run belongs to the verdict");
+        assert!(settled.whole);
+        assert_eq!(settled.first.run.id, 1000);
+        assert_eq!(
+            hub.github().calls().iter().filter(|&&call| call == "dispatch").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn adoption_binds_the_full_fast_input_list_runner_and_lot() {
+        use crate::host::github::tests::Hub;
+        use crate::host::prefix::Checks;
+        use decide::RunId;
+        use std::sync::Arc;
+
+        let hub = Hub::new();
+        let given = hub.host.given();
+        let mut fast = given.ci.as_ref().unwrap().fast.clone();
+        fast.budget_input = "budget".into();
+        fast.work_input = "work".into();
+        let searched = SearchRuns {
+            work: WorkNumber(4),
+            asking: Asking::Round(RunId(9), 1),
+            workflows: &[],
+        };
+        let request = Request {
+            work: WorkNumber(2),
+            commit: "prefix",
+            asking: Asking::Round(RunId(3), 1),
+            again: 0,
+            runs: Runs::First,
+            given: &given,
+            lot_input: None,
+            reads: Some(searched),
+        };
+        let named = Named {
+            checks: vec!["lint".into()],
+            ..Named::default()
+        };
+        let ordinary = hub.host.fast_call(request, &fast.workflow, &Selection::new(&named));
+        let mut stop = Stop::never().test_time(Some(500.0));
+        let lot = work::PrefixCompletion {
+            tail_work: 4,
+            tail_run: RunId(9),
+            works: vec![1, 2, 3, 4],
+        };
+        let checks = Arc::new(Checks::default());
+        checks.open(lot.clone());
+        stop.watch_prefixes(checks.clone(), false);
+        let inputs = fast_inputs(&fast, request, &named, &ordinary, HOSTED, Some(30), &stop).unwrap();
+        let run = EarlyRun {
+            workflow: fast.workflow.clone(),
+            call: hub.host.prefix_call(&lot, &ordinary, &inputs).unwrap(),
+        };
+        stop.begin_dispatch(
+            &run.workflow,
+            &run.call,
+            DispatchTime {
+                at: None,
+                sent: None,
+                limit: None,
+            },
+            Some(HOSTED),
+            Some(request.commit),
+        );
+        let intent = PrefixDispatch {
+            lot: lot.clone(),
+            commit: Some(request.commit.into()),
+            runner: Some(HOSTED.into()),
+            pending: None,
+            adopted: false,
+            retired: false,
+        };
+        stop.note_prefix_dispatch(run.clone(), intent.clone());
+        assert_eq!(
+            inputs.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+            [
+                "commit",
+                "call",
+                "runner",
+                "tests",
+                "checks",
+                "test_stop",
+                "budget",
+                "work"
+            ]
+        );
+        let matched = hub
+            .host
+            .adopt_prefix(&run.workflow, &fast.runners, request, &ordinary, &stop, |_| {
+                Ok(inputs.clone())
+            });
+        assert_eq!(matched.as_deref(), Some(run.call.as_str()));
+
+        for index in 0..inputs.len() {
+            for change_name in [false, true] {
+                let mut changed = inputs.clone();
+                let pair = &mut changed[index];
+                if change_name {
+                    pair.0.push_str("_changed");
+                } else {
+                    pair.1.push('2');
+                }
+                let matched = hub
+                    .host
+                    .adopt_prefix(&run.workflow, &fast.runners, request, &ordinary, &stop, |_| {
+                        Ok(changed.clone())
+                    });
+                assert_eq!(matched, None, "{changed:?}");
+            }
+        }
+        for request in [
+            Request {
+                commit: "different",
+                ..request
+            },
+            Request { again: 1, ..request },
+        ] {
+            let matched = hub
+                .host
+                .adopt_prefix(&run.workflow, &fast.runners, request, &ordinary, &stop, |_| {
+                    Ok(inputs.clone())
+                });
+            assert_eq!(matched, None);
+        }
+        let matched = hub
+            .host
+            .adopt_prefix(&run.workflow, &[], request, &ordinary, &stop, |_| Ok(inputs.clone()));
+        assert_eq!(matched, None, "the original runner is no longer allowed");
+        stop.note_prefix_dispatch(
+            run.clone(),
+            PrefixDispatch {
+                runner: None,
+                ..intent.clone()
+            },
+        );
+        let matched = hub
+            .host
+            .adopt_prefix(&run.workflow, &fast.runners, request, &ordinary, &stop, |_| {
+                Ok(inputs.clone())
+            });
+        assert_eq!(matched, None, "the original runner is unknown");
+
+        stop.note_prefix_dispatch(run.clone(), intent);
+        checks.open(work::PrefixCompletion {
+            works: vec![1, 2, 5, 4],
+            ..lot
+        });
+        let matched = hub
+            .host
+            .adopt_prefix(&run.workflow, &fast.runners, request, &ordinary, &stop, |_| {
+                Ok(inputs.clone())
+            });
+        assert_eq!(matched, None, "the prefix now belongs to another lot");
+    }
+
+    #[test]
+    fn prefix_evidence_requires_a_unique_completed_first_attempt() {
+        use super::{Run, Stop, prefix_evidence};
+        use crate::host::prefix::Evidence::{Failed, Passed, Unknown};
+
+        let stop = Stop::never();
+        let first = Run {
+            id: 1,
+            title: "proof prefix-call".into(),
+            started: true,
+            completed: true,
+            conclusion: Some("success".into()),
+            url: String::new(),
+            took: None,
+            cancelled_after: None,
+            created: 0,
+            attempt: Some(1),
+        };
+        let red = Run {
+            id: 2,
+            conclusion: Some("failure".into()),
+            ..first.clone()
+        };
+        let unknown = [
+            Run {
+                completed: false,
+                ..red.clone()
+            },
+            Run {
+                conclusion: Some("cancelled".into()),
+                ..red.clone()
+            },
+            Run {
+                conclusion: None,
+                ..red.clone()
+            },
+            Run {
+                attempt: None,
+                ..red.clone()
+            },
+            Run {
+                attempt: Some(2),
+                ..red.clone()
+            },
+        ];
+        let read = |runs: &[Run], bound| prefix_evidence(runs, "prefix-call", bound, &stop);
+        assert_eq!(read(&[], None), Unknown);
+        assert_eq!(read(std::slice::from_ref(&first), None), Passed);
+        assert_eq!(read(std::slice::from_ref(&red), None), Failed);
+        assert_eq!(read(&[first.clone(), red.clone()], None), Unknown);
+        assert_eq!(read(&[first, red.clone()], Some(2)), Failed);
+        assert_eq!(read(std::slice::from_ref(&red), Some(3)), Unknown);
+        for run in unknown {
+            assert_eq!(read(std::slice::from_ref(&run), None), Unknown, "{run:?}");
+        }
+        stop.expect_rerun_attempt(red.id, 2);
+        assert_eq!(prefix_evidence(&[red], "prefix-call", Some(2), &stop), Unknown);
+    }
+
     use super::*;
 
     // Two runs had ended as the waits began, and one of them, which failed, is read: there is nothing to judge early until
@@ -10248,6 +11168,13 @@ mod early_judging {
         };
         reds.settled.insert(0, settled);
         reds.finished.insert(0);
+        assert!(!reds.due());
+        // An opening scan of a completed speculative request must not make the new request hold the verdict.
+        reds.shows(1);
+        reds.abandon_prefix(1);
+        assert!(reds.due());
+        assert!(!reds.may_ask(1));
+        reds.listed_ended.insert(1);
         assert!(!reds.due());
         reds.finished.insert(1);
         assert!(reds.due());

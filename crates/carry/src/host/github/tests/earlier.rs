@@ -6,7 +6,9 @@
 use std::collections::BTreeMap;
 
 use super::again::two_full;
-use super::lots::{assert_manifest_inputs, counted, dispatches, entries_for, under_way, with_manifest};
+use super::lots::{
+    assert_manifest_inputs, counted, dispatches, entries_for, manifest_inputs, under_way, with_manifest,
+};
 use super::*;
 use crate::acts::answering::Answering;
 use crate::host::{LotVerdict, Part};
@@ -107,6 +109,592 @@ fn runs_of(runs: &[(&str, &String, usize)]) -> BTreeMap<(String, String), usize>
     (runs.iter())
         .map(|&(workflow, commit, times)| ((workflow.to_string(), commit.clone()), times))
         .collect()
+}
+
+fn proof_commits(hub: &Hub) -> [String; 3] {
+    let mut commits = BTreeMap::new();
+    for (workflow, commit, manifest) in manifest_inputs(hub, "review_manifest") {
+        if workflow == PROOF {
+            let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+            let count = manifest["manifest"]["works"].as_array().unwrap().len();
+            commits.insert(count, commit);
+        }
+    }
+    assert_eq!(commits.len(), 3);
+    [1, 2, 3].map(|place| commits.remove(&place).unwrap())
+}
+
+#[tokio::test]
+async fn a_finished_adjacent_pair_starts_the_prefix_checks_while_the_tail_is_pending() {
+    use crate::acts::{
+        lot::Lots,
+        lots::{checked, started},
+    };
+
+    let hub = Hub::new().with(proof_early).with(with_manifest).with(|config| {
+        config.ci.as_mut().expect("a declaration").full.first_checks = vec!["lint".to_string()];
+    });
+    let (list, places, _) = started(
+        &hub.repo,
+        &[
+            (2, "one.txt", "One.\n"),
+            (3, "two.txt", "Two.\n"),
+            (4, "three.txt", "Three.\n"),
+        ],
+    )
+    .await;
+    let (lots, repository) = (Lots::default(), Mutex::new(()));
+    let mut stops = [
+        Stop::never(),
+        Stop::never(),
+        Stop::never().check_ci(RunId(list[2].0), 1, &work::Work::default()),
+    ];
+    hub.github().return_dispatch_details();
+    hub.github().runs_go_on();
+    let mut rounds = stops.iter_mut().zip(&places).zip(&list).map(|((stop, place), &work)| {
+        Box::pin(checked(
+            &hub.repo,
+            &hub.host,
+            place,
+            (&lots, &list, work),
+            &repository,
+            stop,
+        ))
+    });
+    let (first, second, tail) = (rounds.next().unwrap(), rounds.next().unwrap(), rounds.next().unwrap());
+    let rounds = async { tokio::join!(first, second, tail) };
+    let observe = async {
+        tokio::time::timeout(Duration::from_secs(5), dispatches(&hub, 5))
+            .await
+            .expect("the tail and both earlier Proof runs were dispatched");
+        let [first, second, tail] = proof_commits(&hub);
+        hub.github().finish_dispatched(PROOF, &first, "success");
+        hub.github().finish_dispatched(PROOF, &second, "failure");
+        tokio::time::timeout(Duration::from_secs(2), dispatches(&hub, 7))
+            .await
+            .expect("the matching prefix must dispatch its first and remaining full checks before the tail ends");
+        assert_eq!(
+            counted(&hub),
+            runs_of(&[
+                (PROOF, &first, 1),
+                ("fast.yml", &first, 1),
+                ("ci.yml", &first, 1),
+                (PROOF, &second, 1),
+                ("fast.yml", &tail, 1),
+                ("ci.yml", &tail, 1),
+                (PROOF, &tail, 1),
+            ]),
+        );
+        assert_eq!(hub.github().going_on(&tail).len(), 3);
+    };
+    tokio::select! {
+        () = observe => {}
+        results = rounds => panic!("the tail ended while its runs were pending: {results:?}"),
+    }
+}
+
+// The installation guide starts only first checks and remaining full workflows. With neither to start,
+// runner placement serves no request, even when two machines would be eligible for a full workflow.
+#[tokio::test]
+async fn a_prefix_with_no_remaining_checks_does_not_list_runners() {
+    use crate::host::prefix::{Checks, Evidence};
+    use std::sync::Arc;
+
+    let hub = Hub::new().with(|config| {
+        config.runners.push("nuc".into());
+        let full = &mut config.ci.as_mut().unwrap().full;
+        full.runners.push("nuc".into());
+        full.earlier_commits = full.workflows.clone();
+    });
+    let github = hub.github();
+    github.lists_runners(Ok(vec![]), None);
+    let first = hub.committed().await;
+    let entries = entries_for(&[first]);
+    let main = hub.main_on_github();
+    let place = hub.place();
+    let manifest = crate::host::Manifest::new(&main, &entries).unwrap();
+    let lot = work::PrefixCompletion {
+        tail_work: 3,
+        tail_run: RunId(3),
+        works: vec![1, 2, 3],
+    };
+    let checks = Arc::new(Checks::default());
+    checks.open(lot.clone());
+    checks.expect(
+        BTreeMap::from([("ci.yml".into(), vec!["pass".into(), "fail".into()])]),
+        vec!["prefix".into(), "next".into()],
+    );
+    checks.read("ci.yml", |call| match call {
+        "pass" => Evidence::Passed,
+        "fail" => Evidence::Failed,
+        _ => unreachable!(),
+    });
+    assert_eq!(checks.reserved_branch(0).as_deref(), Some("prefix"));
+    let mut stop = Stop::never();
+    stop.watch_prefixes(checks, false);
+    let before = github.runners_asked();
+    let notes = hub
+        .host
+        .start_prefix_completion(&branch(&place), manifest, hub.round(), &lot, &stop)
+        .await;
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(hub.dispatched().is_empty());
+    assert_eq!(github.runners_asked() - before, 0, "no check needs placement");
+}
+
+#[tokio::test]
+async fn a_passing_tail_leaves_the_prefix_open_to_keep_and_cancel_its_late_receipt() {
+    late_unused_prefix_reply(TailVerdict::Passed).await;
+}
+
+#[tokio::test]
+async fn a_failed_tail_can_find_a_different_first_failure_while_the_prefix_reply_is_held() {
+    late_unused_prefix_reply(TailVerdict::Failed).await;
+}
+
+#[tokio::test]
+async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run() {
+    use crate::acts::ends::{listed_round, write_outside};
+    use crate::acts::lots::started;
+    use crate::host::github::api::{Api, DispatchReceipt};
+    use service::{Message, RoundReply, Rounds};
+    use work::CheckCiOperation;
+
+    let hub = Hub::new().with(proof_early).with(with_manifest);
+    let (list, places, _) = started(
+        &hub.repo,
+        &[
+            (2, "one.txt", "One.\n"),
+            (3, "two.txt", "Two.\n"),
+            (4, "three.txt", "Three.\n"),
+        ],
+    )
+    .await;
+    let acts = crate::acts::Acts::new(
+        hub.host.clone(),
+        hub.repo.project.clone(),
+        hub.repo.data.clone(),
+        crate::git::tests::TAG.to_string(),
+        crate::acts::words(),
+    )
+    .declared_by(service::Swap::new(crate::acts::Protecting {
+        tree: "design/".into(),
+        ..Default::default()
+    }));
+    let github = hub.github();
+    github.return_dispatch_details();
+    github.runs_go_on();
+    let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let mut rounds = list.iter().zip(&places).map(|(&work, place)| {
+        let mut kept = work::Work::default();
+        write_outside(
+            &mut kept,
+            "lot",
+            "Checked and merged together, in this order: W2, W3, W4.",
+        );
+        let head = run(&place.dir, &["rev-parse", "HEAD"]);
+        let mut round = listed_round("check", kept, &head);
+        round.work = work;
+        round
+    });
+    let mut owner = rounds.next().unwrap();
+    let run = owner.run;
+    let number = owner.number;
+    let first = list[0];
+    let tail = list[2];
+    let (receipt_to, mut receipt) = tokio::sync::mpsc::unbounded_channel();
+    let (returned_to, mut returned) = tokio::sync::mpsc::unbounded_channel();
+    let (tail_to, mut tail_ended) = tokio::sync::mpsc::unbounded_channel();
+    let pump = tokio::spawn(async move {
+        let mut cancelled_run = None;
+        while let Some(message) = events.recv().await {
+            match message {
+                Message::HappenedAndKept {
+                    work,
+                    event:
+                        engine::Event::CheckCi {
+                            run: owned,
+                            round,
+                            operation: CheckCiOperation::DispatchReceipt { run: github_run, .. },
+                        },
+                    kept,
+                } if work == first => {
+                    assert_eq!((owned, round), (run, number));
+                    receipt_to
+                        .send((github_run.id, kept))
+                        .expect("the test waits for the owner's receipt");
+                }
+                Message::HappenedAndKept {
+                    work,
+                    event:
+                        engine::Event::CheckCi {
+                            run: owned,
+                            round,
+                            operation: CheckCiOperation::CancelReply { id, error, .. },
+                        },
+                    kept,
+                } if work == first => {
+                    assert_eq!((owned, round), (run, number));
+                    assert!(error.is_none(), "{error:?}");
+                    assert!(cancelled_run.replace(id).is_none());
+                    kept.send(true)
+                        .expect("the original round awaits its cancellation record");
+                }
+                Message::HappenedAndKept { kept, .. } => kept.send(true).expect("the act waits for the write"),
+                Message::Happened {
+                    work,
+                    event: engine::Event::Returned { run: ended, came, .. },
+                } if work == first => {
+                    assert_eq!(ended, run);
+                    let id = cancelled_run.expect("the cancellation reply is recorded before the owner returns");
+                    returned_to
+                        .send((id, came))
+                        .expect("the test waits for the owner's return");
+                }
+                Message::Happened {
+                    work,
+                    event: engine::Event::Returned { .. },
+                } if work == tail => {
+                    tail_to.send(()).expect("the test waits for the tail");
+                }
+                Message::Happened {
+                    event: engine::Event::Failed { why, .. },
+                    ..
+                } => panic!("the check failed: {why}"),
+                _ => {}
+            }
+        }
+    });
+    acts.give(owner.clone(), RoundReply::new(first, run, to.clone()));
+    for round in rounds {
+        let reply = RoundReply::new(round.work, round.run, to.clone());
+        acts.give(round, reply);
+    }
+    tokio::time::timeout(Duration::from_secs(8), async {
+        dispatches(&hub, 4).await;
+        let [prefix, second, tail_commit] = proof_commits(&hub);
+        let (sent, http_reply) = github.hold_dispatch_on(&prefix);
+        github.finish_dispatched(PROOF, &prefix, "success");
+        github.finish_dispatched(PROOF, &second, "failure");
+        sent.await.expect("the prefix's HTTP request is in flight");
+        hub.green(&tail_commit);
+        github.finish_commit(&tail_commit);
+        tail_ended
+            .recv()
+            .await
+            .expect("the tail passes while the HTTP reply is held");
+
+        // Both live replacement runs use the same workflow and commit as the request being cleaned up.
+        let mut replacement = Vec::new();
+        for call in ["replacement-formal", "replacement-borrowed"] {
+            let DispatchReceipt::Run(id) = github
+                .dispatch_request(
+                    "ci.yml",
+                    "main",
+                    &[("commit".into(), prefix.clone()), ("call".into(), call.into())],
+                    true,
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("GitHub returned a run ID for {call}");
+            };
+            replacement.push(id);
+        }
+        write_outside(
+            Arc::make_mut(&mut owner.kept),
+            "lot",
+            "Checked and merged together, in this order: W2, W3.",
+        );
+        let (cancel_started, cancel_reply) = github.hold_next_cancel_reply();
+        acts.stop(owner, RoundReply::new(first, run, to.clone()));
+        assert!(
+            returned.try_recv().is_err(),
+            "the stopped owner must wait for the HTTP reply"
+        );
+        http_reply.send(()).expect("the owner still awaits the HTTP reply");
+
+        let (owned_id, ack) = tokio::select! {
+            biased;
+            _ = returned.recv() => panic!("the owner returned before the receipt was recorded"),
+            got = receipt.recv() => got.expect("the original owner records the receipt"),
+        };
+        assert!(cancelled(&hub).is_empty(), "cleanup waits for the receipt write");
+        ack.send(true).expect("the owner waits for its receipt to be kept");
+        let cancelled_id = tokio::select! {
+            biased;
+            _ = returned.recv() => panic!("the owner returned before cleanup"),
+            got = cancel_started => got.expect("the relist cancels the late run"),
+        };
+        assert_eq!(cancelled_id, owned_id);
+        assert!(
+            returned.try_recv().is_err(),
+            "the owner must await the cancellation response"
+        );
+        assert!(cancel_reply.send(None).is_ok(), "cleanup still waits for GitHub");
+        let (recorded, came) = returned.recv().await.expect("the old round returns after cleanup");
+        assert_eq!(recorded, owned_id);
+        assert!(came.writes.is_empty(), "a replaced check returns no verdict");
+        assert_eq!(cancelled(&hub), [owned_id]);
+        assert_eq!(
+            github.going_on(&prefix),
+            replacement,
+            "formal and borrowed runs of the replacement remain active"
+        );
+    })
+    .await
+    .expect("the actual relist and cleanup finish");
+    drop(to);
+    pump.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_held_tail_leaves_the_prefix_open_to_keep_and_cancel_its_late_receipt() {
+    late_unused_prefix_reply(TailVerdict::Held).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TailVerdict {
+    Passed,
+    Failed,
+    Held,
+}
+
+async fn late_unused_prefix_reply(tail_verdict: TailVerdict) {
+    let failing = tail_verdict == TailVerdict::Failed;
+    let held = tail_verdict == TailVerdict::Held;
+    use crate::acts::{
+        lot::{Act, Lots},
+        lots::{checked, started},
+    };
+    use work::CheckCiOperation::{Dispatch, DispatchReceipt};
+
+    let hub = Hub::new().with(proof_early).with(with_manifest);
+    let (list, places, main) = started(
+        &hub.repo,
+        &[
+            (2, "one.txt", "One.\n"),
+            (3, "two.txt", "Two.\n"),
+            (4, "three.txt", "Three.\n"),
+        ],
+    )
+    .await;
+    let (lots, repository) = (Lots::default(), Mutex::new(()));
+    let inspecting = lots
+        .place(Act::Check, Some(&list), list[0])
+        .expect("the first work is in the lot");
+    let (relisted, old_list) = tokio::sync::watch::channel(false);
+    let mut kept = work::Work::default();
+    let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let (first_run, tail_run) = (RunId(list[0].0), RunId(list[2].0));
+    let hosting = service::RoundReply::new(list[0], first_run, to).hosting();
+    let mut stops = [
+        Stop::never().hosting(hosting).check_ci(first_run, 1, &kept),
+        Stop::told_by(old_list.clone()),
+        Stop::told_by(old_list),
+    ];
+    hub.github().return_dispatch_details();
+    hub.github().runs_go_on();
+    let mut rounds = stops.iter_mut().zip(&places).zip(&list).map(|((stop, place), &work)| {
+        Box::pin(checked(
+            &hub.repo,
+            &hub.host,
+            place,
+            (&lots, &list, work),
+            &repository,
+            stop,
+        ))
+    });
+    let (first, second, tail) = (rounds.next().unwrap(), rounds.next().unwrap(), rounds.next().unwrap());
+    let (tail_finished, wait_for_tail) = tokio::sync::oneshot::channel();
+    let tail = async {
+        let result = tail.await.unwrap();
+        if failing {
+            assert!(result.is_none(), "the tail waits for the list to change");
+        } else {
+            let result = result.unwrap();
+            assert!(result.failed.is_none(), "{result:?}");
+            assert_eq!(result.held.is_some(), held, "{result:?}");
+            tail_finished.send(()).unwrap();
+        }
+    };
+    let owner_done = std::cell::Cell::new(false);
+    let first = async {
+        let result = first.await.unwrap().unwrap();
+        assert_eq!(result.failed.is_some(), failing, "{result:?}");
+        assert_eq!(result.held.is_some(), held, "{result:?}");
+        owner_done.set(true);
+        if failing {
+            relisted.send(true).unwrap();
+        }
+    };
+    let observe = async {
+        dispatches(&hub, 4).await;
+        let [first, second, tail] = proof_commits(&hub);
+        let (sent, reply) = hub.github().hold_dispatch_on(&first);
+        hub.github().finish_dispatched(PROOF, &first, "success");
+        hub.github().finish_dispatched(PROOF, &second, "failure");
+        sent.await.expect("the prefix sent its remaining workflow");
+        hub.green(&tail);
+        let search_cancellations = if failing {
+            let settings = hub.host.given_cell();
+            let mut given = (*settings.get()).clone();
+            given.ci.as_mut().expect("a declaration").full.kind_input = "kind".into();
+            settings.set(given);
+            hub.green(&main);
+            red_on(&hub, "ci.yml", &[first.clone(), tail.clone()]);
+            let (first_step, second_step) = loop {
+                hub.github().finish_commit(&tail);
+                hub.github().finish_commit(&main);
+                let first_runs = hub.github().going_on(&first);
+                let second_runs = hub.github().going_on(&second);
+                if let ([first_step], [second_step]) = (first_runs.as_slice(), second_runs.as_slice()) {
+                    break (*first_step, *second_step);
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            };
+            // Only the first CI search step gets a verdict. Both Proof listings already ended.
+            use super::super::{
+                fast::{Request, Runs},
+                lot::LotInput,
+            };
+            let entries = inspecting
+                .gather
+                .read(|shared| shared.entries.values().cloned().collect::<Vec<_>>());
+            let given = hub.host.given();
+            for (count, id, commit) in [(1, first_step, &first), (2, second_step, &second)] {
+                let manifest = crate::host::Manifest::new(&main, &entries[..count]).unwrap();
+                let input = LotInput::new("review_manifest", manifest).unwrap();
+                let request = Request {
+                    work: list[2],
+                    commit,
+                    asking: Asking::Round(tail_run, 1),
+                    again: 0,
+                    runs: Runs::Search,
+                    given: &given,
+                    lot_input: Some(&input),
+                    reads: None,
+                };
+                let (workflow, title, on) = hub.github().dispatch_identity(id).unwrap();
+                assert_eq!((&workflow[..], &on), ("ci.yml", commit));
+                assert!(title.contains(&hub.host.call(request, &workflow)), "{title}");
+            }
+            loop {
+                hub.github().finish_commit(&first);
+                hub.github().finish_commit(&main);
+                if let Some(judged) = inspecting.gather.read(|state| state.judged.clone()) {
+                    assert_eq!(judged.red.as_ref().map(|(at, _)| *at), Some(0), "{:?}", judged.last);
+                    assert_eq!(judged.last.part, Some(Part::Workflows(vec!["ci.yml".into()])));
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            vec![second_step]
+        } else {
+            if held {
+                red_on(&hub, "ci.yml", &[tail.clone(), main.clone()]);
+                let finish = async {
+                    loop {
+                        hub.github().finish_commit(&tail);
+                        hub.github().finish_commit(&main);
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                };
+                tokio::select! {
+                    ended = wait_for_tail => ended.expect("the tail is held before the prefix receipt"),
+                    () = finish => unreachable!("the finishing continues until the verdict"),
+                }
+                let judged = inspecting
+                    .gather
+                    .read(|state| state.judged.clone())
+                    .expect("the lot has a verdict");
+                assert!(judged.red.is_none() && judged.last.held.is_some(), "{:?}", judged.last);
+                let counts = counted(&hub);
+                assert!(!counts.contains_key(&("ci.yml".into(), first.clone())));
+                assert!(!counts.contains_key(&("ci.yml".into(), second.clone())));
+            } else {
+                hub.github().finish_commit(&tail);
+                wait_for_tail
+                    .await
+                    .expect("the tail finishes before the prefix receipt");
+            }
+            Vec::new()
+        };
+        assert!(!owner_done.get(), "the prefix's round still owns the response");
+        assert_eq!(
+            cancelled(&hub),
+            search_cancellations,
+            "only the unused CI search step may be cancelled before the response"
+        );
+        reply.send(()).unwrap();
+        search_cancellations
+    };
+    let checking = async {
+        let ((), second, (), outcome) = tokio::join!(first, second, tail, observe);
+        let second = second.unwrap();
+        if failing {
+            assert!(second.is_none(), "the second work waits for the list to change");
+        } else {
+            let second = second.unwrap();
+            assert!(second.failed.is_none());
+            assert_eq!(second.held.is_some(), held);
+        }
+        outcome
+    };
+    let mut expected_cancelled = tokio::time::timeout(
+        Duration::from_secs(5),
+        super::lots::keep_check_operations(checking, &mut events, &mut kept),
+    )
+    .await
+    .expect("the tail and prefix rounds end");
+    let mut kept_calls = kept.check_ci_of(first_run).filter_map(|entry| match &entry.operation {
+        Dispatch {
+            call,
+            prefix_completion: Some(lot),
+            ..
+        } => {
+            assert_eq!(lot.tail_run, tail_run);
+            Some(call)
+        }
+        _ => None,
+    });
+    let call = kept_calls.next().expect("the prefix intent was kept");
+    assert!(kept_calls.next().is_none());
+    drop(kept_calls);
+    let receipt = kept
+        .check_ci_of(first_run)
+        .find_map(|entry| match &entry.operation {
+            DispatchReceipt {
+                call: received, run, ..
+            } if received == call => Some(run.id),
+            _ => None,
+        })
+        .expect("the receipt was kept by the original owner");
+    if failing {
+        assert_eq!(hub.host.given().ci.as_ref().unwrap().full.kind_input, "kind");
+        let original = hub
+            .dispatched()
+            .into_iter()
+            .find_map(|asked| match asked {
+                Asked::Dispatch { inputs, .. }
+                    if inputs.iter().any(|(name, value)| name == "call" && value == call) =>
+                {
+                    Some(inputs)
+                }
+                _ => None,
+            })
+            .expect("the dispatch whose reply was held");
+        assert!(
+            original.iter().all(|(name, _)| name != "kind"),
+            "the saved receipt is for the original inputs"
+        );
+    }
+    expected_cancelled.push(receipt);
+    assert_eq!(
+        cancelled(&hub),
+        expected_cancelled,
+        "the reply adds only the cancellation of the unused prefix run"
+    );
 }
 
 // The named workflow is asked for on both earlier commits while the last commit's runs go on. It then fails the last

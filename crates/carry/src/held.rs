@@ -110,6 +110,9 @@ pub(crate) struct Stop {
     awaited: Arc<Mutex<BTreeMap<crate::host::EarlyRun, DispatchTime>>>,
     /// Cancellation requests and answers shared by all the cleanup paths of this check.
     cancellations: Arc<Mutex<CheckCancellations>>,
+    prefixes: Option<Arc<crate::host::prefix::Checks>>,
+    observes_prefixes: bool,
+    prefix_dispatches: Arc<PrefixDispatches>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
@@ -138,9 +141,33 @@ pub(crate) struct Stop {
     read_notes: Mutex<Vec<String>>,
 }
 
+#[derive(Clone)]
+pub(crate) struct PrefixDispatch {
+    pub(crate) lot: work::PrefixCompletion,
+    pub(crate) commit: Option<String>,
+    pub(crate) runner: Option<String>,
+    /// A live send drops the sender after recording its receipt or its failure.
+    pub(crate) pending: Option<watch::Receiver<bool>>,
+    pub(crate) adopted: bool,
+    pub(crate) retired: bool,
+}
+
+#[derive(Default)]
+struct PrefixDispatches {
+    calls: Mutex<BTreeMap<crate::host::EarlyRun, PrefixDispatch>>,
+}
+
+impl PrefixDispatches {
+    fn calls(&self) -> MutexGuard<'_, BTreeMap<crate::host::EarlyRun, PrefixDispatch>> {
+        // default: each change leaves the map well formed, as for the cancellation records.
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 #[derive(Default)]
 struct CheckCancellations {
     rerun_attempts: BTreeMap<u64, u64>,
+    accepted_reruns: BTreeSet<(u64, u64)>,
     dispatch_runners: BTreeMap<crate::host::EarlyRun, String>,
     dispatch_commits: BTreeMap<crate::host::EarlyRun, String>,
     listed_runs: BTreeMap<crate::host::EarlyRun, Vec<u64>>,
@@ -314,6 +341,9 @@ impl Stop {
             ran: Arc::default(),
             awaited: Arc::default(),
             cancellations: Arc::default(),
+            prefixes: None,
+            observes_prefixes: false,
+            prefix_dispatches: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
@@ -360,6 +390,9 @@ impl Stop {
             ran: Arc::default(),
             awaited: self.awaited.clone(),
             cancellations: self.cancellations.clone(),
+            prefixes: self.prefixes.clone(),
+            observes_prefixes: false,
+            prefix_dispatches: self.prefix_dispatches.clone(),
             red_on_main: self.red_on_main.clone(),
             red_checks_on_main: self.red_checks_on_main.clone(),
             known_on_main: self.known_on_main.clone(),
@@ -379,6 +412,78 @@ impl Stop {
         let mut stop = self.probe(0, settled);
         stop.saying = None;
         stop
+    }
+
+    pub(crate) fn watch_prefixes(&mut self, checks: Arc<crate::host::prefix::Checks>, observes: bool) {
+        self.prefixes = Some(checks);
+        self.observes_prefixes = observes;
+    }
+
+    pub(crate) fn prefixes(&self) -> Option<&crate::host::prefix::Checks> {
+        self.prefixes.as_deref()
+    }
+
+    pub(crate) fn observes_prefixes(&self) -> bool {
+        self.observes_prefixes
+    }
+
+    /// These sends belong to this round even while the formal result is still being decided.
+    pub(crate) fn prefix_sender(&self, settled: watch::Receiver<bool>) -> Stop {
+        let mut sender = self.beside(settled);
+        sender.ran = self.ran.clone();
+        sender
+    }
+
+    pub(crate) fn note_prefix_dispatch(&self, asking: crate::host::EarlyRun, dispatch: PrefixDispatch) {
+        self.prefix_dispatches.calls().insert(asking, dispatch);
+    }
+
+    pub(crate) fn prefix_history(&self) -> Vec<work::PrefixCompletion> {
+        self.prefix_dispatches
+            .calls()
+            .values()
+            .map(|dispatch| dispatch.lot.clone())
+            .collect()
+    }
+
+    pub(crate) fn prefix_calls(&self) -> Vec<(crate::host::EarlyRun, PrefixDispatch)> {
+        self.prefix_dispatches
+            .calls()
+            .iter()
+            .map(|(call, dispatch)| (call.clone(), dispatch.clone()))
+            .collect()
+    }
+
+    pub(crate) fn adopt_prefix_call(&self, run: &crate::host::EarlyRun) {
+        if let Some(intent) = self.prefix_dispatches.calls().get_mut(run) {
+            intent.adopted = true;
+        }
+    }
+
+    pub(crate) fn is_prefix_call(&self, run: &crate::host::EarlyRun) -> bool {
+        self.prefix_dispatches.calls().contains_key(run)
+    }
+
+    pub(crate) fn retire_prefix_call(&self, run: &crate::host::EarlyRun) {
+        if let Some(intent) = self.prefix_dispatches.calls().get_mut(run) {
+            intent.retired = true;
+        }
+    }
+
+    pub(crate) fn prefix_call_retired(&self, run: &crate::host::EarlyRun) -> bool {
+        self.prefix_dispatches
+            .calls()
+            .get(run)
+            .is_some_and(|intent| intent.retired)
+    }
+
+    pub(crate) fn prefix_reply(&self, run: &crate::host::EarlyRun) -> Option<watch::Receiver<bool>> {
+        self.prefix_dispatches
+            .calls()
+            .get(run)?
+            .pending
+            .clone()
+            .filter(|reply| reply.has_changed().is_ok())
     }
 
     /// Follows workflows belonging to a check before the work's turn, without taking ownership.
@@ -779,6 +884,7 @@ impl Stop {
         cleanup.check_round = self.check_round;
         cleanup.cancellations = self.cancellations.clone();
         cleanup.awaited = self.awaited.clone();
+        cleanup.prefix_dispatches = self.prefix_dispatches.clone();
         cleanup
     }
 
@@ -794,17 +900,36 @@ impl Stop {
                     commit,
                     discovery_ms,
                     runner,
-                } => self.begin_dispatch(
-                    workflow,
-                    call,
-                    DispatchTime {
-                        at: kept.time_of(entry.at),
-                        sent: None,
-                        limit: discovery_ms.map(std::time::Duration::from_millis),
-                    },
-                    runner.as_deref(),
-                    commit.as_deref(),
-                ),
+                    prefix_completion,
+                } => {
+                    self.begin_dispatch(
+                        workflow,
+                        call,
+                        DispatchTime {
+                            at: kept.time_of(entry.at),
+                            sent: None,
+                            limit: discovery_ms.map(std::time::Duration::from_millis),
+                        },
+                        runner.as_deref(),
+                        commit.as_deref(),
+                    );
+                    if let Some(lot) = prefix_completion {
+                        self.note_prefix_dispatch(
+                            crate::host::EarlyRun {
+                                workflow: workflow.clone(),
+                                call: call.clone(),
+                            },
+                            PrefixDispatch {
+                                lot: lot.clone(),
+                                commit: commit.clone(),
+                                runner: runner.clone(),
+                                pending: None,
+                                adopted: false,
+                                retired: false,
+                            },
+                        );
+                    }
+                }
                 Listed {
                     workflow,
                     call,
@@ -834,6 +959,7 @@ impl Stop {
                 ),
                 DispatchRefused { workflow, call } => self.forget_check_dispatch(workflow, call),
                 Rerun { id, attempt } => self.expect_rerun_attempt(*id, *attempt),
+                RerunAccepted { id, attempt } => self.accept_rerun(*id, *attempt),
                 RerunRefused { id, attempt } => self.forget_rerun_attempt(*id, *attempt),
                 Cancel {
                     workflow,
@@ -909,8 +1035,25 @@ impl Stop {
         self.cancellations().rerun_attempts.get(&run).copied()
     }
 
+    pub(crate) fn accept_rerun(&self, run: u64, attempt: u64) {
+        self.cancellations().accepted_reruns.insert((run, attempt));
+    }
+
+    pub(crate) fn accepted_rerun_attempt(&self, run: u64) -> Option<u64> {
+        let kept = self.cancellations();
+        let attempt = *kept.rerun_attempts.get(&run)?;
+        kept.accepted_reruns.contains(&(run, attempt)).then_some(attempt)
+    }
+
+    pub(crate) fn unconfirmed_rerun(&self, run: u64) -> Option<u64> {
+        let kept = self.cancellations();
+        let attempt = *kept.rerun_attempts.get(&run)?;
+        (!kept.accepted_reruns.contains(&(run, attempt))).then_some(attempt)
+    }
+
     pub(crate) fn forget_rerun_attempt(&self, run: u64, attempt: u64) {
         let mut kept = self.cancellations();
+        kept.accepted_reruns.remove(&(run, attempt));
         if kept.rerun_attempts.get(&run) == Some(&attempt) {
             kept.rerun_attempts.remove(&run);
         }
@@ -1552,6 +1695,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_prefix_send_is_visible_to_its_round_before_formal_completion() {
+        let stop = Stop::never();
+        let (_finished, finishing) = watch::channel(false);
+        let sender = stop.prefix_sender(finishing);
+        sender.begin_dispatch(
+            "ci.yml",
+            "early",
+            DispatchTime {
+                at: None,
+                sent: None,
+                limit: None,
+            },
+            Some("github"),
+            Some("prefix"),
+        );
+        let run = crate::host::EarlyRun {
+            workflow: "ci.yml".into(),
+            call: "early".into(),
+        };
+        assert_eq!(stop.ran(), vec![run.clone()]);
+        sender.note_confirmation(
+            &run,
+            &work::CheckCiRun {
+                id: 42,
+                repository: "o/r".into(),
+            },
+        );
+        drop(sender);
+        assert_eq!(stop.dispatch_run(&run).unwrap().id, 42);
+    }
+
+    #[test]
     fn a_new_dispatch_does_not_inherit_a_previous_id() {
         use work::CheckCiOperation::{Dispatch, DispatchReceipt, Listed};
 
@@ -1567,6 +1742,7 @@ mod tests {
             commit: None,
             discovery_ms: Some(10),
             runner: Some("nuc".into()),
+            prefix_completion: None,
         };
         let receipt = work::CheckCiRun {
             repository: "o/r".into(),
@@ -1627,6 +1803,7 @@ mod tests {
                         commit: None,
                         discovery_ms: None,
                         runner: None,
+                        prefix_completion: None,
                     },
                 ),
                 250 => (
@@ -1648,6 +1825,7 @@ mod tests {
                         commit: None,
                         discovery_ms: None,
                         runner: None,
+                        prefix_completion: None,
                     },
                 ),
             };

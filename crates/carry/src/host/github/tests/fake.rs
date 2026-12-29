@@ -34,6 +34,10 @@ struct Kept {
     returns_dispatch_details: bool,
     invalid_dispatch_details: bool,
     next_run_reply: Option<Result<u64, Failed>>,
+    cancel_after_listing: Option<u64>,
+    rerun_after_artifact: Option<u64>,
+    rerun_after_current_read: Option<u64>,
+    extra_attempt_after_rerun: bool,
     /// The pull requests, each with its branch.
     pulls: Vec<(String, Pull)>,
     /// Why the deletion of a branch is refused, where it is.
@@ -96,6 +100,7 @@ struct Kept {
     refuses_runs_after_rerun: Option<String>,
     /// Whether a run goes on, not complete, in the attempt a job asked to run again begins, as a run that takes minutes.
     reruns_go_on: bool,
+    reruns_are_cancelled: bool,
     /// Why a run by hand is refused, where every one is.
     refuses_dispatch: Option<String>,
     /// What is done each time a run by hand is asked for, as a refresh of the project's declaration is while a request
@@ -115,6 +120,7 @@ struct Kept {
     hides_runs: bool,
     /// The number of the first run by hand GitHub does not list yet, where the latest are not listed.
     unlisted_from: Option<usize>,
+    only_listed_by_date: Vec<u64>,
     /// The commits none of whose runs by hand is listed.
     unlisted_commits: Vec<String>,
     /// The commit whose next run by hand is refused, with these words.
@@ -183,6 +189,7 @@ struct Kept {
     looked: Vec<Looked>,
     /// The looks at the jobs of a run, in order.
     jobs_looked: Vec<Looked>,
+    jobs_requested_at: Vec<super::api::RunAt>,
     /// How long to keep the next jobs response after taking its snapshot.
     jobs_delay: Option<Duration>,
     /// Pauses the next jobs request just before taking its snapshot.
@@ -268,7 +275,10 @@ impl Kept {
                     asked.shows_in = None;
                     asked.reruns += 1;
                     asked.run.attempt = asked.run.attempt.map(|attempt| attempt + 1);
-                    asked.run.completed = !going;
+                    asked.run.completed = !going || self.reruns_are_cancelled;
+                    if self.reruns_are_cancelled {
+                        asked.run.conclusion = Some("cancelled".into());
+                    }
                 } else {
                     asked.shows_in = Some(left - 1);
                 }
@@ -681,6 +691,11 @@ impl Fake {
         self.kept().reruns_go_on = true;
     }
 
+    /// Shows the next attempt as already cancelled when it becomes visible.
+    pub(crate) fn reruns_are_cancelled(&self) {
+        self.kept().reruns_are_cancelled = true;
+    }
+
     /// The jobs asked to run again, in order.
     pub(crate) fn reruns_asked(&self) -> Vec<u64> {
         (self.kept().asked.iter())
@@ -754,6 +769,12 @@ impl Fake {
     pub(crate) fn hide_later_runs(&self) {
         let mut kept = self.kept();
         kept.unlisted_from = Some(kept.runs.len());
+    }
+
+    /// Lists currently dispatched runs only in the dated lookup.
+    pub(crate) fn list_existing_runs_only_by_date(&self) {
+        let mut kept = self.kept();
+        kept.only_listed_by_date = kept.runs.iter().map(|run| run.run.id).collect();
     }
 
     pub(crate) fn refuse_run_window_once(&self, failure: Failed) {
@@ -1012,6 +1033,75 @@ impl Fake {
         }
     }
 
+    pub(crate) fn set_run_conclusion(&self, id: u64, conclusion: &str) {
+        let mut kept = self.kept();
+        let run = kept
+            .runs
+            .iter_mut()
+            .find(|run| run.run.id == id)
+            .expect("the workflow was dispatched");
+        run.run.started = true;
+        run.run.completed = true;
+        run.run.conclusion = Some(conclusion.into());
+        run.taken = true;
+    }
+
+    /// Completes one dispatched workflow with the conclusion returned in a listing.
+    pub(crate) fn finish_dispatched(&self, workflow: &str, commit: &str, conclusion: &str) {
+        let mut kept = self.kept();
+        let mut matching = kept
+            .runs
+            .iter_mut()
+            .filter(|run| run.workflow == workflow && run.commit == commit);
+        let asked = matching.next().expect("the workflow was dispatched");
+        assert!(matching.next().is_none(), "one dispatch on the commit");
+        asked.run.started = true;
+        asked.run.completed = true;
+        asked.run.conclusion = Some(conclusion.to_owned());
+        asked.taken = true;
+    }
+
+    /// Shows the run active in one listing and cancelled on the following read.
+    pub(crate) fn cancel_after_listing(&self, workflow: &str, commit: &str) {
+        let mut kept = self.kept();
+        let asked = kept
+            .runs
+            .iter_mut()
+            .find(|run| run.workflow == workflow && run.commit == commit)
+            .expect("the workflow was dispatched");
+        asked.run.completed = false;
+        asked.run.conclusion = None;
+        kept.cancel_after_listing = Some(asked.run.id);
+    }
+
+    /// Shows a new attempt immediately after the check's current-run validation of an artifact.
+    pub(crate) fn rerun_after_artifact_read(&self, workflow: &str, commit: &str) {
+        let mut kept = self.kept();
+        let run = kept
+            .runs
+            .iter()
+            .find(|run| run.workflow == workflow && run.commit == commit)
+            .expect("the workflow was dispatched");
+        kept.rerun_after_artifact = Some(run.run.id);
+    }
+
+    /// Advances the run without an engine request.
+    pub(crate) fn rerun_externally(&self, id: u64) {
+        let mut kept = self.kept();
+        let run = kept
+            .runs
+            .iter_mut()
+            .find(|run| run.run.id == id)
+            .expect("the run exists");
+        run.shows_in = Some(1);
+        kept.look_at_runs();
+    }
+
+    /// Shows another attempt after the next successful job rerun.
+    pub(crate) fn extra_attempt_after_rerun(&self) {
+        self.kept().extra_attempt_after_rerun = true;
+    }
+
     /// Has the runs by hand on this commit go on until a branch whose name ends in `suffix` is deleted, so that a lot's
     /// search has the verdict of the step on that branch before it has this commit's.
     pub(crate) fn goes_on_until_deleted(&self, commit: &str, suffix: &str) {
@@ -1022,6 +1112,15 @@ impl Fake {
     /// for after `after` of them, whatever else is asked for before them.
     pub(crate) fn goes_on_from(&self, workflow: &str, commit: &str, after: usize) {
         (self.kept().going_from).push((workflow.to_string(), commit.to_string(), after));
+    }
+
+    /// The workflow, title and checked commit of the given run.
+    pub(crate) fn dispatch_identity(&self, id: u64) -> Option<(String, String, String)> {
+        self.kept()
+            .runs
+            .iter()
+            .find(|run| run.run.id == id)
+            .map(|run| (run.workflow.clone(), run.run.title.clone(), run.commit.clone()))
     }
 
     /// The numbers of the runs by hand on this commit that have not completed.
@@ -1285,6 +1384,10 @@ impl Fake {
     }
 
     /// The looks at the jobs of a run, in order.
+    pub(crate) fn jobs_requested_at(&self) -> Vec<super::api::RunAt> {
+        self.kept().jobs_requested_at.clone()
+    }
+
     pub(crate) fn jobs_looked(&self) -> Vec<Looked> {
         self.kept().jobs_looked.clone()
     }
@@ -1633,7 +1736,7 @@ impl Api for Fake {
         let shown = kept.unlisted_from.unwrap_or(kept.runs.len());
         let mut listed: Vec<Run> = (kept.runs.iter().take(shown).rev())
             .filter(|d| !hidden && d.workflow == workflow && d.branch == branch)
-            .filter(|d| !kept.unlisted_commits.contains(&d.commit))
+            .filter(|d| !kept.unlisted_commits.contains(&d.commit) && !kept.only_listed_by_date.contains(&d.run.id))
             .map(|d| d.run.clone())
             .collect();
         if let Some(stale) = &kept.stale_listed_run
@@ -1651,6 +1754,14 @@ impl Api for Fake {
         // As GitHub's, the page is the latest hundred, and its list says whether it holds more.
         let all = listed.len() <= PAGE;
         let runs: Vec<Run> = listed.into_iter().take(PAGE).collect();
+        if let Some(id) = kept.cancel_after_listing
+            && runs.iter().any(|run| run.id == id)
+            && let Some(asked) = kept.runs.iter_mut().find(|asked| asked.run.id == id)
+        {
+            asked.run.completed = true;
+            asked.run.conclusion = Some("cancelled".into());
+            kept.cancel_after_listing = None;
+        }
         // As GitHub's, the entity tag is the same for the same answer, and differs for any other.
         let mut hasher = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&format!("{runs:?}"), &mut hasher);
@@ -1752,6 +1863,16 @@ impl Api for Fake {
                     .map(|s| s.run.clone())
             })
             .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        if at.attempt.is_none() && kept.rerun_after_current_read == Some(id) {
+            kept.rerun_after_current_read = None;
+            let dispatched = kept
+                .runs
+                .iter_mut()
+                .find(|run| run.run.id == id)
+                .expect("the run exists");
+            dispatched.shows_in = Some(1);
+            kept.look_at_runs();
+        }
         if at.attempt.is_none() && kept.hides_current_attempt {
             run.attempt = None;
         }
@@ -2085,6 +2206,10 @@ impl Api for Fake {
         if shows_in == 0 {
             kept.look_at_runs();
         }
+        if std::mem::take(&mut kept.extra_attempt_after_rerun) {
+            kept.runs[of].shows_in = Some(1);
+            kept.look_at_runs();
+        }
         if let Some(why) = kept.refuses_runs_after_rerun.take() {
             kept.refuses_runs = Some(why);
         }
@@ -2103,6 +2228,7 @@ impl Api for Fake {
         let (reply, delay) = {
             let mut kept = self.kept();
             kept.calls.push("jobs");
+            kept.jobs_requested_at.push(at);
             let run = at.id;
             let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
                 None if kept.pushed.iter().any(|s| s.run.id == run) => (kept.pushed.iter())
@@ -2189,7 +2315,11 @@ impl Api for Fake {
 
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<Artifact>>, Failed> {
         self.kept().calls.push("artifact");
-        let kept = self.kept();
+        let mut kept = self.kept();
+        if kept.rerun_after_artifact == Some(run) {
+            kept.rerun_after_artifact = None;
+            kept.rerun_after_current_read = Some(run);
+        }
         if let Some(why) = &kept.refuses_artifact {
             return Err(answered(why));
         }

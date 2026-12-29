@@ -40,7 +40,7 @@ use service::{
     Teller,
 };
 use store::{ItemNumber, WorkNumber};
-use tokio::sync::{Mutex, MutexGuard, Notify};
+use tokio::sync::{Mutex, MutexGuard, Notify, watch};
 use work::{Handed, Question, Said, Spent, Work};
 
 mod adopt;
@@ -52,13 +52,13 @@ pub(crate) mod answering;
 mod completion;
 #[cfg(test)]
 #[path = "acts/tests/ends.rs"]
-mod ends;
+pub(crate) mod ends;
 pub(crate) mod failing;
 mod line;
 pub(crate) mod lot;
 #[cfg(test)]
 #[path = "acts/tests/lots.rs"]
-mod lots;
+pub(crate) mod lots;
 mod precheck;
 #[cfg(test)]
 #[path = "acts/tests/precheck.rs"]
@@ -938,6 +938,22 @@ impl<H: Host> Inner<H> {
                 round.work,
                 why.why
             );
+        }
+        let refs: std::collections::BTreeSet<_> = stop
+            .prefix_history()
+            .into_iter()
+            .filter_map(|lot| {
+                let place = lot.works.iter().position(|work| *work == round.work.0)?;
+                let tail = git::branch_name(WorkNumber(lot.tail_work), &self.tag);
+                Some(crate::host::github::search_branch(
+                    &tail,
+                    Asking::Round(lot.tail_run, 1),
+                    place,
+                ))
+            })
+            .collect();
+        for reference in refs {
+            host.drop_prefix_branch(&reference).await;
         }
     }
 
@@ -1832,6 +1848,129 @@ pub(crate) async fn check(
     gate: &mut Gate<'_>,
     lot: Option<&lot::InLot>,
 ) -> Result<Option<Checked>, Failed> {
+    let Some(in_lot) = lot.filter(|lot| lot.list.len() >= 3) else {
+        return Box::pin(check_lot(
+            project,
+            host,
+            branch,
+            repository,
+            (asking, at, stop, reads),
+            words,
+            gate,
+            lot,
+        ))
+        .await;
+    };
+    let prefixes = &in_lot.gather.prefixes;
+    prefixes.remember(in_lot.at, stop.prefix_history());
+    stop.watch_prefixes(prefixes.clone(), in_lot.last());
+    if in_lot.last() {
+        let _close = crate::host::prefix::Close(prefixes);
+        return Box::pin(check_lot(
+            project,
+            host,
+            branch,
+            repository,
+            (asking, at, stop, reads),
+            words,
+            gate,
+            lot,
+        ))
+        .await;
+    }
+
+    let (finished, finishing) = watch::channel(false);
+    let side = stop.prefix_sender(finishing);
+    let (mut checked, mut notes) = tokio::join!(
+        async {
+            let checked = Box::pin(check_lot(
+                project,
+                host,
+                branch,
+                repository,
+                (asking, at, stop, reads),
+                words,
+                gate,
+                lot,
+            ))
+            .await;
+            finished.send_replace(true);
+            checked
+        },
+        Box::pin(start_prefix_completion(host, branch, asking, in_lot, &side)),
+    );
+    if matches!(checked, Ok(Some(_))) && !stop.was_told() {
+        let unused: Vec<_> = stop
+            .prefix_calls()
+            .into_iter()
+            .filter(|(call, dispatch)| !dispatch.adopted && stop.dispatch_commit(call).is_some())
+            .map(|(call, _)| call)
+            .collect();
+        if !unused.is_empty()
+            && let Err(why) = host.cancel_ahead(&unused, false, &stop.cleanup()).await
+        {
+            notes.push(why.why);
+        }
+        if let Some(branch) = prefixes.reserved_branch(in_lot.at) {
+            host.drop_prefix_branch(&branch).await;
+        }
+    }
+    match &mut checked {
+        Ok(Some(checked)) => checked.notes.extend(notes),
+        // default: the formal outcome is returned intact, and start failures still go to the log.
+        _ => {
+            for note in notes {
+                engine_log::say!("An early completion check for {} could not start: {note}", branch.work);
+            }
+        }
+    }
+    checked
+}
+
+async fn start_prefix_completion(
+    host: &impl Host,
+    branch: &Branch<'_>,
+    asking: Asking,
+    lot: &lot::InLot,
+    stop: &Stop,
+) -> Vec<String> {
+    let chosen = tokio::select! {
+        biased;
+        () = stop.told() => None,
+        chosen = lot.gather.prefixes.selected(lot.at) => chosen,
+    };
+    let Some(chosen) = chosen else {
+        return Vec::new();
+    };
+    let (main, entries) = lot.gather.read(|state| {
+        (
+            state.main.clone(),
+            state.entries.values().take(lot.at + 1).cloned().collect::<Vec<_>>(),
+        )
+    });
+    let Some(main) = main else {
+        return Vec::new();
+    };
+    match Manifest::new(&main, &entries) {
+        Ok(manifest) => {
+            host.start_prefix_completion(branch, manifest, asking, &chosen, stop)
+                .await
+        }
+        Err(why) => vec![why.why],
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn check_lot(
+    project: &Project,
+    host: &impl Host,
+    branch: &Branch<'_>,
+    repository: &Mutex<()>,
+    (asking, at, stop, reads): (Asking, work::Time, &mut Stop, ReadsMain<'_>),
+    words: &CheckWords,
+    gate: &mut Gate<'_>,
+    lot: Option<&lot::InLot>,
+) -> Result<Option<Checked>, Failed> {
     let place = branch.place;
     // The branch is read in the worktree, where the reads of the design tree and of the protected paths run too.
     git::worktree(place)?;
@@ -2083,6 +2222,13 @@ pub(crate) async fn check(
                     stop,
                 )
                 .await?;
+                if let Asking::Round(tail_run, _) = asking {
+                    lot.gather.prefixes.open(work::PrefixCompletion {
+                        tail_work: branch.work.0,
+                        tail_run,
+                        works: lot.list.iter().map(|work| work.0).collect(),
+                    });
+                }
                 let judged = lot_verdict(host, branch, &entries, &checked.main, (asking, repository), stop).await?;
                 if let Some(judged) = &judged {
                     lot.gather.set(|shared| {

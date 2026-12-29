@@ -169,6 +169,8 @@ pub(crate) enum Asked {
     /// The whole check's verdict on this commit, the last of the works before a lot's first failing one, asked for by
     /// this work and asking.
     Complete(String, u64, Asking),
+    /// To delete the branch retained for a prefix that will no longer be checked.
+    DropPrefix(String),
     /// The agents' request to run these tests and checks, as they named them.
     RunTests(Named),
     /// To merge, the check having passed this commit.
@@ -573,6 +575,10 @@ impl Host for Fake {
             return Err(Failed::passing(why.clone()));
         }
         Ok(())
+    }
+
+    async fn drop_prefix_branch(&self, branch: &str) {
+        lock(&self.asked).push(Asked::DropPrefix(branch.to_owned()));
     }
 
     async fn main(&self) -> Result<String, String> {

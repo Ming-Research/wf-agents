@@ -155,6 +155,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct Gather {
     state: Mutex<State>,
     changed: Notify,
+    pub(crate) prefixes: Arc<crate::host::prefix::Checks>,
     /// Set once the whole check of the lot's last commit failed, before the search for the work that fails it.
     pub(crate) failed_whole: Arc<AtomicBool>,
 }

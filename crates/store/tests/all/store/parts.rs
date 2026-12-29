@@ -92,6 +92,7 @@ fn every_list() -> Work {
             commit: None,
             discovery_ms: None,
             runner: None,
+            prefix_completion: None,
         },
     });
     let asked = at(&w);

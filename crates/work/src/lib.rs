@@ -899,6 +899,9 @@ pub enum CheckCiOperation {
         /// The runner sent with the dispatch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runner: Option<String>,
+        /// The lot that reserved this prefix for early completion.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix_completion: Option<PrefixCompletion>,
     },
     Listed {
         workflow: String,
@@ -918,6 +921,11 @@ pub enum CheckCiOperation {
         call: String,
     },
     Rerun {
+        id: u64,
+        attempt: u64,
+    },
+    /// GitHub acknowledged the job rerun for this attempt. A preceding intent alone does not prove acceptance.
+    RerunAccepted {
         id: u64,
         attempt: u64,
     },
@@ -944,6 +952,13 @@ pub enum CheckCiOperation {
 pub struct CheckCiRun {
     pub repository: String,
     pub id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrefixCompletion {
+    pub tail_work: u64,
+    pub tail_run: RunId,
+    pub works: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

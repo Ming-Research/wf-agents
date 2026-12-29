@@ -28,7 +28,7 @@ fn branch_of(place: &git::Place, work: WorkNumber) -> Branch<'_> {
 }
 
 /// Starts each work on main and commits its file with its text on its branch: the works, their places, and main.
-async fn started(repo: &Repo, works: &[(u64, &str, &str)]) -> (Vec<WorkNumber>, Vec<git::Place>, String) {
+pub(crate) async fn started(repo: &Repo, works: &[(u64, &str, &str)]) -> (Vec<WorkNumber>, Vec<git::Place>, String) {
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let (mut numbers, mut places) = (Vec::new(), Vec::new());
     for (n, file, text) in works {
@@ -52,7 +52,7 @@ async fn started(repo: &Repo, works: &[(u64, &str, &str)]) -> (Vec<WorkNumber>, 
 }
 
 /// Checks the work at this place in the lot the list makes, as its round of the check does, its run being its number.
-pub(super) async fn checked(
+pub(crate) async fn checked(
     repo: &Repo,
     host: &impl Host,
     place: &git::Place,

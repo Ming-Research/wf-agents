@@ -951,8 +951,10 @@ impl<A: Api> GitHub<A> {
                 .notes
                 .push(fill(&words.published, &[("commit", commit), ("url", &made.url)]));
         }
-        // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
-        let _ = self.api.delete(&checking).await;
+        if !stop.prefixes().is_some_and(|prefixes| prefixes.holds_branch(&checking)) {
+            // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
+            let _ = self.api.delete(&checking).await;
+        }
         Ok(Some(verdict))
     }
 
@@ -1001,12 +1003,22 @@ impl<A: Api> GitHub<A> {
             };
             wanted.extend(workflows.iter().map(|workflow| (request, workflow.as_str())));
         }
+        if let Some(prefixes) = stop.prefixes() {
+            let mut calls = BTreeMap::<String, Vec<String>>::new();
+            for &(request, workflow) in &wanted {
+                calls
+                    .entry(workflow.to_owned())
+                    .or_default()
+                    .push(self.call(request, workflow));
+            }
+            prefixes.expect(calls, targets.into_iter().map(|(_, branch)| branch).collect());
+        }
         self.start_searched(full, &wanted, &mut started.failed, stop).await
     }
 
     /// Lets go of what a step of a lot's search left that the search has its answer without: nothing reads the runs it
-    /// asked for, those it ran again and those on main's head included, or its branch `checking`. A run asked for and
-    /// not listed yet is waited for, to cancel it.
+    /// asked for, those it ran again and those on main's head included. The step releases its branch unless early
+    /// completion reserved it. A run asked for and not listed yet is waited for, to cancel it.
     async fn let_go_step(&self, branch: &Branch<'_>, checking: &str, stop: &Stop) {
         let cleanup = stop.cleanup();
         for run in stop.ran() {
@@ -1015,8 +1027,10 @@ impl<A: Api> GitHub<A> {
                 engine_log::say!("a run of a step of {}'s search was not cancelled: {why}", branch.work);
             }
         }
-        // default: a check branch that could not be deleted is deleted as the work ends.
-        let _ = self.api.delete(checking).await;
+        if !stop.prefixes().is_some_and(|prefixes| prefixes.holds_branch(checking)) {
+            // default: a check branch that could not be deleted is deleted as the work ends.
+            let _ = self.api.delete(checking).await;
+        }
     }
 }
 
@@ -1106,6 +1120,51 @@ impl<A: Api> Host for GitHub<A> {
         started
     }
 
+    async fn start_prefix_completion(
+        &self,
+        branch: &Branch<'_>,
+        manifest: super::Manifest<'_>,
+        asking: Asking,
+        lot: &work::PrefixCompletion,
+        stop: &Stop,
+    ) -> Vec<String> {
+        let given = self.given();
+        let mut notes = Vec::new();
+        let result = async {
+            let full = match self.full_role(given.ci.as_ref())? {
+                Ok(full) => full,
+                Err(fast::Unrunnable::Why(why) | fast::Unrunnable::NoRunner(why)) => return Err(Failed::refused(why)),
+            };
+            let lot_input = given
+                .ci
+                .as_ref()
+                .and_then(|ci| ci.lot_input.as_deref())
+                .map(|name| lot::LotInput::new(name, manifest))
+                .transpose()?;
+            let request = fast::Request {
+                work: branch.work,
+                commit: manifest.tail(),
+                asking,
+                again: 0,
+                runs: fast::Runs::Own,
+                given: &given,
+                lot_input: lot_input.as_ref(),
+                reads: None,
+            };
+            self.start_prefix_checks(full, request, lot, &mut notes, stop).await
+        }
+        .await;
+        if let Err(why) = result {
+            notes.push(why.why);
+        }
+        notes
+    }
+
+    async fn drop_prefix_branch(&self, branch: &str) {
+        // default: a check branch that could not be deleted is deleted as the tail work ends.
+        let _ = self.api.delete(branch).await;
+    }
+
     async fn cancel_ahead(&self, runs: &[super::EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {
         self.cancel_early(runs, just_asked, stop).await
     }
@@ -1193,10 +1252,10 @@ impl<A: Api> Host for GitHub<A> {
     /// The commit is pushed, forced, to a branch of the engine's own for the run of the check
     /// (`wf-check/<the work's branch>/run/<run>`), never to the work's branch, and judged there. Forced, as a later
     /// round of the same run may make another commit, main having moved meanwhile. The branch is deleted once a verdict
-    /// is read; where none is, as for a round stopped or failed, the runs it asked for may still check the commit out,
-    /// and the branch is left to the next round, or to the end of the work ([`Host::end`]). A step of the search of a
-    /// lot judges its commit on a branch of its own beside that one (`.../run/<run>-<its place in the lot>`), the part of
-    /// the check named alone ([`GitHub::judge_part`]), and records nothing ([`GitHub::judged`]).
+    /// is read. A stopped or failed round keeps it for the next round or the end of the work ([`Host::end`]) because its
+    /// runs may still need to check out the commit. Each search step judges only the named part on its own branch
+    /// (`.../run/<run>-<its place in the lot>`). If early completion reserved it, the owning prefix round releases
+    /// the branch after it finishes and cleans up, or during that owner's cleanup on relist ([`GitHub::judged`]).
     async fn judge(
         &self,
         branch: &Branch<'_>,
@@ -1496,7 +1555,11 @@ fn check_branch(branch: &Branch<'_>, asking: Asking) -> String {
 /// The branch of the step of a lot's search on the commit at `place`: beside the run's, one for each place, as the
 /// steps go on together and git keeps no branch under another.
 fn step_branch(branch: &Branch<'_>, asking: Asking, place: usize) -> String {
-    format!("{}-{place}", check_branch(branch, asking))
+    search_branch(&branch.place.branch, asking, place)
+}
+
+pub(crate) fn search_branch(branch: &str, asking: Asking, place: usize) -> String {
+    format!("wf-check/{branch}/{}-{place}", asking.call_name())
 }
 
 /// Whether what git said of a push GitHub refused is GitHub failing on its own, which passes: the push is asked again

@@ -648,6 +648,24 @@ verdict and changes nothing of it.
 The setting costs runners' time: each lot of N works asks for up to N - 1 more runs of each named workflow. Removing it
 stops that. `research/lot-prefix-checks-replayed.md` holds what it saved and cost on a replay of past lots.
 
+While the last commit is being checked, the engine also reads these earlier results from the workflow lists it already
+fetches. If every named workflow has passed on each commit through a prefix and a named workflow has failed on its
+next commit, which must also precede the last, the engine starts the prefix's first checks and remaining full workflows.
+Only one prefix per lot can start this way, including after a restart. An incomplete or ambiguous result gives no
+signal.
+
+The tail verdict and the search still decide which prefix can be checked in full. If that check needs an early run,
+it can use it only when the commit and all dispatch inputs match. A definite dispatch refusal leaves the formal
+check to start normally. A matching dispatch with an uncertain outcome uses the original discovery limit, and an
+unresolved request can hold the formal check as it would any other dispatch. The prefix round keeps the outcome
+of its sent requests before ending. The tail and search do not wait for them.
+For a job rerun in an adopted run, the check saves GitHub's acknowledgement before using the later attempt. An
+attempt number alone cannot settle an unacknowledged request, even after a restart. If the check switches to its
+ordinary request, it reads any run already present before deciding whether to dispatch another.
+
+If the guessed prefix does not need the checks, they can use runners without advancing the merge. The replay in
+`research/lot-prefix-completion.md` shows the overlap and the queue cost that could erase it.
+
 ### Checking waiting works before their turn
 
 A project whose waiting works often fail on a main that moved may name, in `precheck` of `[ci.full]`, full workflows to

@@ -107,6 +107,23 @@ impl<H: Host> Host for Answering<H> {
         started
     }
 
+    async fn start_prefix_completion(
+        &self,
+        branch: &Branch<'_>,
+        manifest: Manifest<'_>,
+        asking: Asking,
+        lot: &work::PrefixCompletion,
+        stop: &Stop,
+    ) -> Vec<String> {
+        self.host
+            .start_prefix_completion(branch, manifest, asking, lot, stop)
+            .await
+    }
+
+    async fn drop_prefix_branch(&self, branch: &str) {
+        self.host.drop_prefix_branch(branch).await
+    }
+
     async fn cancel_ahead(&self, runs: &[EarlyRun], just_asked: bool, stop: &Stop) -> Result<(), Failed> {
         self.host.cancel_ahead(runs, just_asked, stop).await
     }

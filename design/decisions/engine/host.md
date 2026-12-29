@@ -48,7 +48,7 @@ A look between the check and the merge sends the work back where main's head is 
 - replaced: The merge refusing such a commit and trying again after a wait, the check running again only once main moved, was on main; the owner changed it, because with main unmoved the work held the project's turn through merges that could not land, and the others waited.
 
 ### decision the-check-pushes-the-commit-it-judges-to-a-branch-of-its-own
-On GitHub each commit judged is forced to `wf-check/<branch>/run/<run>` of the asking work (lot's last, or last before the red one; a search step adds `-<place>`), deleted once it has a verdict.
+GitHub judges on `wf-check/<branch>/run/<run>[-<place>]`, released at verdict unless reserved for early completion. The prefix owner keeps it for retry and releases it after cleanup, also on relist.
 - rejected: an agent proposed a ref outside the branches, under `refs/wf-agents/`; the owner rejected it, because whether GitHub takes such a ref and its CI checks it out could not be tried first, and a refusal would stop every merge until another change.
 
 ### decision a-lots-search-judges-every-earlier-commit-at-once
@@ -61,6 +61,10 @@ As a lot's check begins, the declared workflows are asked for on every commit be
 - rejected: an agent proposed running them only on the middle earlier commit; the architect rejected it for the owner, because it saves about 6% of check time against 18% (data: `research/lot-prefix-checks-replayed.md`).
 - rejected: an agent proposed running the other full workflows on every earlier commit as a search begins; the architect rejected it for the owner, because after this it saves only about 1% more, for more jobs on every earlier commit (data: `research/lot-prefix-checks-replayed.md`).
 - rejected: an agent proposed not starting them while many jobs already run; the architect rejected it for the owner, because the engine does not know how many jobs the account runs, and a project that sees runs queue can remove the names.
+
+### decision one-likely-prefix-can-start-its-remaining-checks
+While the tail waits, its listings may start one prefix per lot. All named workflows must pass from the first commit through the prefix, and one finish red on the next commit before the tail.
+- replaced: Waiting for the tail and search to finish before starting the remaining checks was on main; the architect changed it for the owner, because starting one evidenced prefix saved an estimated 445 s in 12 replayed lots (data: `research/lot-prefix-completion.md`).
 
 ### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit
 Where a project declares it, a passing lot, or passing works before its red one, gets on the last commit a check run of the engine's App naming each full workflow run and attempt that judged it.
