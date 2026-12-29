@@ -32,6 +32,8 @@ Every piece of work that ends in a merge or in a conclusion is an item and waits
 ### decision work-is-joined-into-few-items
 Work is joined into as few items as it can be, and size bounds a work neither way: a change stands alone only where it cannot wait, and an item the owner asked for keeps the owner's scope.
 - replaced: A work of at most one engineer's day, small being no reason to join and the architect splitting what was too large, was on main; the owner changed it, because every work costs the whole flow whatever its size, and its engineer asks how to split one too large.
+- replaced: An engineer asking to split any solution too large for one work was on main; the owner changed it, because items and their splitting are the architect's, and the engineer has something to ask only where a work grows far past what was expected.
+- rejected: an agent proposed that the architect split a work whose parts can go on side by side; the owner rejected it, because parts that can go on together need no split, and a split-off commit of 800 lines is slower.
 
 ### decision observations-are-an-inbox-emptied-at-every-wake
 Each wake the architect sorts observations: repeats follow their first, work states go, ones told to another architect go into the item they name, the rest into their topic's work item.

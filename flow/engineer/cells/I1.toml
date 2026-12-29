@@ -18,6 +18,10 @@ If the plan does not hold (its direction is wrong, a condition of `acceptance` i
 tree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as
 accepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.
 
+If the plan holds but the work turns out far more than it expects, commit what is done and ask the owner how to go on,
+in a question named `split` that waits: say what makes it more, how much is done and left, and which parts do not need
+each other.
+
 For a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes
 for your last commit. Hand in `title` with your first `code` and whenever what the change does changes.
 
@@ -57,6 +61,9 @@ outputs = [
   "plan_doubts",
   "i1_questions",
 ]
+# The name the task gives the question asked when the work grows far past what was expected, which may end in a split,
+# so that it is told from the cell's other questions.
+split_question = "split"
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]
