@@ -94,8 +94,8 @@ impl Ranked {
 
     fn leave(&mut self, value: f64) {
         let at = self.stretch_of(value);
-        // Only values that joined a list leave it, so each is found.
         if let Some(stretch) = self.stretches.get_mut(at)
+            // default: only values that joined a list leave it, so each is found.
             && let Ok(place) = stretch.binary_search_by(|v| v.total_cmp(&value))
         {
             stretch.remove(place);
