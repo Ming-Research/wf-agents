@@ -48,6 +48,9 @@ const OPTIONS: &str = "-T -a -x -oBatchMode=yes -oStrictHostKeyChecking=yes -oCl
     -oControlMaster=auto -oControlPersist=10m -oControlPath=~/.ssh/wf-%C \
     -oConnectTimeout=5 -oServerAliveInterval=5 -oServerAliveCountMax=2";
 
+/// The status by which the command gives a request over to the hosted workflow: `EX_TEMPFAIL` of sysexits.h.
+const HANDED_OVER: i32 = 75;
+
 impl OpenSsh {
     /// Where the owner's ssh agent answers. A host may take only a key the agent holds.
     fn agent() -> Option<(String, String)> {
@@ -335,6 +338,9 @@ impl<A: Api> GitHub<A> {
             return hosted(record, placed.answered(false));
         }
         placed.answered(true);
+        if reply.status == Some(HANDED_OVER) {
+            return hosted(record, false);
+        }
         let finished = Finished {
             kind,
             machine: placed.machine().into(),

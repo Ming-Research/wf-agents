@@ -187,6 +187,25 @@ async fn either_half_alone_keeps_the_hosted_workflow() {
     assert!(builder.pushes.lock().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn a_request_the_command_hands_over_goes_hosted_and_the_machine_stays_in_use() {
+    let (hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    let ask = || async { hub.named_check(&named(&["a"], &[])).await.unwrap().unwrap() };
+    builder.reply(75, GREEN);
+    let said = ask().await;
+    assert!(
+        said.contains("The fast workflow ran") && !said.contains("could not be reached"),
+        "{said}"
+    );
+    builder.reply(0, GREEN);
+    assert!(!ask().await.contains("The fast workflow ran"));
+    assert_eq!(builder.pushes.lock().unwrap().len(), 2);
+    assert_eq!(hub.dispatched().len(), 1);
+}
+
 async fn advance(seconds: u64) {
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(seconds)).await;

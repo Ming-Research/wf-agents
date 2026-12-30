@@ -71,7 +71,9 @@ It clears the work's saved calls even if the machine was down and every call wen
    so the engine reads both alike.
 4. A direct request stops at 5 minutes or the fast workflow's limit if shorter. The command must report the file
    it was building before that stop if it can. A hard stop gives the time limit alone. Of 417 builds of proofs,
-   half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less.
+   half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less. A command that can tell beforehand
+   that a request is too large for the machine, or cannot finish it in time, hands it over (exit status 75), and the
+   engine sends it to the hosted workflow.
 5. The result says how many files above the change were not built.
 
 ### Directories
@@ -424,11 +426,20 @@ System view counts each work landed, as now, and the time from the last review t
 
 ## What it can carry
 
-This is not known yet. What is known: one work asked for 89 direct builds in two hours, 17 seconds each at the mean; five
-works being written, with whole builds and other measurements beside them, kept 15 to 19 of the 32 threads busy; and in an
-earlier measurement of eight loops the disk, not the processor, was the limit (`docs/fast-checks.md`). Before the slots of
-a project are raised, direct, reach and whole checks are run together and their waits, processor time and writes read.
-Slots go up while nine in ten direct requests begin within 2 seconds.
+The machine carries the small requests of many works, not the large ones of a few. On 2026-12-30 the first real works
+got their answers in 4 to 12 seconds once they had taken in main and built their own modules. Then 40 works, each
+joined with main, asked at once, six at a time. The processors were full (a load of 110 to 120 on 32 threads, with 20
+GB of memory free): 22 of the first 31 requests stopped at their limit, half waited 9 minutes or more, and a reach
+check ran out of its 30 minutes. Asked again, half still stopped at the limit.
+
+The requests differ widely. Of 306 hosted fast checks of proofs on 2026-12-29 and 30, 56% had at most 1,500 seconds of
+modules to build, and together 2% of all the building; the other 44% had 98%. So the command estimates each request
+from the kept module times and hands the large ones over. Hosted machines divide them among several, and there are
+enough of those now that the small requests are gone from them. A reach check builds much of the model (1,971 of 3,739
+modules for one work, 12 minutes of the whole machine), so one runs at a time and the rest go hosted.
+
+Before the slots of a project are raised, direct, reach and whole checks are run together and their waits, processor
+time and writes read. Slots go up while nine in ten direct requests begin within 2 seconds.
 
 ## Moving over
 
