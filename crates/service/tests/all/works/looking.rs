@@ -55,7 +55,7 @@ impl service::Views for Asked {
             reads: service::ViewReads {
                 pulls,
                 items,
-                queue: false,
+                queue: input.contains("queue"),
             },
             render: Box::new(move |driver, now, (work, project), _, host| {
                 let held = driver.work(work).is_some();
@@ -153,6 +153,22 @@ impl Rounds for Hosting {
 
     fn release(&self, release: Release, reply: ReleaseReply) {
         self.acts.release(release, reply);
+    }
+
+    fn queue(&self, project: &str) -> Pin<Box<dyn Future<Output = Result<service::QueueReading, String>> + Send + '_>> {
+        self.host
+            .asked
+            .lock()
+            .expect("the reads")
+            .push(("queue", project.to_string()));
+        Box::pin(async {
+            tokio::task::yield_now().await;
+            Ok(service::QueueReading {
+                began: Time(1),
+                ended: Time(2),
+                repositories: Vec::new(),
+            })
+        })
     }
 
     fn open_pulls(&self, project: &str) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
@@ -278,6 +294,28 @@ async fn a_cells_call_of_look_is_answered_by_the_loop_through_the_views_for_the_
         (*asking, of.as_deref(), input.as_str(), host),
         (work, Some(project.as_str()), request, &None)
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queue_only_look_reads_the_queue_once_and_keeps_the_result() {
+    let request = r#"[{"queue": 0}, {"queue": 0}]"#;
+    let views = Arc::new(Asked::default());
+    let host = Arc::new(HostAsked::new(Ok(None), Ok(None)));
+    let forks = Forks {
+        views: Some(views.clone()),
+        host: Some(host.clone()),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.drive(work).await;
+    let calls = views.calls.lock().expect("the calls");
+    assert_eq!(calls.len(), 1);
+    let read = calls[0].4.as_ref().expect("host was read");
+    assert_eq!(host.asked(), [("queue", read.project.clone())]);
+    assert_eq!(read.queue.as_ref().unwrap().as_ref().unwrap().began, Time(1));
+    assert!(look_call(&trial.work(work)).1.is_some());
 }
 
 // Reads: a call of `look` whose views read the host of the asking work's project is answered once the host was read,

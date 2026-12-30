@@ -2390,6 +2390,40 @@ fn old_architect_tools_read_and_new_message_features_require_their_texts() {
     read.expect("archived definitions without these capabilities still read");
 }
 
+#[test]
+fn a_declared_queue_view_requires_its_bound_and_words() {
+    let dir = copy("architect_queue_words");
+    let look = dir.join("agents/tools/look.toml");
+    let original = fs::read_to_string(&look).unwrap();
+    let parse = || toml::from_str::<toml::Value>(&original).unwrap();
+    let mut definition = parse();
+    definition["bounds"].as_table_mut().unwrap().remove("queue");
+    fs::write(&look, toml::to_string(&definition).unwrap()).unwrap();
+    let missing_bound = agents::read(&dir).unwrap_err();
+    assert!(missing_bound.contains("queue bound"), "{missing_bound}");
+
+    definition = parse();
+    let texts = definition["texts"].as_table_mut().unwrap();
+    texts.remove("queue_counts");
+    fs::write(&look, toml::to_string(&definition).unwrap()).unwrap();
+    let missing_words = agents::read(&dir).unwrap_err();
+    assert!(missing_words.contains("queue_counts"), "{missing_words}");
+
+    definition["request"]["items"]["properties"]
+        .as_table_mut()
+        .unwrap()
+        .remove("queue");
+    definition["bounds"].as_table_mut().unwrap().remove("queue");
+    definition["texts"]
+        .as_table_mut()
+        .unwrap()
+        .retain(|key, _| !key.starts_with("queue_"));
+    fs::write(&look, toml::to_string(&definition).unwrap()).unwrap();
+    let earlier = agents::read(&dir).unwrap();
+    assert!(!earlier.tools["look"].look_property("queue"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 // No act of the architect names an account: the owner decides which account a work runs under. Fails where the act
 // tool declares an `account` property, or lacks the words its refusal says.
 #[test]
