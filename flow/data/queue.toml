@@ -1,0 +1,2 @@
+what = "The works waiting in mq, in merge order, each with its reviewed head. New arrivals wait while a batch is open."
+from = "queue"

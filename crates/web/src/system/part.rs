@@ -495,6 +495,7 @@ pub(super) enum Ended {
         at: u64,
         /// When its first round began.
         from: Option<u64>,
+        reviewed: Option<u64>,
         /// What it took in all: its rounds, and its keep-warm pings and forks in no round, as the driver kept them as its
         /// records grew ([`WholeLife`]).
         spent: Spent,
@@ -788,6 +789,17 @@ impl Part {
                 Some(Ended::Merged {
                     at,
                     from: whole.from,
+                    reviewed: kept
+                        .flow
+                        .flow
+                        .cells()
+                        .iter()
+                        .flat_map(|c| c.verdicts.keys())
+                        .filter_map(|block| decide::latest_version(&work.records, block, None))
+                        .filter_map(|seq| work.time_of(seq))
+                        .map(|t| t.0)
+                        .filter(|t| *t <= at)
+                        .max(),
                     spent: whole.spent,
                 })
             }

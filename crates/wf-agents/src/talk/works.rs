@@ -1325,6 +1325,7 @@ fn session_why(why: &SessionWhy) -> String {
         }
         SessionWhy::Account => "a new one, its rounds running under another account".to_string(),
         SessionWhy::Owner => "a new one, as the owner asked".to_string(),
+        SessionWhy::Batch => "a new batch".to_string(),
         SessionWhy::Architect => "a new one, as the project architect asked".to_string(),
         SessionWhy::Flagged => "a new one, the service's safety check having flagged its last round".to_string(),
         SessionWhy::Guarded => "a new one, the run guard having stopped its last round".to_string(),

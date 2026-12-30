@@ -653,6 +653,8 @@ pub(in crate::acts) mod tests {
                         "ahead",
                         "precheck",
                         "lot",
+                        "merge_mode",
+                        "batch_return",
                         "merge_first",
                         "main",
                         "running",
@@ -664,6 +666,7 @@ pub(in crate::acts) mod tests {
                     acts: names(&[
                         "start",
                         "mergeable",
+                        "enter",
                         "prepare_completion",
                         "check_completion",
                         "complete_unchanged",

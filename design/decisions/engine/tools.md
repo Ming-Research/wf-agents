@@ -79,7 +79,7 @@ Before each start of an isolated read, the installed program is run on a copy of
 - replaced: Accepting one fixed CLI version was on main; the architect changed it for the owner, because every upgrade of the CLI stopped isolated reading, and naming the new version would only last until the next.
 
 ### decision tests-run-where-the-host-checks
-`run_tests` runs named tests and checks, whole suites too, says other failures, gives named jobs' logs, on the named or last commit: on GitHub by the fast workflow; locally by the check command.
+The engineer and batch mender ask the same host for named tests, suites and logs on a commit, with the fast workflow on GitHub and the check command locally.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
 - rejected: an agent proposed that agents build and test on a machine of their own; the owner rejected it, because a run in CI and a local one differ in nothing essential, and tests run locally fight the owner for the processor.
 - rejected: an agent proposed running a work's named tests directly on the owner's build machine over SSH; the owner rejected it, because his computer is not always on the local network.

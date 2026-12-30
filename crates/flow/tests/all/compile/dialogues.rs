@@ -34,6 +34,8 @@ pub(super) fn has() -> Has {
             "ahead",
             "precheck",
             "lot",
+            "merge_mode",
+            "batch_return",
             "merge_first",
             "fork_runs",
             "test_runs",
@@ -44,6 +46,7 @@ pub(super) fn has() -> Has {
             "start",
             "check",
             "mergeable",
+            "enter",
             "ahead",
             "precheck",
             "landable",
@@ -108,8 +111,8 @@ fn a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write
 
 // The research and the deep research both make the plan: each watches something else the other writes, and neither
 // judges the other. They hold no dialogue with each other, and each answers the better-way cells, the plan's review,
-// the tree's review and the implementation's doubts by what that one watches of what it writes, the plan, and by
-// nothing the other watches.
+// the tree's review and the implementation's doubts by what the judge watches of the plan. The implementation
+// also watches the driver's recall, an outside write independent of either maker.
 #[test]
 fn two_cells_that_make_the_plan_hold_no_dialogue_with_each_other() {
     let compiled = compiled(&engineer());
@@ -119,7 +122,10 @@ fn two_cells_that_make_the_plan_hold_no_dialogue_with_each_other() {
             dialogues(&compiled, maker),
             [
                 ("better_found".to_string(), plan.clone()),
-                ("plan_doubts".to_string(), plan.clone()),
+                (
+                    "plan_doubts".to_string(),
+                    [plan.clone(), vec!["batch_return".into()]].concat()
+                ),
                 ("plan_review".to_string(), plan.clone()),
                 ("tree_review".to_string(), plan.clone()),
             ],
@@ -201,8 +207,9 @@ fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_
     );
     let judged_review = judged_change.replace(']', r#", "protected_reasons"]"#);
     let judged_test = judged_change.replace(']', r#", "expected_files"]"#);
+    let doubted = plan.replace(']', r#", "batch_return"]"#);
     let makes_plan = format!(
-        r#"[("better_found", {plan}), ("plan_doubts", {plan}), ("plan_review", {plan}), ("tree_review", {plan})]"#
+        r#"[("better_found", {plan}), ("plan_doubts", {doubted}), ("plan_review", {plan}), ("tree_review", {plan})]"#
     );
     let expected = format!(
         "R1 makes {makes_plan} judges []\n\
@@ -213,7 +220,7 @@ fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_
          P2 makes [] judges [(\"tree_review\", {plan})]\n\
          I1 makes [(\"design_review\", {change}), (\"review\", {reviewed}), (\"test_review\", {tested}), \
          (\"testing\", [])] judges [(\"plan_doubts\", [\"plan_owner\", \"plan_agent\", \"acceptance\", \"review\", \
-         \"test_review\", \"design_review\", \"testing\", \"check\", \"mergeable_found\", \"i1_questions\"])]\n\
+         \"test_review\", \"design_review\", \"testing\", \"check\", \"batch_return\", \"mergeable_found\", \"i1_questions\"])]\n\
          T1 makes [] judges [(\"review\", {judged_review})]\n\
          T2 makes [] judges [(\"test_review\", {judged_test})]\n\
          T3 makes [] judges [(\"design_review\", {judged_change})]\n\

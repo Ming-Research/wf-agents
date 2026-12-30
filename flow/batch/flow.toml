@@ -1,0 +1,12 @@
+name = "batch"
+root = "batch"
+order = ["B1", "B2", "B3", "B4", "B5"]
+data = ["running", "merge_mode", "queue", "withdrawn", "reservation", "main", "tree", "head", "test_runs"]
+tools = ["item_text", "query", "run_tests", "version"]
+card = ["works", "assembled", "whole", "mend", "mend_talk", "mend_ok", "closed"]
+
+[limits]
+runs = 6
+returns = 3
+calls = 40
+leaves = 3

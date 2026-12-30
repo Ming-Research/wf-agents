@@ -1,0 +1,21 @@
+title = "Review each mend and refer a dispute after two exchanges"
+kind = "agent"
+line = "reviewer"
+takes_slot = false
+when = { assembled = "complete", whole = "review" }
+task = """
+Read each mend and the works it touches. Check that each item holds, conflicts preserve both sides and no statement, definition, test or rule was weakened. Give all remaining points together in `mend_talk`.
+"""
+watches = ["works", "whole", "mend", "mend_talk"]
+reads = ["head", "tree", "assembled"]
+outputs = ["mend_ok", "mend_talk", "dispute"]
+must_write = ["mend_ok"]
+
+[kinds]
+whole = "latest"
+mend = "latest"
+mend_talk = "latest"
+works = "latest"
+tree = "last_and_latest"
+head = "latest"
+assembled = "latest"

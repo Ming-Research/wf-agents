@@ -304,6 +304,8 @@ fn removing_the_completion_route_retires_its_unanswered_permission_on_restart() 
         .flow
         .replace(", \"completion_hold\"", "")
         .replace(", \"completion_submission\"", "");
+    let enter = source.cells.get_mut("E1").unwrap();
+    *enter = enter.replace(", \"completion_hold\"", "");
     source.files.remove("../data/completion_hold.toml");
     for block in [
         "completed",
@@ -319,7 +321,7 @@ fn removing_the_completion_route_retires_its_unanswered_permission_on_restart() 
     }
     for cell in ["M5", "M6"] {
         let spec = source.cells.get_mut(cell).unwrap();
-        *spec = spec.replace("when = { work_result = \"merge\" }\n", "");
+        *spec = spec.replace("when = { work_result = \"merge\", merge_mode = \"lots\" }\n", "");
     }
     let merge = source.cells.get_mut("M7").unwrap();
     *merge = merge.replace(", work_result = \"merge\"", "");

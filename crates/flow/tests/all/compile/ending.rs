@@ -92,6 +92,8 @@ fn engineer() -> flow::Compiled {
                 "ahead",
                 "precheck",
                 "lot",
+                "merge_mode",
+                "batch_return",
                 "merge_first",
                 "start",
                 "running",
@@ -108,6 +110,7 @@ fn engineer() -> flow::Compiled {
                 "start",
                 "check",
                 "mergeable",
+                "enter",
                 "ahead",
                 "precheck",
                 "landable",
@@ -175,7 +178,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
     for (flow, end) in [(&engineer, "M7"), (&study, "C1"), (&deliver, "V1")] {
         let last = flow.flow.cells().last().expect("a cell");
         assert_eq!(last.id.as_str(), end, "{} ends at its last cell", flow.name);
-        assert!(!flow.root, "{} stands at no root", flow.name);
+        assert!(flow.root.is_none(), "{} stands at no root", flow.name);
     }
 }
 
@@ -194,7 +197,7 @@ fn an_outside_items_work_ends_at_the_cell_that_waits_for_the_owner_or_at_the_one
         },
     );
     assert_eq!(ending(&outside), ["D1", "D2"]);
-    assert!(!outside.root, "an outside item stands at no root");
+    assert!(outside.root.is_none(), "an outside item stands at no root");
 }
 
 // The architect's work, the work of a project's root item, ends at no cell: neither of its acts, `place` and `adopt`,
@@ -204,7 +207,7 @@ fn an_outside_items_work_ends_at_the_cell_that_waits_for_the_owner_or_at_the_one
 fn the_architects_work_ends_at_no_cell_and_its_items_stand_at_a_root() {
     let architect = architect();
     assert_eq!(ending(&architect), Vec::<&str>::new());
-    assert!(architect.root);
+    assert_eq!(architect.root, Some(flow::Root::Architect));
 }
 
 /// The repository's architect flow, compiled against what the engine has for it.

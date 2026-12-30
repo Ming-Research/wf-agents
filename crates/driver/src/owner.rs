@@ -522,7 +522,7 @@ fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> 
             let test = kept.flow.flow.tests().get(name)?;
             let is = test.is.as_deref()?;
             match test.kind {
-                TestKind::All | TestKind::Any => has(is),
+                TestKind::Latest | TestKind::All | TestKind::Any => has(is),
                 TestKind::None | TestKind::NoneStanding => {
                     let others: Vec<&String> = values.iter().filter(|v| v.as_str() != is).collect();
                     match others.as_slice() {
@@ -1197,7 +1197,7 @@ mod tests {
         let on = if root {
             // The flow of this test says no root, so the root is the outline of the same flow marked as one.
             let mut outline = installed.outline().expect("an outline").clone();
-            outline.root = true;
+            outline.root = Some(flow::Root::Architect);
             crate::On::Installed {
                 version: "root".to_string(),
                 outline: std::sync::Arc::new(outline),

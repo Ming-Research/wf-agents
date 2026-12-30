@@ -404,7 +404,7 @@ pub struct CheckRun {
 }
 
 /// A check run the host asks GitHub to record on a commit, with the conclusion `success`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NewCheckRun {
     pub name: String,
     pub commit: String,

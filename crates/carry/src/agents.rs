@@ -2023,8 +2023,23 @@ impl Inner {
         };
         // A run entered for the results of calls takes nothing in, but it goes on from an earlier run of its cell.
         let earlier = |s: &decide::Started| s.cell == round.cell.id && s.run.0 < round.run.0;
-        let first = !round.kept.records.started.iter().any(earlier);
-        let caught = catch_up::take_in(&of.project(), place, &of.main(), (round.run, first), whose).await;
+        let last = round.kept.records.started.iter().rev().find(|s| earlier(s));
+        let first = last.is_none();
+        let batches = driver::mq::batches(&round.flow, &round.kept);
+        if batches {
+            if round.flow.engine_asks_in.as_ref() != Some(&round.cell.id) {
+                return Ok(None);
+            }
+            let back =
+                driver::mq::source(&round.flow, "batch_return").and_then(|b| driver::mq::latest(&round.kept, &b));
+            let conflict = driver::mq::output(&round.flow, "enter")
+                .filter(|b| driver::mq::value(&round.kept, b).as_deref() == Some("conflict"))
+                .and_then(|b| driver::mq::latest(&round.kept, &b));
+            if !first && back.max(conflict) <= last.map(|s| s.at) {
+                return Ok(None);
+            }
+        }
+        let caught = catch_up::take_in(&of.project(), place, &of.main(), (round.run, first || batches), whose).await;
         // The round is told only that main was not taken in; why is for whoever runs the engine.
         let refused_now = match &caught.outcome {
             catch_up::Outcome::Failed { why } => {
@@ -4048,6 +4063,21 @@ pub(crate) async fn looks_at_the_end(
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
     // the project's expected values, and the look at the design tree's forms take the work's change from where the
     // branch left main, read once for all.
+    if flow.root == Some(flow::Root::Batch)
+        && let Some(mend) = driver::mq::watched(flow, "gather", 1)
+        && let Some(write) = came.writes.iter_mut().find(|w| w.block == mend)
+        && write.content.lines().next().is_some_and(|s| s.starts_with("fixed"))
+    {
+        let tip = crate::head::tip(place).await?;
+        if driver::mq::parts(flow, kept)?.is_some_and(|p| p.tip == tip) {
+            came.found.push(Unmet::Unreadable {
+                why: "Commit the mend first.".into(),
+            });
+        }
+        // default: an empty reason is returned to the agent by the driver.
+        let why = write.content.split_once('\n').map_or("", |(_, why)| why);
+        write.content = format!("fixed {tip}\n{why}");
+    }
     let declared = of.declared();
     let paths = &declared.declaration.protected.paths;
     let protecting = !cell.reads_only && !paths.is_empty();
@@ -5284,6 +5314,8 @@ mod tests {
                 "ahead",
                 "precheck",
                 "lot",
+                "merge_mode",
+                "batch_return",
                 "merge_first",
                 "fork_runs",
                 "test_runs",
@@ -5295,6 +5327,7 @@ mod tests {
                 "start",
                 "check",
                 "mergeable",
+                "enter",
                 "ahead",
                 "precheck",
                 "landable",

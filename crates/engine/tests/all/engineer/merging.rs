@@ -445,6 +445,8 @@ fn flow_before_the_reasons_ran_cells() -> Compiled {
         "  \"needs_testing\",\n]",
         "  \"expected_files\",\n  \"needs_testing\",\n]",
     );
+    let entry = source.cells.get_mut("E1").unwrap();
+    replace(entry, ", \"protected_reasons\"", "");
     let check = source.cells.get_mut("M5").expect("the check");
     replace(check, ", \"expected_files\", \"protected_reasons\"]", "]");
     super::compiled(&source)
@@ -1493,4 +1495,26 @@ fn a_failure_of_the_check_before_the_turn_runs_the_implementation() {
     let (run, cell) = w.round();
     assert_eq!(cell, "I1");
     assert_eq!(w.told(run, "I1"), ["check"]);
+}
+
+#[test]
+fn a_batch_work_is_reviewed_before_entry_and_recalled_to_its_writer() {
+    let mut w = W::planned();
+    w.on(wrote("merge_mode", Outsider::Outside, Some("batches")));
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
+    w.reviews_pass();
+    w.hands_in("E1", &[("admission", Some("conflict")), ("check", None)], vec![]);
+    w.commits("I1", &[], &[("head", "c2")]);
+    w.reviews_pass();
+    w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
+    assert!(matches!(w.decision(),Decision::Wait{at,..}if at.as_str()=="M7"));
+    w.on(wrote("completion_hold", Outsider::Outside, None));
+    assert_eq!(w.round().1, "E1");
+    w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
+    w.on(wrote("batch_return", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I1");
 }

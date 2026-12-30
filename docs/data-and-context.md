@@ -621,8 +621,8 @@ state and a historical resend uses the saved message.
     | P2 Design tree review | | plan, `tree_review` | `background`, `tree`, `tree_entries` | `tree_ok` every time; points in `tree_review` where it fails |
     | Q1 The owner's choices | no deep research; `plan_ok` and `tree_ok` are yes | plan | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
     | Q2 The owner's choices | deep research; `plan_ok` and `tree_ok` are yes | plan, Q1's questions | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
-    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries`, `test_times`, `code`, `title`, `evidence`, `main`, `work_result` | `code`, `title`, `evidence`, `head` by its commits; `work_result` for an evidence-only submission or a return to merging; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
-    | I2 Look at whether the work merges | | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or the tree of the merge has files of the design tree that are not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges, and leaves a conflict to this look, failing in passing, where the records do not say the head of main or of the work it met it on |
+    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `batch_return`, `mergeable_found` | `merge_mode`, `background`, `tree`, `tree_entries`, `test_times`, `code`, `title`, `evidence`, `main`, `work_result` | `code`, `title`, `evidence`, `head` by its commits; `work_result` for an evidence-only submission or a return to merging; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
+    | I2 Look at whether the work merges | lots | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or the tree of the merge has files of the design tree that are not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges, and leaves a conflict to this look, failing in passing, where the records do not say the head of main or of the work it met it on |
     | I3 Prepare the no-change submission | `work_result` is no change | result, plan, evidence, head and main | | the evidence round's main and the versions that identify the submission, or a finding asking I1 for fresh evidence |
     | T1 Code review | | change, `review`, `protected_reasons` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
     | T2 Test review | | change, `test_review`, `expected_files` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
@@ -632,11 +632,12 @@ state and a historical resend uses the saved message.
     | T5 Handle outstanding messages | the tester line holds messages it accepted and none of its other cells applies | `tester_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
     | M1 Verify the no-change submission | no-change submission, reviews passed and questions answered | submission, review verdicts, Git data and completion authorization | | the verified commits and versions, or a finding |
     | M2 Complete without changes | the no-change check passed and the submission is still authorized | the verification and its inputs | | `completed` and the final `completion_proof` |
-    | M3 Run the next lot's slowest check early | merge path, and the driver wrote `ahead` | `ahead` | | `ahead_run`: the runs it started, or why none; nothing where the request is withdrawn |
-    | M4 Check a waiting work before its turn | merge path, and the driver wrote `precheck` | `precheck` | | `precheck_run`: green, red or none, with why; `check` too where the work is sent back |
-    | M5 Check before the merge | merge path, no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot`, `ahead_run`, `expected_files`, `protected_reasons` | `code` | `checked`, `check` |
-    | M6 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
-    | M7 Merge | `checked` is yes | `checked` | `title` | `merged` |
+    | E1 Enter mq | batches, reviews passed, running, questions answered | `merge_mode`, `running`, `head`, `work_result`, `asked`, `completion_hold`, file reasons and verdicts | | `admission` and, on failure, `check` |
+    | M3 Run the next lot's slowest check early | lots on the merge path, and the driver wrote `ahead` | `ahead` | | `ahead_run`: the runs it started, or why none; nothing where the request is withdrawn |
+    | M4 Check a waiting work before its turn | lots on the merge path, and the driver wrote `precheck` | `precheck` | | `precheck_run`: green, red or none, with why; `check` too where the work is sent back |
+    | M5 Check before the merge | lots on the merge path, no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot`, `ahead_run`, `expected_files`, `protected_reasons` | `code` | `checked`, `check` |
+    | M6 Look at whether the commit lands | lots, `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
+    | M7 Merge | lots, `checked` is yes | `checked` | `title` | `merged` |
 
     The no-change check takes no merge turn. The completing act reads Git again, including the host's main, and the
     engine accepts its result only while its recorded inputs and permission still stand. A changed raw tip with the
@@ -666,6 +667,13 @@ state and a historical resend uses the saved message.
     act of the engine's, which runs where `conclusion` is new and no question stands unanswered, and writes
     `concluded`. It ends at C1, with nothing merged: a run that asks a question its cell waits for counts as finished,
     so the cell that writes the conclusion cannot be the last.
+
+    In batch mode E1 replaces M3 through M7. The walk waits at the merge until the batch settles its
+    reservation. A recall writes `batch_return` so the writer sees the reason. A work that offers evidence alone
+    still uses M1 and M2. The batch root runs the five cells in [Direct checks and batches](direct-checks-and-batches.md).
+    Its `latest` test compares the value of the most recent version among the named choices. It fails when none has
+    been written. This lets each new assembly supersede the previous check and review. Each line starts a new
+    session at closure. Its next context leaves earlier versions in the closed batch.
 
     The flow of a project's architect, the work of the project's root item, has five cells, and none of them ends the
     work (design document `the-architect-in-the-flow`). S1 Start, an act of the engine's, watches `start` and writes

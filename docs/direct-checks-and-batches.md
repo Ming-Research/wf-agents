@@ -1,8 +1,8 @@
 # Direct checks and batches
 
 How an agent's small checks are answered in seconds by a machine the engine reaches over ssh, and how finished works
-are merged many at a time by an item that mends what they break together. None of it is built yet; each part says when
-it is.
+are merged many at a time by an item that mends what they break together. The queue and batch flow in Part 2
+use the existing host check. The machine and reach check are separate changes.
 
 ## Why
 
@@ -88,6 +88,37 @@ lines in one crate, was built again after a change of one function in 13.4 to 14
 `lto = "off"`; the parallel front end took 12.3 to 13.7, and optimisation level 1 with `lto = "off"` 11.5 to 12.9.
 
 ## Part 2. The queue `mq` and its batches
+
+### How this version runs
+
+The project sets `batches = true` in `[pull_request]` and the owner adds a root on `batch`. Both are needed.
+The driver writes `merge_mode` once the current lot releases its turn. The setting starts a one-way switch.
+A flow written with `root = true` still names the architect. The installation can therefore read earlier versions.
+
+The walk needs an unconditional last cell to recognize an ending. E1 does the admission. In batch mode the walk
+skips the lot cells and waits at the disabled merge. The driver's recorded settlement ends the work there. A change to the item's merge hold runs entry again.
+Entry tries main alone. A queued head need not be merged into a second, speculative branch to decide admission,
+since both outcomes against earlier works put it in the same queue. Gather finds those conflicts in the order
+the batch actually uses. The reach condition is reserved at entry. Until that check exists the entry act still
+checks the forms of the design tree.
+
+The existing host judges the whole manifest. On GitHub the declaration must supply a lot manifest input and
+the App must be able to write checks. Check keeps the host's proposed record in `publication` and Land publishes
+it on the checked tip after reservation. The local host has only its check command and keeps the result on the
+work. Reruns, reports of missing jobs and the use of a machine are those of the host. The separate machine build,
+its proof records and its promotion to main depend on Part 1. The mender uses the installed `run_tests` tool.
+
+The batch's records also hold the landing commits and repair inputs in `parts`, the list for the agents in
+`works`, the last unresolved point in `dispute`, and the tip and outcome in `reservation`. The driver writes
+`batch_return` on the engineer's work. A person settling a dispute sends the ruling to the engineer and lets the
+work on. This uses the existing message and pause controls. The batch's number changes only after `closed`.
+
+Git can report every conflicting path but the mender needs the files as well. Gather commits the tree with
+conflict markers on the disposable batch branch. The mender commits there. Gather takes the resolved tree for
+the work's own landing, so the marker commit never lands. Git reads each work's changed paths for the mender
+and resets the batch checkout to the assembled tip. A moved base requires a three-way merge to carry a separate
+repair forward without bringing back old main. If this conflicts, the old repair cannot safely be applied.
+The next whole check judges the new assembly. A change of membership drops repairs.
 
 ### From writing to waiting
 

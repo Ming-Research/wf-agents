@@ -605,6 +605,19 @@ loads the workflow files from main at dispatch. Main comparisons, tool requests 
 Keep the complete [dispatch inputs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 within 25 keys and 65,535 characters in compact JSON.
 
+### Using the merge queue
+
+Install the `batch` flow alongside `engineer`. Add one item with `--root --flow batch` in the project and set
+`batches = true` in the project's existing `[pull_request]` table. The setting defaults to false. The owner opens
+the batch item and may hold it separately from the architect. Both roots take the installation's root level.
+The engine reads old flows that say `root = true` as architect roots. New flows name the role explicitly.
+
+Before switching a GitHub project, provide the lot manifest input and allow the App to publish check runs. Teach
+the project's manifest reader to accept a final repair commit under the batch item's number. Until the project's
+push workflow verifies the published record it must keep checking main. Local projects use the local whole check.
+The switch drains the lot in progress. It is one way for a running queue. Holding the batch item stops new
+batches while works can still queue. Without a batch item the project continues to use lots.
+
 ### Starting the next lot's slowest check early
 
 A project whose lots wait long for one workflow may name it in `ahead` of `[ci.full]`, a list of names each also in

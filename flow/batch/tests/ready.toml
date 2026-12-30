@@ -1,0 +1,4 @@
+says = "The latest assembly is empty or given up, or its last required judgment passed"
+kind = "latest"
+reads = ["assembled", "whole", "mend_ok"]
+is = "yes"

@@ -166,12 +166,26 @@ pub fn follow(
     if matches!(decide(&flow.flow, &work.records), Decision::Ended(_)) {
         return Vec::new();
     }
+    let closed = crate::mq::output(flow, "land").and_then(|b| crate::mq::latest(work, &b));
     let mut events: Vec<Event> = lines(flow)
         .filter_map(|line| match tally.tried_anew(line) {
             Some(why) => Some(Event::Anew {
                 line: line.to_string(),
                 why,
             }),
+            None if closed.is_some_and(|at| {
+                work.sessions
+                    .iter()
+                    .rev()
+                    .take_while(|s| s.at > at)
+                    .all(|s| s.line != line)
+            }) =>
+            {
+                Some(Event::Anew {
+                    line: line.into(),
+                    why: Why::Batch,
+                })
+            }
             None => policy.and_then(|policy| due(flow, number, work, tally, item, line, policy)),
         })
         .collect();
@@ -245,6 +259,7 @@ fn said(why: &Why, writes: &Texts) -> Option<String> {
         // The context the session left is the owner's to read, in the record: the agents of the new session are not
         // told it.
         Why::Changed { .. } => ("changed", Vec::new()),
+        Why::Batch => return None,
         Why::Architect => (ARCHITECT_SESSION_WORD, Vec::new()),
         Why::Guarded => ("guarded", Vec::new()),
         Why::TooLong => ("too_long", Vec::new()),

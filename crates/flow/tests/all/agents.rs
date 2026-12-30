@@ -1055,7 +1055,7 @@ fn a_line_every_commit_ends_with_that_runs_over_two_lines_is_refused_with_the_pa
         ),
         ("work_line", "Work: {work}", "Work: {work}\\nSee {work}"),
     ] {
-        let dir = copy(key);
+        let dir = copy(&format!("multiline-{key}"));
         let file = dir.join("agents/commits.toml");
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.contains(line), "{key}");

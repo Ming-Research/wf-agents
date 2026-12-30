@@ -5,7 +5,7 @@
 title = "Look at whether the commit lands"
 kind = "engine"
 act = "landable"
-when = { work_result = "merge" }
+when = { work_result = "merge", merge_mode = "lots" }
 requires = { checked = "yes" }
 # `main` is watched so that the look is made again once main has moved, beside the new commit the check makes.
 watches = ["checked", "main"]

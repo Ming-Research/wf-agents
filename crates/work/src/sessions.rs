@@ -110,6 +110,8 @@ pub struct RanOn {
 /// Why a line's session was reopened.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Why {
+    /// The previous batch closed.
+    Batch,
     /// The context of the line's session, as its latest round or keep-warm ping that told one ended, reached the
     /// installation's number for the level its rounds run at, in tokens, and the line's file says that its session is
     /// begun anew there (`anew_at_limit`). This records the actual limit used then, including for older flows.

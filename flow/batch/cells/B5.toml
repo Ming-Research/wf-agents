@@ -1,0 +1,7 @@
+title = "Reserve, publish and push once, or close without landing"
+kind = "engine"
+act = "land"
+when = { test = "ready" }
+requires = { test = "accepted", running = "running" }
+watches = ["assembled", "whole", "mend_ok", "batch", "parts", "publication"]
+outputs = ["closed"]

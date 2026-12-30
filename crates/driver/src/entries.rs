@@ -158,7 +158,7 @@ impl Driver {
         {
             return None;
         }
-        if kept.on.stands_at_root() {
+        if kept.on.architect() {
             return Some(Actor::Architect {
                 project: kept.item.project.clone()?,
                 work: work.0,

@@ -520,7 +520,7 @@ pub fn starts(flow: &Compiled) -> bool {
 /// root (`root = true` in its `flow.toml`); none for any other flow, whose items are at any level, and none where the
 /// installation gives no root level.
 pub fn root_level(flow: &Compiled, installed: Option<&str>) -> Option<String> {
-    installed.filter(|_| flow.root).map(str::to_string)
+    installed.filter(|_| flow.root.is_some()).map(str::to_string)
 }
 
 /// The level an item is added at on this flow: the one asked for or else the default, where the flow holds its items

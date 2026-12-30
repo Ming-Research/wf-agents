@@ -1,7 +1,7 @@
 title = "Check before the merge"
 kind = "engine"
 act = "check"
-when = { work_result = "merge" }
+when = { work_result = "merge", merge_mode = "lots" }
 requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
 # `ahead_run`: the runs started before the work's turn, which the check waits for where they are of what it checks.
 # `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.

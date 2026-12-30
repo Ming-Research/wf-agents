@@ -2236,6 +2236,19 @@ impl Saying {
 }
 
 impl Teller {
+    pub async fn batch_landing(&self, tip: &str, action: driver::mq::Landing) -> bool {
+        let (kept, reply) = oneshot::channel();
+        let message = Message::BatchLanding {
+            work: self.work,
+            run: self.run,
+            tip: tip.to_owned(),
+            action,
+            kept,
+        };
+        // default: no acknowledgment means no permission to push.
+        self.to.send(message).is_ok() && reply.await.unwrap_or(false)
+    }
+
     /// What the calls to the model of the round of this number, the first being one, have come to so far, against the
     /// lines of their history: no record holds it, and the engine keeps the latest while the round is under way. Said
     /// again for each call of the round.

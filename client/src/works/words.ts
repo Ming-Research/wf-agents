@@ -395,6 +395,8 @@ export function sessionWords(why: SessionWhy): string {
       return "a new one, the service's safety check having flagged its last round";
     case 'guarded':
       return 'a new one, the run guard having stopped its last round';
+    case 'batch':
+      return 'a new one for the next batch';
     case 'tooLong':
       return "a new one, its last round's prompt having been too long for the model";
     case 'lost':
@@ -1741,6 +1743,20 @@ export function stateWords(s: Pick<Summary, 'item' | 'state' | 'now' | 'cells' |
   return [stateWord(s, state), took, cell].filter((x) => x !== null && x !== '').join(' · ');
 }
 
+export function mqWords(mq: NonNullable<Summary['mq']>, list = false): string {
+  if (mq.kind === 'queue') return `waits in mq, ${mq.before} before it`;
+  const phase = {
+    gathering: 'being assembled',
+    checking: 'being checked',
+    mending: 'being mended',
+    reviewing: 'under review',
+    landing: 'landing',
+    waiting: 'waiting',
+  }[mq.phase];
+  const works = list ? mq.works.map((n) => `W${n}`).join(', ') : '';
+  return [`in batch ${mq.number}, ${phase}`, works].filter(Boolean).join(' · ');
+}
+
 /// What a work does now, in its view's line: its state's words, and why: for what waits on the owner, the engine's
 /// reasons, each a sentence; for a fault, a state that cannot be worked out or a stall, what is wrong, a stall as the
 /// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say;
@@ -2021,7 +2037,7 @@ export const PRODUCED_WORDS = {
     'What the span spent in all, the rounds that ended in it and the keep-warm pings, for each work merged in it: what the works that did not merge and the rounds sent back or failed cost is in it. Beside it, what the merged works cost themselves on average, from their first round to the merge, some of which may be before the span.',
   notSaid: (n: number): string => `${n} not said`,
   mergedOwn: (usd: string): string => `the merged works' own: ${usd}`,
-  mergedHeads: ['Item', 'Work', 'Merged', 'Took', 'Under way', 'Cost'],
+  mergedHeads: ['Item', 'Work', 'Merged', 'Took', 'Last review to main', 'Under way', 'Cost'],
   cancelledHeads: ['Item', 'Work', 'Cancelled', 'Why'],
   addedHeads: ['Item', 'Work', 'Added'],
   outsideHeads: ['Project', 'Commit', 'Committed', 'Author', 'Subject', 'Pull request'],

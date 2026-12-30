@@ -1,0 +1,3 @@
+what = "The reviewed head offered to mq, or why it went back."
+values = ["yes", "no", "conflict"]
+shown = true

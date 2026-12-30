@@ -57,7 +57,7 @@ pub fn deliver() -> Compiled {
 pub fn home() -> Compiled {
     let mut home = deliver();
     home.name = HOME.to_string();
-    home.root = true;
+    home.root = Some(flow::Root::Architect);
     // The files a flow is kept as are its definition's text, which says the name and the root as the flow's own file does.
     let (_, text) = (home.files.iter_mut())
         .find(|(path, _)| path == FLOW_FILE)

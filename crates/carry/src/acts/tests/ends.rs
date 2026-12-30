@@ -3030,3 +3030,146 @@ async fn a_relisted_check_reports_an_unconfirmed_cancellation_before_handing_in(
     )
     .await;
 }
+
+#[tokio::test]
+async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_a_mend() {
+    use driver::mq::{self, Admission, Member};
+    let repo = Repo::new("true");
+    let (numbers, places, base) =
+        super::lots::started(&repo, &[(11, "shared", "first"), (12, "shared", "second")]).await;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/batch");
+    let names = |ns: &[&str]| ns.iter().map(|s| s.to_string()).collect();
+    let flow = flow::compile(
+        &flow::read(&dir).unwrap(),
+        &flow::Has {
+            sources: names(&[
+                "running",
+                "main",
+                "queue",
+                "withdrawn",
+                "reservation",
+                "merge_mode",
+                "head",
+                "tree",
+                "test_runs",
+            ]),
+            acts: names(&["gather", "whole", "land"]),
+            tools: names(&["item_text", "query", "version", "run_tests"]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut round = round_of(flow, "gather", &base);
+    let mut queue = vec![];
+    for (w, place) in numbers.iter().zip(places) {
+        let m = Member {
+            work: w.0,
+            item: w.0 + 100,
+            head: run(&place.dir, &["rev-parse", "HEAD"]),
+            entry: "entry".into(),
+        };
+        let a = Admission {
+            member: m.clone(),
+            title: "Title".into(),
+            item_title: "Change".into(),
+            dependencies: vec![],
+            about: "Details".into(),
+            message: format!("Work {}", w.0),
+            merges: false,
+        };
+        let mut kept = Work::default();
+        write_outside(&mut kept, "entry", &mq::encode(&a));
+        round.ahead.insert(*w, (ItemNumber(m.item), Arc::new(kept)));
+        queue.push(m);
+    }
+    let kept = Arc::make_mut(&mut round.kept);
+    let at = kept.tick();
+    kept.records.extend_rounds([decide::Round { run: round.run, at }]);
+    kept.moments = vec![work::Moment {
+        from: at,
+        at: Time(1_765_000_000_000),
+        launch: None,
+        applied: None,
+    }]
+    .into();
+    write_outside(kept, "queue", &mq::encode(&queue));
+    let place = repo.place(WORK);
+    let mut last = None;
+    for i in 0..3 {
+        let (done, _, _) = act_on(&repo, &round).await;
+        let Done::HandsIn(came) = done.unwrap() else {
+            panic!("no assembly")
+        };
+        let kept = Arc::make_mut(&mut round.kept);
+        for w in &came.writes {
+            write_outside(kept, w.block.as_str(), &w.content);
+        }
+        let parts = mq::parts(&round.flow, kept).unwrap().unwrap();
+        if i == 0 {
+            assert_eq!(parts.conflict, Some(queue[1].clone()));
+            let fixed = commit(&place.dir, "shared", "both");
+            write_outside(kept, "mend", &format!("fixed {fixed}\nBoth."));
+        } else {
+            assert_eq!(parts.steps.len(), 2);
+            assert_eq!(run(&place.dir, &["show", "HEAD:shared"]), "both");
+            if let Some(prev) = last {
+                assert_eq!(parts.tip, prev);
+            }
+            last = Some(parts.tip);
+        }
+    }
+
+    let tip = last.unwrap();
+    let acts = Acts::new(
+        Arc::new(repo.local()),
+        repo.project.clone(),
+        repo.data.clone(),
+        TAG.to_string(),
+        super::words(),
+    )
+    .declared_by(designed());
+    let (to, mut messages) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, round.run, to).teller();
+    let mut actions = vec![];
+    let run_batch = async move {
+        for act in ["whole", "land"] {
+            round.cell = round
+                .flow
+                .cells
+                .iter()
+                .find(|c| c.act.as_deref() == Some(act))
+                .unwrap()
+                .clone();
+            let result = acts.inner.act(&round, &teller, &mut Stop::never()).await.unwrap();
+            let Done::HandsIn(came) = result else {
+                panic!("no result for {act}")
+            };
+            if act == "whole" {
+                assert_eq!(came.writes[0].value.as_deref(), Some("review"));
+                for w in &came.writes {
+                    write_outside(Arc::make_mut(&mut round.kept), w.block.as_str(), &w.content);
+                }
+            } else {
+                assert_eq!(came.writes[0].content.matches("on main at").count(), 2);
+            }
+        }
+    };
+    let respond = async {
+        while let Some(message) = messages.recv().await {
+            if let service::Message::BatchLanding {
+                tip: requested,
+                action,
+                kept,
+                ..
+            } = message
+            {
+                assert_eq!(requested, tip);
+                actions.push(action);
+                kept.send(true).unwrap();
+            }
+        }
+    };
+    tokio::join!(run_batch, respond);
+    assert_eq!(actions, [mq::Landing::Reserve, mq::Landing::Landed]);
+    assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), tip);
+}

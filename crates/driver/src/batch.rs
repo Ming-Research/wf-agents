@@ -698,7 +698,7 @@ impl Driver {
         let run = (held.work.records.halted.iter())
             .find(|halted| halted.halt == call)?
             .run;
-        let rooted = held.on.stands_at_root();
+        let rooted = held.on.architect();
         let project = (held.item.project.clone()).filter(|_| rooted)?;
         let by = Actor::Architect {
             project: project.clone(),
@@ -2235,7 +2235,7 @@ impl OnCopies<'_> {
                 let begins = room.is_some_and(|room| Self::begins_merge(held, room));
                 item.merging = changes::merging(&held.flow, &held.work) || begins;
                 item.merge_under_way = changes::merge_under_way(&held.flow, &held.work);
-                item.merge_may_have_landed = held.work.merge_may_have_landed();
+                item.merge_may_have_landed = held.work.merge_may_have_landed() || crate::mq::reserved(held);
             }
         }
         planned
@@ -2466,7 +2466,7 @@ impl OnCopies<'_> {
             return Err(failed(Failed::NoSuchFlow(adding.flow)));
         };
         let flow = installed.flow.clone();
-        if flow.root {
+        if flow.root.is_some() {
             return Err(BatchRefused::OutOfReach(OutOfReach::RootFlow(adding.flow)));
         }
         if let Some(continues) = &adding.continues {

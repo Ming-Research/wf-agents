@@ -1,0 +1,6 @@
+title = "Check the whole assembly"
+kind = "engine"
+act = "whole"
+when = { assembled = "complete" }
+watches = ["assembled", "batch", "parts"]
+outputs = ["whole", "publication"]

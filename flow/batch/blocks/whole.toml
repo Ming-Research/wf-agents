@@ -1,0 +1,4 @@
+what = "The checks of this assembly and their results."
+values = ["yes", "no", "review"]
+shown = true
+holds_test_results = true

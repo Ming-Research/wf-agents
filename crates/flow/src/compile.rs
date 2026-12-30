@@ -62,9 +62,8 @@ pub struct Compiled {
     pub waits: Waits,
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
     pub card: Vec<CardEntry>,
-    /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
-    /// with `--root`, where its project has no root (a project has one), and needs no item of its project over it.
-    pub root: bool,
+    /// The role of an item added with `--root`. A project may have one root of each role.
+    pub root: Option<crate::Root>,
     /// A return of the flow may name questions its cell waits for, as `flow.toml` says (`named_waits = true`).
     pub named_waits: bool,
     /// How many hours apart the engine tells a work of the flow that keeps what happened in its project which items of
@@ -1365,7 +1364,7 @@ struct Parsed {
     /// The table of earlier ids, as `flow.toml` writes it.
     earlier_ids: Vec<RenumberingFile>,
     /// Whether an item of the flow stands at a root, as `flow.toml` says.
-    root: bool,
+    root: Option<crate::Root>,
     /// Whether a return of the flow may name questions its cell waits for, as `flow.toml` says.
     named_waits: bool,
     /// How many hours apart the items on hold are told, as `flow.toml` says.
@@ -1391,7 +1390,7 @@ struct Whole {
     engine_asks_in: Option<String>,
     every_agent: EveryAgentFile,
     earlier_ids: Vec<RenumberingFile>,
-    root: bool,
+    root: Option<crate::Root>,
     named_waits: bool,
     holds_review_hours: Option<i64>,
 }
@@ -3823,6 +3822,8 @@ impl<'a> Definition<'a> {
                     block,
                     cell: cell.to_string(),
                 },
+                // A later verdict can replace an earlier one. Until it is written only the earlier choice counts.
+                Some(NotBefore::Later) if condition && declared_test.kind == TestKind::Latest => continue,
                 Some(NotBefore::Later) => FaultKind::TestNotWrittenBefore { test, block },
                 None => continue,
             };

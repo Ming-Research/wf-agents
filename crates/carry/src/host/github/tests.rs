@@ -243,6 +243,7 @@ fn merging() -> flow::agents::Merging {
         merge_method: "merge".to_string(),
         delete_branch: true,
         lot_most: 1,
+        batches: false,
     }
 }
 

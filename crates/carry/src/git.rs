@@ -1490,6 +1490,7 @@ pub(crate) async fn on_branch(place: &Place) -> Result<Option<OffBranch>, String
 /// A conflict between a commit and main's head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Conflict {
+    pub(crate) tree: String,
     /// The files in conflict, one on each line.
     pub(crate) files: String,
     /// What git says of each conflict's kind, a line each.
@@ -1535,10 +1536,12 @@ async fn merge_tree(
         },
         // The tree it wrote, the files in conflict, then a blank line before what it says of each.
         Some(1) => {
-            let mut lines = merged.out.lines().skip(1);
+            let mut lines = merged.out.lines();
+            let tree = lines.next().ok_or("No conflict tree")?.to_owned();
             let files: Vec<&str> = lines.by_ref().take_while(|line| !line.is_empty()).collect();
             let kinds: Vec<&str> = lines.filter(|line| line.starts_with("CONFLICT")).collect();
             Ok(Merged::Conflict(Conflict {
+                tree,
                 files: files.join("\n"),
                 kinds: kinds.join("\n"),
             }))

@@ -552,7 +552,7 @@ fn history(
         before,
         earlier,
         messages,
-        root: kept.on.stands_at_root(),
+        root: kept.on.architect(),
         recipients: driver::conversation::offered_to_owner(kept)
             .into_iter()
             .map(|(role, why)| Recipient {

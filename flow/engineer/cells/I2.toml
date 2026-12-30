@@ -4,6 +4,7 @@
 title = "Look at whether the work merges"
 kind = "engine"
 act = "mergeable"
+when = { merge_mode = "lots" }
 requires = { test = "handed_in" }
 watches = ["head", "main"]
 outputs = ["mergeable_found"]

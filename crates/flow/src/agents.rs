@@ -1563,6 +1563,9 @@ pub struct Merging {
     /// so that each work checks and merges alone; a number below one is refused ([`Declaration::faults`]).
     #[serde(default = "one_work", deserialize_with = "whole_number")]
     pub lot_most: i64,
+    /// Drain the open lot and let the project’s batch root land works.
+    #[serde(default)]
+    pub batches: bool,
 }
 
 impl Merging {

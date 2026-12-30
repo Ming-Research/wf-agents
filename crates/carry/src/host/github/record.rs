@@ -111,19 +111,21 @@ pub(super) async fn publish(
     input: Option<&LotInput<'_>>,
     runs: &[Adopted],
 ) -> Result<CheckRun, Failed> {
+    let made = prepare(words, commit, input, runs)?;
+    publish_record(api, words, app, &made).await
+}
+
+pub(super) fn prepare(
+    words: &CheckRecord,
+    commit: &str,
+    input: Option<&LotInput<'_>>,
+    runs: &[Adopted],
+) -> Result<NewCheckRun, Failed> {
     let Some(input) = input else {
         return Err(Failed::refused(words.no_manifest.clone()));
     };
     let named = attempts(words, commit, runs)?;
     let text = text(input, &named)?;
-    // The caller has pushed the commit successfully before publishing its record.
-    let before = api
-        .check_runs(commit, &words.name, app)
-        .await
-        .map_err(|failed| failed.retry_known_read(true))?;
-    if let Some(same) = before.into_iter().find(|made| made.text == text) {
-        return Ok(same);
-    }
     let made = NewCheckRun {
         name: words.name.clone(),
         commit: commit.to_string(),
@@ -131,7 +133,25 @@ pub(super) async fn publish(
         summary: fill(&words.summary, &[("runs", &lines(words, &named).join("\n"))]),
         text,
     };
-    api.create_check_run(&made)
+    Ok(made)
+}
+
+pub(super) async fn publish_record(
+    api: &impl Api,
+    words: &CheckRecord,
+    app: u64,
+    made: &NewCheckRun,
+) -> Result<CheckRun, Failed> {
+    let commit = made.commit.as_str();
+    // The caller has pushed the commit successfully before publishing its record.
+    let before = api
+        .check_runs(commit, &made.name, app)
+        .await
+        .map_err(|failed| failed.retry_known_read(true))?;
+    if let Some(same) = before.into_iter().find(|record| made.text == record.text) {
+        return Ok(same);
+    }
+    api.create_check_run(made)
         .await
         .map_err(|failed| match forbidden(&failed) {
             true => failed.said(|why| fill(&words.refused, &[("commit", commit), ("why", &why)])),

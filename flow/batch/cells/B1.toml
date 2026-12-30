@@ -1,0 +1,7 @@
+title = "Gather up to twelve works or rebuild the open batch"
+kind = "engine"
+act = "gather"
+when = { test = "active" }
+requires = { merge_mode = "batches", running = "running" }
+watches = ["queue", "mend", "withdrawn", "main", "dispute"]
+outputs = ["batch", "assembled", "parts", "works"]

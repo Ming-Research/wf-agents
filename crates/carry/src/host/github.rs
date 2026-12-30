@@ -944,15 +944,21 @@ impl<A: Api> GitHub<A> {
         };
         verdict.notes.extend(stop.take_read_notes());
         let recording = given.ci.as_ref().is_some_and(|ci| ci.full.publish_runs);
-        if tail && recording && verdict.failed.is_none() && verdict.held.is_none() {
+        if (tail && recording || manifest.publication.is_some()) && verdict.failed.is_none() && verdict.held.is_none() {
             let words = &(self.config.check.as_ref())
                 .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?
                 .record;
-            let made =
-                record::publish(&self.api, words, self.tuned().app_id, commit, lot_input.as_ref(), &runs).await?;
-            verdict
-                .notes
-                .push(fill(&words.published, &[("commit", commit), ("url", &made.url)]));
+            if let Some(save) = manifest.publication {
+                let made = record::prepare(words, commit, lot_input.as_ref(), &runs)?;
+                save.set(serde_json::to_string(&made).map_err(|e| Failed::refused(e.to_string()))?)
+                    .map_err(|_| Failed::refused("Two records for one check"))?;
+            } else {
+                let made =
+                    record::publish(&self.api, words, self.tuned().app_id, commit, lot_input.as_ref(), &runs).await?;
+                verdict
+                    .notes
+                    .push(fill(&words.published, &[("commit", commit), ("url", &made.url)]));
+            }
         }
         if !stop.prefixes().is_some_and(|prefixes| prefixes.holds_branch(&checking)) {
             // default: a check branch that could not be deleted is deleted as the work ends, as the doc says.
@@ -1352,6 +1358,18 @@ impl<A: Api> Host for GitHub<A> {
         self.ready_pull(branch, checked, beneath, stop).await
     }
 
+    async fn publish_batch(&self, tip: &str, record: &str) -> Result<(), Failed> {
+        let made: api::NewCheckRun = serde_json::from_str(record).map_err(|e| Failed::refused(e.to_string()))?;
+        if made.commit != tip {
+            return Err(Failed::refused("The check was for another commit."));
+        }
+        let words = &self.config.check.as_ref().ok_or("Missing check words")?.record;
+        record::publish_record(&self.api, words, self.tuned().app_id, &made).await?;
+        Ok(())
+    }
+    async fn land_batch(&self, lot: &[Ready], base: &str, tip: &str) -> Result<Pushed, Failed> {
+        self.push_landing(self.method()?, lot, tip, Some(base)).await
+    }
     async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
         self.land_lot(lot).await
     }

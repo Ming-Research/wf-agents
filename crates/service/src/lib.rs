@@ -339,6 +339,7 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
             };
             (event_name(event), second)
         }
+        Message::BatchLanding { .. } => ("BatchLanding", ""),
         Message::Read(reader) => (reader.of, ""),
         Message::ForkBegins { .. } => ("ForkBegins", ""),
         Message::TrialResult { .. } => ("TrialResult", ""),
@@ -529,6 +530,13 @@ pub enum ScopeAct {
 
 /// What the loop takes, one at a time, in the order it came.
 pub enum Message {
+    BatchLanding {
+        work: WorkNumber,
+        run: RunId,
+        tip: String,
+        action: driver::mq::Landing,
+        kept: oneshot::Sender<bool>,
+    },
     /// Something happened to a work: what came of a round or a call, said by what carried it out.
     Happened {
         work: WorkNumber,
@@ -1620,6 +1628,22 @@ impl Service {
                         self.pinging.remove(&work);
                     }
                 }
+                self.hand(now, todos)?;
+            }
+            Message::BatchLanding {
+                work,
+                run,
+                tip,
+                action,
+                kept,
+            } => {
+                let now = self.now()?;
+                let (ok, todos) = self
+                    .driver
+                    .batch_landing(now, work, run, &tip, action)
+                    .map_err(Fault::Driver)?;
+                // default: the carrier may already have stopped waiting.
+                let _ = kept.send(ok);
                 self.hand(now, todos)?;
             }
             Message::HappenedAndKept { work, event, kept } => {

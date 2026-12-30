@@ -1,0 +1,3 @@
+what = "yes if every mend holds, no if any point remains."
+values = ["yes", "no"]
+shown = true

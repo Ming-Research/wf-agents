@@ -283,7 +283,7 @@ pub fn page<'a>(
 /// [`recipients`] gives the owner.
 pub fn offered_to_owner(kept: Kept<'_>) -> Vec<(Who, Option<engine::spoken::NoOne>)> {
     let mut offered = vec![(Who::Architect, None)];
-    if kept.on.stands_at_root() {
+    if kept.on.architect() {
         return offered;
     }
     // A work on no version kept ended before versions were kept, and nothing says which lines it had.
@@ -325,7 +325,7 @@ pub fn recipients(kept: Kept<'_>, sender: &Who) -> Vec<Who> {
         .into_iter()
         .filter(|who| who != sender)
         .collect();
-    if !kept.on.stands_at_root() && kept.on.installed() {
+    if !kept.on.architect() && kept.on.installed() {
         for line in kept.flow.lines.keys() {
             let role = Who::Line(line.clone());
             if &role == sender {

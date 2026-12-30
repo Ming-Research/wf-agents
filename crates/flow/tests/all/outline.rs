@@ -32,6 +32,8 @@ fn engineer() -> Compiled {
             "ahead",
             "precheck",
             "lot",
+            "merge_mode",
+            "batch_return",
             "merge_first",
             "fork_runs",
             "test_runs",
@@ -42,6 +44,7 @@ fn engineer() -> Compiled {
             "start",
             "check",
             "mergeable",
+            "enter",
             "ahead",
             "precheck",
             "landable",
@@ -70,7 +73,7 @@ fn tabled(earlier_ids: Vec<Renumbering>) -> Outline {
         earlier_ids,
         own: vec!["{cell}_handed_in".into(), "{cell}_questions".into()],
         from: BTreeMap::new(),
-        root: false,
+        root: None,
         page: BTreeMap::new(),
     }
 }
@@ -97,7 +100,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
         ids,
         [
             "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "I3", "T1", "T2", "T3", "T4", "D3",
-            "T5", "M1", "M2", "M3", "M4", "M5", "M6", "M7"
+            "T5", "M1", "M2", "E1", "M3", "M4", "M5", "M6", "M7"
         ]
     );
     let cell = |id: &str| outline.cell(&CellId::from(id)).expect("the cell is outlined");
@@ -279,7 +282,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     for not_ending in ["M1", "M4", "M5", "M6"] {
         assert_eq!(cell(not_ending).ends, Some(false), "{not_ending}");
     }
-    assert!(!outline.root);
+    assert!(outline.root.is_none());
     // Kept as JSON, it reads back as it was.
     let kept = serde_json::to_string(&outline).expect("the outline is written");
     assert_eq!(serde_json::from_str::<Outline>(&kept).expect("and read"), outline);
@@ -323,7 +326,7 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     let kept = include_str!("../outline/kept.json");
     let outline: Outline = serde_json::from_str(kept).expect("the outline kept reads with today's reader");
     assert_eq!(outline.ending(), [CellId::from("M1")]);
-    assert!(!outline.root);
+    assert!(outline.root.is_none());
     // Its card, kept as names before a card could name a part, reads as data.
     assert_eq!(
         outline.card,
@@ -342,7 +345,7 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     assert!(bare.questions.is_none() && bare.ends.is_none());
     let bare: Outline = serde_json::from_str(r#"{"name": "engineer", "cells": []}"#).expect("it reads");
     assert!(bare.lines.is_empty() && bare.earlier_ids.is_empty() && bare.own.is_empty() && bare.card.is_empty());
-    assert!(bare.from.is_empty() && !bare.root && bare.page.is_empty());
+    assert!(bare.from.is_empty() && bare.root.is_none() && bare.page.is_empty());
     // A line kept with its name alone reads with whether its agents only read not known, and as compacted: no line
     // said otherwise before lines could.
     let line: OutlinedLine = serde_json::from_str(r#"{"name": "engineer"}"#).expect("it reads");

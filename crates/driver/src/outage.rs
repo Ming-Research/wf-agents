@@ -2353,7 +2353,7 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
-            root: false,
+            root: None,
             page: BTreeMap::new(),
         }
     }

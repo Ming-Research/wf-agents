@@ -29,12 +29,13 @@ use crate::settings::Project;
 pub(crate) const PLACE: &str = "place";
 
 /// The acts that work on a work's branch, which a work that follows main has none of.
-const ON_A_BRANCH: [&str; 9] = [
+const ON_A_BRANCH: [&str; 10] = [
     "start",
     "ahead",
     "precheck",
     "check",
     "mergeable",
+    "enter",
     "landable",
     "merge",
     "check_completion",

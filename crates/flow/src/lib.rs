@@ -41,6 +41,6 @@ pub use decide::{Test, TestKind};
 pub use outline::{Outline, Renumbering, reading};
 pub use source::{
     AGE_PLACE, BLOCKS_DIR, BlockPage, CELLS_DIR, COUNT_PLACE, CardFileEntry, CardPart, ChangedBy, DATA_DIR, FLOW_FILE,
-    InputKind, Keys, Kind, LINES_DIR, Listed, OF_A_CELL, OWNER, PageWritten, Source, StopsActs, TESTS_DIR, Task, Texts,
-    WHEN_TEST, act_file, asks_file, lines, read, rules_file, tree_file, waits_file,
+    InputKind, Keys, Kind, LINES_DIR, Listed, OF_A_CELL, OWNER, PageWritten, Root, Source, StopsActs, TESTS_DIR, Task,
+    Texts, WHEN_TEST, act_file, asks_file, lines, read, rules_file, tree_file, waits_file,
 };

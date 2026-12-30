@@ -2082,6 +2082,17 @@ impl<'a> Walk<'a> {
         };
         let reads = test.reads.iter();
         match test.kind {
+            TestKind::Latest => {
+                let last = reads
+                    .clone()
+                    .filter_map(|b| self.current(b).map(|v| (v.at, b)))
+                    .max_by_key(|(at, _)| *at);
+                if last.is_some_and(|(_, b)| has(b)) {
+                    Vec::new()
+                } else {
+                    reads.collect()
+                }
+            }
             TestKind::All | TestKind::AllContent => reads.filter(|b| !has(b)).collect(),
             TestKind::Any | TestKind::AnyContent if test.reads.iter().any(has) => Vec::new(),
             TestKind::Any | TestKind::AnyContent => reads.collect(),

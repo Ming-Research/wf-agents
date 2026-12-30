@@ -41,7 +41,7 @@ impl Gone {
         Gone {
             merging: changes::merging(&held.flow, &held.work),
             merge_under_way: changes::merge_under_way(&held.flow, &held.work),
-            merge_may_have_landed: held.work.merge_may_have_landed(),
+            merge_may_have_landed: held.work.merge_may_have_landed() || crate::mq::reserved(held),
             letting_go: held.letting_go(),
             placed: changes::placed(&held.flow, &held.work),
         }

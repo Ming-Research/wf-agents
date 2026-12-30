@@ -504,6 +504,8 @@ pub struct Summary {
     /// Whether the work leads the next lot it waits for, after works put first by hand.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leads: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mq: Option<driver::mq::Position>,
     /// What the work does now.
     pub now: Now,
     /// Which state the work is in, worked out once here from `now`, `waits` and `cells` ([`State::of`]): the page and the
@@ -2254,6 +2256,7 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SessionWhy {
+    Batch,
     /// The context of the line's session, as its last round ended, reached the installation's number, in tokens, its
     /// line's file saying that its session is not compacted; the records kept before hold sessions begun for a size
     /// past a limit the engine held every line to.
@@ -2303,6 +2306,7 @@ impl SessionWhy {
             Why::Changed { context } => SessionWhy::Changed { context: *context },
             Why::Account { .. } => SessionWhy::Account,
             Why::Owner => SessionWhy::Owner,
+            Why::Batch => SessionWhy::Batch,
             Why::Architect => SessionWhy::Architect,
             Why::Flagged => SessionWhy::Flagged,
             Why::Guarded => SessionWhy::Guarded,
@@ -4228,6 +4232,7 @@ impl Summary {
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
             leads: driver.leads(number),
+            mq: driver.mq_position(number),
             waits,
             ahead,
             followed: news.followed,
@@ -4287,6 +4292,7 @@ impl Summary {
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
             leads: false,
+            mq: None,
             now,
             state,
             unreadable: true,
@@ -7277,7 +7283,7 @@ fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<W
 /// Whether the work's flow says its items stand at a root, as the version the work is on has it; a work on none kept is
 /// on a flow kept before any flow said so, and its item stands at none.
 fn root(kept: Kept<'_>) -> bool {
-    (kept.on.outline()).is_some_and(|outline| outline.root)
+    (kept.on.outline()).is_some_and(|outline| outline.root.is_some())
 }
 
 /// Whether the work's flow only delivers, no cell of it an agent's, as the version the work is on has it. Of a work on
