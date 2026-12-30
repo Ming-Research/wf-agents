@@ -33,13 +33,14 @@ slots = 2
 reach_slots = 2 # optional, defaults to two
 ```
 
-Use an ssh host name or alias made of ASCII letters, digits, dots, underscores and hyphens. It cannot start
-with a hyphen or be `.` or `..`. Put the user, port and key in OpenSSH's configuration. The engine uses
-noninteractive authentication and requires a known host key. Give every project sharing a machine the same alias
-and the same positive counts for both kinds of slot. Give the builder a separate account with no credentials or owner's files. Allow enough
-ssh sessions for the slots. Use a Linux builder with Git, Python 3.9 or later, `pidfd_open`, `memfd_create`
-and `/proc`. For the GitHub repository `owner/name`, prepare a bare repository at `wf-checks/owner/name.git`
-under that account's home. The engine runs from the ssh login directory.
+Use an ssh host name or alias made of ASCII letters, digits, dots, underscores and hyphens. It cannot start with a
+hyphen or be `.` or `..`. Put the user, port and key in OpenSSH's configuration. A key only the ssh agent holds works
+too, if the engine was started where the agent is. The engine uses noninteractive authentication and requires a known
+host key. Give every project sharing a machine the same alias and the same positive counts for both kinds of slot.
+Give the builder a separate account with no credentials or owner's files. Allow enough ssh sessions for the slots. Use
+a Linux builder with Git, Python 3.9 or later, `pidfd_open`, `memfd_create` and `/proc`. For the GitHub repository
+`owner/name`, prepare a bare repository at `wf-checks/owner/name.git` under that account's home. The engine runs from
+the ssh login directory.
 
 The ssh command includes a Python supervisor. It watches for the input pipe to close, takes in orphaned children
 and stops them even if they changed session. Killing the ssh client or a single process group cannot do this.
