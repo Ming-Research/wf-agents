@@ -94,6 +94,28 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
     assert!(job_reads[0].contains("filter=latest"), "{asked}");
 }
 
+#[tokio::test]
+async fn the_queue_distinguishes_an_empty_read_from_refusal_and_an_exhausted_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = gh_with_body(dir.path(), &json!({"total_count": 0, "workflow_runs": []}));
+    assert_eq!(empty.queue(&mut 5).await, service::QueueCounts::default());
+    let limited = empty.queue(&mut 4).await;
+    assert!(
+        limited.gap.as_deref().is_some_and(|gap| gap.contains("request limit")),
+        "{limited:?}"
+    );
+    let refused = gh_with_answer(
+        dir.path(),
+        "403 Forbidden",
+        &json!({"message": "Resource not accessible by integration"}),
+    );
+    let refused = refused.queue(&mut 5).await;
+    assert!(
+        refused.gap.as_deref().is_some_and(|gap| gap.contains("refused access")),
+        "{refused:?}"
+    );
+}
+
 // The step that failed a job is the first of its steps whose conclusion is a failure, by the name GitHub gives it; a job
 // that passed, and one whose steps list no failure, name none.
 #[test]

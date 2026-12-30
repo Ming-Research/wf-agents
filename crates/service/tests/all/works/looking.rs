@@ -309,7 +309,11 @@ async fn a_queue_only_look_reads_the_queue_once_and_keeps_the_result() {
     let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
     let (_, work) = trial.add("Greet the user", &[]);
     trial.let_on(work);
-    trial.drive(work).await;
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    while !matches!(look_made(&trial.work(work)), Some((_, Some(_)))) {
+        trial.step().await.expect("the host read is delivered");
+    }
     let calls = views.calls.lock().expect("the calls");
     assert_eq!(calls.len(), 1);
     let read = calls[0].4.as_ref().expect("host was read");
