@@ -883,6 +883,7 @@ impl Waiting {
     /// counted, or that the runners are to be asked after ([`Waiting::due`]), where it waits for one.
     pub(super) fn judged_at(&self, window: Duration, limit: Duration) -> Option<tokio::time::Instant> {
         let ends = (!self.waiting || !self.excused).then(|| self.last + limit.saturating_sub(self.ran_for));
+        // default: runners not asked after yet are first asked after a window from when the wait for one began.
         let asks = self.since.map(|since| self.next.unwrap_or(since + window));
         ends.into_iter().chain(asks).min()
     }
