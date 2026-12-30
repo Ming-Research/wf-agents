@@ -24,6 +24,7 @@
 import '../styles/tokens.css';
 import '../styles/parts.css';
 
+import { type Application, type Container, Graphics, type WebGLRenderer } from 'pixi.js';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
@@ -530,6 +531,81 @@ describe('the tree', () => {
     move(50, line);
     scene.step();
     expect(scene.stats.redraws).toBe(redraws + 1);
+  });
+
+  /// How many times `frames` draws the scene's outermost group anew: what PixiJS keeps to draw it by is built again,
+  /// going over all that stands in it.
+  function outermostBuilds(frames: () => void): number {
+    const { app } = scene as unknown as { app: Application };
+    const groups = app.renderer.renderGroup as unknown as { _buildInstructions: (group: unknown) => void };
+    const built = vi.spyOn(groups, '_buildInstructions');
+    try {
+      frames();
+      return built.mock.calls.filter(([group]) => group === app.stage.renderGroup).length;
+    } finally {
+      built.mockRestore();
+    }
+  }
+  /// Draws one frame of the scene, `ms` on, onto the canvas.
+  const painted = (ms = 16) => {
+    scene.step(ms);
+    (scene as unknown as { app: Application }).app.render();
+  };
+
+  it('builds none of what stands again on the GPU while only the lights move, over a whole run of the light', () => {
+    scene.show([card(1, [worked(2, running(2)), { ...card(3), followed: true, held: true }])]);
+    settle(scene);
+    // The first run brings every light on once.
+    const run = () => {
+      for (let k = 0; k < (RUN.beat + RUN.dark) / 50 + 2; k += 1) painted(50);
+    };
+    run();
+    expect(outermostBuilds(run)).toBe(0);
+  });
+
+  it('gives nothing a card draws a draw of its own on the GPU, whose buffers PixiJS would keep once the card is made again', () => {
+    scene.show([card(1, [worked(2, running(2)), { ...card(3), followed: true, held: true }, shadow(2)])]);
+    settle(scene);
+    painted();
+    const { app, layer } = scene as unknown as { app: Application; layer: Container };
+    const gpu = (app.renderer as WebGLRenderer).graphicsContext;
+    const drawn = (c: Container): Graphics[] => [...(c instanceof Graphics ? [c] : []), ...c.children.flatMap(drawn)];
+    const shapes = drawn(layer);
+    expect(shapes.length).toBeGreaterThan(0);
+    expect(shapes.filter((g) => !gpu.getGpuContext(g.context).isBatchable)).toEqual([]);
+  });
+
+  it('draws nothing that stands again while the tree is dragged inside the room it was drawn for, and moves the frame on the map', () => {
+    // Drawn small, so that the items near the pointer would be drawn larger, were the tree not being dragged.
+    const roots = Array.from({ length: 60 }, (_, k): Shown => {
+      const id = k + 1;
+      return id === 30 ? { ...worked(id, running(id)), followed: true } : { ...card(id), held: id === 31 };
+    });
+    scene.show(roots);
+    scene.zoomAt(0.5, WIDTH / 2, HEIGHT / 2);
+    const [x, y] = [WIDTH / 2, HEIGHT / 2];
+    move(x, y);
+    canvas().dispatchEvent(new PointerEvent('pointerdown', at(x, y)));
+    // Seconds bring what the pointer lit and all else that eases to rest.
+    for (let k = 0; k < 5; k += 1) painted(1000);
+    const redraws = scene.stats.redraws;
+    const place = scene.place();
+    const framed = scene.drawnMap().frame;
+    const card30 = where(scene, 30);
+    const builds = outermostBuilds(() => {
+      for (let k = 1; k <= 10; k += 1) {
+        move(x + 6 * k, y - 4 * k);
+        painted();
+      }
+    });
+    // The tree went with the pointer, and the frame on the map with it.
+    expect(scene.place().left).toBeCloseTo(place.left + 60 / place.zoom, 6);
+    expect(where(scene, 30).x).toBeCloseTo(card30.x + 60, 6);
+    expect(where(scene, 30).y).toBeCloseTo(card30.y - 40, 6);
+    expect(scene.drawnMap().frame?.x).toBeLessThan(framed?.x ?? 0);
+    expect(scene.stats.redraws).toBe(redraws);
+    expect(builds).toBe(0);
+    canvas().dispatchEvent(new PointerEvent('pointerup', at(x + 60, y - 40)));
   });
 
   it('flashes the light along the edges of the item selected once, in view, without moving the tree, and once it has come to rest draws nothing that stands again while only the lights move', () => {

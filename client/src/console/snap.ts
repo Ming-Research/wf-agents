@@ -59,8 +59,10 @@ import {
   BitmapText,
   BlurFilter,
   Container,
+  DynamicBitmapFont,
   FillGradient,
   Graphics,
+  GraphicsContext,
   Sprite,
   TextStyle,
   type Texture,
@@ -92,6 +94,11 @@ import { indexTree, type Tree } from './tree';
 // grows to millions of measures, and on 2026-11-26 it held the owner's page unresponsive for seconds at a time. Chinese
 // text has no kerning, and the page's Latin text is names and numbers, so no font of the canvas measures it.
 BitmapFontManager.defaultOptions.skipKerning = true;
+
+// How wide and tall each picture of a font's characters is, in pixels. A character is drawn 100 pixels large, so that
+// PixiJS's own 512 pixels hold some 20 Chinese characters, and a project's titles took more pictures than the 16 the
+// GPU takes in one draw: the cards were drawn in many small draws, each binding 16 pictures again at every frame.
+DynamicBitmapFont.defaultOptions.textureSize = 1024;
 
 /// How a scene lets its renderer go: its canvas taken off the page, and nothing more. `true` would also free what
 /// PixiJS keeps once for every renderer on the page, and every other project's scene, which shares it, would then
@@ -382,6 +389,9 @@ const BLUR_ROOM = 4;
 /// strong, on texels 3.5 pixels wide, so on a twelfth of the texels.
 const BLUR_TEXEL = 0.25;
 
+/// How many cards standing one under another in a column are drawn as one block ([`SnapScene.layer`]).
+const BLOCK = 16;
+
 /// How far on a flash of the item selected's light is, `ms` into it: from 0 up to 1 at its height and back down
 /// to 0 once its time is over, smoothly both ways ([`FLASH_MS`]).
 function flashOf(ms: number): number {
@@ -427,48 +437,63 @@ function glowLayer(): Glow {
   };
 }
 
+/// `parts` in a group of their own, which PixiJS draws as it was drawn before while none of them changes, whatever
+/// changes beside the group, and moves whole as the tree moves. What stands and what changes at each frame are in
+/// different groups, so that a change builds only its own group again. A group hands its own blend down to none of its
+/// parts, so what is blended is a part and never the group.
+function apart(...parts: Container[]): Container {
+  const group = new Container({ isRenderGroup: true });
+  if (parts.length > 0) group.addChild(...parts);
+  return group;
+}
+
+/// Something drawn that stands from frame to frame, always laid with what stands beside it into one draw of the GPU.
+/// PixiJS else gives each shape of more than 200 points a draw of its own, which with a whole tree on the screen made
+/// some 600 draws at every frame, each binding every texture again. What it lays together it must lay again only when
+/// something of it changes, so that this is for what stands and not for the lights that move. What a card draws must
+/// be drawn so for another reason too: PixiJS keeps the buffers of a draw of its own once its shape is let go, for the
+/// next shape to use, each as large as the largest shape it ever held, so that the page held more memory with every
+/// card made again, for as long as it was open.
+function standing(): Graphics {
+  const g = new Graphics();
+  g.context.batchMode = 'batch';
+  return g;
+}
+
 /// A layer of light whose glow is blurred by itself ([`Glow`]).
 type LitAlone = Lit & { glow: Glow };
 
 function litAlone(): LitAlone {
   const glow = glowLayer();
   const lit = { line: new Graphics(), near: new Graphics(), far: new Graphics(), glow };
-  glow.near.addChild(lit.near);
-  glow.far.addChild(lit.far);
+  glow.near.addChild(apart(lit.near));
+  glow.far.addChild(apart(lit.far));
   return lit;
 }
 
 /// A layer of light whose glow is blurred with others' (`glow`).
 function litIn(glow: Glow): Lit {
   const lit = { line: new Graphics(), near: new Graphics(), far: new Graphics() };
-  glow.near.addChild(lit.near);
-  glow.far.addChild(lit.far);
+  glow.near.addChild(apart(lit.near));
+  glow.far.addChild(apart(lit.far));
   return lit;
 }
 
 /// What a light is drawn on: its line, and its glow close in and further out.
 type Strokes = Pick<Lit, 'line' | 'near' | 'far'>;
 
-/// The light at rest where a way meets a card, at one end of the way, or at the dot of a fold ([`draw`]): its line and
-/// its glow, kept while the ways stand, drawn as strong as the way or the dot is by the alpha of its strokes, and
-/// hidden while the light down its own way burns there.
-type EndLights = { rest: Strokes };
+/// Lights that stand, in parts, each kept by its key while the ways stand and drawn as strong as its way is by the
+/// alpha of its strokes ([`draw`]): what stands of each lit way, its line, glow and strands, by the item it goes into;
+/// or the lights at rest where the ways meet the cards and at the dots of folds, each drawn at no strength while the
+/// light down its own way burns there. Their lines are among `lines`, and their glow further out and close in among
+/// `far` and `near`, each blurred as one, as a layer of light's is ([`Lit`]). What moves is on layers of its own over
+/// them.
+type Ways = { parts: Map<number, Strokes>; lines: Container; near: Container; far: Container };
 
-/// A lit way's own lights ([`draw`]): what stands of it, its line, glow and strands, kept while the way stands and
-/// drawn as strong as the way is by the alpha of its strokes; and over that the light running down it, drawn anew at
-/// each frame, and only while the light is on it (`lit`).
-type WayLights = { rest: Strokes; light: Strokes; lit: boolean };
-
-/// Lights in parts, each kept by its key: the lit ways, each way's own lights by the item it goes into
-/// ([`WayLights`]), or the lights at rest where they meet the cards ([`EndLights`]). Their lines are among `lines`, and
-/// their glow further out and close in among `far` and `near`, each blurred as one, as a layer of light's is
-/// ([`Lit`]). Each way's light lies just over what stands of it, as when both were drawn on one layer.
-type Ways<P = WayLights> = { parts: Map<number, P>; lines: Container; near: Container; far: Container };
-
-function waysIn<P>(glow: Glow): Ways<P> {
-  const ways: Ways<P> = { parts: new Map(), lines: new Container(), near: new Container(), far: new Container() };
-  glow.near.addChild(ways.near);
-  glow.far.addChild(ways.far);
+function waysIn(glow: Glow): Ways {
+  const ways: Ways = { parts: new Map(), lines: new Container(), near: new Container(), far: new Container() };
+  glow.near.addChild(apart(ways.near));
+  glow.far.addChild(apart(ways.far));
   return ways;
 }
 
@@ -667,6 +692,10 @@ function undrawn(this: unknown, key: string, value: unknown): unknown {
   const ofLately = typeof this === 'object' && this !== null && 'past' in this;
   return (key === 'usdMicros' && !ofLately) || key === 'last' || key === 'bar' ? undefined : value;
 }
+
+/// How bright each card is drawn, from 0 to 1, by its view: kept beside the view, as the cards of a block all as bright
+/// as one another are dimmed together by the block's alpha ([`draw`]).
+const BRIGHT = new WeakMap<Container, number>();
 
 /// Where the level stands on a card, in the card's own coordinates, and what pointing at it says: kept by the card's
 /// view, which the cache of cards keeps with it.
@@ -881,9 +910,9 @@ export type Stats = {
   p95Ms: number;
   /// How many cards the last tree shown made, the others kept from the tree before.
   made: number;
-  /// How many frames have drawn the still parts of the tree again ([`draw`]), and for what, each frame counted for each
-  /// thing that asked: `tree`, `pointer`, `select`, `view`, `flash`, `shown`, `start`, `turns`, `moved`, `size` or
-  /// `easing`.
+  /// How many frames have drawn any still part of the tree again, the frame the map draws round what the screen shows
+  /// left out ([`draw`]), and for what, each frame counted for each thing that asked: `tree`, `pointer`, `select`,
+  /// `view`, `flash`, `shown`, `start`, `turns`, `moved`, `size`, `lens` or `easing`.
   redraws: number;
   redrawn: Record<string, number>;
   /// How many frames have built again what stands of the lit ways: their lines, glow and strands, and the lights at
@@ -1365,24 +1394,31 @@ export class SnapScene {
   };
   private app = new Application();
   private world = new Container();
-  /// The funnels from each item to the items under it; and the ribbons of the items lit.
+  /// The funnels from each item to the items under it, drawn as strong as the tree's brightness leaves them by their
+  /// alpha; and over them the ribbons of the items lit.
   private links = new Graphics();
+  private ribbons = new Graphics();
   /// The lit ways from the items whose work runs up to their roots, over the funnels, each way's line, glow and
-  /// strands built once where it stands and kept while it stands, and the light running down it drawn anew each frame
-  /// ([`Ways`]). What of them is drawn over the cards instead: the spark where a way meets a card, and a card's edge as
-  /// a light crosses it, which the cards, drawn over the ways, would else hide, in lines and their glow ([`Lit`]); and
-  /// the lights at rest where the ways meet the cards and at the dots of folds, kept for each end of a way and each
-  /// dot ([`EndLights`]), so that where the light burns, the ends there alone are drawn as they burn and the others
+  /// strands built once where it stands and kept while it stands ([`Ways`]), and over them the light running down
+  /// them, drawn anew each frame. What of them is drawn over the cards instead: the spark where a way meets a card,
+  /// and a card's edge as a light crosses it, which the cards, drawn over the ways, would else hide, in lines and their
+  /// glow ([`Lit`]); and the lights at rest where the ways meet the cards and at the dots of folds, kept for each end
+  /// of a way and each dot, so that where the light burns, the ends there alone are drawn as they burn and the others
   /// stand as they were laid. What stands is drawn as strong as its way is by the alpha of its strokes.
   private wayGlow = glowLayer();
-  private ways = waysIn<WayLights>(this.wayGlow);
+  private ways = waysIn(this.wayGlow);
+  private runLight = litIn(this.wayGlow);
   /// The glow, further out and close in, of the lights over the cards that lie beside one another: where the ways meet
   /// the cards, the sparks that cross them and the light round a moving card, blurred together as one, since each blur
   /// costs the GPU the same however little it holds.
   private over = glowLayer();
-  private ends = waysIn<EndLights>(this.over);
+  private ends = waysIn(this.over);
   private runEdges = litIn(this.over);
-  private toneEdges = litIn(this.over);
+  /// The light round the edges of each card whose own work moves, in its tone, as the ways are lit, each card's by its
+  /// item's place in the tree, drawn as strong as its card by the alpha of its strokes ([`Ways`]); and how large each of
+  /// those cards was drawn as its light was. A card drawn larger has its light on `toneEdgesLifted` instead.
+  private toneEdges = waysIn(this.over);
+  private toneSizes = new Map<number, number>();
   /// The numbers the lit ways were last built by ([`RUN`]), which the page's knobs may change while it runs.
   private runNumbers = '';
   /// Whether what they draw is added to the ground, as the theme has it ([`adding`]).
@@ -1401,7 +1437,11 @@ export class SnapScene {
   private runWays = new Set<number>();
   private runStrength = new Map<number, number>();
   private marks = new Graphics();
+  /// The cards but those drawn larger, in blocks of [`BLOCK`] that stand one under another in a column, by the column
+  /// and the block's place in it, each block a group of its own ([`apart`]): a card lifted out of its block or put back
+  /// has only that block built again, and a block whose cards are all as bright as one another is dimmed as one.
   private layer = new Container();
+  private blocks = new Map<string, Container>();
   /// The fade of the tree into the page at the top and the bottom of the screen, each a gradient in the shape's own
   /// measure, from its top (0) to its bottom (1).
   private edges = new Graphics();
@@ -1434,7 +1474,16 @@ export class SnapScene {
   /// and the dots of folds, so that none of those of the cards under them shows on them; each with its ground, in
   /// order of how large it is drawn.
   private lifted = new Container();
-  private lensDrawn = { lens: 0, x: 0, y: 0 };
+  private lensDrawn = { lens: 0, x: 0, y: 0, zoom: 1 };
+  /// Every funnel as it was last drawn, by the item it opens from, so that the one under the pointer is found while
+  /// they stand; the fold under the pointer and the item selected that what lights them was last drawn for; and the
+  /// size the tree was drawn at as the stars and the marks of holds were last drawn.
+  private funnels: { k: number; shape: [number, number, number, number, number, number] }[] = [];
+  private foldLit = '';
+  private ribboned = -1;
+  private marksZoom = Number.NaN;
+  /// The item selected that the map was last drawn for.
+  private mapSelected: number | null = null;
   /// The light along the edges of the card under the pointer and of the card selected, over every card, the lifted
   /// ones too: each card's by its item's number, with how far it has reached in from the card's ends, from 0 to 1,
   /// and how strong it is. It reaches in as the card is lit and goes back out as it is let go, so that the light goes
@@ -1443,17 +1492,22 @@ export class SnapScene {
   private edgesLit = new Map<number, { reach: number; strength: number }>();
   /// The stars of the items the owner follows, over everything, and their glow ([`FOLLOW_STAR`]); and where each was
   /// last drawn, by its item's number, for the tests ([`drawnStars`]).
-  private stars = new Graphics();
+  private stars = new Container();
   private starGlow = new Container();
   /// The picture of one star's glow, drawn once and shown for each star, so that no star's glow is blurred at each frame.
   private starHalo: Texture | null = null;
   private starsDrawn = new Map<number, { x: number; y: number; r: number }>();
   /// The marks of the items put on hold themselves, over everything, beside the stars ([`HOLD_MARK`]); and where each
   /// was last drawn, by its item's number, for the tests ([`drawnHolds`]).
-  private holds = new Graphics();
+  private holds = new Container();
+  /// The star and the mark of a hold, each drawn once at the tree's full size, which every one on the tree shows at its
+  /// own size and place, so that none is drawn again as the tree is zoomed; and the theme they were drawn in.
+  private starShape = new GraphicsContext();
+  private holdShape = new GraphicsContext();
+  private shapesThemed = -1;
   private holdsDrawn = new Map<number, { x: number; y: number; r: number }>();
-  /// The light round the edges of each card whose own work moves, in its tone, as the ways are lit: over the cards,
-  /// and a lifted card's over the lifted cards, so that a card drawn over another hides that one's light.
+  /// The light round the edges of each lifted card whose own work moves, over the lifted cards, so that a card drawn
+  /// over another hides that one's light.
   private toneEdgesLifted = litAlone();
   /// How large the map draws the tree, a part of its full size, and where the tree's top left corner stands on the map.
   private mapScale = 1;
@@ -1669,37 +1723,32 @@ export class SnapScene {
     // What stands still of the lights lies under what moves of them, its glow under their glow and its lines under
     // their lines.
     this.world.addChild(
-      this.links,
-      this.foldLight,
-      this.dots,
+      apart(this.links, this.ribbons, this.foldLight, this.dots),
       this.wayGlow.far,
       this.wayGlow.near,
-      this.ways.lines,
+      apart(this.ways.lines),
+      apart(this.runLight.line),
       this.layer,
       this.over.far,
       this.over.near,
-      this.ends.lines,
-      this.runEdges.line,
-      this.toneEdges.line,
+      apart(this.ends.lines),
+      apart(this.runEdges.line),
+      apart(this.toneEdges.lines),
       this.lifted,
       this.toneEdgesLifted.glow.far,
       this.toneEdgesLifted.glow.near,
-      this.toneEdgesLifted.line,
+      apart(this.toneEdgesLifted.line),
       this.edgeLight.glow.far,
       this.edgeLight.glow.near,
-      this.edgeLight.line,
-      this.marks,
-      this.starGlow,
-      this.stars,
-      this.holds,
+      apart(this.edgeLight.line),
+      apart(this.marks, this.starGlow, this.stars, this.holds),
     );
-    this.app.stage.addChild(this.world, this.edges, this.map);
+    this.app.stage.addChild(this.world, apart(this.edges), apart(this.map));
     // Nothing is blurred until a frame draws something to blur ([`draw`]).
     for (const layer of this.blurred) layer.renderable = false;
-    // The cards stand in a group of their own, which is drawn as it was while none of them changes, whatever the lights
-    // over and under them do.
+    // The cards stand in groups of their own too, those drawn larger apart from the others ([`apart`]).
     this.layer.enableRenderGroup();
-    this.layer.sortableChildren = true;
+    this.lifted.enableRenderGroup();
     this.lifted.sortableChildren = true;
     this.map.position.set(MAP_INSET, MAP_INSET);
     this.map.addChild(this.mapFrame);
@@ -1879,6 +1928,9 @@ export class SnapScene {
     this.themes?.media.removeEventListener('change', this.retheme);
     this.themes?.accent();
     if (this.ready) this.app.destroy(KEEP_SHARED, { children: true, texture: true });
+    // A shape that several show is not let go with what shows it.
+    this.starShape.destroy();
+    this.holdShape.destroy();
   }
 
   /// Takes the theme's colours, and draws the tree again in them where it stands.
@@ -2070,7 +2122,7 @@ export class SnapScene {
     const kept: (CardMade | undefined)[] = sigs.map((sig) => reuse.get(sig)?.pop());
     const make = (k: number) => {
       const view = this.node(items[k], k);
-      view.alpha = this.dim;
+      BRIGHT.set(view, this.dim);
       return view;
     };
     // default: a card not kept has no view yet, so one is made for it.
@@ -2594,7 +2646,7 @@ export class SnapScene {
         pulses: pulses(state),
       };
     });
-    const still = new Graphics();
+    const still = standing();
     const running = new Graphics();
     for (const m of marks) {
       const g = m.pulses ? running : still;
@@ -2699,7 +2751,13 @@ export class SnapScene {
   /// between. None for an item the tree does not draw.
   brightness(id: number): number | null {
     const i = this.real.get(id);
-    return i === undefined ? null : this.views[i].alpha;
+    return i === undefined ? null : this.bright(i);
+  }
+
+  /// How bright the card of item `k` is drawn, from 0 to 1 ([`BRIGHT`]).
+  private bright(k: number): number {
+    // default: a card not dimmed yet is drawn fully.
+    return BRIGHT.get(this.views[k]) ?? 1;
   }
 
   /// The lit ways drawn at the last frame, each by the number of the item it runs into, from where it began to where
@@ -2720,7 +2778,7 @@ export class SnapScene {
   private shadow(item: Shown, k: number, view: Container, top: number, h: number, row1: number): Container {
     const s = this.styles as Styles;
     const ground = new Graphics().roundRect(0, top, NODE_W, h, CARD_CORNER).fill(PALETTE.card);
-    const edge = new Graphics();
+    const edge = standing();
     const [dash, gap, r] = [4, 3, 6];
     // Dashes along each straight side, the rounded corners left open.
     const along = (x0: number, y0: number, x1: number, y1: number) => {
@@ -2848,9 +2906,10 @@ export class SnapScene {
       glow.farBlur.blendMode = how;
     }
     this.ways.lines.blendMode = how;
+    this.runLight.line.blendMode = how;
     this.runEdges.line.blendMode = how;
     this.edgeLight.line.blendMode = how;
-    this.toneEdges.line.blendMode = how;
+    this.toneEdges.lines.blendMode = how;
     this.toneEdgesLifted.line.blendMode = how;
     this.ends.lines.blendMode = how;
   }
@@ -3179,9 +3238,10 @@ export class SnapScene {
       this.layer,
       this.lifted,
       this.links,
+      this.ribbons,
       this.foldLight,
       this.dots,
-      this.toneEdges.line,
+      this.toneEdges.lines,
       this.toneEdges.near,
       this.toneEdges.far,
       this.toneEdgesLifted.line,
@@ -3266,16 +3326,12 @@ export class SnapScene {
   /// Draws the whole tree on the map, each item where it stands on the tree: a piece as wide as its card and as tall as
   /// its rows, a hairline apart where there is room, in the colour of how its card stands ([`mapColour`]); at the map's
   /// left edge, level with an item with a message the owner has not read, a tick in the accent, as the card's count is; and
-  /// where the item selected stands, the accent over every other mark.
-  /// Over them, in a thin light line round a faint ground that they show through, the part of the tree the screen
-  /// shows. What it drew is kept, for the tests.
-  private drawMap(t: Tree) {
-    const { width, height } = this.seen();
+  /// where the item selected stands, the accent over every other mark. What it drew is kept, for the tests.
+  private drawMapPieces(t: Tree) {
     const s = this.mapScale;
     const card = NODE_W * s;
     this.mapBars.clear();
     this.mapFollowed.clear();
-    this.mapView.clear();
     const pieces: MapPiece[] = [];
     const unread: number[] = [];
     t.columns.forEach((col, d) => {
@@ -3308,7 +3364,15 @@ export class SnapScene {
       const [x, at] = this.onMapAt(d * PITCH, this.middle(d, t.rank[chosen]));
       this.mapBars.rect(x - 2, at - 1.5, card + 4, 3).fill(PALETTE.chosen);
     }
-    // The part of the tree on the screen.
+    this.mapDrawn = { ...this.mapDrawn, pieces, unread };
+  }
+
+  /// Draws on the map, over the items' pieces, in a thin light line round a faint ground that they show through, the
+  /// part of the tree the screen shows, and how large the tree is drawn. What it drew is kept, for the tests.
+  private drawMapFrame() {
+    const { width, height } = this.seen();
+    const s = this.mapScale;
+    this.mapView.clear();
     const [fx, fy] = this.onMapAt(-this.left, this.at - height / ROW / 2);
     const frame = { x: fx, y: fy, width: width * s, height: height * s };
     this.mapView
@@ -3317,9 +3381,9 @@ export class SnapScene {
       .stroke({ color: PALETTE.faint, width: 1 });
     // How large the tree is drawn, at the bottom right.
     const label = this.mapZoom;
-    if (label !== null) {
-      const said = `${Math.round(this.zoom * 100)}%`;
-      if (label.text !== said) label.text = said;
+    const said = `${Math.round(this.zoom * 100)}%`;
+    if (label !== null && label.text !== said) {
+      label.text = said;
       const inset = MAP_PAD / 2;
       label.position.set(this.mapWide - inset - label.width, this.mapHigh - inset - label.height);
       this.mapZoomGround
@@ -3327,7 +3391,7 @@ export class SnapScene {
         .rect(label.x - 2, label.y - 1, label.width + 4, label.height + 2)
         .fill(PALETTE.page);
     }
-    this.mapDrawn = { frame, pieces, unread };
+    this.mapDrawn = { ...this.mapDrawn, frame };
   }
 
   /// Whether the point `(px, py)` of the canvas is on the map.
@@ -3862,19 +3926,23 @@ export class SnapScene {
     else easing = true;
     const lensing = this.lens > 0 && this.zoom < 1;
     const drawnLens = this.lensDrawn;
+    const lensNow = { lens: lensing ? this.lens : 0, x: this.lensAt.x, y: this.lensAt.y, zoom: this.zoom };
     const lensMoved =
-      lensing && (this.lens !== drawnLens.lens || this.lensAt.x !== drawnLens.x || this.lensAt.y !== drawnLens.y);
-    this.lensDrawn = { lens: this.lens, x: this.lensAt.x, y: this.lensAt.y };
+      lensNow.lens !== drawnLens.lens ||
+      (lensing && (lensNow.x !== drawnLens.x || lensNow.y !== drawnLens.y || lensNow.zoom !== drawnLens.zoom));
+    this.lensDrawn = lensNow;
     // The marks of cells running: lit, then in the last part of each beat faded out and back in, every running node
     // at once.
     const beat = (now % this.beat.ms) / this.beat.ms;
     const fade = beat < 1 - FADE ? 0 : Math.sin((Math.PI * (beat - (1 - FADE))) / FADE) ** 2;
     const pulse = 1 - (1 - this.beat.faint) * fade;
-    // The still parts of the tree, the cards where they stand, the funnels, the rings and the ribbons, the light round
-    // the cards whose own work moves, the dots, the edges and the map, are drawn again only where something they draw changed: a new tree, the
-    // pointer, a selection, a flash, the tree moving or zoomed, a fold turning, the screen's size, or what was still
-    // easing at the last frame. Else they stand as they were drawn, and only the lights, the pulses and the ages are
-    // drawn.
+    // The still parts of the tree, the cards where they stand, the funnels, the ribbons, the light round the cards whose
+    // own work moves, the dots, the edges and the map, are looked at again only where something they are drawn by may
+    // have changed: a new tree, the pointer, a selection, a flash, the tree moving or zoomed, a fold turning, the
+    // screen's size, or what was still easing at the last frame. Else they stand as they were drawn, and only the
+    // lights, the pulses and the ages are drawn. Looked at again, each part is drawn again only where what it is drawn
+    // by did change: a tree moved whole inside its frame, as by a drag, draws none of them, and only the part of the
+    // tree the map frames.
     const why = [...this.dirty];
     if (this.turns.size > 0) why.push('turns');
     if (shifted) why.push('moved');
@@ -3883,8 +3951,8 @@ export class SnapScene {
     if (lensMoved) why.push('lens');
     const redraw = why.length > 0;
     this.busy = redraw;
-    // default: a reason of redraw not counted yet is 0.
-    for (const w of why) this.stats.redrawn[w] = (this.stats.redrawn[w] ?? 0) + 1;
+    // Whether any still part was drawn again at this frame.
+    let again = false;
     // While a fold turns, what is under it is drawn in towards its dot, or grows back out of it: where a point of an
     // item `k` is drawn, and how large the item is.
     const m = this.turns.size === 0 ? null : this.movedNow(t, x, y);
@@ -3911,19 +3979,20 @@ export class SnapScene {
       const [bx, by] = cardAt(k, x(d), y(d, t.rank[k]));
       return { x: bx, y: by, w: NODE_W * cardSize(k), h: (high(this.base[k]) / 2) * cardSize(k) };
     };
-    if (redraw) {
-      this.drawnSize = [screen.width, screen.height];
-      this.stats.redraws += 1;
-      this.links.clear();
-      this.marks.clear();
+    this.drawnSize = [screen.width, screen.height];
+    // The cards stand where they were drawn while the tree does and none near the pointer changes its size.
+    const cardsAgain = placed || lensMoved;
+    if (cardsAgain) {
+      again = true;
       const nowShown = new Set<Container>();
       const drawn: number[] = [];
       const lensGrounded = new Set<number>();
       const rows = Math.ceil((room.y1 - room.y0) / ROW / 2) + 2;
       const middle = ((room.y0 + room.y1) / 2 - frame.top) / ROW;
-      // The funnel under the pointer, as it is drawn: every funnel folds, one over shadows alone as well.
-      const pointer = this.pointer;
-      let funnelled: { k: number; shape: [number, number, number, number, number, number] } | null = null;
+      if (placed) {
+        this.links.clear();
+        this.funnels = [];
+      }
       for (let d = 0; d < t.columns.length; d += 1) {
         const cx = x(d);
         if (cx > room.x1 || cx + NODE_W < room.x0) continue;
@@ -3938,8 +4007,8 @@ export class SnapScene {
           view.scale.set(cardSize(item));
           // The larger a card is drawn, the more it stands over the others, on the page's ground; drawn larger, it is
           // lifted over the lights that lie over the other cards.
-          view.zIndex = lensing ? cardSize(item) : 0;
-          const home = liftedAt(item) ? this.lifted : this.layer;
+          view.zIndex = lensing ? cardSize(item) - 1 : 0;
+          const home = liftedAt(item) ? this.lifted : this.blockAt(d, rank);
           if (liftedAt(item)) {
             let ground = this.lensGrounds.get(item);
             if (ground === undefined) {
@@ -3956,7 +4025,7 @@ export class SnapScene {
           drawn.push(item);
           if (view.parent !== home) home.addChild(view);
         }
-        if (d === 0) continue;
+        if (d === 0 || !placed) continue;
         // The funnel from each item of the column to the left to the items under it: from its top to the top of the
         // first and from its bottom to the bottom of the last, filled, each end where its card is drawn. While the
         // item's fold turns, the whole funnel is drawn in towards its dot with the items under it, its end at the card
@@ -3977,16 +4046,30 @@ export class SnapScene {
           const [, last] = at(end, cx, y(d, t.rank[end]) + high(this.base[end]) / 2);
           if (Math.max(bottom, last) < room.y0 || Math.min(top, first) > room.y1) continue;
           this.funnel(fx, top, bottom, gx, first, last);
-          const on = pointer !== null && inFunnel(fx, top, bottom, gx, first, last, pointer.x, pointer.y);
-          if (on && this.shownItems[i].fold != null) funnelled = { k: i, shape: [fx, top, bottom, gx, first, last] };
+          this.funnels.push({ k: i, shape: [fx, top, bottom, gx, first, last] });
         }
       }
-      this.links.fill({ color: PALETTE.other, alpha: PALETTE.otherAlpha * linksStrength(this.dim) });
+      if (placed) this.links.fill({ color: PALETTE.other, alpha: PALETTE.otherAlpha });
       for (const [k, ground] of this.lensGrounds) {
         if (lensGrounded.has(k)) continue;
         ground.destroy();
         this.lensGrounds.delete(k);
       }
+      this.drawnList = drawn;
+      this.nowShown = nowShown;
+      for (const v of this.shown) if (!nowShown.has(v)) v.parent?.removeChild(v);
+      this.shown = nowShown;
+      this.stats.drawn = nowShown.size;
+      if (placed)
+        for (const [at, block] of this.blocks) {
+          if (block.children.length > 0) continue;
+          block.destroy();
+          this.blocks.delete(at);
+        }
+    }
+    const drawn = this.drawnList;
+    if (redraw) {
+      const pointer = this.pointer;
       // What is under the pointer: a card first; else the dot of an item folded, past its card; else a funnel.
       // While the items near the pointer are drawn larger, by where each card and its dot are drawn.
       let dot: number;
@@ -4010,19 +4093,31 @@ export class SnapScene {
         this.under = this.pointed(t, x, y);
         dot = this.under >= 0 ? -1 : this.dotPointed(t, x, y);
       }
+      // The funnel under the pointer, as it is drawn: every funnel folds, one over shadows alone as well.
+      const funnelled =
+        pointer === null || this.under >= 0 || dot >= 0
+          ? undefined
+          : this.funnels.findLast(
+              ({ k, shape }) => this.shownItems[k].fold != null && inFunnel(...shape, pointer.x, pointer.y),
+            );
       // default: no item and no fold under the pointer is -1.
       this.underFold = this.under >= 0 ? -1 : dot >= 0 ? dot : (funnelled?.k ?? -1);
       // The fold under the pointer: its dot set in a disc, or its funnel filled, in the pointer's tint under the lit
       // ways; the pointer a hand; and what a click does and what stands under the item said on pointing.
-      this.foldLight.clear();
       const fold = this.underFold < 0 ? null : this.shownItems[this.underFold].fold;
-      if (fold != null && dot >= 0) {
-        const d = t.depth[dot];
-        const [dx, dy] = at(dot, x(d) + NODE_W + DOT_AT, y(d, t.rank[dot]));
-        this.foldLight.circle(dx, dy, (DOT_R + FOLD_PAD) * size(dot)).fill(PALETTE.hoverRibbon);
-      } else if (fold != null && funnelled !== null) {
-        this.funnel(...funnelled.shape, this.foldLight);
-        this.foldLight.fill(PALETTE.hoverRibbon);
+      const foldLit = `${this.underFold} ${dot}`;
+      if (placed || foldLit !== this.foldLit) {
+        again = true;
+        this.foldLit = foldLit;
+        this.foldLight.clear();
+        if (fold != null && dot >= 0) {
+          const d = t.depth[dot];
+          const [dx, dy] = at(dot, x(d) + NODE_W + DOT_AT, y(d, t.rank[dot]));
+          this.foldLight.circle(dx, dy, (DOT_R + FOLD_PAD) * size(dot)).fill(PALETTE.hoverRibbon);
+        } else if (fold != null && funnelled !== undefined) {
+          this.funnel(...funnelled.shape, this.foldLight);
+          this.foldLight.fill(PALETTE.hoverRibbon);
+        }
       }
       // What a click on the fold does, else what the level under the pointer is: a level cannot be pressed, so only a
       // fold's words turn the pointer to a hand.
@@ -4036,10 +4131,7 @@ export class SnapScene {
         this.app.canvas.title = said;
         this.app.canvas.style.cursor = foldWordsSaid !== '' ? 'pointer' : '';
       }
-      this.drawnList = drawn;
-      this.nowShown = nowShown;
     }
-    const drawn = this.drawnList;
     // The item under the pointer and those above it up to its root, each joined to the one above by a ribbon of light
     // blue and ringed in its own colour, under the selection's rings alone, the item itself glowing too; each comes in
     // quickly, and fades out once the pointer has left.
@@ -4111,12 +4203,36 @@ export class SnapScene {
     this.mapFollowed.alpha = this.mapSpot;
     const inLight = (i: number) =>
       focus.has(i) || chosen.has(i) || finding.has(i) || (spot && this.shownItems[i].followed);
+    // Whether a card is brighter or darker than at the last frame.
+    let faded = false;
     for (const i of drawn) {
-      const view = this.views[i];
+      const was = this.bright(i);
       const to = aim === 1 || inLight(i) ? 1 : low;
-      view.alpha = inLight(i) ? dimmed(view.alpha, to, step, fadeMs) : eased(view.alpha, to, step, fadeMs);
-      if (view.alpha !== to) easing = true;
+      const now = inLight(i) ? dimmed(was, to, step, fadeMs) : eased(was, to, step, fadeMs);
+      if (now !== to) easing = true;
+      if (now === was) continue;
+      BRIGHT.set(this.views[i], now);
+      faded = true;
     }
+    // A block whose cards are all as bright as one another is dimmed as one, by its own alpha, which touches none of
+    // its cards; in any other, each card is dimmed by its own.
+    if (cardsAgain || faded) {
+      const cards = new Map<Container, number[]>();
+      for (const i of drawn) {
+        const home = this.views[i].parent as Container;
+        const had = cards.get(home);
+        if (had === undefined) cards.set(home, [i]);
+        else had.push(i);
+      }
+      for (const [home, on] of cards) {
+        const first = this.bright(on[0]);
+        const alike = home !== this.lifted && on.every((i) => this.bright(i) === first);
+        home.alpha = alike ? first : 1;
+        for (const i of on) this.views[i].alpha = alike ? 1 : this.bright(i);
+      }
+    }
+    // The funnels and the dots are dimmed with the tree, by their alpha.
+    this.links.alpha = this.dots.alpha = linksStrength(this.dim);
     // The way from each item whose work runs up to its root, lit in the colour of a running card's edge, with one
     // length of light running along it from the root's side to the item's: each link from an item to the one above it
     // drawn once, however many running items it is on. While something is lit, the links on its way stand at full
@@ -4144,13 +4260,10 @@ export class SnapScene {
     const restAgain = placed;
     const stroked = (to: Strokes) => [to.line, to.near, to.far];
     if (restAgain) {
-      for (const part of this.ways.parts.values()) for (const g of stroked(part.rest)) g.clear();
-      for (const part of this.ends.parts.values()) for (const g of stroked(part.rest)) g.clear();
+      for (const part of this.ways.parts.values()) for (const g of stroked(part)) g.clear();
+      for (const part of this.ends.parts.values()) for (const g of stroked(part)) g.clear();
     }
-    for (const part of this.ways.parts.values()) {
-      if (part.lit) for (const g of stroked(part.light)) g.clear();
-      part.lit = false;
-    }
+    for (const g of stroked(this.runLight)) g.clear();
     for (const g of stroked(this.runEdges)) g.clear();
     // Each glow is blurred as far as it reaches at the tree's full size, and made smaller with the tree: a blur is laid
     // in the screen's pixels, and not in the tree's, so that it is made as much smaller as the tree is drawn.
@@ -4288,9 +4401,9 @@ export class SnapScene {
         this.alongWay(g, way, from, to);
         g.stroke({ color: paint, width: w, alpha: k * alpha, cap: end ? 'round' : 'butt' });
       };
-      const lights = this.wayLights(i);
+      const still = this.partOf(this.ways, i);
+      const shine = this.runLight;
       wayOrder.push(i);
-      const [still, shine] = [lights.rest, lights.light];
       for (const g of stroked(still)) g.alpha = strength;
       // The way itself, as a wire of light: its glow further out and close in, then the line, drawn in lengths each
       // at the width of its own middle so that it is thinner where it meets the cards. The glow is fainter where the
@@ -4309,7 +4422,6 @@ export class SnapScene {
       // current is in it. It is a drop drawn out along the way, its head round and widest, thinning away behind it;
       // the head is round only where it stands on this way, and not where the way cuts the light short.
       const drop = paint.runs ? lightOn(dist, len, head) : [];
-      if (drop.length > 0) lights.lit = true;
       drop.forEach(({ from, to, bright }, n) => {
         const nose = n === drop.length - 1 && to < len - NEAR;
         const thick = RUN.lightLine * (RUN.ends + (1 - RUN.ends) * bright) * glintWide;
@@ -4438,53 +4550,51 @@ export class SnapScene {
     const burning = new Set(meets.filter((m) => m.burn > RUN.portRest).map((m) => m.key));
     const built = new Set<number>();
     for (const { burn, key, strength, lay } of meets) {
-      const part = this.endLights(key);
+      const part = this.partOf(this.ends, key);
       if (restAgain) {
-        lay(part.rest, RUN.portRest, 1);
+        lay(part, RUN.portRest, 1);
         built.add(key);
       }
-      for (const g of stroked(part.rest)) g.alpha = strength;
+      // Hidden by its strength, and not taken out of its group, which would be built again for it.
+      for (const g of stroked(part)) g.alpha = burning.has(key) ? 0 : strength;
       if (burning.has(key)) lay(this.runEdges, burn, strength);
     }
     let endsShown = false;
     for (const [key, part] of this.ends.parts) {
       if (restAgain && !built.has(key)) {
-        for (const g of stroked(part.rest)) g.destroy();
+        for (const g of stroked(part)) g.destroy();
         this.ends.parts.delete(key);
         continue;
       }
-      const shows = !burning.has(key);
-      for (const g of stroked(part.rest)) g.visible = shows;
-      endsShown ||= shows;
+      endsShown ||= !burning.has(key);
     }
     this.ends.far.renderable = this.ends.near.renderable = endsShown;
     // The glow of the ways is blurred as one at each frame, what stands of it and the light's: the blur's texels are
     // coarse ([`BLUR_TEXEL`]), so that it costs about a millisecond for a whole tree on the screen, and a way's
-    // strength changing builds nothing again. A way's light is shown only while the light is on it, and the glow of
-    // the ways hidden whole while no way is drawn, so that nothing is blurred for it.
-    for (const w of wayOrder.map((i) => this.wayLights(i))) for (const g of stroked(w.light)) g.visible = w.lit;
+    // strength changing builds nothing again. The glow of the ways is hidden whole while no way is drawn, so that
+    // nothing is blurred for it.
     this.ways.far.renderable = this.ways.near.renderable = wayOrder.length > 0;
     // The glow over the cards is blurred only in a frame that lights an edge or burns where a way meets a card.
     this.runEdges.far.renderable = drawsAny(this.runEdges.far);
     this.runEdges.near.renderable = drawsAny(this.runEdges.near);
     if (restAgain) {
-      // The ways not drawn are let go, and those drawn laid in the order they were, each way's light over what stands
-      // of it.
+      // The ways not drawn are let go, and those drawn laid in the order they were.
       const drawnWays = new Set(wayOrder);
       for (const [i, part] of this.ways.parts) {
         if (drawnWays.has(i)) continue;
-        for (const g of [...stroked(part.rest), ...stroked(part.light)]) g.destroy();
+        for (const g of stroked(part)) g.destroy();
         this.ways.parts.delete(i);
       }
       for (const i of wayOrder) {
-        const { rest, light } = this.wayLights(i);
-        this.ways.far.addChild(rest.far, light.far);
-        this.ways.near.addChild(rest.near, light.near);
-        this.ways.lines.addChild(rest.line, light.line);
+        const { far, near, line } = this.partOf(this.ways, i);
+        this.ways.far.addChild(far);
+        this.ways.near.addChild(near);
+        this.ways.lines.addChild(line);
       }
       this.stats.wayBuilds += 1;
     }
     // The lights round the item under the pointer and those above it, and behind it, each easing in and out.
+    let glowed = false;
     const ease = (lights: Map<number, number>, on: Set<number>) => {
       for (const i of on) if (!lights.has(i)) lights.set(i, 0);
       for (const [i, a] of lights) {
@@ -4492,13 +4602,17 @@ export class SnapScene {
         // Come fully in, a light stands still.
         if (to && a === 1) continue;
         easing = true;
+        glowed = true;
         const next = a + ((to ? 1 : 0) - a) * (1 - Math.exp(-step / (to ? GLOW_IN : GLOW_OUT)));
         if (!to && next < 0.01) lights.delete(i);
         else lights.set(i, to && 1 - next < SETTLED ? 1 : next);
       }
     };
     ease(this.glowing, chain);
-    if (redraw) {
+    // An item drawn in towards the dot of a turning fold, or growing out of it, has its lit way go with it, but not
+    // its ribbon, ring or light, which wait until it is drawn whole.
+    const isWhole = (i: number) => this.scaleOf[i] === 1;
+    if (placed) {
       // The dot of each other fold folded, or turning, in the funnel's grey, as strong as the funnels are drawn.
       this.dots.clear();
       for (const k of drawn) {
@@ -4506,98 +4620,137 @@ export class SnapScene {
         if (ness <= 0 || dotted.has(k)) continue;
         const d = t.depth[k];
         const [dx, dy] = at(k, x(d) + NODE_W + DOT_AT, y(d, t.rank[k]));
-        this.dots.circle(dx, dy, DOT_R * size(k) * ness).fill({ color: PALETTE.other, alpha: linksStrength(this.dim) });
+        this.dots.circle(dx, dy, DOT_R * size(k) * ness).fill(PALETTE.other);
       }
-      // An item drawn in towards the dot of a turning fold, or growing out of it, has its lit way go with it, but not
-      // its ribbon, ring or light, which wait until it is drawn whole.
-      const isWhole = (i: number) => this.scaleOf[i] === 1;
+    }
+    if (placed || glowed || picked !== this.ribboned) {
+      again = true;
+      this.ribboned = picked;
+      this.ribbons.clear();
+      const ribbon = (i: number) => {
+        const [pb, ib] = [box(t.parent[i]), box(i)];
+        this.funnel(pb.x + pb.w, pb.y - pb.h, pb.y + pb.h, ib.x, ib.y - ib.h, ib.y + ib.h, this.ribbons);
+      };
       for (const i of chosen) {
-        const p = t.parent[i];
-        if (p < 0 || !isWhole(i)) continue;
-        const [pb, ib] = [box(p), box(i)];
-        this.funnel(pb.x + pb.w, pb.y - pb.h, pb.y + pb.h, ib.x, ib.y - ib.h, ib.y + ib.h);
+        if (t.parent[i] >= 0 && isWhole(i)) ribbon(i);
       }
-      if (chosen.size > 1) this.links.fill(PALETTE.chosenRibbon);
+      if (chosen.size > 1) this.ribbons.fill(PALETTE.chosenRibbon);
       for (const [i, a] of this.glowing) {
-        const p = t.parent[i];
-        if (p < 0 || !isWhole(i)) continue;
-        const [pb, ib] = [box(p), box(i)];
-        this.funnel(pb.x + pb.w, pb.y - pb.h, pb.y + pb.h, ib.x, ib.y - ib.h, ib.y + ib.h);
-        this.links.fill({ color: PALETTE.hoverRibbon, alpha: a });
+        if (t.parent[i] < 0 || !isWhole(i)) continue;
+        ribbon(i);
+        this.ribbons.fill({ color: PALETTE.hoverRibbon, alpha: a });
       }
+    }
+    if (cardsAgain || faded) {
+      again = true;
       // Each card whose own work moves is lit round its edges in its tone, as the ways are lit, its line near white
       // where the page is dark and its glow in the tone, as bright as its card is drawn; a lifted card's over the
       // lifted cards. A done item's has the line and no glow.
-      for (const lit of [this.toneEdges, this.toneEdgesLifted]) for (const g of [lit.line, lit.near, lit.far]) g.clear();
+      // It is drawn again only where the card stands anew or is drawn at another size, and only made stronger or
+      // weaker as the card is.
+      const lifted = this.toneEdgesLifted;
+      for (const g of stroked(lifted)) g.clear();
+      const edged = new Set<number>();
+      let edgesShown = false;
       for (const i of drawn) {
         const done = this.toneAt[i] === 'green' && !this.shownItems[i].shadow;
         if ((this.movesAt[i] === 0 && !done) || !isWhole(i)) continue;
-        const b = cardBox(i);
-        const paint = paintOf(this.toneAt[i]);
-        const on = liftedAt(i) ? this.toneEdgesLifted : this.toneEdges;
-        const allRound = [{ from: 0, to: NODE_W, bright: 1 }];
-        const strength = TONE_EDGE * this.views[i].alpha;
-        const { tint, line, glint } = paint;
-        this.across(b.x, b.y, b.h, allRound, tint, line, glint, strength, cardSize(i), on, RUN.restCore, !done);
+        const round = (on: Strokes, strength: number) => {
+          const b = cardBox(i);
+          const { tint, line, glint } = paintOf(this.toneAt[i]);
+          const allRound = [{ from: 0, to: NODE_W, bright: 1 }];
+          this.across(b.x, b.y, b.h, allRound, tint, line, glint, strength, cardSize(i), on, RUN.restCore, !done);
+        };
+        edged.add(i);
+        const part = this.partOf(this.toneEdges, i);
+        const up = liftedAt(i);
+        if (up) round(lifted, TONE_EDGE * this.bright(i));
+        else if (placed || this.toneSizes.get(i) !== cardSize(i)) {
+          for (const g of stroked(part)) g.clear();
+          round(part, TONE_EDGE);
+          this.toneSizes.set(i, cardSize(i));
+        }
+        for (const g of stroked(part)) g.alpha = up ? 0 : this.bright(i);
+        edgesShown ||= !up && !done;
       }
-      for (const lit of [this.toneEdges, this.toneEdgesLifted]) {
-        lit.far.renderable = drawsAny(lit.far);
-        lit.near.renderable = drawsAny(lit.near);
-      }
+      if (placed)
+        for (const [i, part] of this.toneEdges.parts) {
+          if (edged.has(i)) continue;
+          for (const g of stroked(part)) g.destroy();
+          this.toneEdges.parts.delete(i);
+          this.toneSizes.delete(i);
+        }
+      this.toneEdges.far.renderable = this.toneEdges.near.renderable = edgesShown;
+      lifted.far.renderable = drawsAny(lifted.far);
+      lifted.near.renderable = drawsAny(lifted.near);
+    }
+    if (cardsAgain || this.zoom !== this.marksZoom) {
+      again = true;
+      this.marksZoom = this.zoom;
+      this.drawShapes();
       // Each item the owner follows has a star at its card's top left corner, over everything, gold with a grey edge
       // and a faint gold glow. It shrinks with the tree, slower than its card ([`FOLLOW_SHRINK`]).
-      this.stars.clear();
       this.starsDrawn.clear();
       const shrunk = this.zoom ** FOLLOW_SHRINK;
       const onScreen = shrunk / this.zoom;
-      const [r, edgeWidth] = [FOLLOW_STAR * onScreen, FOLLOW_EDGE * onScreen];
       let halos = 0;
-      const starFill = PALETTE.followStar;
-      const starGlow = PALETTE.followStar;
       for (const i of drawn) {
         if (!this.shownItems[i].followed || !isWhole(i)) continue;
         const b = cardBox(i);
         const halo = this.haloAt(halos);
         halo.position.set(b.x, b.y - b.h);
         halo.scale.set(onScreen);
-        halo.tint = starGlow;
+        halo.tint = PALETTE.followStar;
+        const star = this.shapeAt(this.stars, halos, this.starShape);
+        star.position.set(b.x, b.y - b.h);
+        star.scale.set(onScreen);
         halos += 1;
-        this.stars
-          .poly(starPoints(b.x, b.y - b.h, r))
-          .fill(starFill)
-          .stroke({ color: PALETTE.muted, width: edgeWidth, join: 'round' });
-        this.starsDrawn.set(this.ids[i], { x: b.x, y: b.y - b.h, r });
+        this.starsDrawn.set(this.ids[i], { x: b.x, y: b.y - b.h, r: FOLLOW_STAR * onScreen });
       }
-      this.starGlow.children.forEach((c, k) => {
-        c.visible = k < halos;
-      });
+      for (const among of [this.starGlow, this.stars])
+        among.children.forEach((c, k) => {
+          c.visible = k < halos;
+        });
       // Each item put on hold itself has, centred on its card's top right corner, a disc in the orange of a hold with
       // two white bars, over everything, shrinking with the tree as the star does and never over the count tags. An
       // item may show both the star and the mark.
-      this.holds.clear();
       this.holdsDrawn.clear();
+      let marked = 0;
       for (const i of drawn) {
         if (!this.shownItems[i].held || !isWhole(i)) continue;
         const b = cardBox(i);
         const hr = Math.min(HOLD_MARK * onScreen, HOLD_ROOM * cardSize(i));
-        const [wide, apart, high] = [HOLD_BAR_WIDE * hr, HOLD_BAR_APART * hr, HOLD_BAR_HIGH * hr];
         const [x, y] = [b.x + b.w, b.y - b.h];
-        this.holds.circle(x, y, hr).fill(PALETTE.hold);
-        this.holds.rect(x - apart / 2 - wide, y - high / 2, wide, high).fill(PALETTE.holdBars);
-        this.holds.rect(x + apart / 2, y - high / 2, wide, high).fill(PALETTE.holdBars);
+        const mark = this.shapeAt(this.holds, marked, this.holdShape);
+        mark.position.set(x, y);
+        mark.scale.set(hr / HOLD_MARK);
+        marked += 1;
         this.holdsDrawn.set(this.ids[i], { x, y, r: hr });
       }
+      this.holds.children.forEach((c, k) => {
+        c.visible = k < marked;
+      });
+    }
+    if (redraw) {
       // The item under the pointer and the item selected are lit by the light along their edges, drawn at every frame
       // after the still parts; the selected one's as strong again at the height of its flash.
       this.chosenDrawn = picked >= 0 && isWhole(picked) ? { id: this.ids[picked], out: flare, alpha: 1 + flare } : null;
       // The tree fades into the page at the top and the bottom of the screen, drawn over it at the screen's own size.
-      this.edges.clear();
-      this.edges.rect(0, 0, screen.width, EDGE).fill(this.fades.top);
-      this.edges.rect(0, screen.height - EDGE, screen.width, EDGE).fill(this.fades.bottom);
-      this.drawMap(t);
-      for (const v of this.shown) if (!this.nowShown.has(v)) v.parent?.removeChild(v);
-      this.shown = this.nowShown;
-      this.stats.drawn = this.nowShown.size;
+      if (sized || anew) {
+        this.edges.clear();
+        this.edges.rect(0, 0, screen.width, EDGE).fill(this.fades.top);
+        this.edges.rect(0, screen.height - EDGE, screen.width, EDGE).fill(this.fades.bottom);
+      }
+      if (anew || this.turns.size > 0 || this.selected !== this.mapSelected) {
+        this.mapSelected = this.selected;
+        this.drawMapPieces(t);
+      }
+      if (anew || sized || shifted) this.drawMapFrame();
+    }
+    if (again) {
+      this.stats.redraws += 1;
+      // default: a reason of redraw not counted yet is 0.
+      for (const w of why) this.stats.redrawn[w] = (this.stats.redrawn[w] ?? 0) + 1;
     }
     // The light along the edges of the card under the pointer and of the card selected, the selected one's as strong
     // again at the height of its flash: it reaches in from both the card's ends along its top and bottom edges, the
@@ -4676,6 +4829,49 @@ export class SnapScene {
     return this.glows.flatMap((glow) => [glow.far, glow.near]);
   }
 
+  /// The block of cards that holds the one of rank `rank` in column `d`, made where there is none yet ([`blocks`]).
+  private blockAt(d: number, rank: number): Container {
+    const place = Math.floor(rank / BLOCK);
+    const key = `${d} ${place}`;
+    const had = this.blocks.get(key);
+    if (had !== undefined) return had;
+    const block = apart();
+    block.sortableChildren = true;
+    this.layer.addChild(block);
+    this.blocks.set(key, block);
+    return block;
+  }
+
+  /// Draws the star and the mark of a hold at the tree's full size, each round its own middle, where the theme they
+  /// were drawn in is no longer the page's.
+  private drawShapes() {
+    if (this.shapesThemed === this.themed) return;
+    this.shapesThemed = this.themed;
+    // Many of each stand together, laid into one draw ([`standing`]).
+    this.starShape.batchMode = this.holdShape.batchMode = 'batch';
+    this.starShape
+      .clear()
+      .poly(starPoints(0, 0, FOLLOW_STAR))
+      .fill(PALETTE.followStar)
+      .stroke({ color: PALETTE.muted, width: FOLLOW_EDGE, join: 'round' });
+    const [wide, apart, high] = [HOLD_BAR_WIDE * HOLD_MARK, HOLD_BAR_APART * HOLD_MARK, HOLD_BAR_HIGH * HOLD_MARK];
+    this.holdShape
+      .clear()
+      .circle(0, 0, HOLD_MARK)
+      .fill(PALETTE.hold)
+      .rect(-apart / 2 - wide, -high / 2, wide, high)
+      .fill(PALETTE.holdBars)
+      .rect(apart / 2, -high / 2, wide, high)
+      .fill(PALETTE.holdBars);
+  }
+
+  /// What shows `shape` in `among` by its place there, made where there is none yet.
+  private shapeAt(among: Container, k: number, shape: GraphicsContext): Container {
+    const had = among.children[k];
+    if (had !== undefined) return had;
+    return among.addChild(new Graphics(shape));
+  }
+
   /// The sprite of a star's glow by its place among those drawn, made where there is none yet. Its picture is of the glow
   /// at the tree's full size, white, as strong as it is at its strongest, and as finely drawn as two pixels to one.
   private haloAt(k: number): Sprite {
@@ -4697,31 +4893,15 @@ export class SnapScene {
     return sprite;
   }
 
-  /// The lights of the way into item `i`, made empty where there are none yet ([`WayLights`]).
-  private wayLights(i: number): WayLights {
-    const had = this.ways.parts.get(i);
+  /// The part of `ways` kept by `key`, made empty where there is none yet ([`Ways`]).
+  private partOf(ways: Ways, key: number): Strokes {
+    const had = ways.parts.get(key);
     if (had !== undefined) return had;
-    const strokes = (): Strokes => ({ line: new Graphics(), near: new Graphics(), far: new Graphics() });
-    const part: WayLights = { rest: strokes(), light: strokes(), lit: false };
-    for (const to of [part.rest, part.light]) {
-      this.ways.far.addChild(to.far);
-      this.ways.near.addChild(to.near);
-      this.ways.lines.addChild(to.line);
-    }
-    this.ways.parts.set(i, part);
+    const part: Strokes = { line: standing(), near: standing(), far: standing() };
+    ways.far.addChild(part.far);
+    ways.near.addChild(part.near);
+    ways.lines.addChild(part.line);
+    ways.parts.set(key, part);
     return part;
   }
-
-  /// The light at rest of the end or the dot kept by `key`, made empty where there is none yet ([`EndLights`]).
-  private endLights(key: number): EndLights {
-    const had = this.ends.parts.get(key);
-    if (had !== undefined) return had;
-    const part: EndLights = { rest: { line: new Graphics(), near: new Graphics(), far: new Graphics() } };
-    this.ends.far.addChild(part.rest.far);
-    this.ends.near.addChild(part.rest.near);
-    this.ends.lines.addChild(part.rest.line);
-    this.ends.parts.set(key, part);
-    return part;
-  }
-
 }
