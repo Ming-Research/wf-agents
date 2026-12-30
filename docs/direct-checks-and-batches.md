@@ -310,9 +310,12 @@ call. A retry of the same check keeps its call even across a restart. Here are t
 
 `base` is the commit of main the batch began on. Report a case in the `checks` suite for each workflow
 file. A pass needs exit zero, every named check passed and `wf.deferred` zero. A reported failure or a
-unit that did not build goes to the mender. If the command gives no verdict, the engine runs its workflows
-hosted. It saves that choice before dispatch. An unreachable machine shares the direct calls' minute of
-backoff. With no hosted runner the check waits and can try the machine again.
+unit that did not build goes to the mender, even if SSH lost the exit status after a complete report
+for this call and commit. A restart keeps the saved verdict and its source across machine settings changes.
+If the command gives no verdict, the engine saves the hosted choice before dispatch. An unreachable
+machine shares the direct calls' minute of backoff. With no runner configured the check can try the
+machine again. After dispatch it can do so only once GitHub confirms cancellation for every fallback
+workflow and no replacement awaits listing.
 
 After reservation the GitHub App publishes the check run on the exact tip. Its output text is compact
 JSON. All-hosted batches keep [version 1](installing.md). Version 2 keeps the same manifest and SHA-256
@@ -344,8 +347,9 @@ Before skipping a check verify the App, tip, manifest, digest and complete workf
 attempts as for version 1. Accept machine entries only for declared whole workflows on a trusted machine.
 On a missing, conflicting or unknown record, run the checks.
 
-After the engine confirms the push, even by reading history after a restart, it asks the same command
-for `main` with the same repository, installation, work, commit and call and a new attempt. The installed
+After confirming the push, the engine skips promotion if main has moved past the batch. It checks main
+again after taking the machine slot. If the tip still heads main, it asks the same command for `main`
+with the same repository, installation, work, commit and call and a new attempt. The installed
 command finds the whole-build directory from the work and invokes Whitefoot's `main <commit> <directory>`.
 Accept only that commit's completed build. Make replay safe. The engine allows one minute, reports a
 failure on the batch item and closes the batch either way. An all-hosted check has no build to promote.

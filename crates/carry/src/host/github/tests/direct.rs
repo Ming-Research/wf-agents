@@ -1229,7 +1229,11 @@ const WHOLE: &str = r#"<testsuites><properties>
 <testsuite name="checks"><testcase name="proof.yml"/></testsuite></testsuites>"#;
 
 fn batch_hub(mixed: bool) -> (Hub, Arc<Builder>) {
-    enabled(Hub::new().with(|config| {
+    batch_on(Hub::new(), mixed)
+}
+
+fn batch_on(hub: Hub, mixed: bool) -> (Hub, Arc<Builder>) {
+    enabled(hub.with(|config| {
         super::record::publishing(config);
         let full = &mut config.ci.as_mut().unwrap().full;
         if !mixed {
@@ -1244,6 +1248,10 @@ fn batch_hub(mixed: bool) -> (Hub, Arc<Builder>) {
 }
 
 async fn whole(hub: &Hub, head: &str, asking: Asking) -> (Verdict, Option<String>) {
+    try_whole(hub, head, asking).await.unwrap()
+}
+
+async fn try_whole(hub: &Hub, head: &str, asking: Asking) -> Result<(Verdict, Option<String>), Failed> {
     use crate::host::{LotEntry, Manifest};
     let place = hub.place();
     let b = branch(&place);
@@ -1262,10 +1270,9 @@ async fn whole(hub: &Hub, head: &str, asking: Asking) -> (Verdict, Option<String
             &Mutex::new(()),
             &mut Stop::never(),
         )
-        .await
-        .unwrap()
+        .await?
         .unwrap();
-    (verdict, record.into_inner())
+    Ok((verdict, record.into_inner()))
 }
 
 #[tokio::test]
@@ -1301,6 +1308,7 @@ async fn whole_publishes_both_sources_after_reservation_and_promotes_the_build()
         record["runs"][1],
         serde_json::json!({"workflow":"proof.yml","machine":"builder","call":input["call"]})
     );
+    hub.github().branch_at("main", &head);
     for status in [1, 0] {
         builder.reply(status, "");
         let result = hub.host.promote_batch(WORK, &head, &payload).await;
@@ -1317,13 +1325,7 @@ async fn whole_publishes_both_sources_after_reservation_and_promotes_the_build()
 async fn whole_mends_in_the_same_directory_and_keeps_a_failed_verdict() {
     let (hub, builder) = batch_hub(false);
     let head = hub.committed().await;
-    builder.reply(
-        1,
-        &WHOLE.replace(
-            "name=\"proof.yml\"/>",
-            "name=\"proof.yml\"><failure>bad proof</failure></testcase>",
-        ),
-    );
+    builder.reply(1, &bad_proof());
     let (verdict, record) = whole(&hub, &head, hub.round()).await;
     assert!(record.is_none());
     assert!(verdict.failed.unwrap().contains("bad proof"));
@@ -1424,13 +1426,134 @@ async fn whole_without_a_machine_uses_the_full_hosted_check() {
         ..(*hub.host.tuned()).clone()
     });
     let head = hub.committed().await;
+    hosted_proof(&hub, &head);
+    let ask = hub.round();
+    let (_, payload) = whole(&hub, &head, ask).await;
+    assert!(payload.is_some());
+    hub.host.take(Tuned {
+        direct: Some(machine(1)),
+        ..(*hub.host.tuned()).clone()
+    });
+    assert_eq!(whole(&hub, &head, ask).await.1, payload);
+    assert_eq!(hub.dispatched().len(), 1);
+    assert!(builder.calls.lock().unwrap().is_empty());
+}
+
+fn bad_proof() -> String {
+    WHOLE.replace(
+        "name=\"proof.yml\"/>",
+        "name=\"proof.yml\"><failure>bad proof</failure></testcase>",
+    )
+}
+
+fn hosted_proof(hub: &Hub, head: &str) {
     hub.github().of_workflow(
         "proof.yml",
-        &head,
+        head,
         vec![passed("lint"), passed("test")],
         Some(("test-results", junit_green())),
     );
-    assert!(whole(&hub, &head, hub.round()).await.1.is_some());
+}
+
+#[tokio::test]
+async fn whole_keeps_a_reported_failure_after_ssh_disconnects() {
+    let (hub, builder) = batch_hub(false);
+    let head = hub.committed().await;
+    hosted_proof(&hub, &head);
+    builder.reply(255, &bad_proof());
+    let (verdict, record) = whole(&hub, &head, hub.round()).await;
+    assert!(record.is_none());
+    assert!(verdict.failed.unwrap().contains("bad proof"));
+    assert!(hub.dispatched().is_empty());
+}
+
+#[tokio::test]
+async fn whole_replays_the_first_verdict_after_a_machine_change() {
+    for direct in [
+        None,
+        Some(Direct {
+            ssh: "other".into(),
+            ..machine(1)
+        }),
+    ] {
+        let (mut hub, builder) = batch_hub(true);
+        let head = hub.committed().await;
+        builder.reply(1, &bad_proof());
+        hub.github().of_workflow(
+            "ci.yml",
+            &head,
+            vec![passed("lint"), passed("test")],
+            Some(("test-results", junit_green())),
+        );
+        let ask = |n| Asking::Round(RunId(9), n);
+        // Stop after the machine saved its verdict, while the other workflow is still being read.
+        let (reading, _release) = hub.github().hold_next_jobs();
+        tokio::select! {
+            _ = whole(&hub, &head, ask(1)) => panic!("still reading ci.yml"),
+            () = async {
+                reading.await.unwrap();
+                builder.began.notified().await;
+                drop(hub.host.config.machines.writer(WORK).await);
+            } => {}
+        }
+        restart(&mut hub);
+        hub.host.take(Tuned {
+            direct,
+            ..(*hub.host.tuned()).clone()
+        });
+        hosted_proof(&hub, &head);
+        builder.reply(0, WHOLE);
+        let (verdict, record) = whole(&hub, &head, ask(2)).await;
+        assert!(verdict.failed.unwrap().contains("bad proof"));
+        assert!(record.is_none());
+        assert_eq!(builder.calls.lock().unwrap().len(), 1);
+        assert_eq!(hub.dispatched().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn whole_can_return_to_the_machine_after_confirmed_cancellation() {
+    let (hub, builder) = batch_on(super::queued::on_14900k(Hub::new()), false);
+    let head = hub.committed().await;
+    hub.github().queue_runs();
+    builder.unavailable.store(true, Ordering::Relaxed);
+    let ask = |n| Asking::Round(RunId(9), n);
+    let (held, ()) = tokio::join!(try_whole(&hub, &head, ask(1)), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    assert_eq!(
+        held.err().unwrap().hindrance.unwrap().obstacle,
+        decide::Obstacle::NoRunner
+    );
+    assert_eq!(cancelled(&hub), [1000]);
+    assert_eq!(builder.pushes.lock().unwrap().len(), 1);
+    advance(61).await;
+    builder.unavailable.store(false, Ordering::Relaxed);
+    builder.reply(0, WHOLE);
+    assert!(whole(&hub, &head, ask(2)).await.1.is_some());
     assert_eq!(hub.dispatched().len(), 1);
-    assert!(builder.calls.lock().unwrap().is_empty());
+    assert_eq!(builder.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn whole_skips_promotion_if_main_moves_while_waiting_for_the_slot() {
+    let (hub, builder) = batch_hub(false);
+    let head = hub.committed().await;
+    builder.reply(0, WHOLE);
+    let payload = whole(&hub, &head, hub.round()).await.1.unwrap();
+    hub.github().branch_at("main", &head);
+    let held = hub.host.config.machines.whole("ssh/builder").await;
+    let promote = hub.host.promote_batch(WORK, &head, &payload);
+    tokio::pin!(promote);
+    assert!(
+        promote
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    hub.github()
+        .branch_at("main", &commit(&hub.place().dir, "later", "by hand"));
+    builder.reply(0, "");
+    drop(held);
+    promote.await.unwrap();
+    assert_eq!(builder.calls.lock().unwrap().len(), 1);
 }

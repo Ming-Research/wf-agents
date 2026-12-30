@@ -495,7 +495,9 @@ impl<H: Host> Inner<H> {
                 let text = mq::text(work, &publication)?;
                 host.promote_batch(round.work, &p.tip, &text).await
             };
-            if let Err(why) = promote.await {
+            if main == p.tip
+                && let Err(why) = promote.await
+            {
                 teller.work_observation(format!("Could not promote the batch build for {}", round.work), why);
             }
             close(round, &batch, &p, &main)

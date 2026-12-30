@@ -3434,7 +3434,7 @@ async fn landing_attempt(
 ) -> (Result<Done, Failed>, Vec<driver::mq::Landing>) {
     use driver::mq::Landing;
     let acts = Acts::new(
-        host,
+        host.clone(),
         repo.project.clone(),
         repo.data.clone(),
         TAG.to_string(),
@@ -3481,10 +3481,26 @@ async fn landing_attempt(
                 kept.send(true).unwrap();
             }
         }
-        assert_eq!(reported, actions.contains(&Landing::Landed));
+        assert_eq!(reported, host.asked().iter().any(|a| matches!(a, Asked::Promoted(_))));
         actions
     };
     tokio::join!(run, respond)
+}
+
+#[tokio::test]
+async fn batch_closes_and_reports_a_failed_promotion_at_the_tip() {
+    use driver::mq::{self, Landing};
+    let (repo, mut round, tip) = three_works().await;
+    batch_cell(&mut round, "land");
+    write_outside(Arc::make_mut(&mut round.kept), "publication", "hosted runs");
+    let p = mq::parts(&round.flow, &round.kept).unwrap().unwrap();
+    let mut fake = Fake::new(&run(&repo.project.repo, &["rev-parse", "main"]));
+    fake.batch_heads = p.steps.iter().map(|s| (s.member.work, s.member.head.clone())).collect();
+    let host = Arc::new(fake);
+    let (result, actions) = landing_attempt(&repo, host.clone(), &mut round).await;
+    assert_eq!(actions, [Landing::Reserve, Landing::Landed]);
+    assert!(matches!(result.unwrap(), Done::HandsIn(_)));
+    assert!(host.asked().contains(&Asked::Promoted(tip)));
 }
 
 #[tokio::test]
@@ -3529,9 +3545,8 @@ async fn batch_restarts_after_a_lost_push_reply_and_main_advances() {
     assert_eq!(
         requests,
         [
-            Asked::Published(tip.clone(), "hosted runs".into()),
+            Asked::Published(tip, "hosted runs".into()),
             Asked::Land(p.steps.into_iter().map(|s| s.commit).collect()),
-            Asked::Promoted(tip)
         ]
     );
 }

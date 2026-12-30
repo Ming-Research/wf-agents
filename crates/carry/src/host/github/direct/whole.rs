@@ -8,8 +8,17 @@ use serde::{Deserialize, Serialize};
 pub(super) struct Saved {
     call: String,
     commit: String,
-    target: String,
+    target: Option<String>,
     outcome: Outcome,
+}
+
+impl Saved {
+    fn destination<'a>(&self, record: &'a Record) -> Result<&'a Target, String> {
+        self.target
+            .as_ref()
+            .and_then(|key| record.targets.get(key))
+            .ok_or_else(|| "Missing build destination".into())
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,16 +74,17 @@ impl<A: Api> GitHub<A> {
         base: &str,
         stop: &Stop,
     ) -> Result<Option<(Judgment, Option<Proof>)>, Failed> {
-        let tuned = self.tuned();
         let ci = request.given.ci.as_ref();
-        let Some((whole, machine)) = ci.and_then(|c| c.full.whole.as_ref()).zip(tuned.direct.as_ref()) else {
-            return Ok(self
+        let all_hosted = async {
+            Ok(self
                 .judge_part(request, base, &Part::Whole, stop)
                 .await?
-                .map(|j| (j, None)));
+                .map(|j| (j, None)))
+        };
+        let Some(whole) = ci.and_then(|c| c.full.whole.as_ref()) else {
+            return all_hosted.await;
         };
         let names = &whole.workflows;
-        let limit = flow::agents::span(&whole.too_long)?;
         let key = format!(
             "whole/{}/{}/{base}/{}/{names:?}",
             request.work.0,
@@ -84,8 +94,40 @@ impl<A: Api> GitHub<A> {
         let call = uuid::Uuid::new_v5(&self.config.installation, key.as_bytes())
             .simple()
             .to_string();
+        let writer = tokio::select! {
+            () = stop.told() => return Ok(None),
+            guard = self.config.machines.writer(request.work) => guard,
+        };
+        let dir = self.direct_dir(request.work);
+        let mut record = Record::read(&dir)?;
+        let saved = record.whole.take().filter(|s| s.call == call);
+        // A retry belongs to the original destination, even if the settings changed.
+        let machine = match &saved {
+            Some(s) if !matches!(s.outcome, Outcome::Hosted(_)) => Some(s.destination(&record)?.machine.clone()),
+            _ => self.tuned().direct.clone(),
+        };
+        let Some(machine) = machine else {
+            if saved.is_none() && self.full_role(ci)?.is_ok() {
+                record.whole = Some(Saved {
+                    call,
+                    commit: request.commit.into(),
+                    target: None,
+                    outcome: Outcome::Hosted(String::new()),
+                });
+                record.save(&dir)?;
+            }
+            drop(writer);
+            return all_hosted.await;
+        };
         let local: Pending<'_, _> = Box::pin(async {
-            let result = self.build_whole(request, base, stop, machine, &call, limit).await?;
+            let result = match saved.map(|s| s.outcome) {
+                Some(Outcome::Hosted(note)) if !self.fallback_cancelled(request, names, stop).await? => {
+                    Outcome::Hosted(note)
+                }
+                Some(outcome @ (Outcome::Passed | Outcome::Failed(_))) => outcome,
+                _ => self.build_whole(request, base, stop, &machine, &call, record).await?,
+            };
+            drop(writer);
             let fallback = if matches!(result, Outcome::Hosted(_)) {
                 self.hosted_subset(request, base, stop, names, true).await?
             } else {
@@ -141,30 +183,23 @@ impl<A: Api> GitHub<A> {
         stop: &Stop,
         machine: &Direct,
         call: &str,
-        limit: Duration,
+        mut record: Record,
     ) -> Result<Outcome, Failed> {
         let ci = request.given.ci.as_ref().expect("whole workflows");
-        let names = &ci.full.whole.as_ref().expect("whole workflows").workflows;
+        let whole = ci.full.whole.as_ref().expect("whole workflows");
+        let limit = flow::agents::span(&whole.too_long)?;
+        let names = &whole.workflows;
         let command = ci.fast.direct.as_deref().ok_or("Missing direct command")?;
         let machines = &self.config.machines;
         let created = machines.now()?.0;
         let waiting = Instant::now();
-        let _writer = machines.writer(request.work).await;
         let dir = self.direct_dir(request.work);
-        let mut record = Record::read(&dir)?;
         let mut input = self.work_input(request.work);
         let target = format!("{}:{}", machine.ssh, input["repository"].as_str().expect("repository"));
-        if let Some(saved) = &record.whole
-            && saved.call == call
-            && (saved.target == target || matches!(saved.outcome, Outcome::Hosted(_)))
-            && !matches!(saved.outcome, Outcome::Pending)
-        {
-            return Ok(saved.outcome.clone());
-        }
         record.whole = Some(Saved {
             call: call.into(),
             commit: request.commit.into(),
-            target,
+            target: Some(target),
             outcome: Outcome::Pending,
         });
         let save = |record: &mut Record, outcome: Outcome| -> Result<Outcome, Failed> {
@@ -214,11 +249,11 @@ impl<A: Api> GitHub<A> {
                 limit,
             )
             .await;
-        if matches!(reply.status, None | Some(255)) {
+        let results = results::direct(reply.stdout, call, request.commit);
+        if matches!(reply.status, None | Some(255)) && results.is_err() {
             return save(&mut record, away());
         }
         machines.answered(&label, true);
-        let results = results::direct(reply.stdout, call, request.commit);
         let failed = results.as_ref().is_ok_and(|run| {
             !run.unbuilt.is_empty() || run.cases.iter().any(|c| c.outcome == results::Outcome::Failed)
         });
@@ -291,8 +326,12 @@ impl<A: Api> GitHub<A> {
                         .is_some_and(|runs| runs.iter().any(|r| r["call"] == s.call))
             })
             .ok_or("Missing passing machine build")?;
-        let target = record.targets.get(&saved.target).ok_or("Missing build destination")?;
+        let target = saved.destination(&record)?;
         let _slot = machines.whole(&format!("ssh/{}", target.machine.ssh)).await;
+        // Main may have moved since the push was confirmed, while we waited for the machine.
+        if self.api.branch_head(&self.project.main).await.map_err(|e| e.why)? != tip {
+            return Ok(());
+        }
         let limit = Duration::from_secs(60);
         let input = json!({"repository":target.repository,"installation":self.config.installation.to_string(),"work":work.0,"commit":tip,"call":saved.call});
         let reply = self
