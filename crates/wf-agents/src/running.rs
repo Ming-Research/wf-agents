@@ -350,7 +350,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             flows,
             carriers,
             Arc::new(SystemClock),
-            launch,
+            launch.with_declarations(&readings),
             Some(web::pages()),
         ) {
             Ok(opened) => opened,
@@ -3090,7 +3090,7 @@ mod tests {
             ("turn_minutes = 30", "turn_minutes = 31"),
             ("work_budget_usd = 5.0", "work_budget_usd = 6.0"),
             ("language = \"Chinese\"", "language = \"English\""),
-            ("slots = 2", "slots = 3"),
+            ("\nslots = 2", "\nslots = 3"),
         ];
         let mut text = base.clone();
         for (from, to) in changes {

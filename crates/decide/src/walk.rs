@@ -2184,6 +2184,7 @@ impl<'a> Walk<'a> {
     fn readers<'b>(&'b self, cell: &'b CellId, block: &BlockId) -> &'b [CellId] {
         match self.flow.receivers(block) {
             Some(cells) => cells,
+            None if self.flow.reach.contains(cell) => &self.flow.reach,
             None => std::slice::from_ref(cell),
         }
     }

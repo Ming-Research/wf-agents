@@ -542,6 +542,7 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -569,6 +570,7 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",
@@ -645,6 +647,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -672,6 +675,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",
@@ -696,7 +700,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
         let name = format!("{}_handed_in", cell.to_lowercase());
         (name, Some(cell.to_string()), Some("no".to_string()), false)
     };
-    assert_eq!(made, [made_for("D2"), made_for("R2")]);
+    assert_eq!(made, [made_for("D2"), made_for("R2"), made_for("T1")]);
 }
 
 #[test]
@@ -707,6 +711,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -734,6 +739,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",

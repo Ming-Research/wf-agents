@@ -197,6 +197,7 @@ fn ci() -> flow::agents::Ci {
     use flow::agents::{Ci, CiFast, CiFull};
     Ci {
         fast: CiFast {
+            reach: None,
             direct: None,
             workflow: "fast.yml".to_string(),
             runners: vec!["github".to_string()],

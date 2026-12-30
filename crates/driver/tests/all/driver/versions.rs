@@ -1291,3 +1291,77 @@ fn a_work_kept_before_the_versions_that_was_ended_as_merged_outside_the_engine_r
     assert_eq!(moves.len(), 1, "a start moved the work again");
     assert_eq!(moves[0].version, None);
 }
+
+#[test]
+fn an_upgrade_at_the_first_review_installs_reach_before_the_first_walk() {
+    let old = staged(
+        "[]",
+        &["main"],
+        &["text", "reviewed"],
+        &[("I1", WRITE), ("T1", REVIEW), ("M1", MERGE)],
+    );
+    let mut h = H::with(vec![old]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    let now = h.now();
+    h.dm().ask_to_stop(now, false, store::OnRestart::GoOn).unwrap();
+    h.hands_in(work, &[("text", None)]);
+    h.driver = None;
+
+    let mut available = has();
+    available.sources.insert("reach_declaration".into());
+    available.acts.insert("reach".into());
+    let source = flow::Source {
+        flow:
+            "name = 'staged'\norder = ['I1','I4','T1','M1']\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n"
+                .into(),
+        files: beside_with(&[
+            START_BLOCK,
+            RUNNING_BLOCK,
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = 'owner'"),
+            ("blocks/text.toml", "shown = true"),
+            ("blocks/reviewed.toml", "shown = true"),
+            ("blocks/merged.toml", "shown = true"),
+            ("blocks/failure.toml", "shown = true"),
+            ("blocks/rule.toml", "from = 'reach_declaration'"),
+            (
+                "tests/declared.toml",
+                "says = 'Reach is declared'\nkind = 'all_content'\nreads = ['rule']",
+            ),
+            (&flow::act_file("reach"), ""),
+        ]),
+        cells: test_support::texts(&[
+            ("I1", WRITE),
+            (
+                "I4",
+                "title = 'Reach'\nkind = 'engine'\nact = 'reach'\nwhen = { test = 'declared' }\nwatches = ['text','rule']\noutputs = ['failure']",
+            ),
+            ("T1", REVIEW),
+            ("M1", MERGE),
+        ]),
+    };
+    let upgraded = flow::compile(&source, &available).unwrap();
+    let read = store::DeclarationReading {
+        project: PROJECT.into(),
+        commit: "aaaaaaa".into(),
+        start: true,
+        unusable: None,
+        text: Some(format!(
+            "{}\n[ci.fast]\nworkflow = 'fast.yml'\nrunners = ['github']\ntoo_long = '5m'\n\
+        [ci.fast.reach]\nchecks = ['all']\ntoo_long = '30m'\n\
+        [ci.full]\nworkflows = ['ci.yml']\nrunners = ['github']\ntoo_long = '2h'",
+            include_str!("../../../../flow/tests/declaration/wf-agents.toml")
+        )),
+    };
+    let launch = driver::Launch::new("test", &["claude", "codex"]).with_declarations(&[read]);
+    let (_, todos) = Driver::open(
+        Box::new(h.db.open()),
+        with_homes(vec![upgraded]),
+        h.slots.clone(),
+        None,
+        Time(h.clock),
+        launch,
+    )
+    .unwrap();
+    assert_eq!(rounds(&todos), [(work, "I4".into(), 1)]);
+}

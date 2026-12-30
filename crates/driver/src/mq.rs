@@ -673,7 +673,7 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
             value: None,
         });
     }
-    let Some(write) = came.writes.iter().find(|w| &w.block == mend) else {
+    let Some(write) = came.writes.iter_mut().find(|w| &w.block == mend) else {
         let maker = work
             .records
             .started_of(run)
@@ -691,6 +691,8 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
         }
         return;
     };
+    // An action always calls for a new assembly, even if the explanation has not changed.
+    write.matters = true;
     // default: an empty answer has no valid action.
     let first = write.content.lines().next().unwrap_or("").trim();
     let fixed = first.starts_with("fixed ");
@@ -713,6 +715,10 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
         came.found.push(bad(
             "Begin the mend with fixed, leave and the work numbers, or give_up.",
         ));
+    }
+    // Unreadable has no block. A rejected action must not survive into a corrected answer.
+    if !came.found.is_empty() {
+        came.writes.retain(|w| &w.block != mend);
     }
 }
 

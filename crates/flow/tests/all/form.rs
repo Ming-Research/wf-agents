@@ -185,6 +185,7 @@ fn engineer() -> Compiled {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -212,6 +213,7 @@ fn engineer() -> Compiled {
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",

@@ -209,7 +209,7 @@ impl<A: Api> GitHub<A> {
             .ssh
             .command(
                 &machine.ssh,
-                &remote(command, "whole", limit),
+                &remote(command, Kind::Whole.word(), limit),
                 format!("{input}\n").as_bytes(),
                 limit,
             )
@@ -231,6 +231,7 @@ impl<A: Api> GitHub<A> {
                 })
         });
         let finished = Finished {
+            kind: Kind::Whole,
             machine: label,
             created,
             queued,
@@ -250,8 +251,6 @@ impl<A: Api> GitHub<A> {
             limit.as_secs(),
             finished,
         )?;
-        reading.source = work::Source::Full;
-        reading.jobs[0].name = "whole".into();
         let result = if failed {
             Outcome::Failed(report)
         } else if complete && reading.jobs[0].passed == Some(true) {

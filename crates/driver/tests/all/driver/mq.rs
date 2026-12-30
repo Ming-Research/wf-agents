@@ -83,13 +83,17 @@ fn engineer() -> Compiled {
 }
 
 pub(super) fn enable(h: &mut H) {
+    set_batches(h, true);
+}
+
+fn set_batches(h: &mut H, enabled: bool) {
     let read = DeclarationReading {
         project: PROJECT.into(),
         commit: "aaaaaaa".into(),
         unusable: None,
         start: true,
         text: Some(format!(
-            "{}\n[pull_request]\nmerge_method='merge'\ndelete_branch=true\nbatches=true\n",
+            "{}\n[pull_request]\nmerge_method='merge'\ndelete_branch=true\nbatches={enabled}\n",
             include_str!("../../../../flow/tests/declaration/wf-agents.toml")
         )),
     };
@@ -589,6 +593,24 @@ fn restart_in_each_cell_keeps_the_batch_and_its_place() {
 }
 
 #[test]
+fn after_draining_and_retiring_the_batch_item_a_restart_allows_lots_again() {
+    let (mut h, root, _) = landing_trial();
+    assert!(record(&mut h, root, mq::Landing::Reserve));
+    assert!(record(&mut h, root, mq::Landing::Landed));
+    close_batch(&mut h, root);
+    assert!(queue(&h, root).is_empty());
+    set_batches(&mut h, false);
+    let item = h.d().work(root).unwrap().item.number;
+    let (_, todos) = h.changes(vec![(item, driver::Asked::Cancel)]).unwrap();
+    h.released(todos);
+    restart(&mut h);
+    set_batches(&mut h, false);
+    let (_, next) = h.add(new_item("next", &[], "offer"));
+    assert_eq!(begun(&h.let_on(next)), [(next, "check")]);
+    assert_eq!(begun(&h.hands_in(next, &[("pass", Some("yes"))])), [(next, "merge")]);
+}
+
+#[test]
 fn restart_keeps_reservations_and_settles_each_member_once() {
     let (mut h, root, members) = landing_trial();
     for n in 0..2 {
@@ -1010,4 +1032,53 @@ fn left_out_already(dispute: bool) {
     );
     at(&h, root, "B3");
     mend(&mut h, root, &format!("leave {other}\nCannot combine."));
+}
+
+fn answering_a_point() -> (H, WorkNumber, Member) {
+    let (mut h, root, m) = waiting();
+    gathered(&mut h, root, &m, "no");
+    mend(&mut h, root, "fixed first\nResolved.");
+    gathered(&mut h, root, &m, "complete");
+    h.hands_in(root, &[("whole", Some("review"))]);
+    h.hands_in(root, &[("mend_ok", Some("no")), ("mend_talk", None)]);
+    at(&h, root, "B3");
+    (h, root, m)
+}
+
+#[test]
+fn a_new_mend_always_runs_gather_even_when_marked_unchanged() {
+    let (mut h, root, m) = answering_a_point();
+    h.returns(
+        root,
+        Came::hands_in(vec![
+            work::Handed {
+                content: "fixed second\nCorrected.".into(),
+                matters: false,
+                ..handed("mend", None)
+            },
+            handed("mend_talk", None),
+        ]),
+    );
+    at(&h, root, "B1");
+    gathered(&mut h, root, &m, "complete");
+    at(&h, root, "B2");
+}
+
+#[test]
+fn dialogue_after_a_rejected_omission_keeps_no_instruction_for_gather() {
+    let (mut h, root, _) = answering_a_point();
+    h.returns(
+        root,
+        Came::hands_in(vec![work::Handed {
+            content: "leave W999\nWrong work.".into(),
+            ..handed("mend", None)
+        }]),
+    );
+    at(&h, root, "B3");
+    h.hands_in(root, &[("mend_talk", None)]);
+    at(&h, root, "B4");
+    assert_eq!(
+        mq::text(h.d().work(root).unwrap().work, &"mend".into()).unwrap(),
+        "fixed first\nResolved."
+    );
 }

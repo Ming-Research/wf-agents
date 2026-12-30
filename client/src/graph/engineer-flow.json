@@ -1375,6 +1375,7 @@
             "E1"
           ],
           "conditions": [
+            "T6",
             "M1",
             "M2",
             "E1",
@@ -1831,9 +1832,11 @@
           "cells": [
             "I2",
             "I3",
+            "I4",
             "T1",
             "T2",
             "T3",
+            "T6",
             "M1",
             "M2",
             "E1",
@@ -1841,7 +1844,9 @@
           ],
           "conditions": [],
           "shown": false,
-          "tests": []
+          "tests": [
+            "reach_declared"
+          ]
         },
         "values": null,
         "what": "The work's head: the head of its branch, leaving out the merges on top of it that bring in only main's code. Each version comes with the command that shows its whole change from the main it holds; between two versions, there is also a command that shows what the work itself changed, or, if the two cannot be compared that way, the whole change against main.",
@@ -3932,6 +3937,53 @@
       },
       {
         "default": null,
+        "name": "reach_declaration",
+        "readBy": {
+          "cells": [
+            "I4",
+            "T6",
+            "E1"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": [
+            "reach_declared"
+          ]
+        },
+        "values": null,
+        "what": "The project's reach check on main. Empty where the project has none.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [],
+          "outside": "reach_declaration",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "reach_failed",
+        "readBy": {
+          "cells": [
+            "I1"
+          ],
+          "conditions": [],
+          "shown": true,
+          "tests": []
+        },
+        "values": null,
+        "what": "What the reach check found on the work's branch.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "I4",
+            "T6"
+          ],
+          "outside": null,
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "review",
         "readBy": {
           "cells": [
@@ -3964,6 +4016,7 @@
             "E1"
           ],
           "conditions": [
+            "T6",
             "M1",
             "M2",
             "E1",
@@ -4085,6 +4138,40 @@
         }
       },
       {
+        "default": "no",
+        "name": "t1_handed_in",
+        "readBy": {
+          "cells": [],
+          "conditions": [
+            "I4",
+            "T6"
+          ],
+          "shown": false,
+          "tests": []
+        },
+        "values": [
+          "no",
+          "yes"
+        ],
+        "what": "Whether the cell has handed its work in: yes once a run of it that dealt with something has finished.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "The cell has handed its work in."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "handed_in",
+          "people": false
+        }
+      },
+      {
         "default": null,
         "name": "test_ok",
         "readBy": {
@@ -4094,6 +4181,7 @@
             "E1"
           ],
           "conditions": [
+            "T6",
             "M1",
             "M2",
             "E1",
@@ -4774,6 +4862,8 @@
           ],
           "conditions": [
             "I3",
+            "I4",
+            "T6",
             "M1",
             "M2",
             "E1",
@@ -6726,6 +6816,11 @@
             "list": "watches"
           },
           {
+            "block": "reach_failed",
+            "kind": "latest",
+            "list": "watches"
+          },
+          {
             "block": "mergeable_found",
             "kind": "latest",
             "list": "watches"
@@ -6843,7 +6938,7 @@
         "requires": [],
         "takesMain": true,
         "takesTurn": false,
-        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option taken, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.\n\nIf the plan holds but the work turns out far more than it expects, commit what is done and ask the owner how to go on,\nin a question named `split` that waits: say what makes it more, how much is done and left, and which parts do not need\neach other.\n\nSend `run_tests` for a finished batch of changes, not after each small one.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` together.\nOnly for lots, wait for `run_tests` to pass on the last commit. Hand in `title` with your first `code` and whenever what the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nTake in main if you need a change it has or must resolve a conflict. Unless `merge_mode` says batches, also merge main before the last tests of your first submission. Fix a point the check's judge insists on, or have the owner rule on it. For an ordinary\nsubmission, if what the item asks needs no change, ask the owner.\n",
+        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option taken, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.\n\nIf the plan holds but the work turns out far more than it expects, commit what is done and ask the owner how to go on,\nin a question named `split` that waits: say what makes it more, how much is done and left, and which parts do not need\neach other.\n\nSend `run_tests` for a finished batch of changes, not after each small one.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` together.\nOnly for lots, wait for `run_tests` to pass on the last commit. With a reach check, a direct build that\nstopped at its limit without an error also suffices. Hand in `title` with your first `code` and whenever\nwhat the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nTake in main if you need a change it has or must resolve a conflict. Unless `merge_mode` says batches, also merge main before the last tests of your first submission. Fix a point the check's judge insists on, or have the owner rule on it. For an ordinary\nsubmission, if what the item asks needs no change, ask the owner.\n",
         "taskFile": null,
         "title": "Implement",
         "tools": [
@@ -6912,6 +7007,13 @@
             ],
             "do": "Address the reason in `batch_return`.",
             "name": "batch_return"
+          },
+          {
+            "blocks": [
+              "reach_failed"
+            ],
+            "do": "Fix what failed and commit.",
+            "name": "reach_failed"
           },
           {
             "blocks": [
@@ -7077,6 +7179,89 @@
             "block": "work_result",
             "on": "block",
             "value": "no_change"
+          }
+        ]
+      },
+      {
+        "act": "reach",
+        "given": [],
+        "id": "I4",
+        "kind": "engine",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": null,
+        "mustWrite": [],
+        "outputs": [
+          "reach_failed"
+        ],
+        "reads": [],
+        "requires": [
+          {
+            "on": "test",
+            "test": {
+              "file": "tests/handed_in.toml",
+              "is": null,
+              "kind": "allContent",
+              "name": "handed_in",
+              "reads": [
+                "code",
+                "title",
+                "evidence"
+              ],
+              "words": "The change has its code, its title and its evidence"
+            }
+          }
+        ],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": null,
+        "taskFile": null,
+        "title": "Check what the change reaches",
+        "tools": [],
+        "watches": [
+          {
+            "blocks": [
+              "head"
+            ],
+            "do": null,
+            "name": "head"
+          },
+          {
+            "blocks": [
+              "reach_declaration"
+            ],
+            "do": null,
+            "name": "reach_declaration"
+          }
+        ],
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "merge"
+          },
+          {
+            "block": "t1_handed_in",
+            "on": "block",
+            "value": "no"
+          },
+          {
+            "on": "test",
+            "test": {
+              "file": "tests/reach_declared.toml",
+              "is": null,
+              "kind": "allContent",
+              "name": "reach_declared",
+              "reads": [
+                "head",
+                "reach_declaration"
+              ],
+              "words": "The work has a head and its project asks for a reach check"
+            }
           }
         ]
       },
@@ -8171,6 +8356,107 @@
         "when": []
       },
       {
+        "act": "reach",
+        "given": [],
+        "id": "T6",
+        "kind": "engine",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": null,
+        "mustWrite": [],
+        "outputs": [
+          "reach_failed"
+        ],
+        "reads": [],
+        "requires": [
+          {
+            "on": "test",
+            "test": {
+              "file": "tests/settled.toml",
+              "is": "no",
+              "kind": "noneStanding",
+              "name": "settled",
+              "reads": [
+                "plan_ok",
+                "tree_ok",
+                "review_ok",
+                "test_ok",
+                "design_ok",
+                "testing_ok"
+              ],
+              "words": "No cell that judged the work says it is not settled"
+            }
+          },
+          {
+            "block": "review_ok",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "block": "test_ok",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "block": "design_ok",
+            "on": "block",
+            "value": "yes"
+          }
+        ],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": null,
+        "taskFile": null,
+        "title": "Check what the change reaches",
+        "tools": [],
+        "watches": [
+          {
+            "blocks": [
+              "head"
+            ],
+            "do": null,
+            "name": "head"
+          },
+          {
+            "blocks": [
+              "reach_declaration"
+            ],
+            "do": null,
+            "name": "reach_declaration"
+          }
+        ],
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "merge"
+          },
+          {
+            "block": "t1_handed_in",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "on": "test",
+            "test": {
+              "file": "tests/reach_declared.toml",
+              "is": null,
+              "kind": "allContent",
+              "name": "reach_declared",
+              "reads": [
+                "head",
+                "reach_declaration"
+              ],
+              "words": "The work has a head and its project asks for a reach check"
+            }
+          }
+        ]
+      },
+      {
         "act": "check_completion",
         "given": [],
         "id": "M1",
@@ -8622,6 +8908,13 @@
             ],
             "do": null,
             "name": "head"
+          },
+          {
+            "blocks": [
+              "reach_declaration"
+            ],
+            "do": null,
+            "name": "reach_declaration"
           },
           {
             "blocks": [
@@ -9195,6 +9488,17 @@
           "evidence"
         ],
         "words": "The change has its code, its title and its evidence"
+      },
+      {
+        "file": "tests/reach_declared.toml",
+        "is": null,
+        "kind": "allContent",
+        "name": "reach_declared",
+        "reads": [
+          "head",
+          "reach_declaration"
+        ],
+        "words": "The work has a head and its project asks for a reach check"
       },
       {
         "file": "tests/settled.toml",

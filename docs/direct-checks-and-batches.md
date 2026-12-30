@@ -1,8 +1,7 @@
 # Direct checks and batches
 
 How an agent's small checks are answered in seconds by a machine the engine reaches over ssh, and how finished works
-are merged many at a time by an item that mends what they break together. Direct checks and batches are in place.
-The reach check is a separate change.
+are merged many at a time by an item that mends what they break together. The engine runs direct, reach and whole checks.
 
 ## Why
 
@@ -19,7 +18,7 @@ So the time goes into waiting, and into merging again after other works merged f
 | Check | When | What it runs | What it finds | Who mends |
 |---|---|---|---|---|
 | Direct | while writing, as the engineer asks | the files changed and the tests named | faults where the work is being written | the engineer |
-| Reach | the engine, before the first review and before entering `mq` | all that the change reaches | what the work broke elsewhere | the engineer |
+| Reach | the engine, before the first review and again if needed before lots or `mq` | all that the change reaches | what the work broke elsewhere | the engineer |
 | Whole | the engine, on a batch | every check a merge needs | what the works break together | the batch's mender |
 
 ## Part 1. Direct checks and the reach check
@@ -46,14 +45,13 @@ It clears the work's saved calls even if the machine was down and every call wen
    use it. Its processors are one pool, so its limits are one too.
 2. The project's declaration names the command that answers a request. The command is main's; what it builds is the
    commit's, as with the hosted workflow.
-3. Three kinds of request share the machine by weight, not by fixed threads: direct 100, reach 20, whole 10
-   (`CPUWeight` of the scope each runs in). An idle machine gives all it has to whichever runs; a busy one serves direct
-   requests first. At most 12 direct, 2 reach and 1 whole run at once; each has a limit of memory. The numbers are
-   chosen, not measured, and are settings of the installation.
-4. A request runs in a sandbox (`bwrap`): no network, no home directory, the toolchain and main's build read-only, and
+3. The engine counts `run`, `reach` and `whole` separately per ssh alias. The installation sets `slots` for
+   direct calls and `reach_slots` for reach (two by default). One whole check may run at a time. For Whitefoot
+   the proposed limits are 12, 2 and 1. The installed command sets memory limits and processor weights
+   (for example, `CPUWeight` of 100, 20 and 10).
+4. The installed command must give a request a sandbox (`bwrap`) with no network, no home directory, the toolchain and main's build read-only, and
    its own work's directory. Proofs and tests are programs an agent wrote (principle agent-writing-is-data), and one
-   that could write another work's directory, main's build or a batch's could turn a red check green. The batch and
-   main's build are written only by requests of kind whole.
+   that could write another work's directory, main's build or a batch's could turn a red check green. Only `whole` may write the batch build. Only `main` may promote it.
 
 ### A request
 
@@ -82,19 +80,33 @@ It clears the work's saved calls even if the machine was down and every call wen
    One is about 8 GB as counted, of which only what the work changes takes new room.
 2. A build sees its directory at the same path whichever work it is; the caches of rustc are void at another path
    (`docs/fast-checks.md`, principle 2). The sandbox gives it that path.
-3. Main's build is the build of the last batch that landed, put in its place by one rename. Nothing builds main again.
+3. The installed command can promote the last passing build of a landed batch by one rename.
 4. A build is taken as main's only from the batch's own directory, which no program of a work can write while it is
-   judged. Every night main is built from nothing all the same, to find a fault of the caches themselves.
+   judged. The project can still build main from scratch at night to check the caches.
 
 ### The reach check
 
-1. It is a cell of the engineer's flow between writing and the reviews. It runs before the first review, and again
-   before the work enters `mq` where the change moved since. Between two rounds of a review only direct checks run.
-2. A failure goes to the engineer with every error at once. No agent can ask for the check. An engineer hands the change
-   in once the direct checks of it passed, or stopped at their limit with no error: the reach check then builds the rest.
+1. The same check runs before the first review and, if the head or declaration changed, after the reviews.
+   Between two rounds of a review only direct checks run.
+2. A failure goes to the engineer with every error at once. No agent can ask for the check. On lots the
+   engineer waits for a pass on the last commit, or, with reach enabled, a direct build that stopped at
+   its limit without an error. On batches the engineer hands in the change and evidence without that wait.
 3. It took 108 seconds at the median, and up to 20 minutes where a low definition changed, with other builds beside it.
 4. Where both its places on the machine are taken, it goes to the hosted workflow at once. Hosted machines are many and
    slower, and a slow reach check holds back one work alone.
+
+The [contract](fast-checks.md#the-reach-check) gives the declaration and the command. I4 runs before the first
+code review. T6 is the second place, after the reviews and before either E1 or the lot steps. They share the versions
+of `head` and `reach_declaration` dealt with by a finished run. The walk can tell from the records alone whether
+it needs another run. The declaration is the fast table from main, including the hosted jobs and timeout. A change
+to another table does not cost a run. A failure writes `reach_failed` for I1, which must commit a fix to run the
+check again. Since main moves only after the whole check passes, the engine treats a failure as the work's
+until shown otherwise, and three consecutive returns from the same cell bring a mistaken verdict to the owner.
+When the check gives no verdict, the engine tries once more on the same head on GitHub. If that too gives
+no verdict, it holds the work for the owner with both reasons.
+A project without `ci.fast.reach` and a submission without a change skip both places.
+
+The engine also sends a reach check hosted when a direct request is waiting.
 
 ### When the machine is away
 
@@ -117,15 +129,16 @@ lines in one crate, was built again after a change of one function in 13.4 to 14
 ### How this version runs
 
 The project sets `batches = true` in `[pull_request]` and the owner adds a root on `batch`. Both are needed.
-The driver writes `merge_mode` once the current lot releases its turn. The setting starts a one-way switch.
+The driver writes `merge_mode` once the current lot releases its turn. The switch stands for the life of the running queue.
 A flow written with `root = true` still names the architect. The installation can therefore read earlier versions.
 
 The walk needs an unconditional last cell to recognize an ending. E1 does the admission. In batch mode the walk
 skips the lot cells and waits at the disabled merge. The driver's recorded settlement ends the work there. A change to the item's merge hold runs entry again.
 Entry tries main alone. A queued head need not be merged into a second, speculative branch to decide admission,
 since both outcomes against earlier works put it in the same queue. Gather finds those conflicts in the order
-the batch actually uses. The reach check will fill `reach_condition` in the entry act. Until that check exists the entry act still
-checks the forms of the design tree.
+the batch actually uses. The walk applies the shared reach check before E1. A failure sends the work back
+to I1. E1 watches both `head` and `reach_declaration`, so a change to either invalidates an offer even
+while it waits. E1 checks the forms of the design tree.
 
 B2 asks `Host::verdict` once for the whole manifest. On GitHub the declaration must supply a lot manifest input and
 the App must be able to write checks. Check keeps the host's proposed record in `publication` and Land publishes
@@ -156,10 +169,10 @@ next. Reopening the store repeats no exit. A closing report summarizes these rec
 2. While it is written, main's moves are not told to it. It takes main in as its first round of writing starts, where it
    needs something main has now, or where it is sent back for a conflict or by a batch. The merge of main asked of an
    engineer when the change is done, and the engine's look at each move of main (I2), are taken out; the forms of the
-   design tree that I2 checks are checked with the reach check. In batch mode `run_tests` checks the branch even
+   design tree that I2 checks are checked at entry and on the assembly. In batch mode `run_tests` checks the branch even
    when it conflicts with main. I1 gives evidence for the change without waiting for a pass on its last commit.
 3. **Entering `mq`** is a cell of the engineer's flow in place of M3 to M7. It asks what the check before a merge asks
-   today: the reviews passed on this head, the reach check passed on this commit and declaration, the protected and
+   today: the reviews passed on this head, any declared reach check passed on this commit and declaration, the protected and
    temporary files are answered for, no hold or question is open. Then the engine tries the merge:
    - It merges: the work waits in `mq`.
    - It conflicts with main: it goes back to its engineer, once. The reviewers look only at what the resolving changed.
@@ -174,7 +187,7 @@ next. Reopening the store repeats no exit. A closing report summarizes these rec
 ### The item
 
 Each project may have one item on the flow `batch`, at a root beside the architect's, at the level the installation
-gives it. It never ends and takes no slot. A flow says what its root is for: `architect` or `batch`, and a project has at
+gives it. It runs until cancelled and takes no slot. A flow says what its root is for: `architect` or `batch`, and a project has at
 most one root of each. Only the architect's root gives the project's order, keeps items and speaks as the architect. The
 owner opens, closes and holds the batch item as any item. The architect can help with its waits. Messages
 from its lines name those lines. An empty queue leaves the walk waiting at Gather, with no stall or ending.
@@ -234,14 +247,14 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
 
 ### B2 Check
 
-1. The project's declaration says which checks of the whole run on the machine; the others start hosted at the same
-   time, and only where the batch touches their paths, as now. For Whitefoot the proofs run on the machine, since every
+1. The project's declaration says which full workflows the command answers on the machine. The others
+   start hosted at the same time. The project decides which paths each job checks. For Whitefoot the proofs run on the machine, since every
    waiting work waits for them and a batch builds them several times: hosted they took 57 minutes at the median, there 2
    to 20. The compiler's checks, Windows, macOS and the sanitizers run hosted.
 2. It has passed when each check the declaration lists for these paths reported and passed. A check that is missing, was
    skipped without the declaration's leave, or ran on another commit has not passed.
-3. It reports everything that failed. A failed test runs once more on the same commit; one that then passes is recorded
-   as unsteady and does not stop the batch.
+3. Hosted checks keep the lot's rules for trying failed tests again. A failure reported by the machine
+   goes straight to the mender. A project that retries unsteady tests there does so in the command.
 4. After a mend every check runs again, on the files built before; only what the mend reaches is built.
 5. A failure main has too is mended by B3 as any other, so a red main never waits for a repair that waits behind it. A
    fault of the machine or of GitHub is recorded as `fault`. A check without a verdict is `incomplete`. Both
@@ -254,19 +267,35 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
 
 #### The machine command and the published record
 
-On main, add this table to the declaration that already names `ci.fast.direct`, the full workflows and
-the lot manifest input. The installation supplies the same SSH destination as for direct calls.
+For example, Whitefoot could add these keys to the existing tables of `wf-agents.toml` on main.
+Keep all required workflows in `ci.full.workflows`, including `proof.yml`. Here `lot` and `checks`
+are example workflow inputs, `proof` is a hosted fast job and `bin/check` is the installed command.
+Use the names the project provides. The installation supplies the same SSH destination as for direct calls.
 
 ```toml
+[pull_request]
+batches = true
+
+[ci]
+lot_input = "lot"
+
+[ci.fast]
+direct = "bin/check"
+checks_input = "checks"
+
+[ci.fast.reach]
+checks = ["proof"]
+too_long = "30m"
+
 [ci.full.whole]
 workflows = ["proof.yml"]
 too_long = "40m"
 ```
 
-Name each workflow once, from `ci.full.workflows`. Give a positive limit in whole seconds or longer.
-Without this table or without a machine the full check stays hosted. Only a batch uses the table.
-One `whole` runs per SSH destination at a time, independently of the direct slots. The other full
-workflows start alongside it. The installed command sets the sandbox, CPU weight and memory limit.
+GitHub batches need the first two keys and permission for the App to write checks. They publish
+even if `ci.full.publish_runs` is off for lots. The fast and whole additions are optional. Name each
+whole workflow once, from `ci.full.workflows`. Give a positive limit in whole seconds or longer.
+Without `ci.full.whole` or without a machine the full check stays hosted. Only a batch uses the table.
 The engine supplies the kind and enforces the time limit.
 
 The engine pushes the assembly and runs the direct executable with the word `whole`. Use the
@@ -349,7 +378,9 @@ It is another session, new for each batch, at least at B3's level, given what B3
 the works it touches: was a statement, a definition, a test or a rule weakened; does each work still do what its item
 asks; is each conflict resolved for both sides. B3 may answer a point in their dialogue alone if the branch still has the checked tip.
 A changed tip must come back as a mend for assembly, checking and review. A conflict or failed check
-always needs a fresh action, even if an earlier mend is on record.
+always needs a fresh action, even if an earlier mend is on record. Every accepted action runs Gather,
+even when the agent marks its meaning unchanged. The driver discards a rejected action before asking
+for a correction. A later answer in the dialogue cannot put that action back.
 Where they still disagree after two exchanges, the work in question leaves the batch and waits for the architect, or the
 owner where the architect's answers are off. That is not counted as left out. Whoever decides writes how the point is to
 be settled, and the work goes to I1 with it and with B3's mend to read. No mend of one batch is carried into another.
@@ -378,8 +409,8 @@ person decides how that failure is mended.
    not, and main is still where the batch began: it goes on from 2 where the records of 1 stand, and else goes on
    waiting. Otherwise main had moved. If Git cannot read the history, the reservation stands until a
    later read settles it. A push can have landed even when a later commit now heads main.
-5. The machine's build of the batch becomes main's build. Where the batch was checked hosted there is none, and main's
-   build is brought up to date after the landing.
+5. The engine asks the command to promote a passing machine build as described above. If promotion fails
+   or the batch ran entirely hosted, the project is responsible for bringing main's build up to date.
 
 ## What the page shows
 
@@ -397,13 +428,16 @@ Slots go up while nine in ten direct requests begin within 2 seconds.
 
 ## Moving over
 
-1. Direct checks for Whitefoot's proofs, then the reach check, then Rust in both projects. Works under way go on: a cell
-   already passed is not run again.
-2. The flow `batch`, with the engineer's flow that enters `mq`. A project turns from lots to batches at one moment: no new
-   lot begins, the one open lands or fails, and the works still waiting enter `mq`. A work paused with
-   an unanswered push can take its turn again to settle it. The two never merge at once.
-3. Once ten batches have landed in both projects: the lot's search, the early runs, the checks before a work's turn, the
-   rule that a work leads after ten conflicts and the checks a pull request starts are removed from the engine.
+1. Install the joined engineer and batch flows. Prepare the workflows, manifest reader and App as in
+   [Using the merge queue](installing.md#using-the-merge-queue). Direct, reach and machine whole checks
+   are separate choices. They can be installed before switching.
+2. Add and open the project's batch root and enable `pull_request.batches` on main. Once both are present,
+   no new lot begins. The open lot lands or fails. A work paused with an unanswered push can take its
+   turn again to settle it. Then waiting works go through entry. The two ways never merge at once.
+3. To return to lots, stop starting works. Finish or cancel all the project's engineer works, including
+   paused ones. Wait for the queue to empty and the last batch to close with its push settled. Set
+   `batches = false` on main, cancel the idle batch item and restart the engine before starting new works.
+   Holding the item or clearing the setting alone leaves the recorded switch in force.
 
 The decisions this changes: a-project-has-one-root, an-engineer-merges-main-only-where-it-must,
 a-run-that-changes-the-code-takes-main-in, a-project-checks-and-merges-a-lot-at-a-time and those of the lot after it,

@@ -43,6 +43,7 @@ fn compiled(source: &flow::Source) -> Compiled {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -70,6 +71,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",
@@ -912,7 +914,7 @@ fn the_engineers_check_block_holds_test_results_and_the_cell_that_fixes_what_it_
         .filter(|(_, b)| b.holds_test_results)
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(holding, ["check", "test_runs"]);
+    assert_eq!(holding, ["check", "reach_failed", "test_runs"]);
     let given = |block: &str| flow.blocks[&block.into()].given_bytes.map(|bytes| bytes.get());
     assert_eq!(
         (given("test_runs"), given("fork_runs"), given("check")),

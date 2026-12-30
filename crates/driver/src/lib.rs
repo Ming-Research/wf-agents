@@ -735,6 +735,13 @@ pub struct Launch {
     /// The agents' programs the engine can run, by the names the settings give them: those the settings give a table of
     /// that its binary registers. The engine moves among the accounts added for them.
     pub agents_programs: Vec<String>,
+    /// The reach rules read on main before the first walk of this launch.
+    reach: BTreeMap<String, String>,
+}
+
+fn reach_rule(text: &str) -> String {
+    // default: an empty rule clears any earlier reach check when the project stops asking for it.
+    flow::agents::Declaration::reach_of(text).unwrap_or_default()
 }
 
 impl Launch {
@@ -744,8 +751,19 @@ impl Launch {
         Launch {
             program: program.to_string(),
             settings: None,
+            reach: BTreeMap::new(),
             agents_programs: agents_programs.iter().map(|name| name.to_string()).collect(),
         }
+    }
+
+    /// Only a usable declaration can replace a rule kept by a work.
+    pub fn with_declarations(mut self, readings: &[store::DeclarationReading]) -> Self {
+        for read in readings {
+            if let (None, Some(text)) = (&read.unusable, &read.text) {
+                self.reach.insert(read.project.clone(), reach_rule(text));
+            }
+        }
+        self
     }
 
     /// The same launch, having read these settings.
@@ -952,6 +970,8 @@ pub struct Driver {
     /// declaration the engine makes as it starts, and a lot that holds the turn stands meanwhile whatever its size.
     lot_most: BTreeMap<String, usize>,
     batch_projects: BTreeSet<String>,
+    /// The last usable reach declaration of each project. Empty where it was withdrawn.
+    reach: BTreeMap<String, String>,
     /// The lots, by their lists, that the driver found as it opened with a round of their check under way and a listed
     /// work merged or merging: they are not listed anew while a work of them may still be merging, so that the merges
     /// go on, and then are listed without the works that have merged ([`Driver::list_without_merged`]).
@@ -2217,6 +2237,7 @@ impl Driver {
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
             batch_projects: BTreeSet::new(),
+            reach: launch.reach,
             merging_apart: BTreeSet::new(),
             runs_ahead: BTreeSet::new(),
             precheck_most: BTreeMap::new(),
@@ -2407,6 +2428,9 @@ impl Driver {
             // What each project's architect watches is worked out of the works as the store kept them, before the
             // opening's own steps, so that what those cause is told once they are done.
             driver.watch_as_opened(now, &anew);
+            // Install the rules before a lot or the opening look can give a work its first review.
+            let mut stopped = Vec::new();
+            driver.bring_reach(now, &mut stopped)?;
             // A round of a lot's check given again while another work of the lot is past its check would wait for what
             // no round under way gives again: the list is written anew into each work of such a lot first, which stops
             // the lot's rounds under way instead of giving them again (decision a-lot-is-a-datum-the-engine-writes).
@@ -2419,7 +2443,6 @@ impl Driver {
             let apart: Vec<Vec<WorkNumber>> = (driver.turns().into_values())
                 .filter(|lot| !driver.merging_apart.contains(lot) && driver.checked_apart(lot))
                 .collect();
-            let mut stopped = Vec::new();
             for lot in apart {
                 stopped.extend(driver.check_again(now, &lot, false)?);
             }
@@ -2847,6 +2870,9 @@ impl Driver {
         self.of_item.insert(item, number);
         self.item_added(item);
         if under.is_empty() {
+            if let Err(fault) = self.bring_reach(now, &mut todos) {
+                return Err(self.stop(fault, true));
+            }
             // What the architect of the item's project watches is worked out with the item in it, which gives away no
             // slot unless it tells the architect something.
             // A root on a flow that has the block of [`ANSWERING`] is told how the switch stands at once.
@@ -3464,7 +3490,10 @@ impl Driver {
     ) -> Result<Vec<Todo>, Failed> {
         // A change can put an item on hold, or take it off, or move what reaches it in the running scope: each work's
         // block of whether it runs says so before any work is looked at, so that none begins a round it may not.
-        if let Err(fault) = self.bring_running(now, &mut todos) {
+        if let Err(fault) = self
+            .bring_running(now, &mut todos)
+            .and_then(|()| self.bring_reach(now, &mut todos))
+        {
             return Err(self.stop(fault, true));
         }
         // A settled work waits for no item, whatever its own depends on.
@@ -6755,6 +6784,7 @@ impl Driver {
             return Err(fault.clone());
         }
         if source == DEPENDENCIES
+            || source == "reach_declaration"
             || source == RUNNING
             || source == START
             || matches!(
@@ -8020,6 +8050,7 @@ impl Driver {
             {
                 self.batch_projects.insert(read.project.clone());
             }
+            self.reach.insert(read.project.clone(), reach_rule(text));
             (self.lot_most).insert(read.project.clone(), flow::agents::Declaration::lot_most_of(text));
             match flow::agents::Declaration::runs_ahead(text) {
                 true => self.runs_ahead.insert(read.project.clone()),
@@ -9565,6 +9596,44 @@ impl Driver {
     fn filled_after(&mut self, now: Time, todos: Vec<Todo>) -> Result<Vec<Todo>, Failed> {
         self.filled(now, todos)
             .map_err(|fault| Failed::Stopped { fault, kept: true })
+    }
+
+    /// A change on main and a work joining the project both bring the rule into the work's records.
+    /// A project that never asked for the check writes nothing.
+    pub fn bring_reach(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
+        if self.reach.is_empty() {
+            return Ok(());
+        }
+        let writes: Vec<_> = self
+            .works
+            .unsettled_numbered()
+            .filter(|(_, held)| held.standing == Standing::Going)
+            .filter_map(|(number, held)| {
+                let rule = self.reach.get(held.item.project.as_ref()?)?;
+                let (block, _) = held
+                    .flow
+                    .blocks
+                    .iter()
+                    .find(|(_, b)| b.writers.outside.as_deref() == Some("reach_declaration"))?;
+                let at = decide::latest_version(&held.work.records, block, None);
+                if (at.is_none() && rule.is_empty()) || version_says(&held.work, block, at, rule) {
+                    return None;
+                }
+                Some((*number, block.clone(), rule.clone()))
+            })
+            .collect();
+        for (number, block, content) in writes {
+            let source = Source::OutsideWrite { block: block.clone() };
+            let event = Event::Wrote {
+                block,
+                by: Outsider::Outside,
+                content,
+                matters: true,
+                value: None,
+            };
+            self.step_one(now, number, (source, event), false, todos)?;
+        }
+        Ok(())
     }
 
     /// Gives each project's turn to check and merge to the works of the lot that has it, each where it wants it and does

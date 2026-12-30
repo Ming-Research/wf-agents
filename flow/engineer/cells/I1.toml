@@ -24,7 +24,9 @@ each other.
 Send `run_tests` for a finished batch of changes, not after each small one.
 
 For a repository change, commit everything in the worktree. Hand in `code` and `evidence` together.
-Only for lots, wait for `run_tests` to pass on the last commit. Hand in `title` with your first `code` and whenever what the change does changes.
+Only for lots, wait for `run_tests` to pass on the last commit. With a reach check, a direct build that
+stopped at its limit without an error also suffices. Hand in `title` with your first `code` and whenever
+what the change does changes.
 
 If the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence
 meets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any
@@ -43,6 +45,7 @@ watches = [
   "testing",
   "check",
   "batch_return",
+  "reach_failed",
   "mergeable_found",
   "i1_questions",
   "engineer_owner_messages",
@@ -74,6 +77,7 @@ review = """Answer each point in `review` there: fixed, with its commit, or why 
 test_review = """Answer each point in `test_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 design_review = """Answer each point in `design_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 testing = """Answer each point in `testing` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
+reach_failed = "Fix what failed and commit."
 check = """For a no-change submission, refresh stale evidence or account for pending work. For an ordinary change: Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner."""
 batch_return = """Address the reason in `batch_return`."""
 mergeable_found = """Fix what `mergeable_found` found and commit."""
@@ -99,6 +103,7 @@ test_review = "all"
 design_review = "all"
 testing = "all"
 check = "latest"
+reach_failed = "latest"
 mergeable_found = "latest"
 batch_return = "latest"
 # What the cell handed in last, so that it is brought up to date from it.

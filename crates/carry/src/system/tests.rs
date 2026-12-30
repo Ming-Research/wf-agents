@@ -48,6 +48,7 @@ fn compiled(source: &flow::Source) -> Compiled {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -76,6 +77,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",

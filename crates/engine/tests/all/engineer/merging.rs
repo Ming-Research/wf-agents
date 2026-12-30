@@ -1500,6 +1500,92 @@ fn a_failure_of_the_check_before_the_turn_runs_the_implementation() {
     assert_eq!(w.told(run, "I1"), ["check"]);
 }
 
+fn before_reach() -> W {
+    let mut w = W::planned();
+    w.on(wrote("reach_declaration", Outsider::Outside, None));
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
+    assert_eq!(w.round().1, "I4");
+    w
+}
+
+fn replay(w: &W, expected: &str) {
+    let started = w.work.records.started_of(w.round().0).unwrap();
+    let at = started.at;
+    if matches!(expected, "I4" | "T6") {
+        for name in ["head", "reach_declaration"] {
+            let id = BlockId::from(name);
+            assert_eq!(
+                started.basis[&id].unwrap(),
+                decide::latest_version(&w.work.records, &id, None).unwrap()
+            );
+        }
+    }
+    let next = decide::decide_before(&w.flow.flow, &w.work.records, w.room, Some(at));
+    assert!(
+        matches!(&next, Decision::Run {cell, ..} if cell.as_str() == expected),
+        "{next:?}"
+    );
+}
+
+#[test]
+fn a_failed_reach_returns_to_the_engineer_and_the_pass_on_the_fix_counts_after_review() {
+    let mut w = before_reach();
+    replay(&w, "I4");
+    w.hands_in("I4", &[("reach_failed", None)], Vec::new());
+    let run = w.round().0;
+    assert_eq!(w.told(run, "I1"), ["reach_failed"]);
+    let effects = w.returns("I1", &["reach_failed"], &[("evidence", None)]);
+    assert!(sent_back(&effects, run).is_some());
+    w.commits("I1", &[], &[("head", "c2")]);
+    w.hands_in("I4", &[], Vec::new());
+    w.reviews_pass();
+    assert_eq!(w.round().1, "M5");
+    replay(&w, "M5");
+}
+
+#[test]
+fn a_fix_in_review_gets_its_reach_check_only_after_the_reviews() {
+    let mut w = before_reach();
+    w.hands_in("I4", &[], Vec::new());
+    w.hands_in("T1", &[("review", None), ("review_ok", Some("no"))], Vec::new());
+    w.commits("I1", &[("review", None)], &[("head", "c2")]);
+    w.reviews_pass();
+    replay(&w, "T6");
+    w.hands_in("T6", &[], Vec::new());
+    assert_eq!(w.round().1, "M5");
+}
+
+#[test]
+fn a_new_reach_declaration_also_needs_a_pass_on_the_reviewed_head() {
+    let mut w = before_reach();
+    w.hands_in("I4", &[], Vec::new());
+    w.on(wrote("reach_declaration", Outsider::Outside, None));
+    w.reviews_pass();
+    w.hands_in("T6", &[("reach_failed", None)], Vec::new());
+    assert_eq!(w.round().1, "I1");
+    w.commits("I1", &[], &[("head", "c3")]);
+    w.reviews_pass();
+    w.hands_in("T6", &[], Vec::new());
+    assert_eq!(w.round().1, "M5");
+}
+
+#[test]
+fn a_head_changed_after_reviews_needs_a_new_reach_pass_before_merge() {
+    let mut w = before_reach();
+    w.hands_in("I4", &[], Vec::new());
+    w.reviews_pass();
+    w.hands_in("M5", &[("checked", Some("no")), ("check", None)], Vec::new());
+    w.commits("I1", &[], &[("head", "c2")]);
+    w.reviews_pass();
+    replay(&w, "T6");
+    w.hands_in("T6", &[], Vec::new());
+    assert_eq!(w.round().1, "M5");
+}
+
 #[test]
 fn a_batch_work_is_reviewed_before_entry_and_recalled_to_its_writer() {
     let mut w = W::planned();
@@ -1520,4 +1606,34 @@ fn a_batch_work_is_reviewed_before_entry_and_recalled_to_its_writer() {
     w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
     w.on(wrote("batch_return", Outsider::Outside, None));
     assert_eq!(w.round().1, "I1");
+}
+
+#[test]
+fn entry_follows_the_reach_pass_on_the_reviewed_head_and_current_declaration() {
+    let mut w = before_reach();
+    w.on(wrote("merge_mode", Outsider::Outside, Some("batches")));
+    w.hands_in("I4", &[], vec![]);
+    w.hands_in("T1", &[("review", None), ("review_ok", Some("no"))], vec![]);
+    w.commits("I1", &[("review", None)], &[("head", "c2")]);
+    w.reviews_pass();
+    replay(&w, "T6");
+    w.hands_in("T6", &[("reach_failed", None)], vec![]);
+    w.commits("I1", &[], &[("head", "c3")]);
+    w.reviews_pass();
+    replay(&w, "T6");
+    w.hands_in("T6", &[], vec![]);
+    w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
+    w.on(wrote("reach_declaration", Outsider::Outside, None));
+    replay(&w, "T6");
+    w.hands_in("T6", &[], vec![]);
+    assert_eq!(w.round().1, "E1");
+}
+
+#[test]
+fn entry_reuses_the_pass_before_review_when_the_head_and_declaration_stand() {
+    let mut w = before_reach();
+    w.on(wrote("merge_mode", Outsider::Outside, Some("batches")));
+    w.hands_in("I4", &[], vec![]);
+    w.reviews_pass();
+    assert_eq!(w.round().1, "E1");
 }

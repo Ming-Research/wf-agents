@@ -84,6 +84,7 @@ fn engineer() -> flow::Compiled {
         Has {
             sources: names(&[
                 "completion_hold",
+                "reach_declaration",
                 "answer",
                 "asked",
                 "dependencies",
@@ -111,6 +112,7 @@ fn engineer() -> flow::Compiled {
                 "check",
                 "mergeable",
                 "enter",
+                "reach",
                 "ahead",
                 "precheck",
                 "landable",

@@ -68,7 +68,7 @@ function completePage(): SettingsPage {
   page.projects[0].tables.push({
     name: `projects.${page.projects[0].name}.github.direct`,
     leftOut: false,
-    keys: [key('ssh', '"builder"', null), key('slots', '2', null)],
+    keys: [key('ssh', '"builder"', null), key('slots', '2', null), key('reach_slots', '2', null)],
   });
   return page;
 }
@@ -100,6 +100,7 @@ describe("the keys of the engine's table and the sections of the Settings view",
       'projects._.allowed_config',
       'projects._.github.direct.ssh',
       'projects._.github.direct.slots',
+      'projects._.github.direct.reach_slots',
       'projects._.github.remote',
       'projects._.github.start_minutes',
       'projects._.github.gh',

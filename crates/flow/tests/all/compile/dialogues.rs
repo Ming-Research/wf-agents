@@ -20,6 +20,7 @@ pub(super) fn has() -> Has {
     Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -47,6 +48,7 @@ pub(super) fn has() -> Has {
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",
@@ -220,7 +222,7 @@ fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_
          P2 makes [] judges [(\"tree_review\", {plan})]\n\
          I1 makes [(\"design_review\", {change}), (\"review\", {reviewed}), (\"test_review\", {tested}), \
          (\"testing\", [])] judges [(\"plan_doubts\", [\"plan_owner\", \"plan_agent\", \"acceptance\", \"review\", \
-         \"test_review\", \"design_review\", \"testing\", \"check\", \"batch_return\", \"mergeable_found\", \"i1_questions\"])]\n\
+         \"test_review\", \"design_review\", \"testing\", \"check\", \"batch_return\", \"reach_failed\", \"mergeable_found\", \"i1_questions\"])]\n\
          T1 makes [] judges [(\"review\", {judged_review})]\n\
          T2 makes [] judges [(\"test_review\", {judged_test})]\n\
          T3 makes [] judges [(\"design_review\", {judged_change})]\n\

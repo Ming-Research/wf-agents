@@ -1,0 +1,7 @@
+title = "Check what the change reaches"
+kind = "engine"
+act = "reach"
+when = { work_result = "merge", t1_handed_in = "no", test = "reach_declared" }
+requires = { test = "handed_in" }
+watches = ["head", "reach_declaration"]
+outputs = ["reach_failed"]

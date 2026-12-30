@@ -1783,6 +1783,9 @@ impl Service {
                     .map_err(Fault::Driver)?;
                 // The observations changed, which whoever listens is told as with any the engine adds.
                 self.observed |= said;
+                let mut todos = Vec::new();
+                self.driver.bring_reach(now, &mut todos).map_err(Fault::Driver)?;
+                self.hand(now, todos)?;
             }
             Message::NightlyDeclared { project, workflows } => {
                 self.driver.declare_nightly(&project, &workflows);

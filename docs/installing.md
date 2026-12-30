@@ -382,7 +382,7 @@ are on GitHub, and is set up once, by the owner of the account that holds those 
    give it these permissions: on repositories, Actions, Contents, Pull requests and Workflows read and write, Checks
    read, and Commit statuses read; on the organisation, Self-hosted runners read, so that the engine can tell whether
    a runner is online and busy, which it says of a machine's load beside the waits and jobs it keeps. Checks is read
-   and write, instead, before any project sets `publish_runs` in `[ci.full]`, which has the engine make a check run
+   and write, instead, before any project enables batches or sets `publish_runs` in `[ci.full]`, which has the engine make a check run
    (the section on the lot manifest below): change it once in the App's settings, then approve the change at each
    installation.
 
@@ -573,6 +573,8 @@ refused.
 
 A GitHub project can run named tests and checks on a machine the installation reaches over ssh.
 Set `ssh` and `slots` in `[projects.<name>.github.direct]` and declare `ci.fast.direct` on main.
+For the check before review, add `[ci.fast.reach]` on main. The machine has two places for it by default.
+Set `reach_slots` beside `slots` to change that count.
 [Direct checks](fast-checks.md#direct-checks) gives the setup, the command and its result.
 Keep the fast workflow available for mixed requests, connection failures and the checks before a merge.
 
@@ -621,6 +623,7 @@ the project's manifest reader to accept a final repair commit under the batch it
 push workflow verifies the published record it must keep checking main. Local projects use the local whole check.
 The switch drains the lot in progress. It is one way for a running queue. Holding the batch item stops new
 batches while works can still queue. Without a batch item the project continues to use lots.
+To return to lots, [drain and retire the queue](direct-checks-and-batches.md#moving-over) before restarting.
 
 ### Starting the next lot's slowest check early
 

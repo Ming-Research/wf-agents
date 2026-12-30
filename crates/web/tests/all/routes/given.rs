@@ -93,6 +93,7 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
     flow::Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -121,6 +122,7 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "check",
             "mergeable",
             "enter",
+            "reach",
             "ahead",
             "precheck",
             "landable",

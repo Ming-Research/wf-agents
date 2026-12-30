@@ -547,7 +547,10 @@ fn limit_of(line_ms: f64, before: u32) -> Duration {
 /// which wait for the project's CI: the tests of a run have a line of their own, and stopping the check would have the
 /// run dispatched again.
 fn act_limit(round: &Round) -> Option<(Duration, u32)> {
-    if matches!(round.cell.act.as_deref(), Some("check" | "precheck" | "whole")) {
+    if matches!(
+        round.cell.act.as_deref(),
+        Some("check" | "precheck" | "whole" | "reach")
+    ) {
         return None;
     }
     let line = round.lines.act_time.filter(|ms| ms.is_finite() && *ms > 0.0)?;
@@ -717,6 +720,9 @@ impl<H: Host> Rounds for Acts<H> {
             .known_on_main(round.lines.on_main.clone())
             .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
+        if round.cell.act.as_deref() == Some("reach") {
+            stop = stop.reach(Asking::Round(round.run, round.number), round.kept.clone());
+        }
         if matches!(round.cell.act.as_deref(), Some("check" | "whole")) {
             stop = if self.inner.host.recovers_check_dispatches() {
                 stop.indexed_check_ci(round.run, round.number, round.cell.id.clone(), round.kept.clone())
@@ -1292,6 +1298,43 @@ impl<H: Host> Inner<H> {
                     Ok(None) => Ok(Done::Stopped),
                     Err(why) => Err(why),
                 }
+            }
+            "reach" => {
+                // Use the versions the walk chose, even if main or the branch moved during the run.
+                let started = round.kept.records.started_of(round.run).ok_or("missing reach run")?;
+                let input = |source: &str| -> Result<_, Failed> {
+                    let (id, _) = round
+                        .flow
+                        .blocks
+                        .iter()
+                        .find(|(_, b)| b.writers.outside.as_deref() == Some(source))
+                        .ok_or_else(|| format!("missing reach input {source}"))?;
+                    let at = started
+                        .basis
+                        .get(id)
+                        .copied()
+                        .flatten()
+                        .ok_or_else(|| format!("missing version of {id}"))?;
+                    round
+                        .kept
+                        .content(id, at)
+                        .map_err(|e| e.to_string())?
+                        .ok_or_else(|| Failed::refused(format!("missing {id}")))
+                };
+                let head = input(crate::head::HEAD)?;
+                if !git::is_an_id(&head) {
+                    return Err(Failed::refused("invalid reach head"));
+                }
+                let fast = serde_json::from_str(&input("reach_declaration")?).map_err(|e| e.to_string())?;
+                let asking = Asking::Round(round.run, round.number);
+                // Keep the hosted workflow's future off the stack of every other act.
+                let Some(verdict) = Box::pin(host.reach(&branch, &head, &fast, asking, stop)).await? else {
+                    return Ok(Done::Stopped);
+                };
+                Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(
+                    &outputs,
+                    verdict.failed,
+                )))))
             }
             "mergeable" => {
                 let kept = self.host.kept_main();
@@ -2036,11 +2079,6 @@ async fn start_prefix_completion(
     }
 }
 
-/// The reach check will bind the reviewed head to the declaration at entry.
-fn reach_condition(_head: &str, _gate: &Gate<'_>) -> Option<String> {
-    None
-}
-
 #[derive(Default)]
 struct Entry {
     returned: bool,
@@ -2239,12 +2277,6 @@ async fn check_lot(
         if checked.hold.is_some() {
             return Ok(Some(checked));
         }
-    }
-    if entry.is_some()
-        && let Some(reason) = reach_condition(&checked.commit, gate)
-    {
-        checked.failed = Some(reason);
-        return Ok(Some(checked));
     }
     let landing = host.landing(branch, &checked.main, &head, stop).await?;
     if let Some(entry) = entry {

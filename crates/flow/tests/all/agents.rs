@@ -1168,7 +1168,21 @@ fn the_direct_command_is_optional_and_only_the_installation_can_name_a_machine()
     ] {
         assert!(declared(&whole(names, limit)).is_err());
     }
-    for key in ["direct = ' '", "ssh = 'host'", "slots = 2"] {
+    let reach = ci("direct = 'bin/check'\n[ci.fast.reach]\nchecks = ['all']\ntoo_long = '25m'");
+    let fast = declared(&reach).unwrap().ci.unwrap().fast;
+    assert!(fast.checks.is_empty(), "the tool cannot ask for the reach job");
+    assert_eq!(fast.reach.as_ref().unwrap().checks, ["all"]);
+    assert!(agents::Declaration::reach_of(&ci("")).is_none());
+    let kept = agents::Declaration::reach_of(&reach).unwrap();
+    assert_eq!(serde_json::from_str::<agents::CiFast>(&kept).unwrap(), fast);
+    for key in [
+        "direct = ' '",
+        "ssh = 'host'",
+        "slots = 2",
+        "reach = { checks = [], too_long = '1h' }",
+        "reach = { checks = ['a', 'a'], too_long = '1h' }",
+        "reach = { checks = ['a'], too_long = '0s' }",
+    ] {
         assert!(declared(&ci(key)).is_err(), "{key}");
     }
 }

@@ -487,9 +487,14 @@ pub(super) struct FastRuns {
 }
 
 impl FastRuns {
-    /// An empty listing cannot confirm that GitHub acted on a cancellation.
-    pub(super) fn all_cancelled(&self) -> bool {
-        !self.listed.is_empty() && self.listed.iter().all(Run::cancelled)
+    /// A cancellation can belong to a run whose replacement GitHub has yet to list.
+    pub(super) fn all_cancelled(&self, workflow: &str, stop: &Stop) -> bool {
+        !self.listed.is_empty()
+            && self.listed.iter().all(Run::cancelled)
+            && !stop.awaits_listing(&EarlyRun {
+                workflow: workflow.into(),
+                call: self.call.clone(),
+            })
     }
 }
 
@@ -2629,7 +2634,7 @@ impl<A: Api> GitHub<A> {
 
     /// Why a workflow's runners are not all ones this installation has, in the words of the tool's file, for the first
     /// that is not; none where each is.
-    fn runner_missing(&self, runners: &[String]) -> Result<Option<String>, String> {
+    pub(super) fn runner_missing(&self, runners: &[String]) -> Result<Option<String>, String> {
         let words = self
             .tool()?
             .github

@@ -80,7 +80,7 @@ pub(crate) struct Stop {
     speaker: usize,
     /// The way to say what the host found of the work; none where nobody listens.
     hosting: Option<Hosting>,
-    workflow_call: Option<(HaltId, Arc<work::Work>)>,
+    workflow_call: Option<(Asking, Arc<work::Work>)>,
     check_round: Option<(RunId, usize)>,
     check_source: Option<Arc<str>>,
     check_records: Option<(decide::CellId, Arc<work::Work>)>,
@@ -1827,19 +1827,57 @@ impl Stop {
 
     /// The call and the records it was given, from which a retried wait recovers a cancellation.
     pub(crate) fn workflow_call(mut self, call: HaltId, kept: Arc<work::Work>) -> Self {
-        self.workflow_call = Some((call, kept));
+        self.workflow_call = Some((Asking::Call(call), kept));
         self
+    }
+
+    pub(crate) fn reach(mut self, asking: Asking, kept: Arc<work::Work>) -> Self {
+        if let Asking::Round(run, round) = asking {
+            self = self.check_ci(run, round, &kept);
+        }
+        self.workflow_call = Some((asking, kept));
+        self
+    }
+
+    /// A retry completed before the owner let this run on needs a new call. A restart alone
+    /// keeps the same call, even if the retry's reading reached the store before the stop.
+    pub(crate) fn reach_retry(&self) -> u32 {
+        let Some((asking @ Asking::Round(run, _), kept)) = &self.workflow_call else {
+            return 1;
+        };
+        let Some(resumed) = decide::latest_letting_on(&kept.records) else {
+            return 1;
+        };
+        let Some(held) = kept
+            .records
+            .returns_of_run(*run)
+            .into_iter()
+            .rfind(|r| r.at < resumed.at && r.failed.is_some_and(|f| f.failure == decide::run::Failure::Other))
+        else {
+            return 1;
+        };
+        let prefix = format!("{}/round/", asking.call_name());
+        kept.timed
+            .as_slice()
+            .iter()
+            .rev()
+            .find(|t| t.at < held.at && t.reading.again > 0 && t.reading.asking.starts_with(&prefix))
+            // default: the first retry is numbered one when no earlier retry completed before the hold.
+            .map_or(1, |t| t.reading.again + 1)
     }
 
     pub(crate) fn direct_reading(&self, asking: Asking) -> Option<&work::Reading> {
         let (call, kept) = self.workflow_call.as_ref()?;
-        let name = asking.name();
+        let name = asking.call_name();
         kept.timed.as_slice().iter().map(|t| &t.reading).find(|read| {
-            asking == Asking::Call(*call)
-                && read.asking == name
+            asking == *call
+                && (read.asking == name
+                    || read
+                        .asking
+                        .strip_prefix(&name)
+                        .is_some_and(|rest| rest.starts_with("/round/")))
                 && read.source == work::Source::Fast
                 && read.workflow.is_empty()
-                && read.jobs.iter().any(|job| job.name == "direct")
         })
     }
 
@@ -1848,7 +1886,9 @@ impl Stop {
         repository: &str,
         run: u64,
     ) -> Option<(work::WorkflowCancelKey, &work::Work)> {
-        let (call, kept) = self.workflow_call.as_ref()?;
+        let (Asking::Call(call), kept) = self.workflow_call.as_ref()? else {
+            return None;
+        };
         Some((
             work::WorkflowCancelKey {
                 call: *call,
