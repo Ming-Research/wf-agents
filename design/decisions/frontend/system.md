@@ -9,4 +9,4 @@ The System view opens with the last hour on each direct build machine above the 
 ### decision system-names-the-checks-as-the-code-does
 System calls the direct checks fast, reach and whole, calls background builds warm and keeps full for the declaration's full checks.
 - rejected: an agent proposed names for when each check runs, such as work checks; the owner rejected it, because a page and a code with different names are ambiguous.
-- replaced: the names Fast CI and Full CI were on main; the owner changed it, because they read oddly beside mq, which came after them.
+- replaced: Fast CI and Full CI as names was on main; the owner changed it, because they read oddly beside mq, which came after them.
