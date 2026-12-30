@@ -49,10 +49,17 @@ the wait for checks, about 6 hours of the 20.
    architect does not keep it. A project has at most one item of each flow that says `root = true`.
 2. **What enters.** A work branches from main, never from `mq`, which may be red. Its engineer writes it on direct
    checks, and what it broke elsewhere is found by the check before the reviews and mended by the engineer (Part 1, 6).
-   Once its reviews passed, the engine merges it into the branch `mq` and the work waits there; where the merge
-   conflicts, the work stands in the queue unmerged, for B3. It catches up with main by itself no longer. The whole
-   tests run only on `mq`: what fails there is what the works break together.
-3. **The flow.** Each batch goes through these cells, and the next begins when it ends:
+   That check and the reviews judge the work's own branch, with nothing of `mq` in it. The whole tests run only on
+   `mq`: what fails there is what the works break together.
+3. **Entering `mq`.** Once the reviews passed, the engine tries the merge.
+   - It merges: the work waits in `mq`.
+   - It conflicts with main: it goes back to its engineer, who merges main, resolves the conflict and has the check
+     before the reviews run again. The reviewers look only at what the resolving changed. A work goes back for this
+     once; the next time B3 resolves it, so that no work chases main.
+   - It conflicts only with works in `mq`: it stands in the queue unmerged, and B3 resolves it, having read both.
+
+   Otherwise a work takes main in only where it needs what main just took, or where a batch left it out.
+4. **The flow.** Each batch goes through these cells, and the next begins when it ends:
 
    | Cell | Who | What it does |
    |---|---|---|
@@ -64,14 +71,14 @@ the wait for checks, about 6 hours of the 20.
 
    B3 runs only where B1 or B2 found something, and B4 only where B3 wrote something. After B3 the walk goes back to
    B2, and it lands once B2 and B4 passed on the same commit.
-4. **A new session for each batch.** The agent of B3 begins with nothing of earlier batches. It is given, for each work,
+5. **A new session for each batch.** The agent of B3 begins with nothing of earlier batches. It is given, for each work,
    the item's background, its plan and its description of the change, then the conflicts and failures.
-5. **Leaving a work out.** B3 leaves out a work whose mending would change what the item asks, contradicts what main
-   holds, or did not succeed after two rounds. The works that use what it brought go with it. The batch is made again
+6. **Leaving a work out.** B3 leaves out a work whose mending would change what the item asks, contradicts what main
+   holds or another work of the batch, or did not succeed after two rounds. The works that use what it brought go with it. The batch is made again
    without them. The reason is written to the work, whose engineer goes on from it, and told to the architect, who
    decides whether the item changes.
-6. **Main is not checked again** at the merge: its files are those B2 passed.
-7. **After a stop of the engine** the batch goes on from its records: the branch, the works in it and the checks that
+7. **Main is not checked again** at the merge: its files are those B2 passed.
+8. **After a stop of the engine** the batch goes on from its records: the branch, the works in it and the checks that
    passed.
 
 ## Part 3. Rust projects
