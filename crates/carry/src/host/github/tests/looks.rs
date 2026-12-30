@@ -3,7 +3,7 @@
 //! many wait; and a run is looked at often only near the time its workflow's runs usually take.
 
 use super::super::api::Run;
-use super::super::fast::{Request, usual};
+use super::super::fast::{Request, usual, waited_poll};
 use super::fast::{junit_green, named};
 use super::*;
 
@@ -199,6 +199,18 @@ fn a_workflows_usual_time_is_the_median_of_five_runs_or_more_that_took_a_time() 
     assert_eq!(usual(&five), Some(Duration::from_secs(30)));
     let six = runs(&[Some(40), Some(10), Some(60), Some(30), Some(50), Some(20)]);
     assert_eq!(usual(&six), Some(Duration::from_secs(40)));
+}
+
+// A run waited for up to five minutes is looked at every fast poll, one waited for longer every sixtieth of its wait,
+// and one waited for an hour or more every four slow polls. Fails where a run that waits long in GitHub's queue is
+// looked at every five seconds, or so seldom that its end is seen minutes late.
+#[test]
+fn a_run_is_looked_at_less_often_the_longer_it_was_waited_for() {
+    let secs = Duration::from_secs;
+    let poll = |waited| waited_poll(secs(waited), secs(5), secs(15));
+    assert_eq!([0, 60, 300].map(poll), [secs(5); 3]);
+    assert_eq!([600, 1_800].map(poll), [secs(10), secs(30)]);
+    assert_eq!([3_600, 36_000].map(poll), [secs(60); 2]);
 }
 
 // A call of `run_tests` whose workflow's runs usually take a second looks at its run seldom until half a second after
