@@ -49,7 +49,15 @@ const OPTIONS: &str = "-T -a -x -oBatchMode=yes -oStrictHostKeyChecking=yes -oCl
     -oConnectTimeout=5 -oServerAliveInterval=5 -oServerAliveCountMax=2";
 
 impl OpenSsh {
+    /// Where the owner's ssh agent answers. A host may take only a key the agent holds.
+    fn agent() -> Option<(String, String)> {
+        (programs::engine().iter())
+            .find(|(name, _)| name == "SSH_AUTH_SOCK")
+            .cloned()
+    }
+
     fn transport(with: &mut With) {
+        with.env.extend(Self::agent());
         with.env.push(("GIT_SSH_COMMAND".into(), format!("ssh {OPTIONS}")));
         with.env.push(("GIT_SSH_VARIANT".into(), "ssh".into()));
         with.env.push(("GIT_ALLOW_PROTOCOL".into(), "ssh".into()));
@@ -59,6 +67,7 @@ impl OpenSsh {
         let mut ssh = programs::command(Purpose::Direct);
         ssh.env_clear()
             .envs(programs::kept().iter().cloned())
+            .envs(Self::agent())
             .args(OPTIONS.split_ascii_whitespace())
             .args(["--", host, command]);
         ssh
@@ -552,5 +561,16 @@ mod tests {
                 .contains(&("GIT_SSH_COMMAND".into(), format!("ssh {}", options.join(" "))))
         );
         assert!(with.env.contains(&("GIT_SSH_VARIANT".into(), "ssh".into())));
+        // Both reach the agent the engine was started with, if any.
+        let agent = OpenSsh::agent();
+        let given = (ssh.as_std().get_envs()).find(|(name, _)| *name == "SSH_AUTH_SOCK");
+        assert_eq!(
+            given.and_then(|(_, value)| value?.to_str()),
+            agent.as_ref().map(|(_, value)| value.as_str())
+        );
+        assert_eq!(
+            with.env.iter().find(|(name, _)| name == "SSH_AUTH_SOCK"),
+            agent.as_ref()
+        );
     }
 }
