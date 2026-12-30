@@ -180,10 +180,12 @@ System view counts each work landed, as now, and the time from the last review t
 
 ## What it can carry
 
-Five works being written, with their whole builds, kept 15 to 19 of the machine's 32 threads busy. So about ten works
-can be written at once before direct checks wait, and fewer where many change low definitions. More than that is served
-by the hosted reach check, by fewer whole builds, or by a second machine: the settings name machines, so another is one
-more line. The slots of a project are set by this measure and not by the number of agents that could run.
+One work asked for 89 direct builds in two hours, 17 seconds each at the mean and mostly on a few threads, so direct
+checks alone should carry 20 to 30 works being written (worked out, not measured). What fills the machine is the reach
+and whole checks: five works being written, with whole builds and other measurements beside them, kept 15 to 19 of the 32
+threads busy. Those checks give way to the direct ones by weight, and a reach check that waits goes hosted. A project's
+slots are raised by the wait of direct requests as measured: while nine in ten begin within 2 seconds there is room. A
+second machine is one more line of the settings.
 
 ## Moving over
 
