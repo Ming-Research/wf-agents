@@ -6,9 +6,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use driver::batch::{BatchAct, Named};
 use serde_json::Value;
+use service::Views;
 use store::{ItemNumber, NewObservation, ObservationChange, Observations, Storage, Store, WorkNumber};
 use work::{Acted, Actor, Time, remark::Reservation};
 
@@ -25,6 +27,63 @@ fn the_current_look_recognizes_a_queue_request() {
     home(&mut driver, "trial");
     let result = look(&driver, &looking(|_| {}), START, "trial", r#"[{"queue": 0}]"#);
     assert!(first_view(&result).contains("GitHub queue"), "{result}");
+}
+
+fn look_call(
+    looking: &web::look::Looking,
+    driver: &driver::Driver,
+    now: Time,
+    asking: (WorkNumber, Option<&str>),
+    halt: decide::HaltId,
+    input: &str,
+    host: Option<&service::HostRead>,
+) -> (String, Vec<decide::records::WaitDisposition>) {
+    let prepared = Arc::new(looking.clone()).prepare(driver, asking.1, input);
+    (prepared.render)(driver, now, asking, halt, host)
+}
+
+#[test]
+fn only_valid_admitted_views_request_host_reads() {
+    let (_dir, driver) = opened();
+    let looking = Arc::new(looking(|bounds| bounds.views = 2));
+    let requests = [
+        (
+            r#"[{"pulls":4},{"queue":0,"project":"other"},{"queue":0}]"#,
+            false,
+            false,
+        ),
+        (r#"[{"queue":0},{"queue":0}]"#, false, true),
+        (r#"[{"queue":0},{"pulls":0}]"#, true, true),
+        (r#"[{"pulls":0},{"queue":1}]"#, true, false),
+    ];
+    for (input, pulls, queue) in requests {
+        let read = looking.clone().prepare(&driver, Some("trial"), input).reads;
+        assert_eq!((read.pulls, read.queue), (pulls, queue), "{input}");
+    }
+}
+
+#[test]
+fn a_look_definition_without_queue_cannot_read_it() {
+    let (_dir, driver) = opened();
+    let mut tool = crate::routes::look::tool();
+    tool.request["items"]["properties"]
+        .as_table_mut()
+        .unwrap()
+        .remove("queue");
+    tool.bounds.as_mut().unwrap().queue = None;
+    tool.texts.retain(|key, _| !key.starts_with("queue_"));
+    let looking = Arc::new(crate::routes::look::looking_with(tool));
+    let prepared = looking.prepare(&driver, Some("trial"), r#"[{"queue":0},{"pulls":0}]"#);
+    assert!(prepared.reads.pulls);
+    assert!(!prepared.reads.queue);
+    let (result, _) = (prepared.render)(
+        &driver,
+        Time(START),
+        (WorkNumber(1), Some("trial")),
+        decide::HaltId(1),
+        None,
+    );
+    assert!(first_view(&result).contains("it names no view"), "{result}");
 }
 
 /// An item of the trial flow, added by the owner at this time under these items, depending on those.
@@ -2565,7 +2624,7 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
     let halt = kept.work.records.halted.last().unwrap().halt;
     let asking = (architect, Some("trial"));
     let view = |driver: &driver::Driver, bound: &web::look::Looking, input: &str| {
-        service::Views::look_call(bound, driver, Time(at), asking, halt, input, None)
+        look_call(bound, driver, Time(at), asking, halt, input, None)
     };
     let (during, proof) = view(&driver, &looking(|_| {}), &input);
     assert!(
@@ -2643,7 +2702,7 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
     let cause = cause.to_string();
     let input = serde_json::json!([{"owner": 0, "wait": still_waiting}]).to_string();
     let bound = looking(|bounds| bounds.reason = 256);
-    let (result, proof) = service::Views::look_call(&bound, &driver, now, asking, halt, &input, None);
+    let (result, proof) = look_call(&bound, &driver, now, asking, halt, &input, None);
     assert!(
         result.contains(&format!("{still_waiting} cannot be checked yet.")),
         "{result}"
@@ -2689,7 +2748,7 @@ fn look_owner_confirms_a_delivered_pause_was_lifted_while_the_work_runs() {
     let halt = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
     let looking = looking(|_| {});
     let view = |driver: &driver::Driver, now: u64| {
-        service::Views::look_call(
+        look_call(
             &looking,
             driver,
             Time(now),
@@ -2835,7 +2894,7 @@ fn look_owner_confirms_the_cell_limit_was_cleared_as_its_cell_runs_again() {
     let halt = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
     let looking = looking(|_| {});
     let view = |driver: &driver::Driver| {
-        service::Views::look_call(
+        look_call(
             &looking,
             driver,
             Time(at),

@@ -421,6 +421,19 @@ impl Rounds for Hosted {
 
     fn stop(&self, _: Round, _: RoundReply) {}
 
+    fn queue_repository<'a>(
+        &'a self,
+        remaining: &'a mut usize,
+    ) -> Pin<Box<dyn Future<Output = service::QueueCounts> + Send + 'a>> {
+        Box::pin(async move {
+            *remaining -= 1;
+            service::QueueCounts {
+                self_hosted: 1,
+                ..service::QueueCounts::default()
+            }
+        })
+    }
+
     fn open_pulls(
         &self,
         project: &str,
@@ -472,6 +485,35 @@ async fn a_pull_request_is_asked_of_the_named_projects_host_and_a_project_not_na
             unasked(format!("the project held is held: {HELD}")),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_queue_read_deduplicates_configured_repositories_and_names_held_members() {
+    let host: Arc<dyn Rounds> = Arc::new(Hosted);
+    let mut rounds = by_project(Arc::clone(&host));
+    rounds.queue_projects = Some(service::Swap::new(
+        [
+            ("one", "Owner/One", Some(Arc::clone(&host))),
+            ("same", "owner/one", Some(Arc::clone(&host))),
+            ("different", "different/one", Some(Arc::clone(&host))),
+            ("other", "owner/two", Some(host)),
+            ("held", "OWNER/held", None),
+        ]
+        .map(|(project, repo, host)| (project.to_string(), (repo.to_string(), host)))
+        .into(),
+    ));
+    let reading = rounds.queue("one").await.unwrap();
+    assert_eq!(reading.repositories.len(), 3);
+    assert_eq!(reading.repositories[0].0, "OWNER/held");
+    assert!(reading.repositories[0].1.gap.is_some());
+    assert_eq!(reading.repositories[1].0, "Owner/One");
+    assert_eq!(reading.repositories[2].0, "owner/two");
+    assert!(
+        reading.repositories[1..]
+            .iter()
+            .all(|(_, counts)| counts.self_hosted == 1 && counts.gap.is_none())
+    );
+    assert!(rounds.queue("local").await.is_err());
 }
 
 // The pull requests open on a project's host are asked of that project's carriers alone; a project the settings do not

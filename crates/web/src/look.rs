@@ -177,6 +177,7 @@ impl service::Views for Looking {
         let parsed = self.parse(project, input);
         let reads = match (&parsed, project) {
             (Ok(parsed), Some(project)) => self.host_reads(driver, project, parsed),
+            // default: unreadable requests and requests with no project have no host to read.
             _ => service::ViewReads::default(),
         };
         let render: service::RenderViews = Box::new(move |driver, now, (work, project), halt, host| {
@@ -218,7 +219,10 @@ impl Looking {
     fn host_reads(&self, driver: &Driver, project: &str, parsed: &ParsedViews) -> service::ViewReads {
         let mut reads = service::ViewReads::default();
         let mut items = std::collections::BTreeSet::new();
-        for view in parsed.views.iter().filter_map(|view| view.as_ref().ok()) {
+        for view in &parsed.views {
+            let Ok(view) = view else {
+                continue;
+            };
             match view {
                 View::Pulls(_) => reads.pulls = true,
                 View::Queue => reads.queue = true,
@@ -458,7 +462,10 @@ impl Looking {
                 line
             }
             Ok(View::Pulls(from)) => pulls::view(driver, said, &from, (left.min(self.bounds.pulls), self.bounds.pulls)),
-            Ok(View::Queue) => queue_view(said, left.min(self.bounds.queue.unwrap_or(0))),
+            Ok(View::Queue) => match self.bounds.queue {
+                Some(bound) => queue_view(said, left.min(bound)),
+                None => said.text("queue_unavailable", &[]),
+            },
             Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
             Ok(View::Accounts) => accounts::view(driver, &account_programs, said, left.min(self.bounds.accounts)),
         }

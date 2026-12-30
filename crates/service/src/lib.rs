@@ -4321,6 +4321,7 @@ impl Service {
                     branches,
                     queue,
                 };
+                // default: the receiver is gone only after the loop ends and cannot answer this call.
                 let _ = to.send(Message::HostRead {
                     work,
                     call,

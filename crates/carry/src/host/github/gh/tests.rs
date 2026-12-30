@@ -52,16 +52,30 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
         ]})
         .to_string(),
     );
-    let gh = gh_with_pages(
+    let pages = [
+        ("status=queued", listed("queued")),
+        ("status=in_progress", listed("in_progress")),
+        ("status=waiting", empty.clone()),
+        ("status=pending", empty.clone()),
+        ("status=requested", empty),
+        ("jobs?filter=latest", jobs),
+    ];
+    let mut script = String::from("#!/bin/sh\necho \"$*\" >> '{dir}/asked'\ncase \"$*\" in\n");
+    for (index, (pattern, page)) in pages.iter().enumerate() {
+        std::fs::write(dir.path().join(format!("{index}.out")), page).unwrap();
+        script.push_str(&format!("*'{pattern}'*) cat '{{dir}}/{index}.out' ;;\n"));
+    }
+    script.push_str("*) exit 1 ;;\nesac\n");
+    let script = script.replace("{dir}", &dir.path().display().to_string());
+    let executable = dir.path().join("gh");
+    std::fs::write(&executable, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &executable.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
         dir.path(),
-        &[
-            listed("queued"),
-            listed("in_progress"),
-            empty.clone(),
-            empty.clone(),
-            empty,
-            jobs,
-        ],
     );
     let mut remaining = 7;
     assert_eq!(

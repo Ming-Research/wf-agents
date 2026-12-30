@@ -382,7 +382,11 @@ enum QueueJob {
     SelfHosted,
     Other,
     NoLabels,
-    NotQueued,
+    Completed,
+    InProgress,
+    Waiting,
+    Pending,
+    Requested,
 }
 
 impl QueueJob {
@@ -404,7 +408,11 @@ impl QueueJob {
                     _ => Self::NoLabels,
                 })
             }
-            "completed" | "in_progress" | "waiting" | "pending" | "requested" => Some(Self::NotQueued),
+            "completed" => Some(Self::Completed),
+            "in_progress" => Some(Self::InProgress),
+            "waiting" => Some(Self::Waiting),
+            "pending" => Some(Self::Pending),
+            "requested" => Some(Self::Requested),
             _ => None,
         }
     }
@@ -430,7 +438,14 @@ impl Gh {
             let path = format!("{path}&per_page={PAGE}&page={page}");
             let answer = match self.json("GET", &path, None, &[200]).await {
                 Ok(answer) => answer,
-                Err(why) => return (seen, Some(why.to_string())),
+                Err(why) => {
+                    let reason = match why.http.map(|http| http.status) {
+                        Some(401 | 403 | 404) => "GitHub refused access or could not find the list".to_string(),
+                        Some(status) => format!("GitHub refused the list with HTTP {status}"),
+                        None => "GitHub did not return a readable list".to_string(),
+                    };
+                    return (seen, Some(reason));
+                }
             };
             let (Some(total), Some(rows)) = (answer["total_count"].as_u64(), answer[key].as_array()) else {
                 return (seen, Some("GitHub did not give a usable list and total".to_string()));
@@ -454,6 +469,9 @@ impl Gh {
                 }
             }
             if rows.len() < PAGE || (page * PAGE) as u64 >= total {
+                if page == PAGES && rows.len() == PAGE {
+                    gap.get_or_insert_with(|| "the list reached the page limit".to_string());
+                }
                 if seen.len() as u64 != total {
                     gap.get_or_insert_with(|| "the distinct entries do not match GitHub's list total".to_string());
                 }
@@ -489,9 +507,7 @@ impl Api for Gh {
             let path = format!("repos/{}/actions/runs/{run}/jobs?filter=latest", self.repository);
             let (listed, gap) = self.queue_list(&path, "jobs", remaining, QueueJob::read).await;
             if let Some(gap) = gap {
-                // Errors here must not expose a workflow run ID from the request path.
-                let safe = gap.replace(&format!("/runs/{run}/"), "/runs/<id>/");
-                gaps.insert(format!("Reading latest jobs: {safe}"));
+                gaps.insert(format!("Reading latest jobs: {gap}"));
             }
             for (id, job) in listed {
                 match jobs.entry(id) {
@@ -511,7 +527,11 @@ impl Api for Gh {
                 QueueJob::SelfHosted => counts.self_hosted += 1,
                 QueueJob::Other => counts.other += 1,
                 QueueJob::NoLabels => counts.no_labels += 1,
-                QueueJob::NotQueued => {}
+                QueueJob::Completed
+                | QueueJob::InProgress
+                | QueueJob::Waiting
+                | QueueJob::Pending
+                | QueueJob::Requested => {}
             }
         }
         if !gaps.is_empty() {

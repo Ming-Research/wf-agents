@@ -441,7 +441,11 @@ pub fn queue_projects(settings: &crate::settings::Settings, rounds: &Table<dyn R
         .iter()
         .filter_map(|(name, project)| {
             let repository = project.github.as_ref()?.repository.clone();
-            let carrier = rounds.get(name).and_then(|carrier| carrier.as_ref().ok()).cloned();
+            let carrier = match rounds.get(name) {
+                Some(Ok(carrier)) => Some(carrier.clone()),
+                // default: a held or missing carrier stays in scope and is reported as a gap.
+                _ => None,
+            };
             Some((name.clone(), (repository, carrier)))
         })
         .collect()
