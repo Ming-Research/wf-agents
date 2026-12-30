@@ -243,3 +243,126 @@ fn a_declaration_with_two_unknown_keys_holds_its_project_and_both_are_named() {
     }
     assert_eq!(names(&data), Vec::<String>::new());
 }
+
+#[tokio::test]
+async fn look_queue_reads_the_configured_scope_and_shows_a_held_repository() {
+    use carry::projects::{ByProject, Table, queue_projects};
+    use service::{HostRead, Rounds, Standing, Swap};
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Hosted(Mutex<usize>);
+
+    impl Rounds for Hosted {
+        fn give(&self, _: service::Round, _: service::RoundReply) {}
+        fn stop(&self, _: service::Round, _: service::RoundReply) {}
+
+        fn queue_repository<'a>(
+            &'a self,
+            remaining: &'a mut usize,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = service::QueueCounts> + Send + 'a>> {
+            Box::pin(async move {
+                *self.0.lock().unwrap() += 1;
+                *remaining -= 1;
+                service::QueueCounts {
+                    observed: true,
+                    self_hosted: 1,
+                    ..service::QueueCounts::default()
+                }
+            })
+        }
+    }
+
+    let programs = program::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).unwrap();
+    let mut settings = carry::Settings::read(&sample(), &programs).unwrap();
+    let template = settings.projects.remove("example").unwrap();
+    let mut carriers = Table::<dyn Rounds>::new();
+    let host = || Arc::new(Hosted::default());
+    let (one, duplicate, different, other, local) = (host(), host(), host(), host(), host());
+    for (name, remote, carrier) in [
+        ("one", Some("Owner/One"), Some(one.clone())),
+        ("same", Some("owner/one"), Some(duplicate.clone())),
+        ("different", Some("different/one"), Some(different.clone())),
+        ("other", Some("owner/two"), Some(other.clone())),
+        ("held", Some("OWNER/held"), None),
+        ("local", None, Some(local.clone())),
+    ] {
+        let mut project = template.clone();
+        project.github = remote.map(|repository| toml::from_str(&format!("repository = {repository:?}")).unwrap());
+        settings.projects.insert(name.to_string(), project);
+        carriers.insert(
+            name.to_string(),
+            carrier
+                .map(|host| host as Arc<dyn Rounds>)
+                .ok_or_else(|| "missing declaration".to_string()),
+        );
+    }
+    let scope = queue_projects(&settings, &carriers);
+    assert!(!scope.contains_key("local"));
+    let mut beside = repo_flows::beside();
+    let rounds = ByProject {
+        of: Swap::new(carriers),
+        queue_projects: Some(Swap::new(scope)),
+        said: flow::agents::NoProject {
+            unnamed: String::new(),
+            none: String::new(),
+        },
+        withdrawn: String::new(),
+    };
+    let (turn, queued, machine) = settings.wait.ms();
+    let standing = Standing::cell(
+        settings.levels().unwrap(),
+        service::Projects::new(settings.projects.keys().cloned()),
+        service::Times { turn, queued, machine },
+    );
+    let looking = Arc::new(
+        web::look::Looking::live(beside.tools.remove("look").unwrap(), standing, Swap::new(Vec::new())).unwrap(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let now = work::Time(1);
+    let (driver, _) = driver::Driver::open(
+        Box::new(store::Store::open(dir.path().join("store.sqlite")).unwrap()),
+        vec![],
+        Default::default(),
+        None,
+        now,
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+
+    let input = r#"[{"queue":0}]"#;
+    for project in ["one", "local"] {
+        let prepared = looking.clone().prepare(&driver, Some(project), input);
+        assert!(prepared.reads.queue && !prepared.reads.pulls && prepared.reads.items.is_empty());
+        let host = HostRead {
+            project: project.to_string(),
+            pulls: Ok(None),
+            branches: Ok(None),
+            queue: Some(rounds.queue(project).await),
+        };
+        let asking = (store::WorkNumber(1), Some(project));
+        let halt = serde_json::from_value(serde_json::json!(1)).unwrap();
+        let (view, _) = (prepared.render)(&driver, now, asking, halt, Some(&host));
+        if project == "local" {
+            assert!(view.contains("no configured GitHub repository"), "{view}");
+        } else {
+            assert!(view.contains("- Owner/One") && view.contains("- owner/two"), "{view}");
+            assert!(
+                view.contains("- OWNER/held\n  Incomplete. the configured repository has no usable host"),
+                "{view}"
+            );
+            assert!(
+                view.contains("Observed subtotal for incomplete coverage\n  2 queued jobs (2 with self-hosted"),
+                "{view}"
+            );
+            assert!(
+                !view.contains("- owner/one") && !view.contains("different/one"),
+                "{view}"
+            );
+        }
+    }
+    assert_eq!(
+        [one, duplicate, different, other, local].map(|host| *host.0.lock().unwrap()),
+        [1, 0, 0, 1, 0]
+    );
+}

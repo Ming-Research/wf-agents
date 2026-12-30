@@ -16,6 +16,7 @@ use service::{
     RoundReply, Rounds, Script, Scripted,
 };
 use store::{Storage, Store, WorkNumber};
+use tokio::sync::Notify;
 use work::{Ask, Halt, Time, Work};
 
 use super::Recording;
@@ -92,6 +93,7 @@ pub(super) struct HostAsked {
     pulls: PullsSaid,
     branches: BranchesSaid,
     panic_in_branches: bool,
+    queue_gate: Option<Arc<QueueGate>>,
     asked: Mutex<Vec<(&'static str, String)>>,
     /// What it says of closing a pull request; with none, that it keeps no pull requests, as the local repository.
     closing: Option<PullClosedSaid>,
@@ -101,12 +103,19 @@ pub(super) struct HostAsked {
     found_closed: Mutex<Vec<u64>>,
 }
 
+#[derive(Default)]
+struct QueueGate {
+    started: Notify,
+    finish: Notify,
+}
+
 impl HostAsked {
     fn new(pulls: PullsSaid, branches: BranchesSaid) -> HostAsked {
         HostAsked {
             pulls,
             branches,
             panic_in_branches: false,
+            queue_gate: None,
             asked: Mutex::new(Vec::new()),
             closing: None,
             closed: Mutex::new(Vec::new()),
@@ -169,7 +178,12 @@ impl Rounds for Hosting {
             .lock()
             .expect("the reads")
             .push(("queue", project.to_string()));
-        Box::pin(async {
+        let gate = self.host.queue_gate.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.started.notify_one();
+                gate.finish.notified().await;
+            }
             tokio::task::yield_now().await;
             Ok(service::QueueReading {
                 began: Time(1),
@@ -332,6 +346,72 @@ async fn a_queue_only_look_reads_the_queue_once_and_keeps_the_result() {
     assert_eq!(host.asked(), [("queue", read.project.clone())]);
     assert_eq!(read.queue.as_ref().unwrap().as_ref().unwrap().began, Time(1));
     assert!(look_call(&trial.work(work)).1.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_queue_read_leaves_a_withdrawn_look_result_in_place() {
+    let gate = Arc::new(QueueGate::default());
+    let views = Arc::new(Asked::default());
+    let forks = Forks {
+        views: Some(views.clone()),
+        host: Some(Arc::new(HostAsked {
+            queue_gate: Some(gate.clone()),
+            ..HostAsked::new(Ok(None), Ok(None))
+        })),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(
+        script_asking(r#"[{"queue":0}]"#),
+        (None, None),
+        Scripted::halts(),
+        forks,
+    );
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    let call = loop {
+        if let Some((call, result)) = look_made(&trial.work(work)) {
+            assert!(result.is_none());
+            break call;
+        }
+        trial.step().await.expect("the work asks for the queue");
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), gate.started.notified())
+        .await
+        .expect("the host begins reading");
+    trial.act(work, service::Act::Cancel { why: None }).unwrap();
+    while trial.work(work).result_text(call).unwrap().is_none() {
+        trial
+            .step()
+            .await
+            .expect("the service answers the withdrawal while the host is blocked");
+    }
+    let withdrawn = Scripted::halts().withdrawn;
+    assert_eq!(
+        trial.work(work).result_text(call).unwrap().as_deref(),
+        Some(withdrawn.as_str())
+    );
+
+    gate.finish.notify_one();
+    loop {
+        let message = trial
+            .next_message()
+            .await
+            .expect("the late host result reaches the service");
+        let late = matches!(&message, Message::HostRead { work: asking, call: answered, .. } if *asking == work && *answered == call);
+        trial.taken(message);
+        if late {
+            break;
+        }
+    }
+    assert!(
+        views.calls.lock().unwrap().is_empty(),
+        "the withdrawn view was rendered"
+    );
+    let stored = Store::open(&trial.path).unwrap().load(work).unwrap();
+    assert_eq!(stored.result_text(call).unwrap().as_deref(), Some(withdrawn.as_str()));
+    assert_eq!(stored.records.done.iter().filter(|done| done.halt == call).count(), 1);
 }
 
 #[tokio::test(start_paused = true)]

@@ -53,15 +53,42 @@ async fn queue_lists_report_a_gap_when_a_duplicate_replaces_a_missing_entry() {
 }
 
 #[tokio::test]
+async fn a_queue_list_keeps_valid_entries_when_its_total_changes_or_a_job_status_is_missing() {
+    for key in ["workflow_runs", "jobs"] {
+        let dir = tempfile::tempdir().unwrap();
+        let first: Vec<_> = (1..=PAGE).map(|id| json!({"id": id, "status": "queued"})).collect();
+        let first = answer("200 OK", &json!({"total_count": PAGE + 2, (key): first}).to_string());
+        let read = |page: Value| gh_with_pages(dir.path(), &[first.clone(), answer("200 OK", &page.to_string())]);
+        let endpoint = if key == "jobs" {
+            "repos/o/r/actions/runs/7/jobs?filter=latest"
+        } else {
+            "repos/o/r/actions/runs?status=queued"
+        };
+        let gh = read(json!({"total_count": PAGE + 1, (key): [{"id": PAGE + 1, "status": "queued"}]}));
+        let (entries, gap) = gh.queue_list(endpoint, key, &mut 2, QueueJob::read).await;
+        assert!(entries.get(&(PAGE as u64 + 1)) == Some(&QueueJob::NoLabels));
+        assert_eq!(entries.len(), PAGE + 1);
+        assert_eq!(gap.as_deref(), Some("GitHub changed the list total during the read"));
+        if key == "jobs" {
+            let gh = read(json!({"total_count": PAGE + 2, (key): [
+                {"id": PAGE + 1, "status": "queued"}, {"id": PAGE + 2}
+            ]}));
+            let (entries, gap) = gh.queue_list(endpoint, key, &mut 2, QueueJob::read).await;
+            assert_eq!(entries.len(), PAGE + 1);
+            assert!(entries.get(&(PAGE as u64 + 1)) == Some(&QueueJob::NoLabels));
+            assert_eq!(gap.as_deref(), Some("a listed entry has no readable ID or status"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
     let dir = tempfile::tempdir().unwrap();
-    let listed = |status| {
+    let listed = |status, ids: &[u64]| {
+        let runs: Vec<_> = ids.iter().map(|id| json!({"id": id, "status": status})).collect();
         answer(
             "200 OK",
-            &json!({
-                "total_count": 1, "workflow_runs": [{"id": 7, "status": status}],
-            })
-            .to_string(),
+            &json!({"total_count": runs.len(), "workflow_runs": runs}).to_string(),
         )
     };
     let empty = answer("200 OK", r#"{"total_count":0,"workflow_runs":[]}"#);
@@ -79,12 +106,19 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
         .to_string(),
     );
     let pages = [
-        ("status=queued", listed("queued")),
-        ("status=in_progress", listed("in_progress")),
+        ("status=queued", listed("queued", &[7])),
+        ("status=in_progress", listed("in_progress", &[7, 8])),
         ("status=waiting", empty.clone()),
         ("status=pending", empty.clone()),
         ("status=requested", empty),
-        ("jobs?filter=latest", jobs),
+        ("/runs/7/jobs?filter=latest", jobs),
+        (
+            "/runs/8/jobs?filter=latest",
+            answer(
+                "200 OK",
+                r#"{"total_count":2,"jobs":[{"id":8,"status":"queued","labels":["self-hosted"]},{"id":9,"status":"completed"}]}"#,
+            ),
+        ),
     ];
     let mut script = String::from("#!/bin/sh\necho \"$*\" >> '{dir}/asked'\ncase \"$*\" in\n");
     for (index, (pattern, page)) in pages.iter().enumerate() {
@@ -108,17 +142,25 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
         gh.queue(&mut remaining).await,
         service::QueueCounts {
             observed: true,
-            self_hosted: 1,
+            self_hosted: 2,
             other: 1,
             no_labels: 1,
             gap: None,
         }
     );
-    assert_eq!(remaining, 1);
+    assert_eq!(remaining, 0);
     let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
     let job_reads: Vec<_> = asked.lines().filter(|line| line.contains("/runs/7/jobs?")).collect();
     assert_eq!(job_reads.len(), 1, "{asked}");
     assert!(job_reads[0].contains("filter=latest"), "{asked}");
+    assert_eq!(
+        asked
+            .lines()
+            .filter(|line| line.contains("/runs/8/jobs?filter=latest"))
+            .count(),
+        1,
+        "{asked}"
+    );
 }
 
 #[tokio::test]

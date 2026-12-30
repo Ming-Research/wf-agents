@@ -29,6 +29,14 @@ fn the_current_look_recognizes_a_queue_request() {
     assert!(first_view(&result).contains("GitHub queue"), "{result}");
 }
 
+#[test]
+fn an_invalid_pulls_request_does_not_request_a_host_read() {
+    let (_dir, driver) = opened();
+    let input = r#"[{"pulls":4}]"#;
+    let prepared = Arc::new(looking(|_| {})).prepare(&driver, Some("trial"), input);
+    assert!(!prepared.reads.pulls, "the refused view must not read the host");
+}
+
 fn look_call(
     looking: &web::look::Looking,
     driver: &driver::Driver,
