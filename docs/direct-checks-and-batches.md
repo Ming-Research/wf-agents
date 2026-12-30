@@ -128,7 +128,7 @@ owner opens, closes and holds the batch item as any item.
 | `withdrawn` | the driver, as a work of the open batch is held, cancelled or called back | the works taken out, and why |
 | `assembled` | B1 | the commit that has every work of the batch and every mend, or the first conflict in order |
 | `whole` | B2 | each check the declaration lists, passed, failed or missing, for one `assembled` |
-| `mend` | B3 | its commits, what each changes and why, and the works it leaves out |
+| `mend` | B3 | its commits, what each changes and why, the works it leaves out; or that it gives the batch up |
 | `mend_talk` | B3 and B4 | their dialogue on the mends: B4's points, B3's answers |
 | `mend_ok` | B4 | its verdict on every mend `assembled` holds |
 | `closed` | B5 | what became of each work: on main, or back in the queue; and main's new head. It ends the batch |
@@ -143,7 +143,7 @@ from the queue, so that new arrivals change nothing of it.
 | B1 Gather | engine | `queue` holds a work and no batch is open; in an open batch, a new `mend` or `withdrawn`, or main moved by another hand | opens a batch of at most 12 works, or goes on with the open one; assembles its works and mends in order on main |
 | B2 Check | engine | `assembled` holds every work | runs the whole check on it |
 | B3 Mend | agent | `assembled` names a conflict, `whole` is not all passed, or `mend_talk` has a point of B4 | resolves, mends, answers, or leaves a work out |
-| B4 Review | agent | a new `mend`, or an answer of B3 in `mend_talk` | judges it |
+| B4 Review | agent | a new `assembled` that has every work and holds a mend, or an answer of B3 in `mend_talk` | judges every mend in it |
 | B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where it holds a mend; or the batch has no work left, or is given up | lands or lands nothing, and writes `closed` |
 
 A batch with no conflict and no failure goes B1, B2, B5, and no agent is paid for. After each `mend` B1 assembles again and goes
@@ -158,7 +158,8 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    read the landings, as Whitefoot's `lot_manifest.py` does, is taught this form before its first batch.
 3. Works put first by hand go first, then the project's order.
 4. Where the batch is assembled again, a conflict resolved before is resolved the same way where the same two sides
-   meet, and is otherwise given to B3 again.
+   meet, and is otherwise given to B3 again. The mends are kept where the works are the same, and dropped where a work
+   left, since they may hold a part of it; B3 makes anew what `whole` still needs.
 
 ### B2 Check
 
@@ -190,7 +191,7 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    second time in the work's life it waits for the architect, or the owner where the architect's answers are off, to let
    it on, change the item or cancel it.
 7. One count holds a batch: after four mends without a pass B3 must leave out the works that still fail. Where it cannot
-   name them, the batch is given up: B5 closes it without a push, puts each of its works back in the queue once and in
+   name them it writes in `mend` that it gives the batch up, which runs B5 alone: B5 closes it without a push, puts each of its works back in the queue once and in
    order, and the item waits for the overseer before it opens another.
 
 ### B4 Review
@@ -199,8 +200,8 @@ It is another session, new for each batch, at least at B3's level, given what B3
 the works it touches: was a statement, a definition, a test or a rule weakened; does each work still do what its item
 asks; is each conflict resolved for both sides. B3 may answer a point instead of mending it, in the dialogue the two share.
 Where they still disagree after two exchanges, the work in question leaves the batch and waits for the architect, or the
-owner where the architect's answers are off. It does not go to its engineer and is not counted as left out. The one who
-decides lets it enter `mq` again with B3's mend, or sends it to I1.
+owner where the architect's answers are off. That is not counted as left out. Whoever decides writes how the point is to
+be settled, and the work goes to I1 with it and with B3's mend to read. No mend of one batch is carried into another.
 
 ### B5 Land
 
@@ -210,10 +211,14 @@ decides lets it enter `mq` again with B3's mend, or sends it to I1.
 2. It publishes the result on the commit, in a form that names, for each check, the machine or the hosted run that
    passed. The workflows of a push to main read it and do not run again; until a project's scripts read this form, they
    run.
-3. It moves main by one push that holds only where main is still the commit the batch began from. Where the push is
-   refused, it takes the records of 1 back, and B1 assembles the batch again on the new main.
-4. Where it cannot tell whether the push went through, as after a restart, it reads main's history for the landings, and
-   ends each work once.
+3. It moves main by one push that holds only where main is still the commit the batch began from. The attempt and what
+   became of it are recorded, and each outcome has one way on:
+   - It landed: each work ends as merged, once.
+   - Main had moved: the records of 1 are taken back, and B1 assembles the batch again on the new main.
+   - It was refused with main unmoved: the records of 1 are taken back, and the item says the refusal and waits. It
+     tries again once someone lets it on.
+4. After a restart, or an answer that never came, it reads main's history. The landings are there: it landed. They are
+   not, and main is still where the batch began: it goes on from 2. Otherwise main had moved.
 5. The machine's build of the batch becomes main's build. Where the batch was checked hosted there is none, and main's
    build is brought up to date after the landing.
 
