@@ -111,15 +111,17 @@ if any of these are missing, repeated or wrong. The example shortens the commit 
 ```
 
 The engine records one fast job named `direct` on `ssh/<alias>`. Its queue time is separate from the push and run.
-There is no GitHub run number or step archive. The wrapper stops the command and its descendants at
-five minutes, at `ci.fast.too_long` if shorter, or when the engine closes the request pipe. Allow time within
-that limit to report where the build stopped. A command failure, timeout or unreadable result is
-reported to the caller. If the push cannot reach the machine or ssh disconnects before a result, the engine uses
-the hosted workflow if a runner is available. It records that choice before dispatch so a restart follows the
-same workflow. If GitHub confirms that all runs of the call were cancelled, the engine can retry it directly.
-With no runner configured it holds the request without choosing a workflow. It announces the switch to hosted
-once and tries the machine again on the next request after a minute. If the connection breaks after a verified
-document arrives, the test results stand but the command's verdict and completed run time are unknown.
+There is no GitHub run number or step archive. The wrapper stops the command and its descendants at five minutes, at
+`ci.fast.too_long` if shorter, or when the engine closes the request pipe. Allow time within that limit to report
+where the build stopped. A command failure, timeout or unreadable result is reported to the caller. A command that
+finds a request too large for the machine, or cannot finish it in time, exits with status 75: the engine then sends
+the request to the hosted workflow, and the machine stays in use. If the push cannot reach the machine or ssh
+disconnects before a result, the engine uses the hosted workflow if a runner is available. It records that choice
+before dispatch so a restart follows the same workflow. If GitHub confirms that all runs of the call were cancelled,
+the engine can retry it directly. With no runner configured it holds the request without choosing a workflow. It
+announces the switch to hosted once and tries the machine again on the next request after a minute. If the connection
+breaks after a verified document arrives, the test results stand but the command's verdict and completed run time are
+unknown.
 
 When the work ends the engine runs `bin/check remove` at every destination used by the work, even after a
 settings change. Input has only `repository`, `installation`, `work` and a new `attempt` in the same form.
