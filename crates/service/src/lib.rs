@@ -4333,6 +4333,7 @@ impl Service {
                             Some(
                                 tokio::spawn(async move { acts.queue(&queue_project).await })
                                     .await
+                                    // default: a failed task has no reading and returns an explicit failure.
                                     .unwrap_or(Err(QueueIssue::TaskFailed)),
                             )
                         } else {

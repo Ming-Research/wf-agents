@@ -194,8 +194,9 @@ impl service::Views for Looking {
             Err(why) => service::PreparedViews {
                 reads: service::ViewReads::default(),
                 render: Box::new(move |_, _, _, _, _| {
-                    let words = self.tool.texts.get(why).or_else(|| self.tool.texts.get("unknown"));
-                    (words.cloned().unwrap_or_default(), Vec::new())
+                    // default: a legacy installed definition can lack the specific words but must have "unknown".
+                    let words = self.tool.texts.get(why).unwrap_or_else(|| &self.tool.texts["unknown"]);
+                    (words.clone(), Vec::new())
                 }),
             },
         }
