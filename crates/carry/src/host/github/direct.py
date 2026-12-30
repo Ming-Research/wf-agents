@@ -65,7 +65,8 @@ def run():
                     if ended not in ready:
                         return 124
                     # Only ssh may exit 255. Even a signal or exit 255 here is a result.
-                    return 0 if child.wait() == 0 else 1
+                    status = child.wait()
+                    return status if status in (0, 75) else 1
             finally:
                 stop_children()
 

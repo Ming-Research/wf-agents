@@ -1184,3 +1184,19 @@ details p {
 :host {
   overscroll-behavior-x: contain;
 }
+
+#machines .handed {
+  fill: var(--card);
+  stroke: var(--muted);
+  stroke-width: var(--system-pointer);
+}
+#machines .read {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+#machines .graph .label {
+  cursor: help;
+}
+#machines .chart-title .mono {
+  overflow-wrap: anywhere;
+}

@@ -194,8 +194,16 @@ async fn a_request_the_command_hands_over_goes_hosted_and_the_machine_stays_in_u
     hub.github()
         .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
     let ask = || async { hub.named_check(&named(&["a"], &[])).await.unwrap().unwrap() };
+    let history = &hub.host.config.machines.history;
+    history.configure(&["builder".to_string()].into());
+    let (_, mut events) = history.subscribe().unwrap();
     builder.reply(75, GREEN);
     let said = ask().await;
+    let Some(service::machine::Update::Answer { check, .. }) = events.try_recv().unwrap() else {
+        panic!()
+    };
+    assert!(check.hosted);
+    assert_eq!(check.kind, "fast");
     assert!(
         said.contains("The fast workflow ran") && !said.contains("could not be reached"),
         "{said}"
@@ -339,6 +347,8 @@ async fn a_direct_wait_and_run_have_separate_times_in_the_fast_reading() {
     hub.committed().await;
     builder.reply(0, GREEN);
     let machines = &hub.host.config.machines;
+    machines.history.configure(&["builder".to_string()].into());
+    let (_, mut history) = machines.history.subscribe().unwrap();
     let held = machines.direct(&machine(1), &Stop::never()).await.unwrap().unwrap();
     let call = hub.call();
     let (stop, mut events) = hosted(call, &[]);
@@ -355,6 +365,13 @@ async fn a_direct_wait_and_run_have_separate_times_in_the_fast_reading() {
     assert!(answer.unwrap().contains("a: passed"));
     let readings = ends::timed(&mut events);
     let this = driver::requests::Request::of(WORK, &readings[0], None).unwrap();
+    let Some(service::machine::Update::Answer { check, .. }) = history.try_recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!(check.asked, this.created);
+    assert_eq!(check.waited, this.queued);
+    assert_eq!(Some(check.ran), this.ran);
+    assert!(!check.hosted);
     assert!(this.queued >= 500_000);
     assert!(this.ran.unwrap() < this.queued);
     assert_eq!(this.machine.as_deref(), Some("ssh/builder"));
@@ -374,6 +391,8 @@ async fn closing_the_channel_stops_the_remote_command_and_a_child_in_another_ses
 import os, signal, sys
 if sys.argv[1] == "remove":
     sys.exit(255)
+if sys.argv[1] == "reach":
+    sys.exit(75)
 if os.fork() == 0:
     os.setsid()
     print(os.getppid(), os.getpid(), flush=True)
@@ -409,6 +428,10 @@ signal.pause()
         "a program exiting 255 cannot mean a lost connection"
     );
     assert_eq!(std::fs::read_to_string(counter).unwrap(), "11");
+    let handed = crate::process::output_open(command("reach", bound), line.as_bytes(), bound)
+        .await
+        .unwrap();
+    assert_eq!(handed.status.code(), Some(75));
 }
 
 #[tokio::test(start_paused = true)]

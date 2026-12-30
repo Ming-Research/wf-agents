@@ -55,8 +55,13 @@ and those of its look.
     Usage limits count for works whose rounds would use the limited account. Where older records cannot establish the
     cause, the time bar and Waited show that the cause is unknown.
 
-    System opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
-    the window, step by its width, or go back to the latest data. Each chart follows the window and the project.
+    System opens with the last hour on each direct build machine. Live shares one time axis across the
+    machine's load and checks. Point at a check to compare its wait and run with the load at that time.
+    The project and window controls leave Live alone. With no direct machine the view begins at By time.
+    See [the machine readings](direct-checks-and-batches.md#the-live-hour).
+
+    The history opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
+    the window, step by its width, or go back to the latest data. Each history chart follows the window and the project.
     Activity, Failures and retries and Agent efficiency share a time cursor. Totals use clock intervals. A finer
     cursor lets the owner see average concurrency without splitting the totals. Each step divides the time
     works ran by the interval length, including idle time. A work counts once while its rounds or tools overlap.

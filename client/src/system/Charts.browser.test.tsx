@@ -188,3 +188,98 @@ it('keeps the System time and work guides independent across reports', async () 
     frame.remove();
   }
 });
+
+it('follows the visible builder independently and counts only direct answers', async () => {
+  const frame = document.body.appendChild(document.createElement('div'));
+  frame.className = 'view';
+  const root = createRoot(frame);
+  let opened = 0;
+  let closed = 0;
+  let send: (data: unknown) => void = () => { throw new Error('No stream'); };
+  const source = {
+    ...reports,
+    machineStream: () => {
+      opened++;
+      const stream = { close: () => closed++ } as unknown as EventSource;
+      send = (data) => stream.onmessage!.call(stream, new MessageEvent('message', { data: JSON.stringify(data) }));
+      return stream;
+    },
+    loadChartPage: async (): Promise<ChartPage> => ({
+      first: from, from, until, works: [merged(1, until - hour)], load: [], load_error: null,
+    }),
+  };
+  const render = (active: boolean) => root.render(
+    <SourceContext.Provider value={FIXTURES}>
+      <SystemSourceContext.Provider value={source}>
+        <SystemView period="week" active={active} />
+      </SystemSourceContext.Provider>
+    </SourceContext.Provider>,
+  );
+  const reading = (ago: number) => ({
+    at: until - ago, threads: 8, cpu: 55, load: 4, used: 6e9, total: 12e9, stalled: true,
+    wait: 2, read: 4e6, written: 7e6, free: 120e9, warm: true,
+  });
+  const checks = [9999, 10000, 10001, 50000].map((time, i) => ({
+    asked: until - (i + 1) * 600000, work: 10 + i, kind: 'fast', waited: 1000, ran: time - 1000, hosted: i === 3,
+  }));
+  const empty = { since: until - 900000, samples: [], checks: [], running: [] };
+  try {
+    render(true);
+    await expect.poll(() => opened).toBe(1);
+    const shadow = Array.from(frame.children).find((el) => el.shadowRoot)!.shadowRoot!;
+    const live = shadow.getElementById('machines')!;
+    const activity = shadow.getElementById('activity')!;
+    send({ now: until, machines: { builder: empty } });
+    expect(live.nextElementSibling!.id).toBe('by-time');
+    expect(live.textContent).toContain('Reading since');
+    expect(live.textContent).toContain('no reading');
+    expect(live.textContent).not.toContain('Warm builds');
+    const data = { ...empty, samples: [reading(800000), reading(798000), reading(2000), reading(0)], checks };
+    send({ now: until, machines: { builder: data, other: empty } });
+    expect(live.querySelectorAll('section')).toHaveLength(2);
+    const builder = live.querySelector('section')!;
+    expect(builder.textContent).toContain('builder · 8 threads');
+    expect(builder.textContent).toContain('Warm builds');
+    expect(builder.textContent).toContain('55.0%');
+    expect(builder.querySelectorAll('.sample-gap')).toHaveLength(2);
+    expect(builder.querySelectorAll('path[fill="var(--measure)"]')).toHaveLength(2);
+    const amounts = Array.from(builder.querySelectorAll('.val,.axis'), (el) => el.textContent);
+    expect(amounts).toEqual(expect.arrayContaining(['3', '1 · 33%', '10s', '1']));
+    const dots = builder.querySelectorAll('circle:not(.handed)');
+    expect(dots).toHaveLength(2);
+    expect(builder.querySelectorAll('circle.handed')).toHaveLength(1);
+    expect(builder.querySelectorAll('rect[fill="var(--flow-line-4)"]')).toHaveLength(1);
+    const mark = dots[1].getBoundingClientRect();
+    dots[1].dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, clientX: mark.left + mark.width / 2, clientY: mark.top + mark.height / 2,
+    }));
+    const detail = builder.querySelector('.read')!;
+    expect(detail.querySelector('a')?.getAttribute('href')).toBe('/#/works/11');
+    expect(detail.textContent).toContain('1s waited');
+    expect(detail.textContent).toContain('9s ran');
+    send({ name: 'builder', check: { ...checks[0], kind: 'whole', ran: 300000 } });
+    const bar = builder.querySelector('rect[height="4"]')!;
+    const box = bar.getBoundingClientRect();
+    bar.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
+    }));
+    expect(detail.textContent).toContain('Batch');
+    expect(detail.textContent).toContain('300s ran');
+    expect(detail.querySelector('a')?.textContent).toBe('W10');
+    const first = activity.querySelector('svg')!.firstChild;
+    send({ name: 'builder', sample: { ...reading(0), cpu: 75 } });
+    expect(builder.textContent).toContain('75.0%');
+    expect(activity.querySelector('svg')!.firstChild).toBe(first);
+    render(false);
+    await expect.poll(() => closed).toBe(1);
+    render(true);
+    await expect.poll(() => opened).toBe(2);
+    send({ now: until, machines: {} });
+    expect(live.childElementCount).toBe(0);
+    expect(closed).toBe(2);
+  } finally {
+    root.unmount();
+    frame.remove();
+  }
+  expect(closed).toBe(opened);
+});

@@ -1,3 +1,4 @@
+import { machineBand } from './machine';
 // The charts share one window and two selections. Keep their SVG nodes, pointer
 // capture and resize observers local to one view, even while a report is open.
 import styles from '../styles/timeline.css?inline';
@@ -1317,7 +1318,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     color: C[5],
     explain: labels.timeWithAnAgentRunningBeforeMergeConcurrent,
   };
-  const fast = { key: labels.fastCI, field: 4, unit: 'time', explain: labels.meanTimeOfRecordedRunsWhiskersShowTheir };
+  const fastChecks = { key: labels.fastChecks, field: 4, unit: 'time', explain: labels.fastChecksTitle };
   const linesChanged = { key: labels.linesChanged, unit: 'count', color: C[0], explain: labels.linesDescription };
   const workMetrics = [
     linesChanged,
@@ -1335,8 +1336,8 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   ];
   const checks = [
     { key: labels.queue, field: 3, unit: 'time', explain: labels.totalTimeWaitingForAMergeTurn },
-    fast,
-    { key: labels.fullCI, field: 8, unit: 'time', explain: labels.durationOfTheLastRecordedFullCheck },
+    fastChecks,
+    { key: labels.fullChecks, field: 8, unit: 'time', explain: labels.fullChecksTitle },
   ];
   function valueOf(row, spec) {
     if (spec !== linesChanged) return row[spec.field];
@@ -1412,7 +1413,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   function measureScale(spec) {
     const { unit } = spec;
     const vals = workRows
-      .flatMap((row) => (spec === fast ? [row[4], row[6]] : [valueOf(row, spec)]))
+      .flatMap((row) => (spec === fastChecks ? [row[4], row[6]] : [valueOf(row, spec)]))
       .filter((v) => v != null);
     if (!vals.length) return null;
     const max = Math.max(...vals),
@@ -1450,7 +1451,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       const n = workRows.length;
       const incomplete = workRows.filter((r) => cycle.some((spec) => valueOf(r, spec) == null)).length;
       let note = ciPlot
-        ? labels.fastCIRange
+        ? labels.fastChecksRange
         : n + ' ' + (n === 1 ? 'merge' : labels.merges) + labels.deliveryExcludesPauses;
       if (incomplete) note += ' · ' + incomplete + labels.withGaps;
       part('note').textContent = note + labels.independentScales;
@@ -1532,7 +1533,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
             m = workRows[i];
           if (!co) continue;
           const [x, y] = co;
-          if (cycle[k] === fast && m[7] > 1) {
+          if (cycle[k] === fastChecks && m[7] > 1) {
             const a = Y(m[5], k),
               b = Y(m[6], k);
             range += line(x, a, x, b, colors[k], 1, 0.4);
@@ -1635,11 +1636,10 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       if (ciPlot) {
         const ci = m[7]
           ? m[7] +
-            labels.fast +
-            (m[7] === 1 ? 'run' : labels.runs) +
+            (m[7] === 1 ? labels.fastCheckCount : labels.fastChecksCount) +
             (m[7] === 1 ? '' : ' · ' + duration(m[5]) + '–' + duration(m[6]))
-          : labels.noFastCITime;
-        part('read').innerHTML = ref + word(ci) + (m[8] == null ? word(labels.noFullCITime) : '');
+          : labels.noFastCheckTime;
+        part('read').innerHTML = ref + word(ci) + (m[8] == null ? word(labels.noFullCheckTime) : '');
         return;
       }
       const periodCharges = view.filter((v) => v[1] === id);
@@ -1999,7 +1999,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     reveal(plot);
   }
   function revealPlots() {
-    for (const plot of shadow.querySelectorAll('.chart-group .graph>svg')) reveal(plot);
+    for (const plot of shadow.querySelectorAll('.chart-group:not(#machines) .graph>svg')) reveal(plot);
   }
   function fold(panel, on, draw) {
     const native = panel instanceof HTMLDetailsElement;
@@ -2069,7 +2069,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   }
   $('show-ledger').onclick = () => ledger(!expanded('show-ledger'));
   $('show-engine').onclick = () => expand('show-engine', !expanded('show-engine'), machine);
-  const issueNames = [labels.failedRounds, labels.sentBack, labels.fastCIFailed, labels.fullCIFailed];
+  const issueNames = [labels.failedRounds, labels.sentBack, labels.fastChecksFailed, labels.fullChecksFailed];
   const failureNames = {
     flagged: labels.serviceFlaggedRequest,
     usageLimit: labels.usageLimit,
@@ -2640,6 +2640,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           label = issueNames[j];
         const side = j >= 2 ? (medium ? '/' : ' / ') + totals[j - 2] : '';
         const title =
+          (j === 2 ? labels.fastFailedTitle + ' ' : j === 3 ? labels.fullFailedTitle + ' ' : '') +
           label +
           ' · ' +
           n +
@@ -3334,6 +3335,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     root.selectPoint(selected);
   }
 
+  const machines = machineBand($('machines'), { text, rect, line, circle, path, work, word, esc });
   reset();
   const header = shadow.querySelector('.headline');
   const resize = new ResizeObserver(() => {
@@ -3347,6 +3349,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   resize.observe(header);
 
   return {
+    machines,
     get current() {
       return [cut + start, cut + finish];
     },

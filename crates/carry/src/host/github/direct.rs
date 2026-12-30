@@ -1,6 +1,7 @@
 //! One git push and one command through the same OpenSSH control socket. Only the program from main
 //! and engine constants go into the remote shell command. The request travels on stdin as one line.
 
+pub(crate) mod load;
 mod record;
 pub(super) mod whole;
 
@@ -119,8 +120,11 @@ impl Ssh for OpenSsh {
     }
 }
 
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 pub(super) fn remote(program: &str, action: &str, limit: Duration) -> String {
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     format!(
         "exec python3 -I -c {} {} {action} {}",
         quote(include_str!("direct.py")),
@@ -278,19 +282,35 @@ impl<A: Api> GitHub<A> {
         let _writer = self.config.machines.writer(request.work).await;
         let dir = self.direct_dir(request.work);
         let mut record = Record::read(&dir)?;
-        let hosted = |mut record: Record, say: bool| -> Result<Answer, Failed> {
+        let hosted = |mut record: Record, say: bool, queued: Option<u64>| -> Result<Answer, Failed> {
             // A hold for a missing runner dispatches nothing. The next try may use the builder.
             let Some(workflow) = workflow else {
                 return Ok(Answer::Hosted(None));
             };
+            let elapsed = waiting.elapsed().as_millis() as u64;
             record.call(request.asking, request.commit).hosted = Some(workflow.to_owned());
             record.save(&dir)?;
+            if let Some(machine) = machine {
+                // default: without a placement the entire wait was in the queue.
+                let waited = queued.unwrap_or(elapsed);
+                self.config.machines.history.check(
+                    &machine.ssh,
+                    service::machine::Check {
+                        work: request.work.0,
+                        kind: if kind == Kind::Run { "fast" } else { "reach" },
+                        asked: created,
+                        waited,
+                        ran: elapsed.saturating_sub(waited),
+                        hosted: true,
+                    },
+                );
+            }
             Ok(Answer::Hosted(say.then(|| {
                 "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
             })))
         };
         let (Some(command), Some(machine)) = (fast.direct.as_deref(), machine) else {
-            return hosted(record, false);
+            return hosted(record, false, None);
         };
         let machines = &self.config.machines;
         let placed = match request.asking {
@@ -298,10 +318,15 @@ impl<A: Api> GitHub<A> {
             super::Asking::Call(_) => machines.direct(machine, stop).await?.map(|(placed, _)| placed),
         };
         let Some(placed) = placed else {
-            return hosted(record, false);
+            return hosted(record, false, None);
         };
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
+        let running = (kind == Kind::Reach).then(|| {
+            machines
+                .history
+                .running(&machine.ssh, "reach", request.work, created, queued)
+        });
         let commit = request.commit;
         self.refuses_not_by(commit).await?;
         let (with, base) = tokio::try_join!(Self::network_of(&self.project.repo, None), async {
@@ -314,7 +339,7 @@ impl<A: Api> GitHub<A> {
             .send_build(machine, command, request, &mut record, &input, with)
             .await?
         {
-            return hosted(record, placed.answered(false));
+            return hosted(record, placed.answered(false), Some(queued));
         }
         input["commit"] = json!(commit);
         input["call"] = json!(call);
@@ -335,11 +360,11 @@ impl<A: Api> GitHub<A> {
         let millis = started.elapsed().as_millis() as u64;
         let results = results::direct(reply.stdout, &call, commit);
         if matches!(reply.status, None | Some(255)) && results.is_err() {
-            return hosted(record, placed.answered(false));
+            return hosted(record, placed.answered(false), Some(queued));
         }
         placed.answered(true);
         if reply.status == Some(HANDED_OVER) {
-            return hosted(record, false);
+            return hosted(record, false, Some(queued));
         }
         let finished = Finished {
             kind,
@@ -356,6 +381,8 @@ impl<A: Api> GitHub<A> {
         let complete = named.with_lock(answer.clone());
         record::replace(&dir.join("answers"), &call, complete.as_bytes())?;
         let passed = reading.jobs[0].passed;
+        drop(running);
+        machines.history.answer(request.work, &reading);
         stop.timed(reading);
         Ok(Answer::Done(answer, passed))
     }

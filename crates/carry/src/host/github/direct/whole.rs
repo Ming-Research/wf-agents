@@ -217,10 +217,24 @@ impl<A: Api> GitHub<A> {
         }
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
+        let running = machines
+            .history
+            .running(&machine.ssh, "whole", request.work, created, queued);
         self.refuses_not_by(request.commit).await?;
         let with = Self::network_of(&self.project.repo, None).await?;
         let away = || {
             let say = machines.answered(&label, false);
+            machines.history.check(
+                &machine.ssh,
+                service::machine::Check {
+                    work: request.work.0,
+                    kind: "whole",
+                    asked: created,
+                    waited: queued,
+                    ran: started.elapsed().as_millis() as u64,
+                    hosted: true,
+                },
+            );
             Outcome::Hosted(if say {
                 "The machine is away. Running the whole check hosted.".into()
             } else {
@@ -297,6 +311,8 @@ impl<A: Api> GitHub<A> {
             ))
         };
         let result = save(&mut record, result)?;
+        drop(running);
+        machines.history.answer(request.work, &reading);
         stop.timed(reading);
         Ok(result)
     }

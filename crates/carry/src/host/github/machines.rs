@@ -65,6 +65,8 @@ pub trait Busy: Send + Sync {
 
 /// The machines the projects' runs go to, each by its runner's label as the declarations name it.
 pub struct Machines {
+    pub(crate) history: Arc<service::machine::History>,
+    pub(crate) sampling: OnceLock<super::direct::load::Sessions>,
     writers: Mutex<BTreeMap<WorkNumber, Weak<tokio::sync::Mutex<()>>>>,
     clock: Arc<dyn Clock>,
     of: Mutex<BTreeMap<String, Arc<Machine>>>,
@@ -687,6 +689,8 @@ impl Machines {
     /// No machine yet, the time a wait begins read from the clock given, and no machine engine-only.
     pub fn new(clock: Arc<dyn Clock>) -> Machines {
         Machines {
+            history: service::machine::History::new(clock.clone()),
+            sampling: OnceLock::new(),
             writers: Mutex::default(),
             clock,
             of: Mutex::new(BTreeMap::new()),
