@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::api::{
-    Api, Artifact, CancelReply, Check, CheckRun, DispatchReceipt, File, Jobs, Latest, Layer, Listed, NewCheckRun, One,
-    Past, Pull, Pushed, RateLimit, Run, Runners, State, Taken, WINDOW, Window,
+    Api, Artifact, CancelReply, Check, CheckRun, DispatchInputs, DispatchReceipt, File, Jobs, Latest, Layer, Listed,
+    NewCheckRun, One, Past, Pull, Pushed, RateLimit, Run, Runners, State, Taken, WINDOW, Window,
 };
 use super::gh::Gh;
 use crate::host::Failed;
@@ -33,9 +33,12 @@ pub(crate) struct Fake {
 #[derive(Default)]
 struct Kept {
     returns_dispatch_details: bool,
+    first_dispatch_ids: BTreeMap<String, u64>,
+    default_workflow_results: BTreeMap<String, ByHand>,
     invalid_dispatch_details: bool,
     next_run_reply: Option<Result<u64, Failed>>,
     cancel_after_listing: Option<u64>,
+    rerun_during_artifact: Option<u64>,
     rerun_after_artifact: Option<u64>,
     rerun_after_current_read: Option<u64>,
     extra_attempt_after_rerun: bool,
@@ -269,6 +272,14 @@ type ByHand = (Vec<Check>, Option<(String, Vec<File>)>);
 pub(crate) type Turn<'a> = (Vec<Check>, Option<(&'a str, Vec<File>)>);
 
 impl Kept {
+    fn next_dispatch_id(&self, workflow: &str) -> u64 {
+        self.first_dispatch_ids
+            .get(workflow)
+            .copied()
+            .filter(|_| self.runs.iter().all(|run| run.workflow != workflow))
+            // default: only the first dispatch of a workflow in an incident fixture has a supplied run ID.
+            .unwrap_or_else(|| 1000 + self.runs.len() as u64)
+    }
     /// A look at the runs: each run whose next attempt GitHub was to show after so many looks shows it once they have been
     /// made.
     fn look_at_runs(&mut self) {
@@ -311,6 +322,7 @@ impl Kept {
             .and_then(|turns| turns.get(run.nth).or(turns.last()));
         turn.or_else(|| self.of_workflow.get(&key))
             .or_else(|| self.fast.get(&run.commit))
+            .or_else(|| self.default_workflow_results.get(&run.workflow))
     }
 }
 
@@ -429,6 +441,18 @@ pub(crate) enum Asked {
 }
 
 impl Fake {
+    pub(crate) fn first_dispatch_ids(&self, ids: &[(&str, u64)]) {
+        self.kept()
+            .first_dispatch_ids
+            .extend(ids.iter().map(|(workflow, id)| ((*workflow).into(), *id)));
+    }
+
+    pub(crate) fn default_workflow_results(&self, workflow: &str, (jobs, artifact): Turn<'_>) {
+        let artifact = artifact.map(|(name, files)| (name.into(), files));
+        self.kept()
+            .default_workflow_results
+            .insert(workflow.into(), (jobs, artifact));
+    }
     /// GitHub with a bare repository holding this repository's main branch.
     pub(crate) fn new(bare: PathBuf) -> Fake {
         Fake {
@@ -646,6 +670,7 @@ impl Fake {
             another: false,
             nth: 0,
             run: Run {
+                source: None,
                 id,
                 title: format!("by hand {id}"),
                 started: true,
@@ -812,6 +837,16 @@ impl Fake {
             .expect("the run exists")
             .run
             .title = title;
+    }
+
+    pub(crate) fn run_source(&self, id: u64, source: Option<&str>) {
+        self.kept()
+            .runs
+            .iter_mut()
+            .find(|run| run.run.id == id)
+            .expect("the run exists")
+            .run
+            .source = source.map(str::to_string);
     }
 
     pub(crate) fn reply_to_next_run_read(&self, reply: Result<u64, Failed>) {
@@ -1016,6 +1051,7 @@ impl Fake {
                 another: true,
                 nth: 0,
                 run: Run {
+                    source: None,
                     id,
                     title: format!("before {id}"),
                     started: true,
@@ -1102,6 +1138,11 @@ impl Fake {
             .find(|run| run.workflow == workflow && run.commit == commit)
             .expect("the workflow was dispatched");
         kept.rerun_after_artifact = Some(run.run.id);
+    }
+
+    /// Advances this run while its artifact is being downloaded.
+    pub(crate) fn rerun_during_artifact(&self, run: u64) {
+        self.kept().rerun_during_artifact = Some(run);
     }
 
     /// Advances the run without an engine request.
@@ -2011,11 +2052,11 @@ impl Api for Fake {
         &self,
         workflow: &str,
         branch: &str,
-        inputs: &[(String, String)],
+        inputs: DispatchInputs<'_>,
         return_details: bool,
     ) -> Result<DispatchReceipt, Failed> {
         self.kept().calls.push("dispatch");
-        let input = |name: &str| (inputs.iter()).find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        let input = |name: &str| inputs.map.get(name).map(|value| (*value).to_string());
         let on = input("commit");
         let held = {
             let mut kept = self.kept();
@@ -2033,7 +2074,7 @@ impl Api for Fake {
         kept.asked.push(Asked::Dispatch {
             workflow: workflow.to_string(),
             branch: branch.to_string(),
-            inputs: inputs.to_vec(),
+            inputs: inputs.supplied.to_vec(),
         });
         let stops = kept.stops_at.filter(|runs| kept.dispatches() >= *runs);
         if stops.is_some() {
@@ -2063,7 +2104,7 @@ impl Api for Fake {
             hook();
         }
         let mut kept = self.kept();
-        let made = match inputs.is_empty() {
+        let made = match inputs.map.is_empty() {
             true => (kept.starts.get_mut(workflow))
                 .filter(|runs| !runs.is_empty())
                 .map(|runs| runs.remove(0)),
@@ -2080,7 +2121,8 @@ impl Api for Fake {
             return Ok(DispatchReceipt::NoDetails);
         }
         drop(kept);
-        self.head(branch)
+        let source = self
+            .head(branch)
             .ok_or_else(|| answered("HTTP 422: No ref found for the branch"))?;
         let commit = input("commit").ok_or_else(|| answered("HTTP 422: Required input 'commit' not provided"))?;
         let call = input("call").unwrap_or_default();
@@ -2089,7 +2131,7 @@ impl Api for Fake {
         let receipt = if return_details && kept.invalid_dispatch_details {
             DispatchReceipt::InvalidDetails
         } else if return_details && kept.returns_dispatch_details {
-            DispatchReceipt::Run(1000 + kept.runs.len() as u64)
+            DispatchReceipt::Run(kept.next_dispatch_id(workflow))
         } else {
             DispatchReceipt::NoDetails
         };
@@ -2102,7 +2144,8 @@ impl Api for Fake {
         let going = kept.going || after || held;
         let (ran, requeued) = (!kept.queued && !kept.requeued, kept.requeued);
         for (call, another) in made {
-            let id = 1000 + kept.runs.len() as u64;
+            let created = created(1000 + kept.runs.len() as u64);
+            let id = kept.next_dispatch_id(workflow);
             let nth = (kept.runs.iter())
                 .filter(|d| !d.another && d.workflow == workflow && d.commit == commit)
                 .count();
@@ -2120,6 +2163,7 @@ impl Api for Fake {
                 another,
                 nth,
                 run: Run {
+                    source: Some(source.clone()),
                     id,
                     title: format!("fast {call} on {runner}"),
                     started: ran,
@@ -2128,7 +2172,7 @@ impl Api for Fake {
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: None,
                     cancelled_after: None,
-                    created: created(id),
+                    created,
                     attempt,
                 },
                 taken: ran || requeued,
@@ -2335,6 +2379,17 @@ impl Api for Fake {
 
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<Artifact>>, Failed> {
         self.kept().calls.push("artifact");
+        let new_attempt = {
+            let mut kept = self.kept();
+            let advances = kept.rerun_during_artifact == Some(run);
+            if advances {
+                kept.rerun_during_artifact = None;
+            }
+            advances
+        };
+        if new_attempt {
+            self.rerun_externally(run);
+        }
         let command = self
             .kept()
             .command_artifact

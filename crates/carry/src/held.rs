@@ -82,6 +82,9 @@ pub(crate) struct Stop {
     hosting: Option<Hosting>,
     workflow_call: Option<(HaltId, Arc<work::Work>)>,
     check_round: Option<(RunId, usize)>,
+    check_source: Option<Arc<str>>,
+    check_records: Option<(decide::CellId, Arc<work::Work>)>,
+    restored_check_dispatches: Arc<Mutex<BTreeSet<decide::Seq>>>,
     /// How long one test of the project's CI may run before it is stopped, in milliseconds, as the history of the
     /// project's merged checks says it; none where that history is too short.
     test_time: Option<f64>,
@@ -168,12 +171,33 @@ impl PrefixDispatches {
     }
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LegacyLookupPage {
+    pub(crate) owner: RunId,
+    pub(crate) confirmed: bool,
+    pub(crate) before: Option<decide::Seq>,
+    pub(crate) limit: usize,
+}
+
 #[derive(Default)]
 struct CheckCancellations {
+    #[cfg(test)]
+    legacy_lookup_pages: Vec<LegacyLookupPage>,
+    predecessor: Option<RunId>,
+    restored_flat_workflows: BTreeSet<String>,
     rerun_attempts: BTreeMap<u64, u64>,
     accepted_reruns: BTreeSet<(u64, u64)>,
     dispatch_runners: BTreeMap<crate::host::EarlyRun, String>,
     dispatch_commits: BTreeMap<crate::host::EarlyRun, String>,
+    dispatch_evidence: BTreeMap<crate::host::EarlyRun, work::CheckCiDispatch>,
+    dispatch_order: BTreeMap<crate::host::EarlyRun, decide::Seq>,
+    prepared_dispatches: BTreeMap<crate::host::EarlyRun, work::CheckCiRequest>,
+    adopted_dispatches: BTreeSet<crate::host::EarlyRun>,
+    claimed_dispatches: BTreeSet<crate::host::EarlyRun>,
+    retired_dispatches: BTreeSet<crate::host::EarlyRun>,
+    retirement_counts: BTreeMap<(String, String), usize>,
+    terminal_dispatches: BTreeSet<(u64, u64)>,
     listed_runs: BTreeMap<crate::host::EarlyRun, Vec<u64>>,
     confirmed_runs: BTreeMap<crate::host::EarlyRun, BTreeMap<u64, work::CheckCiRun>>,
     dispatch_runs: BTreeMap<crate::host::EarlyRun, u64>,
@@ -334,6 +358,9 @@ impl Stop {
             speaker: 0,
             workflow_call: None,
             check_round: None,
+            check_source: None,
+            check_records: None,
+            restored_check_dispatches: Arc::default(),
             hosting: None,
             test_time: None,
             suites: Suites::default(),
@@ -396,6 +423,9 @@ impl Stop {
             hosting: self.hosting.clone(),
             workflow_call: self.workflow_call.clone(),
             check_round: self.check_round,
+            check_source: self.check_source.clone(),
+            check_records: self.check_records.clone(),
+            restored_check_dispatches: self.restored_check_dispatches.clone(),
             test_time: self.test_time,
             suites: self.suites.clone(),
             workflow_times: self.workflow_times.clone(),
@@ -829,6 +859,319 @@ impl Stop {
         self.cancellations().dispatch_commits.get(run).cloned()
     }
 
+    pub(crate) fn set_check_source(&mut self, source: &str) {
+        if self.records_check_ci() {
+            self.check_source = Some(Arc::from(source));
+        }
+    }
+
+    pub(crate) fn check_source(&self) -> Option<&str> {
+        self.check_source.as_deref()
+    }
+
+    pub(crate) fn indexed_check_ci(
+        mut self,
+        run: RunId,
+        round: usize,
+        cell: decide::CellId,
+        records: Arc<work::Work>,
+    ) -> Self {
+        self.check_round = Some((run, round));
+        for place in records.check_recovery.startup(run) {
+            if let Some(entry) = records.check_ci.get(&(place.run, place.at)) {
+                self.restore_check_operation(entry, &records);
+            }
+        }
+        self.check_records = Some((cell, records));
+        self
+    }
+
+    pub(crate) fn recover_predecessor(&self, run: RunId) {
+        self.cancellations().predecessor = Some(run);
+    }
+
+    pub(crate) fn recovery_predecessor(&self) -> Option<RunId> {
+        self.cancellations().predecessor
+    }
+
+    pub(crate) fn restore_dispatch_exclusions(&self, workflow: &str, call: &str) {
+        if let Some((run, _, records)) = self.formal_check() {
+            let ids = records
+                .check_recovery
+                .ids_before_dispatch(run, workflow, call)
+                .collect();
+            self.note_run_ids(workflow, call, ids);
+        }
+    }
+
+    pub(crate) fn restore_check_dispatch(&self, owner: RunId, place: work::CheckCiPlace, records: &work::Work) {
+        let mut restored = self
+            .restored_check_dispatches
+            .lock()
+            // default: completed restorations remain recorded if a panic poisons the mutex.
+            .unwrap_or_else(PoisonError::into_inner);
+        if restored.contains(&place.at) {
+            return;
+        }
+        if let Some(entry) = records.check_ci.get(&(place.run, place.at))
+            && let work::CheckCiOperation::Dispatch { workflow, call, .. } = &entry.operation
+            && let Some((current, _)) = self.check_round
+        {
+            self.note_run_ids(
+                workflow,
+                call,
+                records.check_recovery.excluded_ids(owner, place).collect(),
+            );
+            let asking = crate::host::EarlyRun {
+                workflow: workflow.clone(),
+                call: call.clone(),
+            };
+            let mut kept = self.cancellations();
+            if place.run != current {
+                kept.adopted_dispatches.insert(asking.clone());
+                if owner == current {
+                    kept.claimed_dispatches.insert(asking);
+                }
+            }
+        }
+        for place in std::iter::once(place).chain(records.check_recovery.updates(owner, place)) {
+            if let Some(entry) = records.check_ci.get(&(place.run, place.at)) {
+                self.restore_check_operation(entry, records);
+            }
+        }
+        restored.insert(place.at);
+        // default: the recovered run list remains intact if a previous writer panicked.
+        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = self.cancellations();
+        ran.retain(|run| !kept.adopted_dispatches.contains(run) || kept.claimed_dispatches.contains(run));
+    }
+
+    pub(crate) fn restore_flat_workflow(&self, workflow: &str) {
+        if let Some((run, _, records)) = self.formal_check() {
+            let _restoring = self
+                .restored_check_dispatches
+                .lock()
+                // default: completed restorations remain recorded if a panic poisons the mutex.
+                .unwrap_or_else(PoisonError::into_inner);
+            if self.cancellations().restored_flat_workflows.insert(workflow.into()) {
+                let operations: Vec<_> = records.check_recovery.flat_workflow(run, workflow).collect();
+                self.restore_adopted(&operations, records);
+            }
+        }
+    }
+
+    pub(crate) fn restore_cleanup_page(
+        &self,
+        pending: bool,
+        after: &mut decide::Seq,
+        limit: usize,
+        live: &BTreeSet<crate::host::EarlyRun>,
+    ) -> Option<Vec<crate::host::EarlyRun>> {
+        let (run, _, records) = self.formal_check()?;
+        let mut places = records
+            .check_recovery
+            .cleanup_page(run, pending, *after, limit)
+            .peekable();
+        places.peek()?;
+        let mut runs = Vec::new();
+        for place in places {
+            *after = place.at;
+            if let Some(entry) = records.check_ci.get(&(place.run, place.at))
+                && let work::CheckCiOperation::Dispatch { workflow, call, .. } = &entry.operation
+            {
+                let asking = crate::host::EarlyRun {
+                    workflow: workflow.clone(),
+                    call: call.clone(),
+                };
+                if !live.contains(&asking) {
+                    self.restore_check_dispatch(run, place, records);
+                    runs.push(asking);
+                }
+            }
+        }
+        Some(runs)
+    }
+
+    pub(crate) fn needs_cleanup(&self, run: &crate::host::EarlyRun) -> bool {
+        if self.dispatch_retired(run) {
+            return false;
+        }
+        let kept = self.cancellations();
+        kept.dispatch_runs.get(run).is_none_or(|id| {
+            // default: without a rerun, the binding owns attempt one.
+            let attempt = kept.rerun_attempts.get(id).copied().unwrap_or(1);
+            !kept.terminal_dispatches.contains(&(*id, attempt))
+        })
+    }
+
+    pub(crate) async fn keep_terminal_dispatch(
+        &self,
+        run: &crate::host::EarlyRun,
+        id: u64,
+        attempt: u64,
+    ) -> Result<(), crate::host::Failed> {
+        if self.formal_check().is_some()
+            && self.dispatch_run(run).is_some_and(|bound| bound.id == id)
+            && self.needs_cleanup(run)
+            // default: without a rerun, only the first attempt belongs to this binding.
+            && self.expected_rerun_attempt(id).unwrap_or(1) == attempt
+        {
+            self.keep_check_ci(work::CheckCiOperation::Ended { id, attempt })
+                .await?;
+            self.cancellations().terminal_dispatches.insert((id, attempt));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore_check_cleanup(&self) {
+        if let Some((run, _, records)) = self.formal_check() {
+            for workflow in records.check_recovery.flat_workflows(run) {
+                self.restore_flat_workflow(workflow);
+            }
+            for place in records.check_recovery.dispatches(run) {
+                self.restore_check_dispatch(run, place, records);
+            }
+        }
+    }
+
+    pub(crate) fn formal_check(&self) -> Option<(RunId, &decide::CellId, &Arc<work::Work>)> {
+        let (cell, records) = self.check_records.as_ref()?;
+        Some((self.check_round?.0, cell, records))
+    }
+
+    pub(crate) fn prepare_dispatch(&self, run: crate::host::EarlyRun, request: work::CheckCiRequest) {
+        self.cancellations().prepared_dispatches.insert(run, request);
+    }
+
+    pub(crate) fn dispatch_request(&self, run: &crate::host::EarlyRun) -> Option<work::CheckCiRequest> {
+        self.cancellations().prepared_dispatches.get(run).cloned()
+    }
+
+    pub(crate) fn note_dispatch_evidence(&self, workflow: &str, call: &str, evidence: work::CheckCiDispatch) {
+        let run = crate::host::EarlyRun {
+            workflow: workflow.into(),
+            call: call.into(),
+        };
+        let mut kept = self.cancellations();
+        if let Some(request) = &evidence.request {
+            kept.prepared_dispatches.insert(run.clone(), request.clone());
+        }
+        kept.dispatch_evidence.insert(run, evidence);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn note_legacy_lookup_page(&self, page: LegacyLookupPage) {
+        self.cancellations().legacy_lookup_pages.push(page);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn legacy_lookup_pages(&self) -> Vec<LegacyLookupPage> {
+        self.cancellations().legacy_lookup_pages.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restored_dispatch_count(&self) -> usize {
+        self.cancellations().dispatch_evidence.len()
+    }
+
+    pub(crate) fn check_dispatches(&self, workflow: &str) -> Vec<(String, String, work::CheckCiDispatch, bool)> {
+        let kept = self.cancellations();
+        let mut operations: Vec<_> = kept
+            .dispatch_evidence
+            .iter()
+            .filter_map(|(run, evidence)| {
+                if run.workflow != workflow || kept.retired_dispatches.contains(run) {
+                    return None;
+                }
+                Some((
+                    kept.dispatch_order.get(run).copied(),
+                    (
+                        run.call.clone(),
+                        kept.dispatch_runners.get(run)?.clone(),
+                        evidence.clone(),
+                        kept.adopted_dispatches.contains(run),
+                    ),
+                ))
+            })
+            .collect();
+        operations.sort_by_key(|(place, _)| *place);
+        operations.into_iter().map(|(_, operation)| operation).collect()
+    }
+
+    pub(crate) fn adopted_dispatch(&self, run: &crate::host::EarlyRun) -> bool {
+        self.cancellations().adopted_dispatches.contains(run)
+    }
+
+    pub(crate) fn claimed_dispatch(&self, run: &crate::host::EarlyRun) -> bool {
+        self.cancellations().claimed_dispatches.contains(run)
+    }
+
+    pub(crate) async fn claim_dispatch(&self, run: &crate::host::EarlyRun) -> Result<(), crate::host::Failed> {
+        if self.adopted_dispatch(run) && !self.claimed_dispatch(run) {
+            self.keep_check_ci(work::CheckCiOperation::Claim {
+                workflow: run.workflow.clone(),
+                call: run.call.clone(),
+            })
+            .await?;
+            self.cancellations().claimed_dispatches.insert(run.clone());
+            self.note_run(&run.workflow, &run.call);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn retire_dispatch(&self, run: &crate::host::EarlyRun) -> Result<(), crate::host::Failed> {
+        self.keep_check_ci(work::CheckCiOperation::Retire {
+            workflow: run.workflow.clone(),
+            call: run.call.clone(),
+        })
+        .await?;
+        self.note_retired_dispatch(run);
+        Ok(())
+    }
+
+    fn note_retired_dispatch(&self, run: &crate::host::EarlyRun) {
+        let mut kept = self.cancellations();
+        if kept.retired_dispatches.insert(run.clone())
+            && !kept.adopted_dispatches.contains(run)
+            && let Some(request) = kept.prepared_dispatches.get(run)
+        {
+            let key = (run.workflow.clone(), request.call.clone());
+            *kept.retirement_counts.entry(key).or_default() += 1;
+        }
+    }
+
+    pub(crate) fn dispatch_retired(&self, run: &crate::host::EarlyRun) -> bool {
+        self.cancellations().retired_dispatches.contains(run)
+            || self
+                .formal_check()
+                .is_some_and(|(owner, _, work)| work.check_recovery.retired(owner, &run.workflow, &run.call))
+    }
+
+    pub(crate) fn retired_check_dispatch_count(&self, workflow: &str, logical_call: &str) -> usize {
+        let saved = self
+            .formal_check()
+            .and_then(|(run, _, work)| work.check_recovery.retirement_count(run, workflow, logical_call))
+            // default: without a recorded retirement, no replacement has spent the budget.
+            .unwrap_or(0);
+        let kept = self.cancellations();
+        let current = kept
+            .retirement_counts
+            .get(&(workflow.to_owned(), logical_call.to_owned()))
+            .copied()
+            // default: no entry means this round has not retired a replacement for this request.
+            .unwrap_or(0);
+        saved + current
+    }
+
+    pub(crate) fn call_for_run(&self, workflow: &str, id: u64) -> Option<String> {
+        self.cancellations()
+            .dispatch_runs
+            .iter()
+            .find(|(asking, run)| asking.workflow == workflow && **run == id)
+            .map(|(asking, _)| asking.call.clone())
+    }
+
     pub(crate) fn dispatch_run(&self, run: &crate::host::EarlyRun) -> Option<work::CheckCiRun> {
         let kept = self.cancellations();
         let id = kept.dispatch_runs.get(run)?;
@@ -933,6 +1276,7 @@ impl Stop {
         let mut cleanup = Stop::never();
         cleanup.hosting = self.hosting.clone();
         cleanup.check_round = self.check_round;
+        cleanup.check_records = self.check_records.clone();
         cleanup.cancellations = self.cancellations.clone();
         cleanup.awaited = self.awaited.clone();
         cleanup.prefix_dispatches = self.prefix_dispatches.clone();
@@ -941,102 +1285,157 @@ impl Stop {
 
     /// Restores the workflow operations owned by this run, including attempts from its earlier rounds.
     pub(crate) fn check_ci(mut self, run: RunId, round: usize, kept: &work::Work) -> Self {
-        use work::CheckCiOperation::*;
         self.check_round = Some((run, round));
         for entry in kept.check_ci_of(run) {
-            match &entry.operation {
-                Dispatch {
+            if let work::CheckCiOperation::Adopt { operations, .. } = &entry.operation {
+                self.restore_adopted(operations, kept);
+            } else {
+                self.restore_check_operation(entry, kept);
+            }
+        }
+        self
+    }
+
+    pub(crate) fn restore_adopted(&self, operations: &[work::CheckCiPlace], kept: &work::Work) {
+        for place in operations {
+            let Some(entry) = kept.check_ci.get(&(place.run, place.at)) else {
+                continue;
+            };
+            if let work::CheckCiOperation::Dispatch { workflow, call, .. } = &entry.operation {
+                self.cancellations().adopted_dispatches.insert(crate::host::EarlyRun {
+                    workflow: workflow.clone(),
+                    call: call.clone(),
+                });
+            }
+            self.restore_check_operation(entry, kept);
+        }
+        // default: the recovered run list is kept as it stands if a writer panicked.
+        let mut ran = self.ran.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = self.cancellations();
+        ran.retain(|run| !kept.adopted_dispatches.contains(run) || kept.claimed_dispatches.contains(run));
+    }
+
+    fn restore_check_operation(&self, entry: &work::CheckCi, kept: &work::Work) {
+        use work::CheckCiOperation::*;
+        match &entry.operation {
+            Basis(_) | Adopt { .. } | Handoff { .. } => {}
+            Claim { workflow, call } => {
+                self.cancellations().claimed_dispatches.insert(crate::host::EarlyRun {
+                    workflow: workflow.clone(),
+                    call: call.clone(),
+                });
+                self.note_run(workflow, call);
+            }
+            Retire { workflow, call } => {
+                self.note_retired_dispatch(&crate::host::EarlyRun {
+                    workflow: workflow.clone(),
+                    call: call.clone(),
+                });
+            }
+            Dispatch {
+                workflow,
+                call,
+                commit,
+                discovery_ms,
+                runner,
+                prefix_completion,
+                evidence,
+            } => {
+                self.begin_dispatch(
                     workflow,
                     call,
-                    commit,
-                    discovery_ms,
-                    runner,
-                    prefix_completion,
-                } => {
-                    self.begin_dispatch(
-                        workflow,
-                        call,
-                        DispatchTime {
-                            at: kept.time_of(entry.at),
-                            sent: None,
-                            limit: discovery_ms.map(std::time::Duration::from_millis),
-                        },
-                        runner.as_deref(),
-                        commit.as_deref(),
-                    );
-                    if let Some(lot) = prefix_completion {
-                        self.note_prefix_dispatch(
-                            crate::host::EarlyRun {
-                                workflow: workflow.clone(),
-                                call: call.clone(),
-                            },
-                            PrefixDispatch {
-                                lot: lot.clone(),
-                                commit: commit.clone(),
-                                runner: runner.clone(),
-                                pending: None,
-                                adopted: false,
-                                retired: false,
-                            },
-                        );
-                    }
-                }
-                Listed {
-                    workflow,
-                    call,
-                    ids,
-                    confirmed,
-                } => {
-                    self.note_run(workflow, call);
-                    if let Some(confirmed) = confirmed {
-                        self.note_confirmation(
-                            &crate::host::EarlyRun {
-                                workflow: workflow.clone(),
-                                call: call.clone(),
-                            },
-                            confirmed,
-                        );
-                    } else {
-                        self.note_listed(workflow, call);
-                    }
-                    self.note_run_ids(workflow, call, ids.clone());
-                }
-                DispatchReceipt { workflow, call, run } => self.note_confirmation(
-                    &crate::host::EarlyRun {
-                        workflow: workflow.clone(),
-                        call: call.clone(),
+                    DispatchTime {
+                        at: kept.time_of(entry.at),
+                        sent: None,
+                        limit: discovery_ms.map(std::time::Duration::from_millis),
                     },
-                    run,
-                ),
-                DispatchRefused { workflow, call } => self.forget_check_dispatch(workflow, call),
-                Rerun { id, attempt } => self.expect_rerun_attempt(*id, *attempt),
-                RerunAccepted { id, attempt } => self.accept_rerun(*id, *attempt),
-                RerunRefused { id, attempt } => self.forget_rerun_attempt(*id, *attempt),
-                Cancel {
-                    workflow,
-                    call,
-                    id,
-                    attempt,
-                    ..
-                } => {
-                    self.begin_cancel(
-                        (*id, *attempt),
+                    runner.as_deref(),
+                    commit.as_deref(),
+                );
+                if let Some(evidence) = evidence {
+                    self.note_dispatch_evidence(workflow, call, evidence.clone());
+                    self.cancellations().dispatch_order.insert(
+                        crate::host::EarlyRun {
+                            workflow: workflow.clone(),
+                            call: call.clone(),
+                        },
+                        entry.at,
+                    );
+                }
+                if let Some(lot) = prefix_completion {
+                    self.note_prefix_dispatch(
+                        crate::host::EarlyRun {
+                            workflow: workflow.clone(),
+                            call: call.clone(),
+                        },
+                        PrefixDispatch {
+                            lot: lot.clone(),
+                            commit: commit.clone(),
+                            runner: runner.clone(),
+                            pending: None,
+                            adopted: false,
+                            retired: false,
+                        },
+                    );
+                }
+            }
+            Listed {
+                workflow,
+                call,
+                ids,
+                confirmed,
+            } => {
+                self.note_run(workflow, call);
+                if let Some(confirmed) = confirmed {
+                    self.note_confirmation(
                         &crate::host::EarlyRun {
                             workflow: workflow.clone(),
                             call: call.clone(),
                         },
+                        confirmed,
                     );
+                } else {
+                    self.note_listed(workflow, call);
                 }
-                CancelReply { id, attempt, error, .. } => {
-                    let answer = match error {
-                        Some(why) => Err(crate::host::Failed::passing(why.clone())),
-                        None => Ok(()),
-                    };
-                    self.finish_cancel((*id, *attempt), answer);
-                }
+                self.note_run_ids(workflow, call, ids.clone());
+            }
+            DispatchReceipt { workflow, call, run } => self.note_confirmation(
+                &crate::host::EarlyRun {
+                    workflow: workflow.clone(),
+                    call: call.clone(),
+                },
+                run,
+            ),
+            DispatchRefused { workflow, call } => self.forget_check_dispatch(workflow, call),
+            Ended { id, attempt } => {
+                self.cancellations().terminal_dispatches.insert((*id, *attempt));
+            }
+            Rerun { id, attempt } => self.expect_rerun_attempt(*id, *attempt),
+            RerunAccepted { id, attempt } => self.accept_rerun(*id, *attempt),
+            RerunRefused { id, attempt } => self.forget_rerun_attempt(*id, *attempt),
+            Cancel {
+                workflow,
+                call,
+                id,
+                attempt,
+                ..
+            } => {
+                self.begin_cancel(
+                    (*id, *attempt),
+                    &crate::host::EarlyRun {
+                        workflow: workflow.clone(),
+                        call: call.clone(),
+                    },
+                );
+            }
+            CancelReply { id, attempt, error, .. } => {
+                let answer = match error {
+                    Some(why) => Err(crate::host::Failed::passing(why.clone())),
+                    None => Ok(()),
+                };
+                self.finish_cancel((*id, *attempt), answer);
             }
         }
-        self
     }
 
     pub(crate) async fn keep_check_ci(&self, operation: work::CheckCiOperation) -> Result<(), crate::host::Failed> {
@@ -1070,6 +1469,7 @@ impl Stop {
         kept.dispatch_runners.remove(&asking);
         kept.dispatch_commits.remove(&asking);
         kept.dispatch_runs.remove(&asking);
+        kept.dispatch_evidence.remove(&asking);
     }
 
     fn cancellations(&self) -> MutexGuard<'_, CheckCancellations> {
@@ -1151,6 +1551,13 @@ impl Stop {
         if let Some(kept) = self.cancellations().requests.get_mut(&attempt) {
             kept.answer = Some(answer);
         }
+    }
+
+    pub(crate) fn cancel_was_accepted(&self, attempt: (u64, u64), run: &crate::host::EarlyRun) -> bool {
+        self.cancellations()
+            .requests
+            .get(&attempt)
+            .is_some_and(|kept| &kept.run == run && matches!(kept.answer, Some(Ok(()))))
     }
 
     pub(crate) fn note_cancel_ended(&self, attempt: (u64, u64)) {
@@ -1811,6 +2218,7 @@ mod tests {
             commit: None,
             discovery_ms: Some(10),
             runner: Some("nuc".into()),
+            evidence: None,
             prefix_completion: None,
         };
         let receipt = work::CheckCiRun {
@@ -1872,6 +2280,7 @@ mod tests {
                         commit: None,
                         discovery_ms: None,
                         runner: None,
+                        evidence: None,
                         prefix_completion: None,
                     },
                 ),
@@ -1894,6 +2303,7 @@ mod tests {
                         commit: None,
                         discovery_ms: None,
                         runner: None,
+                        evidence: None,
                         prefix_completion: None,
                     },
                 ),

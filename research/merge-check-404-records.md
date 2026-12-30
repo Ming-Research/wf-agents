@@ -59,6 +59,41 @@ The following are deductions from the records and code. No GitHub runs were star
 * In `fast.rs`, compare `call_for` with `fast_inputs` and `full_inputs`. The call alone does not certify the runner, test stop or budget. The dispatch uses the project's main ref. The requested commit can differ from the workflow run's head. Check the workflow source and the requested commit separately.
 * The exact run and job reads can return the refusal directly. The result download runs alongside the job read. Its failure without a hindrance normally becomes a result diagnostic, and an optional log failure can also stay local. A retryable result read has to reach the round before that conversion. Publication in `record.rs` follows a passing judgment and reads existing check runs before creating one. No saved request trace settles the endpoint.
 
+## Follow-up after release
+
+Item #2383 rechecked the engine records after W2287 ended. The original dispatch join still shows seven receipts,
+six readings and 18 passing jobs. The six readings are all from `run/129/round/1`. The reading for
+`design-readiness.yml` is absent. Receipt rows keep a repository and a run ID, without an attempt.
+
+W2287 `started` and `basis` show that releasing pause 768 at 769 led to M4 run 130 at 771. Its precheck was
+on top of two other works. Later formal checks were in different lots. The later dispatches were kept with the
+work that owned the tail of each lot:
+
+| W2287 verdict | Lot in order | Candidate | Where the seven dispatches and readings were kept |
+| --- | --- | --- | --- |
+| Run 135, failed at 813 | W2195 W2136 W2287 W2209 | `52af4863cab157ac8906eaf9df2c8494c51a48c3` | W2209 run 81, `check_ci` 582 and 588–593, `timed` 602–608 |
+| Run 137, passed at 831 | W2287 W2209 W2143 W2160 W2290 | `bc62811c4bd64542945dd1690a87b23e12e247fb` | W2290 run 133, `check_ci` 890 and 896–901, `timed` 912 and 915–920 |
+
+These are new dispatches on different candidates. The records leave repeat dispatch of the same valid candidate,
+additional attempts of the original IDs and the original failing request unknown. The follow-up did not start any
+GitHub workflow. Simulated recovery can use the seven original identities, with known matching inputs and attempts
+supplied by the fixture. The incident's old records do not supply that evidence.
+
+On the base that includes #2382, `Acts::give` in `crates/carry/src/acts.rs` restores the current formal run's
+operations. `Stop::check_ci` in `crates/carry/src/held.rs` reads that run alone. The formal act obtains its candidate
+date from `run_began`. `git::commit_tree` puts that date on the author and committer and takes the current merge
+message and identity. Each candidate uses the preceding candidate as its first parent. A later check needs the
+original dates for each position of a matching lot and must compare the rebuilt IDs. Reusing the last date alone
+does not establish that chain.
+
+`call_for` keeps the call stable across rounds of a run. It includes the run identity and part of what is sent to
+CI. `dispatch_check`, `fast_inputs` and `full_inputs` show the separate dispatch ref and complete input list.
+Changing a test stop can change the dispatched inputs while leaving the current dispatch intent identical. The
+test `a_dispatch_record_distinguishes_effective_inputs` exercises that gap using the existing hosted adapter fixture.
+CI run 52647963658 on `64181b7c7f2dfb28bf288ef3fbc586d30b78263d` ran that test. Its command exited 101
+at the assertion that the two intents must differ. Both dispatches reached the receipt path, and both saved intents
+contained the same workflow, call, candidate, discovery limit and runner.
+
 ## Search regression
 
 The GitHub search test passed in CI 52628274305 with the worktree fixture. The smaller commit-tree fixture added in

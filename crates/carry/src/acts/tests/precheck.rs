@@ -84,7 +84,7 @@ fn write(kept: &mut Work, block: &str, content: &str, value: Option<&str>) {
 
 /// A round of the engineer flow's cell of the act `precheck` in the work 2, its block of the driver's saying `asked`,
 /// after a run that found `before`, where it gives one.
-fn round(asked: &str, before: Option<&str>) -> Round {
+pub(crate) fn round(asked: &str, before: Option<&str>) -> Round {
     let flow = super::completion::tests::engineer();
     let cell = (flow.cells.iter())
         .find(|cell| cell.act.as_deref() == Some("precheck"))

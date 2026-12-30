@@ -64,7 +64,9 @@ use flow::agents::{
 use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, WorkNumber};
 use uuid::Uuid;
 
-use super::api::{Api, Artifact, CancelReply, Check, DispatchReceipt, File, Outcome, Run, Runners, WINDOW};
+use super::api::{
+    Api, Artifact, CancelReply, Check, DispatchInputs, DispatchReceipt, File, Outcome, Run, Runners, WINDOW,
+};
 use super::lot::LotInput;
 use super::machines::{HoldOf, Idle, Placed, RunnerWatch, Why};
 use super::metrics::{self, Table};
@@ -115,6 +117,25 @@ pub(super) struct Request<'a> {
     /// runs a step of the lot's search asked for on it, which are read in place of runs of its own. Its full workflows
     /// are not run again for the time their tests took, which would take as long as the lot's next check.
     pub(super) reads: Option<SearchRuns<'a>>,
+}
+
+impl Request<'_> {
+    /// A completed prefix reads the search request for workflows already judged by that search.
+    fn full_workflow(self, workflow: &str) -> Self {
+        if let Some(search) = self.reads.filter(|search| {
+            matches!(self.runs, Runs::Own) && search.workflows.iter().any(|searched| searched == workflow)
+        }) {
+            Self {
+                work: search.work,
+                asking: search.asking,
+                runs: Runs::Search,
+                reads: None,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
 }
 
 /// The runs of full workflows a step of a lot's search asked for on a commit: by which work and asking, and of which
@@ -584,6 +605,7 @@ struct Plan<'a> {
     /// Whether only a run already asked for is waited for: the first run of a workflow before a work's turn, as the
     /// work's check follows it.
     found_only: bool,
+    first_attempt_only: bool,
 }
 
 /// A job of a run that is asked to run again in its run: the run's number and the job's.
@@ -605,10 +627,32 @@ fn unconfirmed_prefix_rerun(workflow: &str, id: u64, attempt: u64) -> Failed {
     ))
 }
 
-fn prefix_jobs(run: &Run, asking: &EarlyRun, stop: &Stop) -> super::api::RunAt {
+fn replacement_attempt(workflow: &str, id: u64) -> Failed {
+    Failed::passing(format!(
+        "GitHub did not confirm attempt 1 of the replacement run {id} for {workflow}."
+    ))
+}
+
+#[derive(PartialEq, Eq)]
+enum Cancellation {
+    Requested,
+    Unowned,
+}
+
+fn unowned_cancellation(workflow: &str, id: u64) -> Failed {
+    Failed::refused(format!(
+        "GitHub run {id} for {workflow} was left running because this check could not confirm ownership of its attempt."
+    ))
+}
+
+fn check_jobs(run: &Run, asking: &EarlyRun, stop: &Stop, first_attempt_only: bool) -> super::api::RunAt {
     super::api::RunAt {
         id: run.id,
-        attempt: if stop.is_prefix_call(asking) { run.attempt } else { None },
+        attempt: if first_attempt_only || stop.is_prefix_call(asking) || stop.adopted_dispatch(asking) {
+            run.attempt
+        } else {
+            None
+        },
     }
 }
 
@@ -1061,6 +1105,7 @@ struct Wait<'a> {
     early: Option<&'a Early>,
     /// A lookup failure interrupts waits for placement or redispatch while already running workflows can finish.
     lookup_failed: &'a Lookup,
+    first_attempt_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -2483,6 +2528,20 @@ struct Ended<'a> {
     gap: Duration,
 }
 
+#[cfg(test)]
+fn test_recovery_inputs(call: &str, setting: &str) -> Vec<(String, String)> {
+    vec![("call".into(), call.into()), ("setting".into(), setting.into())]
+}
+
+#[cfg(test)]
+pub(crate) fn test_recovery_digests(call: &str, setting: &str) -> (String, String) {
+    let inputs = test_recovery_inputs(call, setting);
+    (
+        DispatchInputs::new(&inputs).digest().unwrap(),
+        DispatchInputs::new(&inputs).comparison_digest("call").unwrap(),
+    )
+}
+
 impl<A: Api> GitHub<A> {
     /// The words of the tool, or why there are none.
     pub(super) fn tool(&self) -> Result<&Tool, String> {
@@ -3241,6 +3300,7 @@ impl<A: Api> GitHub<A> {
             rerun: None,
             names_no_test: false,
             found_only: false,
+            first_attempt_only: false,
         };
         // What each way out of this leaves of the turn asked for: the engine keeps it, as it ended ([`HoldRecord`]).
         let mut record = None;
@@ -3360,10 +3420,27 @@ impl<A: Api> GitHub<A> {
         stop: &Stop,
     ) -> Result<Option<FastRuns>, Failed> {
         let ordinary = self.fast_call(request, &fast.workflow, &Selection::new(named));
-        let mut call = self
-            .adopt_prefix(&fast.workflow, &fast.runners, request, &ordinary, stop, |runner| {
+        let key = EarlyRun {
+            workflow: fast.workflow.clone(),
+            call: ordinary.clone(),
+        };
+        let saved = self.saved_check_call(
+            &key,
+            (request.runs.source(false), request.again),
+            &fast.runners,
+            (request.commit, &fast.call_input),
+            stop,
+            |call, runner| {
                 let budget = self.budget(request.given, request.asking)?;
-                fast_inputs(fast, request, named, &ordinary, runner, budget, stop)
+                fast_inputs(fast, request, named, call, runner, budget, stop)
+            },
+        );
+        let mut call = saved
+            .or_else(|| {
+                self.adopt_prefix(&fast.workflow, &fast.runners, request, &ordinary, stop, |runner| {
+                    let budget = self.budget(request.given, request.asking)?;
+                    fast_inputs(fast, request, named, &ordinary, runner, budget, stop)
+                })
             })
             // default: without a matching early request the ordinary fast call is used.
             .unwrap_or_else(|| ordinary.clone());
@@ -3588,13 +3665,7 @@ impl<A: Api> GitHub<A> {
     }
 
     fn call_for(&self, request: Request<'_>, workflow: &str, selection: Option<&Selection>) -> String {
-        let searched = (request.reads).filter(|read| {
-            matches!(request.runs, Runs::Own) && read.workflows.iter().any(|searched| searched == workflow)
-        });
-        let (work, asking, runs) = match searched {
-            Some(read) => (read.work, read.asking, Runs::Search),
-            None => (request.work, request.asking, request.runs),
-        };
+        let Request { work, asking, runs, .. } = request.full_workflow(workflow);
         let mut name = format!(
             "work/{}/{}/workflow/{workflow}/commit/{}",
             work.0,
@@ -3636,6 +3707,242 @@ impl<A: Api> GitHub<A> {
         let mut name = b"prefix-completion/v1/".to_vec();
         name.extend(input);
         Ok(Uuid::new_v5(&self.config.installation, &name).simple().to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_saved_formal_call(&self, setting: &str, stop: &Stop) -> Option<String> {
+        let asking = EarlyRun {
+            workflow: "ci.yml".into(),
+            call: "formal".into(),
+        };
+        self.saved_check_call(
+            &asking,
+            (Source::Full, 0),
+            &["github".into()],
+            ("candidate", "call"),
+            stop,
+            |call, _| Ok(test_recovery_inputs(call, setting)),
+        )
+    }
+
+    fn saved_check_call(
+        &self,
+        asking: &EarlyRun,
+        identity: (Source, u32),
+        runners: &[String],
+        (candidate, correlation): (&str, &str),
+        stop: &Stop,
+        inputs: impl Fn(&str, &str) -> Result<Vec<(String, String)>, Failed>,
+    ) -> Option<String> {
+        let source = stop.check_source()?;
+        let (role, again) = identity;
+        if let Some((run, _, kept)) = stop.formal_check()
+            && matches!(role, Source::First | Source::Full)
+        {
+            let mut matched = None;
+            for runner in runners {
+                // default: this runner cannot establish a matching request if its inputs cannot be rebuilt.
+                let Ok(effective) = inputs(&asking.call, runner) else {
+                    continue;
+                };
+                // default: an unencodable input map cannot establish a matching request.
+                let Ok(digest) = DispatchInputs::new(&effective).comparison_digest(correlation) else {
+                    continue;
+                };
+                let key = work::check_recovery::RequestKey {
+                    candidate: candidate.into(),
+                    repository: self.api.repository().to_ascii_lowercase(),
+                    workflow: asking.workflow.clone(),
+                    runner: runner.clone(),
+                    reference: self.project.main.clone(),
+                    source: source.into(),
+                    first: role == Source::First,
+                    again,
+                    inputs: digest,
+                };
+                for owner in std::iter::once(run).chain(stop.recovery_predecessor()) {
+                    for key in [
+                        key.clone(),
+                        work::check_recovery::RequestKey {
+                            inputs: String::new(),
+                            ..key.clone()
+                        },
+                    ] {
+                        for confirmed in [false, true] {
+                            let mut before = None;
+                            let limit = if confirmed && !key.inputs.is_empty() { 1 } else { 32 };
+                            'page: loop {
+                                if stop.was_told() {
+                                    return None;
+                                }
+                                #[cfg(test)]
+                                if key.inputs.is_empty() {
+                                    stop.note_legacy_lookup_page(crate::held::LegacyLookupPage {
+                                        owner,
+                                        confirmed,
+                                        before,
+                                        limit,
+                                    });
+                                }
+                                let mut page = kept
+                                    .check_recovery
+                                    .matching(owner, &key, confirmed, before, limit)
+                                    .peekable();
+                                if page.peek().is_none() {
+                                    break;
+                                }
+                                for place in page {
+                                    before = Some(place.at);
+                                    if stop.was_told() {
+                                        return None;
+                                    }
+                                    let Some(entry) = kept.check_ci.get(&(place.run, place.at)) else {
+                                        continue;
+                                    };
+                                    let work::CheckCiOperation::Dispatch {
+                                        call,
+                                        evidence: Some(evidence),
+                                        ..
+                                    } = &entry.operation
+                                    else {
+                                        continue;
+                                    };
+                                    let saved = EarlyRun {
+                                        workflow: asking.workflow.clone(),
+                                        call: call.clone(),
+                                    };
+                                    if stop.dispatch_retired(&saved)
+                                        || place.run == run
+                                            && evidence
+                                                .request
+                                                .as_ref()
+                                                .is_none_or(|request| request.call != asking.call)
+                                    {
+                                        continue;
+                                    }
+                                    // default: a request whose inputs cannot be rebuilt cannot prove a match.
+                                    let Ok(effective) = inputs(call, runner) else { continue };
+                                    if matches!(DispatchInputs::new(&effective).digest(), Ok(wire) if wire == evidence.input_digest)
+                                    {
+                                        let rank = (!confirmed, place.run == run, place.at);
+                                        if matched.is_none_or(|(best, _, _): (_, decide::RunId, work::CheckCiPlace)| {
+                                            rank > best
+                                        }) {
+                                            matched = Some((rank, owner, place));
+                                        }
+                                        break 'page;
+                                    }
+                                }
+                                if limit == 1 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some((_, owner, place)) = matched {
+                stop.restore_check_dispatch(owner, place, kept);
+                if let Some(entry) = kept.check_ci.get(&(place.run, place.at))
+                    && let work::CheckCiOperation::Dispatch { call, .. } = &entry.operation
+                {
+                    return Some(call.clone());
+                }
+            }
+        }
+        stop.restore_flat_workflow(&asking.workflow);
+        let mut found = None;
+        for (call, runner, evidence, adopted) in stop.check_dispatches(&asking.workflow) {
+            let Some(request) = evidence.request else { continue };
+            if request.role != role
+                || request.again != again
+                || request.source != source
+                || (!adopted && request.call != asking.call)
+                || !runners.contains(&runner)
+                || evidence.reference != self.project.main
+                || !evidence.repository.eq_ignore_ascii_case(self.api.repository())
+            {
+                continue;
+            }
+            // default: a request whose inputs cannot be rebuilt cannot prove a match.
+            let Ok(effective) = inputs(&call, &runner) else {
+                continue;
+            };
+            // default: a map that cannot be encoded cannot prove a match.
+            if DispatchInputs::new(&effective).digest().ok().as_ref() != Some(&evidence.input_digest) {
+                continue;
+            }
+            if !adopted {
+                return Some(call);
+            }
+            found = Some(call);
+        }
+        found
+    }
+
+    /// Names a fresh check dispatch once its runner is chosen. Existing bindings already have a wire call.
+    fn prepare_check_call(
+        &self,
+        asking: &EarlyRun,
+        identity: (Source, u32),
+        call_input: &str,
+        inputs: &mut [(String, String)],
+        stop: &Stop,
+    ) -> Result<Option<String>, Failed> {
+        let Some(source) = stop.check_source() else {
+            return Ok(None);
+        };
+        if stop.is_prefix_call(asking)
+            || !stop.dispatch_retired(asking)
+                && (stop.dispatch_request(asking).is_some()
+                    || stop.awaits_listing(asking)
+                    || stop.dispatch_run(asking).is_some()
+                    || stop.dispatch_commit(asking).is_some())
+            || identity.0 == Source::Search
+            || inputs.is_empty()
+        {
+            return Ok(None);
+        }
+        let (role, again) = identity;
+        let inputs_without_call = DispatchInputs::new(inputs).comparison_digest(call_input)?;
+        let key = serde_json::to_vec(&(
+            "check-dispatch/v1",
+            &asking.call,
+            source,
+            self.api.repository(),
+            &self.project.main,
+            DispatchInputs::new(inputs).digest()?,
+        ))
+        .map_err(|_| Failed::refused("Could not encode the workflow dispatch identity."))?;
+        let mut call = Uuid::new_v5(&self.config.installation, &key).simple().to_string();
+        let mut wire = EarlyRun {
+            workflow: asking.workflow.clone(),
+            call: call.clone(),
+        };
+        // A retired dispatch keeps its call for discovery and cleanup. Its successor needs a different one.
+        while stop.dispatch_retired(&wire) {
+            call = Uuid::new_v5(
+                &self.config.installation,
+                format!("retired-check-dispatch/v1/{call}").as_bytes(),
+            )
+            .simple()
+            .to_string();
+            wire.call = call.clone();
+        }
+        for (_, value) in inputs.iter_mut().filter(|(name, _)| name == call_input) {
+            *value = call.clone();
+        }
+        stop.prepare_dispatch(
+            wire,
+            work::CheckCiRequest {
+                source: source.into(),
+                call: asking.call.clone(),
+                role,
+                again,
+                inputs_without_call: Some(inputs_without_call),
+            },
+        );
+        Ok(Some(call))
     }
 
     fn adopt_prefix(
@@ -3694,12 +4001,37 @@ impl<A: Api> GitHub<A> {
 
     fn full_call(&self, full: &CiFull, request: Request<'_>, workflow: &str, stop: &Stop) -> String {
         let ordinary = self.call(request, workflow);
+        let dispatch = request.full_workflow(workflow);
         let own = EarlyRun {
             workflow: workflow.into(),
             call: ordinary.clone(),
         };
-        if stop.dispatch_commit(&own).as_deref() == Some(request.commit) {
+        if !stop.dispatch_retired(&own) && stop.dispatch_commit(&own).as_deref() == Some(request.commit) {
             return ordinary;
+        }
+        if let Some(call) = self.saved_check_call(
+            &own,
+            (dispatch.runs.source(true), request.again),
+            &full.runners,
+            (request.commit, &full.call_input),
+            stop,
+            |call, runner| {
+                full_inputs(
+                    full,
+                    &FullRun {
+                        workflow,
+                        commit: request.commit,
+                        call,
+                        runner,
+                        work: dispatch.work,
+                        lot_input: request.lot_input,
+                        kind: dispatch.runs.kind(),
+                    },
+                    stop,
+                )
+            },
+        ) {
+            return call;
         }
         self.adopt_prefix(workflow, &full.runners, request, &ordinary, stop, |runner| {
             let asked = FullRun {
@@ -3892,14 +4224,15 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<Vec<Ran>>, Failed> {
         let commit = request.commit;
         let mut ran = Vec::new();
-        let FastRuns { call, listed } = runs;
+        let FastRuns { mut call, listed } = runs;
         let (part, notes) = first.unzip();
         let lookup_failed = notes.map(|notes| notes.lookup_failed);
         let asking = EarlyRun {
             workflow: fast.workflow.clone(),
             call: call.clone(),
         };
-        let (placed, earlier) =
+        stop.claim_dispatch(&asking).await?;
+        let (placed, mut earlier) =
             if let Some(dispatch) = stop.unlisted_dispatch(&asking).filter(|_| stop.records_check_ci()) {
                 let Some((runner, run)) = self
                     .resume_dispatch_for_placement(
@@ -3937,12 +4270,22 @@ impl<A: Api> GitHub<A> {
                 (Some(placed), earlier.into_iter().next().flatten())
             };
         let budget = self.budget(request.given, request.asking)?;
-        let inputs = placed
+        let mut inputs = placed
             .as_ref()
             .map(|placed| fast_inputs(fast, request, named, &call, placed.machine(), budget, stop))
             .transpose()?
             // default: a saved run with unknown placement is read without new dispatch inputs.
             .unwrap_or_default();
+        if let Some(wire) = self.prepare_check_call(
+            &asking,
+            (request.runs.source(false), request.again),
+            &fast.call_input,
+            &mut inputs,
+            stop,
+        )? {
+            call = wire;
+            earlier = Some(Vec::new());
+        }
         let limit = flow::agents::span(&fast.too_long).map_err(|why| format!("ci.fast.too_long: {why}"))?;
         let plan = Plan {
             workflow: &fast.workflow,
@@ -3965,6 +4308,7 @@ impl<A: Api> GitHub<A> {
             rerun: None,
             names_no_test: named.tests.is_empty(),
             found_only: false,
+            first_attempt_only: false,
         };
         let source = request.runs.source(false);
         match self.execute(&plan, commit, stop, &Junit).await? {
@@ -3986,7 +4330,7 @@ impl<A: Api> GitHub<A> {
                 }
                 ran.push(one);
             }
-            None if !stop.was_told() && stop.prefix_call_retired(&asking) => {
+            None if !stop.was_told() && (stop.prefix_call_retired(&asking) || stop.dispatch_retired(&asking)) => {
                 let Some(runs) = self.fast_runs(fast, request, named, stop).await? else {
                     return Ok(None);
                 };
@@ -4204,6 +4548,7 @@ impl<A: Api> GitHub<A> {
                         beside_first,
                         early,
                         lookup_failed,
+                        first_attempt_only: false,
                     };
                     let earlier = earlier.get(part).cloned().flatten();
                     let request = requests[part];
@@ -4336,13 +4681,13 @@ impl<A: Api> GitHub<A> {
                 {
                     earlier
                 } else {
-                    self.after_early(&on, request, earlier, stop).await?
+                    self.after_early(&on, call, earlier, stop).await?
                 };
                 let Some(first) = self.run_full(&on, request, earlier, None, call, stop).await? else {
                     return Ok(None);
                 };
                 let Some(first) = first else {
-                    if stop.prefix_call_retired(&asking) {
+                    if stop.prefix_call_retired(&asking) || stop.dispatch_retired(&asking) {
                         return self.settle_replacement(on, request, main, stop).await;
                     }
                     return Ok(Some(None));
@@ -4377,6 +4722,14 @@ impl<A: Api> GitHub<A> {
                 summing = self.summing_of(on.workflow, main) => summing,
             },
         };
+        let wire = stop.call_for_run(on.workflow, first.run.id);
+        // default: a run without a saved binding still uses the call that found it.
+        let call = wire.as_deref().unwrap_or(call);
+        let first_call = EarlyRun {
+            workflow: on.workflow.into(),
+            call: call.into(),
+        };
+        let mut replacement = on;
         let (red, rerun) = match how_again(&first, named, &summing) {
             None => {
                 return Ok(Some(Some(Settled {
@@ -4409,6 +4762,10 @@ impl<A: Api> GitHub<A> {
                 })));
             }
             Some(HowAgain::Run(red)) => (red, None),
+            Some(HowAgain::Job(job)) if stop.adopted_dispatch(&first_call) => {
+                replacement.first_attempt_only = true;
+                (vec![job], None)
+            }
             Some(HowAgain::Job(job)) => {
                 let rerun = Rerun {
                     run: first.run.id,
@@ -4427,16 +4784,12 @@ impl<A: Api> GitHub<A> {
             },
         };
         let rerun_on = rerun.map(|rerun| (first.machine.as_str(), rerun));
-        let first_call = EarlyRun {
-            workflow: on.workflow.into(),
-            call: call.into(),
-        };
         let call = if rerun_on.is_some() && !stop.prefix_call_retired(&first_call) {
             call.to_string()
         } else {
-            self.call(asking, on.workflow)
+            self.full_call(on.full, asking, on.workflow, stop)
         };
-        let Some(second) = self.run_full(&on, asking, None, rerun_on, &call, stop).await? else {
+        let Some(second) = self.run_full(&replacement, asking, None, rerun_on, &call, stop).await? else {
             return Ok(None);
         };
         // A check the project runs first failed beside the run again, or the workflow was called off, before it was asked
@@ -4489,7 +4842,7 @@ impl<A: Api> GitHub<A> {
     async fn after_early(
         &self,
         on: &Wait<'_>,
-        request: Request<'_>,
+        call: &str,
         earlier: Option<Vec<Run>>,
         stop: &Stop,
     ) -> Result<Option<Vec<Run>>, Failed> {
@@ -4499,9 +4852,8 @@ impl<A: Api> GitHub<A> {
         let listed = match earlier {
             Some(listed) => listed,
             None => {
-                let call = self.call(request, on.workflow);
                 match self
-                    .runs_for(on.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
+                    .runs_for(on.workflow, call, Duration::ZERO, Seeking::Earlier, stop)
                     .await?
                 {
                     Some((listed, _, _)) => listed,
@@ -4641,14 +4993,14 @@ impl<A: Api> GitHub<A> {
         stop.expect_rerun_attempt(rerun.run, expected);
         match self.api.rerun_job(rerun.job).await {
             Ok(()) => {
-                if prefix {
+                if prefix || stop.dispatch_request(&asking).is_some() {
                     stop.keep_check_ci(RerunAccepted {
                         id: rerun.run,
                         attempt: expected,
                     })
                     .await?;
-                    stop.accept_rerun(rerun.run, expected);
                 }
+                stop.accept_rerun(rerun.run, expected);
                 Ok(Some(expected))
             }
             Err(failed) if prefix => {
@@ -4814,12 +5166,29 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<Result<(), Failed>>, Failed> {
         use work::CheckCiOperation::{Dispatch, DispatchReceipt as Receipt, DispatchRefused};
         let discovery = (stop.records_check_ci() || prefix_completion.is_some()).then(|| self.tuned().start);
+        let inputs = DispatchInputs::new(inputs);
+        let repository = self.api.repository().to_ascii_lowercase();
+        let asking = EarlyRun {
+            workflow: workflow.into(),
+            call: call.into(),
+        };
+        let evidence = if discovery.is_some() {
+            Some(work::CheckCiDispatch {
+                repository: repository.clone(),
+                reference: self.project.main.clone(),
+                input_digest: inputs.digest()?,
+                request: stop.dispatch_request(&asking),
+            })
+        } else {
+            None
+        };
         stop.keep_check_ci(Dispatch {
             workflow: workflow.to_string(),
             call: call.to_string(),
             commit: discovery.map(|_| commit.to_string()),
             discovery_ms: discovery.map(|limit| limit.as_millis().min(u128::from(u64::MAX)) as u64),
             runner: discovery.map(|_| runner.to_string()),
+            evidence: evidence.clone(),
             prefix_completion: prefix_completion.cloned(),
         })
         .await?;
@@ -4835,6 +5204,7 @@ impl<A: Api> GitHub<A> {
         }
         let _sending = discovery.map(|_| stop.sending_dispatch(workflow, call));
         if let Some(limit) = discovery {
+            stop.restore_dispatch_exclusions(workflow, call);
             // default: an unreadable wall clock cannot date a later lookup, but need not stop regular discovery.
             let at = self.config.machines.now().ok();
             stop.begin_dispatch(
@@ -4848,6 +5218,9 @@ impl<A: Api> GitHub<A> {
                 Some(runner),
                 Some(commit),
             );
+            if let Some(evidence) = evidence {
+                stop.note_dispatch_evidence(workflow, call, evidence);
+            }
         }
         let reply = self
             .api
@@ -4861,14 +5234,7 @@ impl<A: Api> GitHub<A> {
         }
         // default: a missing receipt leaves discovery to the listing, and an error is returned below.
         if let Ok(DispatchReceipt::Run(id)) = reply {
-            let run = work::CheckCiRun {
-                repository: self.api.repository().to_ascii_lowercase(),
-                id,
-            };
-            let asking = EarlyRun {
-                workflow: workflow.into(),
-                call: call.into(),
-            };
+            let run = work::CheckCiRun { repository, id };
             stop.keep_check_ci(Receipt {
                 workflow: workflow.into(),
                 call: call.into(),
@@ -4952,7 +5318,7 @@ impl<A: Api> GitHub<A> {
         let runs: Vec<EarlyRun> = (wanted.iter())
             .map(|&(request, workflow)| EarlyRun {
                 workflow: workflow.to_string(),
-                call: self.call(request, workflow),
+                call: self.full_call(full, request, workflow, stop),
             })
             .collect();
         let calls: Vec<(&str, &str)> = (runs.iter())
@@ -5109,9 +5475,11 @@ impl<A: Api> GitHub<A> {
             }
             let mut waiting_for_attempts = Vec::new();
             for found in &listed {
-                if stop.is_prefix_call(run)
-                    && let Some(attempt) = stop.unconfirmed_rerun(found.id)
-                {
+                if let Some(attempt) = stop.unconfirmed_rerun(found.id) {
+                    // Old records can hold a cancellation reply for an acknowledged rerun whose reply was never kept.
+                    if stop.cancel_was_accepted((found.id, attempt), run) {
+                        continue;
+                    }
                     let why = unconfirmed_prefix_rerun(&run.workflow, found.id, attempt);
                     stop.note_cancel_lookup_failed(run, &why.why);
                     failure.get_or_insert(why);
@@ -5119,6 +5487,11 @@ impl<A: Api> GitHub<A> {
                 }
                 if found.completed && (found.attempt.is_some() || stop.expected_rerun_attempt(found.id).is_none()) {
                     stop.note_cancel_ended(cancel_attempt(found, stop));
+                    if let Some(attempt) = found.attempt
+                        && let Err(why) = stop.keep_terminal_dispatch(run, found.id, attempt).await
+                    {
+                        failure.get_or_insert(why);
+                    }
                 }
                 if let Some(expected) = unseen_rerun_attempt(found, stop) {
                     waiting_for_attempts.push((found.id, expected));
@@ -5206,14 +5579,28 @@ impl<A: Api> GitHub<A> {
     }
 
     /// The wait and cleanup both cancel through the same record, even while GitHub still lists the run as active.
-    async fn cancel_run(&self, run: &Run, workflow: &str, call: &str, stop: &Stop) -> Result<(), Failed> {
+    async fn cancel_run(&self, run: &Run, workflow: &str, call: &str, stop: &Stop) -> Result<Cancellation, Failed> {
         let asking = EarlyRun {
             workflow: workflow.to_string(),
             call: call.to_string(),
         };
+        let expected = stop.expected_rerun_attempt(run.id);
+        if stop.dispatch_retired(&asking)
+            || stop.unconfirmed_rerun(run.id).is_some()
+            || expected.is_some_and(|expected| run.attempt.is_some_and(|seen| seen != expected))
+        {
+            return Ok(Cancellation::Unowned);
+        }
         let attempt = cancel_attempt(run, stop);
+        // default: when no rerun is recorded, only attempt one belongs to this dispatch.
+        let expected = expected.unwrap_or(1);
+        if stop.adopted_dispatch(&asking) && (!stop.claimed_dispatch(&asking) || run.attempt != Some(expected))
+            || stop.dispatch_request(&asking).is_some() && run.attempt.is_some_and(|seen| seen != expected)
+        {
+            return Ok(Cancellation::Unowned);
+        }
         if !stop.begin_cancel(attempt, &asking) {
-            return Ok(());
+            return Ok(Cancellation::Requested);
         }
         let repository = self.api.repository().to_ascii_lowercase();
         stop.keep_check_ci(work::CheckCiOperation::Cancel {
@@ -5233,7 +5620,7 @@ impl<A: Api> GitHub<A> {
         })
         .await?;
         stop.finish_cancel(attempt, answer.clone());
-        answer.map_err(|mut failed| {
+        answer.map(|()| Cancellation::Requested).map_err(|mut failed| {
             failed.why = format!("GitHub run {}: {}", run.id, failed.why);
             failed
         })
@@ -5324,6 +5711,12 @@ impl<A: Api> GitHub<A> {
             beside_first,
             ..
         } = *on;
+        // Verify the fresh dispatch and at most one successor in this formal check, including after a restart.
+        if on.first_attempt_only && stop.retired_check_dispatch_count(workflow, &self.call(request, workflow)) >= 2 {
+            return Err(Failed::refused(format!(
+                "Two replacement runs of {workflow} advanced beyond attempt 1 before their results could be verified. Automatic replacement has stopped for this check."
+            )));
+        }
         if rerun_on.is_some() && on.off() {
             return Ok(Some(None));
         }
@@ -5331,6 +5724,7 @@ impl<A: Api> GitHub<A> {
             workflow: workflow.into(),
             call: call.to_string(),
         };
+        stop.claim_dispatch(&asking).await?;
         if stop.is_prefix_call(&asking) && !self.prefix_sent(&asking, stop).await {
             if stop.was_told() {
                 return Ok(None);
@@ -5338,7 +5732,7 @@ impl<A: Api> GitHub<A> {
             stop.retire_prefix_call(&asking);
             return Ok(Some(None));
         }
-        let (original, earlier) =
+        let (original, mut earlier) =
             if let Some(dispatch) = stop.unlisted_dispatch(&asking).filter(|_| stop.records_check_ci()) {
                 let mut first = beside_first.cloned();
                 let mut seen = on.early.map(Early::subscribe);
@@ -5468,8 +5862,9 @@ impl<A: Api> GitHub<A> {
             }
         };
         let rerun = rerun_on.map(|(_, rerun)| rerun);
+        let dispatch = request.full_workflow(workflow);
         // A job run again in its run is given no inputs: the run has the ones it was asked for with.
-        let inputs = if let Some(placed) = placed.filter(|_| rerun.is_none()) {
+        let mut inputs = if let Some(placed) = placed.filter(|_| rerun.is_none()) {
             // The kind of the run is a formal check, a main reading, a search step or a precheck. A job run again in its
             // run is given no inputs, so it keeps the kind of the run it reruns.
             let asked = FullRun {
@@ -5477,19 +5872,31 @@ impl<A: Api> GitHub<A> {
                 commit: request.commit,
                 call: &asking.call,
                 runner: placed.machine(),
-                work: request.work,
+                work: dispatch.work,
                 lot_input: request.lot_input,
-                kind: request.runs.kind(),
+                kind: dispatch.runs.kind(),
             };
             full_inputs(full, &asked, stop)?
         } else {
             Vec::new()
         };
+        let call = if let Some(wire) = self.prepare_check_call(
+            &asking,
+            (dispatch.runs.source(true), request.again),
+            &full.call_input,
+            &mut inputs,
+            stop,
+        )? {
+            earlier = Some(Vec::new());
+            wire
+        } else {
+            asking.call.clone()
+        };
         let plan = Plan {
             workflow,
             results: &full.results,
             inputs: Inputs::Fixed(inputs),
-            call: asking.call.clone(),
+            call,
             limit,
             runner: placed.map(Placed::machine),
             // default: a run without an identified runner has no placement to report.
@@ -5507,10 +5914,19 @@ impl<A: Api> GitHub<A> {
             rerun,
             names_no_test: false,
             found_only: request.again == 0 && matches!(request.runs, Runs::Precheck) && stop.found_only(),
+            first_attempt_only: on.first_attempt_only,
+        };
+        let dispatched = EarlyRun {
+            workflow: workflow.into(),
+            call: plan.call.clone(),
         };
         match self.execute(&plan, request.commit, stop, &Junit).await? {
             None if !stop.was_told() && stop.prefix_call_retired(&asking) => Ok(Some(None)),
             None if !stop.was_told() && on.off() => Ok(Some(None)),
+            None if !stop.was_told() && stop.dispatch_retired(&dispatched) => {
+                let call = self.full_call(full, request, workflow, stop);
+                Box::pin(self.run_full(on, request, None, None, &call, stop)).await
+            }
             ran => Ok(ran.map(Some)),
         }
     }
@@ -5523,7 +5939,7 @@ impl<A: Api> GitHub<A> {
         main: &str,
         stop: &Stop,
     ) -> Result<Option<Option<Settled>>, Failed> {
-        let call = self.call(request, on.workflow);
+        let call = self.full_call(on.full, request, on.workflow, stop);
         let part = on.part;
         if let Some(early) = on.early {
             early.send_modify(|reds| {
@@ -6256,7 +6672,11 @@ impl<A: Api> GitHub<A> {
         request: Request<'_>,
         stop: &Stop,
     ) -> Result<Option<Option<u64>>, Failed> {
-        let own = self.call(request, workflow);
+        let own = if let Some(ci) = &request.given.ci {
+            self.full_call(&ci.full, request, workflow, stop)
+        } else {
+            self.call(request, workflow)
+        };
         let early = followed.iter().filter(|early| early.workflow == workflow);
         let mut longest = None;
         for call in std::iter::once(&own).chain(early.map(|early| &early.call)) {
@@ -7740,10 +8160,8 @@ impl<A: Api> GitHub<A> {
                 .iter()
                 .filter(|run| {
                     run.cancelled()
-                        && !(prefix
-                            && stop
-                                .accepted_rerun_attempt(run.id)
-                                .is_some_and(|attempt| run.attempt.is_none_or(|seen| seen < attempt)))
+                        && !((prefix || stop.adopted_dispatch(&asking)) && unseen_rerun_attempt(run, stop).is_some())
+                        && (!plan.first_attempt_only || run.attempt == Some(1))
                 })
                 .map(|run| run.id)
                 .collect();
@@ -7755,8 +8173,12 @@ impl<A: Api> GitHub<A> {
                 if stop.was_told() {
                     return Ok(None);
                 }
-                if stop.is_prefix_call(&asking) {
-                    stop.retire_prefix_call(&asking);
+                if stop.is_prefix_call(&asking) || stop.adopted_dispatch(&asking) {
+                    if stop.adopted_dispatch(&asking) {
+                        stop.retire_dispatch(&asking).await?;
+                    } else {
+                        stop.retire_prefix_call(&asking);
+                    }
                     return Ok(None);
                 }
                 let runner = plan.runner.ok_or("A new dispatch needs a declared runner.")?;
@@ -7922,6 +8344,40 @@ impl<A: Api> GitHub<A> {
                     }
                 }
                 *found = Some(run.id);
+                if plan.first_attempt_only {
+                    match run.attempt {
+                        Some(1) => {}
+                        Some(_) => {
+                            stop.retire_dispatch(&asking).await?;
+                            return Ok(None);
+                        }
+                        None => return Err(replacement_attempt(workflow, run.id)),
+                    }
+                }
+                if stop.adopted_dispatch(&asking) {
+                    let Some(attempt) = run.attempt else {
+                        return Err(Failed::passing(format!(
+                            "GitHub did not name the attempt of run {} for {workflow}.",
+                            run.id
+                        )));
+                    };
+                    if let Some(expected) = stop.expected_rerun_attempt(run.id)
+                        && attempt < expected
+                    {
+                        return Err(Failed::passing(missing_attempt(run, expected).why));
+                    }
+                    if attempt != 1 || run.source.as_deref() != stop.check_source() {
+                        stop.retire_dispatch(&asking).await?;
+                        return Ok(None);
+                    }
+                } else if let Some(expected) = stop.dispatch_request(&asking)
+                    && run.source.as_deref() != Some(expected.source.as_str())
+                {
+                    return Err(Failed::passing(format!(
+                        "GitHub run {} for {workflow} did not name the expected workflow revision.",
+                        run.id
+                    )));
+                }
                 if prefix {
                     if let Some(attempt) = stop.unconfirmed_rerun(run.id) {
                         return Err(unconfirmed_prefix_rerun(workflow, run.id, attempt));
@@ -7977,7 +8433,10 @@ impl<A: Api> GitHub<A> {
                 Some(run) if run.completed => (false, None, Vec::new()),
                 Some(run) => {
                     let within = if listing.is_some() { Duration::ZERO } else { poll };
-                    let Some(jobs) = self.jobs_of(prefix_jobs(run, &asking, stop), within, stop).await? else {
+                    let Some(jobs) = self
+                        .jobs_of(check_jobs(run, &asking, stop, plan.first_attempt_only), within, stop)
+                        .await?
+                    else {
                         return Ok(None);
                     };
                     (!run.started || waits_for_a_runner(&jobs), queued_since(&jobs), jobs)
@@ -8074,12 +8533,18 @@ impl<A: Api> GitHub<A> {
                         }
                     } else {
                         stop.note_cancel_ended(cancel_attempt(&run, stop));
+                        if let Some(attempt) = run.attempt {
+                            stop.keep_terminal_dispatch(&asking, run.id, attempt).await?;
+                        }
                         break run;
                     }
                 }
                 // The commit failed beside the run: it is cancelled once, and waited for as one cancelled for its time is.
                 Some(run) if cancelled_at.is_none() && off => {
-                    self.cancel_run(&run, workflow, &plan.call, stop).await?;
+                    if self.cancel_run(&run, workflow, &plan.call, stop).await? == Cancellation::Unowned {
+                        stop.note_cancel_lookup_failed(&asking, &unowned_cancellation(workflow, run.id).why);
+                        return Ok(None);
+                    }
                     cancelled_at = Some(now);
                     called = true;
                 }
@@ -8108,7 +8573,9 @@ impl<A: Api> GitHub<A> {
                 }
                 Some(run) if cancelled_at.is_none() && queued && waiting.due(now, start) => {
                     if !under_way && listing.is_none() {
-                        let Some(latest_jobs) = self.jobs_of(prefix_jobs(&run, &asking, stop), poll, stop).await?
+                        let Some(latest_jobs) = self
+                            .jobs_of(check_jobs(&run, &asking, stop, plan.first_attempt_only), poll, stop)
+                            .await?
                         else {
                             return Ok(None);
                         };
@@ -8169,14 +8636,18 @@ impl<A: Api> GitHub<A> {
                         Online::Unknown(why) => Some(never(&said.runner_unknown, &why)),
                     };
                     if let Some(never) = never {
-                        self.cancel_run(&run, workflow, &plan.call, stop).await?;
+                        if self.cancel_run(&run, workflow, &plan.call, stop).await? == Cancellation::Unowned {
+                            return Err(unowned_cancellation(workflow, run.id));
+                        }
                         return Err(Failed::held(never, Obstacle::NoRunner, None));
                     }
                 }
                 // The run is cancelled once, and waited for: what its jobs say before the cancel takes effect is not
                 // what they come to, so they are read once the run has ended ([`GitHub::ended_jobs`]).
                 Some(run) if cancelled_at.is_none() && waiting.ran_for >= plan.limit => {
-                    self.cancel_run(&run, workflow, &plan.call, stop).await?;
+                    if self.cancel_run(&run, workflow, &plan.call, stop).await? == Cancellation::Unowned {
+                        return Err(unowned_cancellation(workflow, run.id));
+                    }
                     cancelled_at = Some(now);
                 }
                 _ => {}
@@ -8233,7 +8704,7 @@ impl<A: Api> GitHub<A> {
         };
         tokio::pin!(download);
         let mut downloaded = None;
-        let attempt = prefix_jobs(&run, &asking, stop);
+        let attempt = check_jobs(&run, &asking, stop, plan.first_attempt_only);
         let jobs = if unended {
             self.jobs_of(attempt, Duration::ZERO, stop).await?
         } else {
@@ -8285,7 +8756,18 @@ impl<A: Api> GitHub<A> {
                     },
                 };
                 if current.attempt != attempt.attempt {
-                    stop.retire_prefix_call(&asking);
+                    if plan.first_attempt_only {
+                        if current.attempt.is_none() {
+                            return Err(replacement_attempt(workflow, run.id));
+                        }
+                        stop.retire_dispatch(&asking).await?;
+                        return Ok(None);
+                    }
+                    if stop.adopted_dispatch(&asking) {
+                        stop.retire_dispatch(&asking).await?;
+                    } else {
+                        stop.retire_prefix_call(&asking);
+                    }
                     return Ok(None);
                 }
             }
@@ -10391,6 +10873,7 @@ mod machines {
     #[test]
     fn a_test_is_of_the_machine_its_job_ran_on_by_the_runners_label_or_by_what_its_file_says() {
         let run = Run {
+            source: None,
             id: 1,
             title: "run".to_string(),
             started: true,
@@ -10470,6 +10953,7 @@ mod machines {
             machine: "14900k".to_string(),
             why: Why::Only,
             run: Run {
+                source: None,
                 id: 1,
                 title: "run".to_string(),
                 started: true,
@@ -10608,6 +11092,7 @@ mod deadline {
             rerun: None,
             names_no_test: false,
             found_only: false,
+            first_attempt_only: false,
         }
     }
 
@@ -10732,6 +11217,7 @@ mod budgets {
             machine: "github".to_string(),
             why: Why::Only,
             run: Run {
+                source: None,
                 id: 1,
                 title: "run".to_string(),
                 started: true,
@@ -10970,6 +11456,7 @@ mod early_judging {
             beside_first: None,
             early: Some(&early),
             lookup_failed: &Lookup::default(),
+            first_attempt_only: false,
         };
         let settled = hub
             .host
@@ -11141,6 +11628,7 @@ mod early_judging {
 
         let stop = Stop::never();
         let first = Run {
+            source: None,
             id: 1,
             title: "proof prefix-call".into(),
             started: true,
@@ -11153,6 +11641,7 @@ mod early_judging {
             attempt: Some(1),
         };
         let red = Run {
+            source: None,
             id: 2,
             conclusion: Some("failure".into()),
             ..first.clone()
@@ -11220,6 +11709,7 @@ mod early_judging {
             machine: "github".to_string(),
             why: Why::Only,
             run: Run {
+                source: None,
                 id: 1,
                 title: "run".to_string(),
                 started: true,

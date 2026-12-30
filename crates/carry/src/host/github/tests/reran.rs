@@ -56,6 +56,530 @@ fn calls_of(hub: &Hub) -> Vec<String> {
         .collect()
 }
 
+#[tokio::test]
+async fn an_adopted_summary_failure_starts_a_fresh_workflow() {
+    check_adopted_summary(Some(1), true, SavedRerun::None, Replacement::First).await;
+}
+
+#[tokio::test]
+async fn a_stable_later_attempt_cannot_supply_the_archive_of_an_adopted_run() {
+    check_adopted_summary(Some(2), true, SavedRerun::Accepted, Replacement::First).await;
+}
+
+#[tokio::test]
+async fn an_adopted_intent_with_no_receipt_discovers_its_original_run() {
+    check_adopted_summary(None, false, SavedRerun::None, Replacement::First).await;
+}
+
+#[tokio::test]
+async fn a_summary_replacement_is_redispatched_if_it_advances_beyond_attempt_one() {
+    for replacement in [Replacement::StartedAgain, Replacement::AdvancesDuringDownload] {
+        check_adopted_summary(Some(1), true, SavedRerun::None, replacement).await;
+    }
+}
+
+#[tokio::test]
+async fn a_summary_replacement_without_an_attempt_is_left_for_recovery() {
+    check_adopted_summary(Some(1), true, SavedRerun::None, Replacement::UnknownAttempt).await;
+}
+
+#[tokio::test]
+async fn a_summary_replacement_stops_after_two_later_attempts_even_after_restart() {
+    check_adopted_summary(Some(1), true, SavedRerun::None, Replacement::BothAdvance).await;
+}
+
+#[tokio::test]
+async fn a_visible_later_attempt_after_an_unconfirmed_rerun_requires_a_fresh_dispatch() {
+    check_adopted_summary(Some(2), true, SavedRerun::Intent, Replacement::First).await;
+}
+
+#[tokio::test]
+async fn an_old_cancelled_attempt_does_not_replace_an_acknowledged_rerun() {
+    check_adopted_summary(Some(1), true, SavedRerun::AcceptedButNotVisible, Replacement::First).await;
+}
+
+#[tokio::test]
+async fn a_formal_check_rejects_a_different_saved_workflow_source() {
+    check_adopted_evidence(OldEvidence::DifferentSource).await;
+}
+
+#[tokio::test]
+async fn a_formal_check_rejects_a_first_role_for_a_full_workflow() {
+    check_adopted_evidence(OldEvidence::FirstRole).await;
+}
+
+#[tokio::test]
+async fn a_formal_check_rejects_an_omitted_effective_input() {
+    check_adopted_evidence(OldEvidence::ExtraInput).await;
+}
+
+#[tokio::test]
+async fn a_formal_check_revalidates_a_legacy_dispatch() {
+    check_adopted_evidence(OldEvidence::Legacy).await;
+}
+
+#[tokio::test]
+async fn a_formal_check_rejects_a_different_workflow_source_reported_by_github() {
+    check_adopted_evidence(OldEvidence::ReportedSource(Some("another-source"))).await;
+}
+
+#[tokio::test]
+async fn a_formal_check_rejects_an_absent_workflow_source_reported_by_github() {
+    check_adopted_evidence(OldEvidence::ReportedSource(None)).await;
+}
+
+async fn check_adopted_evidence(evidence: OldEvidence) {
+    judge_adopted(None, true, SavedRerun::None, Replacement::First, evidence).await;
+}
+
+#[tokio::test]
+async fn a_released_check_dispatches_only_the_unrequested_seventh_workflow() {
+    use super::super::api::{DispatchInputs, DispatchReceipt as Reply};
+    use super::super::fast::{Request, Runs};
+    use work::{CheckCi, CheckCiDispatch, CheckCiOperation::*, CheckCiPlace, CheckCiRequest, CheckCiRun};
+
+    let workflows = [
+        "fast.yml",
+        "gate.yml",
+        "io-hosts.yml",
+        "sanitizers.yml",
+        "proof.yml",
+        "map-sanitizers.yml",
+        "design-readiness.yml",
+    ];
+    let hub = Hub::new().with(|config| {
+        let full = &mut config.ci.as_mut().unwrap().full;
+        full.first_checks = vec!["lint".into()];
+        full.workflows = workflows[1..].iter().map(|workflow| (*workflow).into()).collect();
+    });
+    let main = hub.main_on_github();
+    hub.green(&main);
+    hub.github().return_dispatch_details();
+    let old = RunId(129);
+    let new = RunId(131);
+    let mut kept = work::Work::default();
+    let mut record = |run, operation| {
+        let at = kept.tick();
+        kept.keep_check_ci(CheckCi {
+            at,
+            run,
+            round: 1,
+            operation,
+        });
+        CheckCiPlace { run, at }
+    };
+    let basis = record(
+        old,
+        Basis(work::CheckCiBasis {
+            main: main.clone(),
+            members: vec![work::CheckCiMember {
+                work: WORK.0,
+                run: old,
+                date_run: old,
+                head: main.clone(),
+                commit: main.clone(),
+            }],
+        }),
+    );
+    let mut operations = Vec::new();
+    let mut original = Vec::new();
+    for (at, workflow) in workflows[..6].iter().copied().enumerate() {
+        let mut inputs = vec![
+            ("commit".into(), main.clone()),
+            ("call".into(), workflow.into()),
+            ("runner".into(), "github".into()),
+        ];
+        if at == 0 {
+            inputs.extend([("tests".into(), String::new()), ("checks".into(), r#"["lint"]"#.into())]);
+        }
+        let sent = DispatchInputs::new(&inputs);
+        let input_digest = sent.digest().unwrap();
+        let Reply::Run(id) = hub
+            .github()
+            .dispatch_request(workflow, "main", sent, true)
+            .await
+            .unwrap()
+        else {
+            panic!("the host returns each run's ID")
+        };
+        operations.push(record(
+            old,
+            Dispatch {
+                workflow: workflow.into(),
+                call: workflow.into(),
+                commit: Some(main.clone()),
+                discovery_ms: Some(100),
+                runner: Some("github".into()),
+                prefix_completion: None,
+                evidence: Some(CheckCiDispatch {
+                    repository: "o/r".into(),
+                    reference: "main".into(),
+                    input_digest,
+                    request: Some(CheckCiRequest {
+                        source: main.clone(),
+                        call: workflow.into(),
+                        role: if at == 0 {
+                            work::Source::First
+                        } else {
+                            work::Source::Full
+                        },
+                        again: 0,
+                        inputs_without_call: None,
+                    }),
+                }),
+            },
+        ));
+        operations.push(record(
+            old,
+            DispatchReceipt {
+                workflow: workflow.into(),
+                call: workflow.into(),
+                run: CheckCiRun {
+                    repository: "o/r".into(),
+                    id,
+                },
+            },
+        ));
+        original.push(id);
+    }
+    record(new, Adopt { basis, operations });
+    let mut stop = Stop::never().check_ci(new, 1, &kept);
+    stop.set_check_source(&main);
+    let given = hub.host.given_cell().get();
+    let request = Request {
+        work: WORK,
+        commit: &main,
+        asking: Asking::Round(new, 1),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let judgment = hub
+        .host
+        .judge_part(request, &main, &Part::Whole, &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(judgment.verdict.failed.is_none());
+    assert_eq!(
+        judgment.runs.iter().take(5).map(|run| run.run).collect::<Vec<_>>(),
+        original[1..]
+    );
+    assert!(hub.github().jobs_requested_at().iter().any(|at| at.id == original[0]));
+    let asked: Vec<_> = hub
+        .dispatched()
+        .into_iter()
+        .map(|asked| match asked {
+            Asked::Dispatch { workflow, .. } => workflow,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(asked, workflows);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SavedRerun {
+    None,
+    Intent,
+    Accepted,
+    AcceptedButNotVisible,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replacement {
+    First,
+    StartedAgain,
+    AdvancesDuringDownload,
+    UnknownAttempt,
+    BothAdvance,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OldEvidence {
+    Matching,
+    DifferentSource,
+    FirstRole,
+    ExtraInput,
+    Legacy,
+    ReportedSource(Option<&'static str>),
+}
+
+async fn check_adopted_summary(
+    original_attempt: Option<u64>,
+    with_receipt: bool,
+    rerun: SavedRerun,
+    replacement: Replacement,
+) {
+    judge_adopted(
+        original_attempt,
+        with_receipt,
+        rerun,
+        replacement,
+        OldEvidence::Matching,
+    )
+    .await;
+}
+
+async fn judge_adopted(
+    original_attempt: Option<u64>,
+    with_receipt: bool,
+    rerun: SavedRerun,
+    replacement: Replacement,
+    evidence: OldEvidence,
+) {
+    use super::super::api::{DispatchInputs, DispatchReceipt as Reply};
+    use super::super::fast::{Request, Runs};
+    use work::{
+        CheckCi, CheckCiBasis, CheckCiDispatch, CheckCiMember, CheckCiOperation::*, CheckCiPlace, CheckCiRequest,
+        CheckCiRun, Moment, Time,
+    };
+
+    let hub = Hub::new();
+    hub.with_workflow(&format!("{CI}    steps:\n      - run: upload-the-archive\n"));
+    let main = hub.main_on_github();
+    let github = hub.github();
+    let jobs = if original_attempt == Some(1) {
+        vec![check("check", red())]
+    } else {
+        Vec::new()
+    };
+    github.of_workflow_in_turn("ci.yml", &main, vec![ci_run(jobs), ci_run(Vec::new())]);
+    if let Some(attempt) = original_attempt {
+        github.attempt_of("ci.yml", 0, Some(attempt));
+    }
+    if matches!(replacement, Replacement::StartedAgain | Replacement::BothAdvance) {
+        github.attempt_of("ci.yml", 1, Some(2));
+    }
+    if replacement == Replacement::BothAdvance {
+        github.attempt_of("ci.yml", 2, Some(2));
+    }
+    if replacement == Replacement::UnknownAttempt {
+        github.attempt_of("ci.yml", 1, None);
+    }
+    if rerun == SavedRerun::AcceptedButNotVisible {
+        github.runs_go_on();
+    }
+    github.return_dispatch_details();
+    let mut inputs = vec![
+        ("commit".into(), main.clone()),
+        ("call".into(), "original-check".into()),
+        ("runner".into(), "github".into()),
+    ];
+    if evidence == OldEvidence::ExtraInput {
+        inputs.push(("test_stop".into(), "20".into()));
+    }
+    let sent = DispatchInputs::new(&inputs);
+    let input_digest = sent.digest().unwrap();
+    let Reply::Run(id) = github.dispatch_request("ci.yml", "main", sent, true).await.unwrap() else {
+        panic!("the scripted host has a run ID")
+    };
+    if let OldEvidence::ReportedSource(source) = evidence {
+        github.run_source(id, source);
+    }
+    if rerun == SavedRerun::AcceptedButNotVisible {
+        github.cancel_runs();
+    }
+    if replacement == Replacement::AdvancesDuringDownload {
+        github.rerun_during_artifact(id + 1);
+    }
+
+    let mut kept = work::Work::default();
+    let old = RunId(1);
+    let new = RunId(2);
+    let mut record = |run, operation| {
+        let at = kept.tick();
+        kept.moments.push(Moment {
+            from: at,
+            at: Time(fake::CLOCK_START),
+            launch: None,
+            applied: None,
+        });
+        let operation = serde_json::from_slice(&serde_json::to_vec(&operation).unwrap()).unwrap();
+        kept.keep_check_ci(CheckCi {
+            at,
+            run,
+            round: 1,
+            operation,
+        });
+        CheckCiPlace { run, at }
+    };
+    let basis = record(
+        old,
+        Basis(CheckCiBasis {
+            main: main.clone(),
+            members: vec![CheckCiMember {
+                work: WORK.0,
+                run: old,
+                date_run: old,
+                head: main.clone(),
+                commit: main.clone(),
+            }],
+        }),
+    );
+    let intent = record(
+        old,
+        Dispatch {
+            workflow: "ci.yml".into(),
+            call: "original-check".into(),
+            commit: Some(main.clone()),
+            discovery_ms: Some(100),
+            runner: Some("github".into()),
+            prefix_completion: None,
+            evidence: (evidence != OldEvidence::Legacy).then(|| CheckCiDispatch {
+                repository: "o/r".into(),
+                reference: "main".into(),
+                input_digest,
+                request: Some(CheckCiRequest {
+                    source: if evidence == OldEvidence::DifferentSource {
+                        "another-source".into()
+                    } else {
+                        main.clone()
+                    },
+                    call: "original-check".into(),
+                    role: if evidence == OldEvidence::FirstRole {
+                        work::Source::First
+                    } else {
+                        work::Source::Full
+                    },
+                    again: 0,
+                    inputs_without_call: None,
+                }),
+            }),
+        },
+    );
+    let mut operations = vec![intent];
+    if with_receipt {
+        operations.push(record(
+            old,
+            DispatchReceipt {
+                workflow: "ci.yml".into(),
+                call: "original-check".into(),
+                run: CheckCiRun {
+                    repository: "o/r".into(),
+                    id,
+                },
+            },
+        ));
+    }
+    if rerun != SavedRerun::None {
+        operations.push(record(old, Rerun { id, attempt: 2 }));
+    }
+    if matches!(rerun, SavedRerun::Accepted | SavedRerun::AcceptedButNotVisible) {
+        operations.push(record(old, RerunAccepted { id, attempt: 2 }));
+    }
+    record(new, Adopt { basis, operations });
+    let given = hub.host.given_cell().get();
+    let request = Request {
+        work: WORK,
+        commit: &main,
+        asking: Asking::Round(new, 1),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let mut judge = async |round| {
+        let (to, mut journal) = tokio::sync::mpsc::unbounded_channel();
+        let hosting = service::RoundReply::new(WORK, new, to).hosting();
+        let mut stop = Stop::never().hosting(hosting).check_ci(new, round, &kept);
+        stop.set_check_source(&main);
+        let request = Request {
+            asking: Asking::Round(new, round),
+            ..request
+        };
+        let judgment = hub.host.judge_part(request, &main, &Part::Whole, &stop);
+        tokio::pin!(judgment);
+        loop {
+            tokio::select! {
+                judgment = &mut judgment => break judgment,
+                message = journal.recv() => match message.expect("the check owns its journal") {
+                    service::Message::HappenedAndKept { event: engine::Event::CheckCi { run, round, operation }, kept: reply, .. } => {
+                        let operation = serde_json::from_slice(&serde_json::to_vec(&operation).unwrap()).unwrap();
+                        let at = kept.tick();
+                        kept.keep_check_ci(CheckCi { at, run, round, operation });
+                        reply.send(true).unwrap();
+                    }
+                    service::Message::Happened { event: engine::Event::Timed { .. }, .. } | service::Message::Machine { .. } => {}
+                    _ => panic!("unexpected message from the check"),
+                }
+            }
+        }
+    };
+    let judgment = judge(1).await;
+    if rerun == SavedRerun::AcceptedButNotVisible {
+        let failure = judgment.err().expect("the acknowledged rerun has yet to appear");
+        assert_eq!(failure.kind, Some(decide::run::Failure::Passing));
+        assert!(failure.why.contains("attempt 2"), "{failure:?}");
+        assert_eq!(calls_of(&hub).len(), 1);
+        return;
+    }
+    if replacement == Replacement::BothAdvance {
+        let after_restart = judge(2).await;
+        assert_eq!(
+            calls_of(&hub).len(),
+            3,
+            "the two replacements exhaust the check's budget"
+        );
+        for result in [judgment, after_restart] {
+            let failed = result.err().expect("the formal check cannot verify either replacement");
+            assert!(failed.why.contains("Automatic replacement has stopped"), "{failed:?}");
+        }
+        assert!(github.reruns_asked().is_empty());
+        return;
+    }
+    if replacement == Replacement::UnknownAttempt {
+        let failure = judgment.err().expect("the replacement's attempt is unknown");
+        assert!(failure.why.contains("attempt 1"), "{failure:?}");
+        assert_eq!(calls_of(&hub).len(), 2);
+        assert!(github.reruns_asked().is_empty());
+        return;
+    }
+    if replacement != Replacement::First {
+        let reads = github.jobs_requested_at();
+        assert_eq!(
+            reads.iter().any(|read| read.id == id + 1 && read.attempt == Some(1)),
+            replacement == Replacement::AdvancesDuringDownload
+        );
+        let first = judgment.unwrap().unwrap();
+        assert!(first.verdict.failed.is_none());
+        assert_eq!(first.runs[0].run, id + 2);
+        let after_reload = judge(2).await.unwrap().unwrap();
+        assert!(after_reload.verdict.failed.is_none());
+        assert_eq!(
+            (after_reload.runs[0].run, after_reload.runs[0].attempt),
+            (id + 2, Some(1))
+        );
+        let calls = calls_of(&hub);
+        assert_eq!(calls.len(), 3);
+        assert_ne!(calls[1], calls[2]);
+        assert!(github.reruns_asked().is_empty());
+        return;
+    }
+    let judgment = judgment.unwrap().unwrap();
+    let verdict = judgment.verdict;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(calls_of(&hub).len(), if with_receipt { 2 } else { 1 });
+    if evidence != OldEvidence::Matching {
+        assert!(
+            !github.jobs_requested_at().iter().any(|read| read.id == id),
+            "the mismatching run cannot contribute jobs"
+        );
+    }
+    assert!(github.reruns_asked().is_empty());
+    let expected = if with_receipt { id + 1 } else { id };
+    assert_eq!(
+        judgment
+            .runs
+            .iter()
+            .map(|run| (run.run, run.attempt))
+            .collect::<Vec<_>>(),
+        [(expected, Some(1))]
+    );
+}
+
 // A job red with no failed test of its own, as the page's build failing at a step, runs its workflow again once, on the
 // same commit and under a call of its own; the job passes there, so the commit passes, and the check says the job maybe
 // flaky in its notes and as an observation, with the step GitHub named and the links of both runs. The job that sums the

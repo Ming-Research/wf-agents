@@ -24,6 +24,7 @@ fn named_workflows(names: &[&str]) -> Named {
 
 fn run(id: u64, completed: bool, cancelled: bool) -> Run {
     Run {
+        source: None,
         id,
         title: "tmp".to_string(),
         started: true,

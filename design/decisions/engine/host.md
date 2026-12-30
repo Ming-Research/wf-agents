@@ -111,8 +111,16 @@ Read by date if recent runs miss the cutoff or merge discovery expires, use save
 - replaced: Looking by date only at the deadline was on main; the architect changed it for the owner, because a run can become identifiable while another check finishes, and one more read of the original window before pausing can save another round without waiting longer.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
-A retry reads earlier runs by work, check run, workflow, commit, retry kind, selection, manifest; asks for missing ones unless first check or sure failure stops it, or cancelled with no runner online.
+A retry matches saved inputs and source where recorded and uses the original lookup rules for legacy records, asking for missing runs subject to first checks, sure failures and runner availability.
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
+
+### decision a-released-check-can-recover-its-predecessors-workflows
+A formal check after release can reread matching workflows of its immediate interrupted predecessor once it rebuilds the same lot, with the original candidate dates.
+- rejected: an agent proposed recovering dispatches only when the same formal check continues, rerunning every workflow when a new formal check begins; the architect rejected it for the owner, because release gives up the merge turn and a matching new check can preserve completed work.
+
+### decision a-formal-check-indexes-its-kept-dispatches-in-memory
+The engine builds a dispatch index as it loads the work's journal. Formal checks use it to find the dispatches for the candidate, workflow and effective inputs they need.
+- rejected: an agent proposed saving the index alongside the journal; the architect rejected it for the owner, because building it when the work loads avoids a store migration and keeping two sets of records in sync.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round
 A fault of GitHub's on any look at a run the check judges by ends that workflow's wait and so the round, which the engine tries again after a wait.
@@ -147,7 +155,7 @@ Failed tests, checks, slow new tests rerun, then run on main (recurring first ch
 - rejected: an agent proposed comparing the output of the failing step on the commit and on main, so that only the same output counts as red on main; the owner rejected it, because it needs two logs read and compared, which breaks whenever a log's format changes, and nothing reads logs that way now.
 
 ### decision a-workflow-red-with-no-failed-test-to-explain-it-runs-again-once
-A full workflow with a job red by no failed test reruns once (a lone red summing job alone, in its run) and is judged by that; one holding a failure marked recurring is not rerun at all.
+A full workflow with unexplained red reruns once unless recurring; a lone red summary job reruns alone, but an adopted run needing its archive gets a fresh workflow verified at attempt one.
 - replaced: Running the whole workflow again where only the job that sums up the others was red was on main; the architect changed it for the owner, because a connection cut at that job cost a full run of minutes for a job of seconds.
 - rejected: an agent proposed leaving the engine as it was and having each project add retries to its workflow's step that uploads results; the architect rejected it for the owner, because each project would have to change its own protected workflow, and retries cannot mend a long cut.
 - replaced: A job red with no failed test of its own failing the commit at once was on main; the owner changed it, because reds no work made, such as a time budget just passed or a toolchain that failed to install, sent works back, and one such red holds a whole batch a round.
@@ -155,6 +163,7 @@ A full workflow with a job red by no failed test reruns once (a lone red summing
 - rejected: an agent proposed first giving each job's results a name of its own in every project's workflows, then rerunning in the same run; the owner rejected it, because every project's protected CI and the contract of results would change, and until then such a red would still be sent back.
 - rejected: an agent proposed running the rerun and the search at once; the architect rejected it for the owner, because on a rerun that goes green the search runs for nothing, and the engine would need logic to run and cancel both.
 - rejected: an agent proposed no rerun of an earlier commit where the lot failed twice at the same job and step; the architect rejected it for the owner, because it saves one run of four, and a flake at that step would blame the wrong work.
+- rejected: an agent proposed rerunning only the adopted summary job where a project can prove its archive's producer and attempt, with a fresh dispatch otherwise; the architect rejected it for the owner, because a fresh dispatch can be verified without changes to projects' workflows.
 
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
 A merge is kept with the commit the check judged where the landed one has the same tree; main's new head has that commit's full and first run passes, which end a red, a time-red if within the limit.

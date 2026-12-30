@@ -174,6 +174,7 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
 /// A run of the fast workflow that completed after this many seconds, or, with none, one under way.
 fn took(seconds: Option<u64>) -> Run {
     Run {
+        source: None,
         id: 1,
         title: "fast before".to_string(),
         started: true,

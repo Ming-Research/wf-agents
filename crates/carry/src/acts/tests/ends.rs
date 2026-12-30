@@ -2834,6 +2834,7 @@ async fn a_prefix_branch_survives_interruption_and_is_released_when_the_lot_chan
             commit: Some("prefix".into()),
             discovery_ms: Some(100),
             runner: Some("github".into()),
+            evidence: None,
             prefix_completion: Some(prefix),
         },
         DispatchReceipt {

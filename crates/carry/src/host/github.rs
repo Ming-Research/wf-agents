@@ -53,6 +53,8 @@ mod api;
 mod app;
 pub mod building;
 mod fast;
+#[cfg(test)]
+pub(crate) use fast::test_recovery_digests;
 mod gh;
 mod log;
 mod looking;
@@ -1068,6 +1070,10 @@ impl<A: Api> Host for GitHub<A> {
 
     fn check_settings(&self) -> Self::CheckSettings {
         self.given()
+    }
+
+    fn recovers_check_dispatches(&self) -> bool {
+        true
     }
 
     fn merges_head(&self) -> Result<bool, Failed> {

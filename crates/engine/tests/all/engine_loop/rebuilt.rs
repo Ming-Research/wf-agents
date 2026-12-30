@@ -38,6 +38,7 @@ fn rebuilt(work: &Work) -> Work {
         restored: work.restored.clone(),
         workflow_cancellations: work.workflow_cancellations.clone(),
         check_ci: work.check_ci.clone(),
+        check_recovery: work.check_recovery.clone(),
         pulls: work.pulls.clone(),
         merges: work.merges.clone(),
         why_cancelled: work.why_cancelled.clone(),

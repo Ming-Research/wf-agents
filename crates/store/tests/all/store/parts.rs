@@ -92,6 +92,7 @@ fn every_list() -> Work {
             commit: None,
             discovery_ms: None,
             runner: None,
+            evidence: None,
             prefix_completion: None,
         },
     });
@@ -658,6 +659,7 @@ fn put(made: &mut Work, part: Work) {
         merges,
         workflow_cancellations,
         check_ci,
+        check_recovery: _,
         waited,
         why_cancelled,
         why_reopened,

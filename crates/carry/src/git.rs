@@ -1310,9 +1310,14 @@ pub(crate) async fn land(
     at: work::Time,
 ) -> Result<String, String> {
     let commit = commit_tree(project, (main, head, tree), landing, at).await?;
-    let reference = checked_reference(place);
-    git(Git::Change, &project.repo, &["update-ref", &reference, &commit]).await?;
+    keep_landing_commit(project, place, &commit).await?;
     Ok(commit)
+}
+
+pub(crate) async fn keep_landing_commit(project: &Project, place: &Place, commit: &str) -> Result<(), String> {
+    let reference = checked_reference(place);
+    git(Git::Change, &project.repo, &["update-ref", &reference, commit]).await?;
+    Ok(())
 }
 
 /// Makes a commit of the tree as [`land`] does, kept under no reference: git keeps what nothing holds long enough

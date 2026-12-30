@@ -425,6 +425,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             "conclusion": conclusion,
             "html_url": "https://github.com/o/r/actions/runs/43658592831",
             "created_at": "2026-11-26T02:59:58Z",
+            "head_sha": "workflow-source",
         }))
         .expect("a run")
     };
@@ -433,6 +434,7 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
         going,
         Run {
             id: 43658592831,
+            source: Some("workflow-source".into()),
             title: "ci 0f3a".to_string(),
             started: true,
             completed: false,
@@ -1019,6 +1021,7 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
     let listed = gh.runs("fast.yml", "main", None).await.expect("the runs");
     let run = Run {
         id: 11,
+        source: None,
         title: "fast 0f3a".to_string(),
         started: true,
         completed: false,
@@ -1688,7 +1691,9 @@ async fn a_dispatch_receipt_is_requested_at_the_top_level_and_needs_a_positive_r
             dir.path(),
         );
         assert_eq!(
-            gh.dispatch_request("ci.yml", "main", &inputs, true).await.unwrap(),
+            gh.dispatch_request("ci.yml", "main", DispatchInputs::new(&inputs), true)
+                .await
+                .unwrap(),
             expected
         );
         let sent: Value = serde_json::from_slice(&std::fs::read(dir.path().join("body")).unwrap()).unwrap();
@@ -1706,11 +1711,17 @@ async fn a_dispatch_with_no_response_is_distinct_from_a_refusal() {
         dir.path(),
         &[answer("422 Unprocessable Entity", r#"{"message":"No ref found"}"#)],
     );
-    let failure = gh.dispatch_request("ci.yml", "main", &[], true).await.unwrap_err();
+    let failure = gh
+        .dispatch_request("ci.yml", "main", DispatchInputs::new(&[]), true)
+        .await
+        .unwrap_err();
     assert_eq!(failure.kind, Some(decide::run::Failure::Other));
     assert!(failure.why.contains("No ref found"), "{failure:?}");
     std::fs::write(dir.path().join("1.out"), "").unwrap();
-    let failure = gh.dispatch_request("ci.yml", "main", &[], true).await.unwrap_err();
+    let failure = gh
+        .dispatch_request("ci.yml", "main", DispatchInputs::new(&[]), true)
+        .await
+        .unwrap_err();
     assert_ne!(failure.kind, Some(decide::run::Failure::Other));
     assert!(failure.why.contains("gave no answer"), "{failure:?}");
     let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();

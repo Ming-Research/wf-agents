@@ -167,6 +167,7 @@ pub(crate) struct State {
     pub(crate) main: Option<String>,
     /// Each work's entry, made when its check makes its commit on the one before it.
     pub(crate) entries: BTreeMap<usize, LotEntry>,
+    pub(super) recovery: super::recovery::Gathered,
     /// What each work's early run is of, where it has one, by the work's place.
     pub(crate) early: BTreeMap<usize, crate::host::Early>,
     /// What the host found of the lot's commits, and the work and asking its search's runs were asked for by.

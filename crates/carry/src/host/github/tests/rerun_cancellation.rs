@@ -37,6 +37,7 @@ fn kept_dispatch_on(plan: &Plan<'_>, runner: Option<&str>) -> work::Work {
             commit: None,
             discovery_ms: None,
             runner: runner.map(str::to_string),
+            evidence: None,
             prefix_completion: None,
         },
     });
@@ -75,6 +76,7 @@ fn plan<'a>(workflow: &'a str, call: &str) -> Plan<'a> {
         rerun: None,
         names_no_test: false,
         found_only: false,
+        first_attempt_only: false,
     }
 }
 
@@ -653,6 +655,807 @@ async fn a_recovered_dispatch_waits_for_listing_instead_of_dispatching_again() {
     );
     assert_unlisted(&stop, &plan);
     assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatch_record_distinguishes_effective_inputs() {
+    use work::CheckCiOperation::{Dispatch, DispatchReceipt};
+
+    let hub = recovery_hub(CLOCK_START);
+    let commit = hub.main_on_github();
+    hub.github().return_dispatch_details();
+    let call = "4a70decf000041288000000000000001";
+    let mut intents = Vec::new();
+    for test_stop in ["30", "60"] {
+        let (stop, _tell, mut messages) = journal(1, &work::Work::default());
+        let inputs = [
+            ("commit".into(), commit.clone()),
+            ("call".into(), call.into()),
+            ("test_stop".into(), test_stop.into()),
+        ];
+        let (reply, intent) = tokio::join!(
+            hub.host
+                .dispatch_check("ci.yml", call, &commit, HOSTED, &inputs, None, &stop),
+            async {
+                let (intent, kept) = next_operation(&mut messages).await;
+                assert!(matches!(&intent, Dispatch { .. }));
+                kept.send(true).unwrap();
+                let (receipt, kept) = next_operation(&mut messages).await;
+                assert!(matches!(receipt, DispatchReceipt { .. }));
+                kept.send(true).unwrap();
+                intent
+            }
+        );
+        reply.unwrap().unwrap().unwrap();
+        intents.push(intent);
+    }
+    assert_ne!(
+        intents[0], intents[1],
+        "the dispatch records lost the different test stops"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_formal_retry_uses_only_the_dispatch_with_matching_inputs() {
+    use work::CheckCiOperation::Dispatch;
+
+    let hub = recovery_hub(CLOCK_START);
+    let main = hub.main_on_github();
+    hub.green(&main);
+    hub.github().return_dispatch_details();
+    let mut kept = work::Work::default();
+    let run = decide::RunId(1);
+    let given = hub.host.given_cell().get();
+    for (round, seconds, dispatches) in [(1, 30.0, 1), (2, 30.0, 1), (3, 60.0, 2), (4, 60.0, 2)] {
+        let (stop, _tell, mut messages) = journal(round, &kept);
+        let mut stop = stop.test_time(Some(seconds * 1000.0));
+        stop.set_check_source(&main);
+        let request = Request {
+            work: WorkNumber(1),
+            commit: &main,
+            asking: Asking::Round(run, round),
+            again: 0,
+            runs: Runs::Own,
+            given: &given,
+            lot_input: None,
+            reads: None,
+        };
+        let judgment = hub.host.judge_part(request, &main, &Part::Whole, &stop);
+        tokio::pin!(judgment);
+        loop {
+            tokio::select! {
+                result = &mut judgment => {
+                    let judged = result.unwrap().unwrap();
+                    assert!(judged.verdict.failed.is_none());
+                    assert_eq!(judged.runs[0].run, 999 + dispatches as u64);
+                    break;
+                }
+                message = messages.recv() => {
+                    use service::Message::{Happened, HappenedAndKept, Machine};
+                    use engine::Event::{CheckCi, Timed};
+                    match message.expect("the check still owns its journal") {
+                        HappenedAndKept { event: CheckCi { run, round, operation }, kept: reply, .. } => {
+                            let operation = serde_json::from_slice(&serde_json::to_vec(&operation).unwrap()).unwrap();
+                            let at = kept.tick();
+                            kept.keep_check_ci(work::CheckCi { at, run, round, operation });
+                            reply.send(true).unwrap();
+                        }
+                        Happened { event: Timed { .. }, .. } | Machine { .. } => {}
+                        _ => panic!("unexpected carrier message during formal retry"),
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            hub.github().calls().iter().filter(|&&call| call == "dispatch").count(),
+            dispatches
+        );
+    }
+    let calls: BTreeSet<_> = kept
+        .check_ci_of(run)
+        .filter_map(|entry| match &entry.operation {
+            Dispatch { call, .. } => Some(call),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 2, "the changed input must get a distinct GitHub call");
+
+    let following = decide::RunId(2);
+    let mut stop = Stop::never()
+        .indexed_check_ci(following, 1, "check".into(), Arc::new(kept))
+        .test_time(Some(30_000.0));
+    stop.set_check_source(&main);
+    stop.recover_predecessor(run);
+    let request = Request {
+        work: WorkNumber(1),
+        commit: &main,
+        asking: Asking::Round(following, 1),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let judgment = hub
+        .host
+        .judge_part(request, &main, &Part::Whole, &stop)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(judgment.verdict.failed.is_none());
+    assert_eq!(
+        judgment.runs[0].run, 1000,
+        "the following check returned to the original test stop"
+    );
+    assert_eq!(
+        hub.github().calls().iter().filter(|&&call| call == "dispatch").count(),
+        2
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn handoff_preserves_a_first_check_when_the_call_and_tests_fields_are_swapped() {
+    check_handoff_with_swapped_fields(false);
+    check_handoff_with_swapped_fields(true);
+}
+
+fn check_handoff_with_swapped_fields(legacy: bool) {
+    use work::CheckCiOperation::{Dispatch, DispatchReceipt};
+
+    let hub = recovery_hub(CLOCK_START);
+    let main = hub.main_on_github();
+    let run = decide::RunId(1);
+    let following = decide::RunId(2);
+    let mut kept = work::Work::default();
+    let mut stop = Stop::never().check_ci(run, 1, &kept);
+    stop.set_check_source(&main);
+    let request = EarlyRun {
+        workflow: "fast.yml".into(),
+        call: "original-formal-check".into(),
+    };
+    let inputs = |call_field: &str, tests_field: &str, call: &str, runner: &str| {
+        vec![
+            (call_field.into(), call.into()),
+            (tests_field.into(), String::new()),
+            ("commit".into(), main.clone()),
+            ("runner".into(), runner.into()),
+        ]
+    };
+    let mut digests = BTreeSet::new();
+    let mut legacy_digests = BTreeSet::new();
+    for (call_field, tests_field, id) in [("call", "tests", 1000), ("tests", "call", 1001)] {
+        let mut sent = inputs(call_field, tests_field, &request.call, HOSTED);
+        let call = hub
+            .host
+            .prepare_check_call(&request, (Source::First, 0), call_field, &mut sent, &stop)
+            .unwrap()
+            .unwrap();
+        let asking = EarlyRun {
+            call: call.clone(),
+            ..request.clone()
+        };
+        let input_digest = DispatchInputs::new(&sent).digest().unwrap();
+        digests.insert(input_digest.clone());
+        let mut prepared = stop.dispatch_request(&asking).expect("the formal dispatch identity");
+        if legacy {
+            let old = inputs(call_field, tests_field, "", HOSTED);
+            let digest = DispatchInputs::new(&old).digest().unwrap();
+            legacy_digests.insert(digest.clone());
+            prepared.inputs_without_call = Some(digest);
+        }
+        for operation in [
+            Dispatch {
+                workflow: request.workflow.clone(),
+                call: call.clone(),
+                commit: Some(main.clone()),
+                discovery_ms: Some(100),
+                runner: Some(HOSTED.into()),
+                prefix_completion: None,
+                evidence: Some(work::CheckCiDispatch {
+                    repository: "o/r".into(),
+                    reference: "main".into(),
+                    input_digest,
+                    request: Some(prepared),
+                }),
+            },
+            DispatchReceipt {
+                workflow: request.workflow.clone(),
+                call,
+                run: work::CheckCiRun {
+                    repository: "o/r".into(),
+                    id,
+                },
+            },
+        ] {
+            let at = kept.tick();
+            kept.keep_check_ci(work::CheckCi {
+                at,
+                run,
+                round: 1,
+                operation,
+            });
+        }
+    }
+    assert_eq!(digests.len(), 2);
+    if legacy {
+        assert_eq!(legacy_digests.len(), 1, "the old summaries collide");
+    }
+    let mut stop = Stop::never().indexed_check_ci(following, 1, "check".into(), Arc::new(kept.clone()));
+    stop.set_check_source(&main);
+    stop.recover_predecessor(run);
+    for (call_field, tests_field, id) in [("call", "tests", 1000), ("tests", "call", 1001)] {
+        let call = hub
+            .host
+            .saved_check_call(
+                &request,
+                (Source::First, 0),
+                &[HOSTED.into()],
+                (&main, call_field),
+                &stop,
+                |call, runner| Ok(inputs(call_field, tests_field, call, runner)),
+            )
+            .expect("the matching dispatch survived handoff");
+        let asking = EarlyRun {
+            call,
+            ..request.clone()
+        };
+        assert_eq!(stop.dispatch_run(&asking).unwrap().id, id);
+    }
+    let first = kept.check_ci_of(run).next().unwrap().operation.clone();
+    let Dispatch {
+        workflow,
+        commit,
+        discovery_ms,
+        runner,
+        prefix_completion,
+        evidence: Some(mut evidence),
+        ..
+    } = first
+    else {
+        panic!("the first request was dispatched")
+    };
+    let call = "pending-older-call";
+    evidence.input_digest = DispatchInputs::new(&inputs("call", "tests", call, HOSTED))
+        .digest()
+        .unwrap();
+    let pending_run = decide::RunId(3);
+    let at = kept.tick();
+    kept.keep_check_ci(work::CheckCi {
+        run: pending_run,
+        at,
+        round: 1,
+        operation: Dispatch {
+            workflow,
+            call: call.into(),
+            commit,
+            discovery_ms,
+            runner,
+            prefix_completion,
+            evidence: Some(evidence),
+        },
+    });
+    // Give the predecessor a newer confirmation in the very same request bucket.
+    let original: Vec<_> = kept
+        .check_ci_of(run)
+        .take(2)
+        .map(|entry| entry.operation.clone())
+        .collect();
+    for operation in original {
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            run: pending_run,
+            at,
+            round: 1,
+            operation,
+        });
+    }
+    let mut stop = Stop::never().indexed_check_ci(following, 1, "check".into(), Arc::new(kept));
+    stop.set_check_source(&main);
+    stop.recover_predecessor(pending_run);
+    let chosen = hub.host.saved_check_call(
+        &request,
+        (Source::First, 0),
+        &[HOSTED.into()],
+        (&main, "call"),
+        &stop,
+        |call, runner| Ok(inputs("call", "tests", call, runner)),
+    );
+    assert_eq!(chosen.as_deref(), Some(call));
+    assert!(stop.awaits_listing(&EarlyRun {
+        call: call.into(),
+        ..request
+    }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_formal_check_pauses_for_an_ambiguous_dispatch_without_another_post() {
+    use work::CheckCiOperation::Dispatch;
+    let hub = recovery_hub(CLOCK_START).with(|config| {
+        let full = &mut config.ci.as_mut().unwrap().full;
+        full.workflows = vec!["ci.yml".into()];
+        full.first_checks.clear();
+    });
+    let commit = hub.main_on_github();
+    let github = hub.github();
+    hub.green(&commit);
+    let [old, current] = [decide::RunId(1), decide::RunId(2)];
+    let call = "original-check";
+    let inputs = [
+        ("commit".into(), commit.clone()),
+        ("call".into(), call.into()),
+        ("runner".into(), HOSTED.into()),
+    ];
+    for _ in 0..2 {
+        github.dispatch("ci.yml", "main", &inputs).await.unwrap();
+    }
+    let mut kept = work::Work::default();
+    kept.keep_check_ci(work::CheckCi {
+        run: old,
+        at: decide::Seq(1),
+        round: 1,
+        operation: Dispatch {
+            workflow: "ci.yml".into(),
+            call: call.into(),
+            commit: Some(commit.clone()),
+            discovery_ms: Some(100),
+            runner: Some(HOSTED.into()),
+            prefix_completion: None,
+            evidence: Some(work::CheckCiDispatch {
+                repository: "o/r".into(),
+                reference: "main".into(),
+                input_digest: DispatchInputs::new(&inputs).digest().unwrap(),
+                request: Some(work::CheckCiRequest {
+                    source: commit.clone(),
+                    call: call.into(),
+                    role: Source::Full,
+                    again: 0,
+                    inputs_without_call: None,
+                }),
+            }),
+        },
+    });
+    let mut stop = Stop::never().indexed_check_ci(current, 1, "check".into(), Arc::new(kept));
+    stop.set_check_source(&commit);
+    stop.recover_predecessor(old);
+    let given = hub.host.given_cell().get();
+    let request = Request {
+        work: WorkNumber(1),
+        commit: &commit,
+        asking: Asking::Round(current, 1),
+        again: 0,
+        runs: Runs::Own,
+        given: &given,
+        lot_input: None,
+        reads: None,
+    };
+    let failure = hub
+        .host
+        .judge_part(request, &commit, &Part::Whole, &stop)
+        .await
+        .err()
+        .expect("ambiguous discovery cannot produce a formal verdict");
+    assert!(failure.why.contains("2 eligible runs"), "{failure:?}");
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_dispatch_lookup_pages_only_the_requested_runner_and_stops_without_dispatching() {
+    use crate::held::LegacyLookupPage;
+    use work::CheckCiOperation::Dispatch;
+
+    let hub = recovery_hub(CLOCK_START);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let [old, current] = [decide::RunId(1), decide::RunId(2)];
+    let requesting = EarlyRun {
+        workflow: "ci.yml".into(),
+        call: "formal".into(),
+    };
+    let inputs = |call: &str, runner: &str, setting: &str| {
+        [
+            ("commit".into(), commit.clone()),
+            ("call".into(), call.into()),
+            ("runner".into(), runner.into()),
+            ("setting".into(), setting.into()),
+        ]
+    };
+    let mut kept = work::Work::default();
+    let mut page_boundary = None;
+    for index in 0..=32 {
+        for runner in [HOSTED, "other-runner"] {
+            let call = format!("{runner}-{index}");
+            let setting = if index == 0 { "wanted" } else { "different" };
+            let wire = DispatchInputs::new(&inputs(&call, runner, setting)).digest().unwrap();
+            let at = kept.tick();
+            if index == 1 && runner == HOSTED {
+                page_boundary = Some(at);
+            }
+            kept.keep_check_ci(work::CheckCi {
+                at,
+                run: old,
+                round: 1,
+                operation: Dispatch {
+                    workflow: requesting.workflow.clone(),
+                    call,
+                    commit: Some(commit.clone()),
+                    discovery_ms: Some(100),
+                    runner: Some(runner.into()),
+                    prefix_completion: None,
+                    evidence: Some(work::CheckCiDispatch {
+                        repository: "o/r".into(),
+                        reference: "main".into(),
+                        input_digest: wire,
+                        request: Some(work::CheckCiRequest {
+                            source: commit.clone(),
+                            call: "old".into(),
+                            role: Source::Full,
+                            again: 0,
+                            inputs_without_call: None,
+                        }),
+                    }),
+                },
+            });
+        }
+    }
+    let kept = Arc::new(kept);
+    for interrupted in [true, false] {
+        let (tell, told) = tokio::sync::watch::channel(false);
+        let mut stop = Stop::told_by(told).indexed_check_ci(current, 1, "check".into(), kept.clone());
+        stop.set_check_source(&commit);
+        stop.recover_predecessor(old);
+        let visited = std::cell::RefCell::new(Vec::new());
+        let saved = hub.host.saved_check_call(
+            &requesting,
+            (Source::Full, 0),
+            &[HOSTED.into()],
+            (&commit, "call"),
+            &stop,
+            |call, runner| {
+                if call != requesting.call {
+                    let mut visited = visited.borrow_mut();
+                    visited.push(call.to_owned());
+                    if interrupted && visited.len() == 32 {
+                        tell.send_replace(true);
+                    }
+                }
+                Ok(inputs(call, runner, "wanted").to_vec())
+            },
+        );
+        let requests: Vec<_> = stop
+            .legacy_lookup_pages()
+            .into_iter()
+            .filter(|page| page.owner == old && !page.confirmed)
+            .collect();
+        let first = LegacyLookupPage {
+            owner: old,
+            confirmed: false,
+            before: None,
+            limit: 32,
+        };
+        if interrupted {
+            assert_eq!(requests, [first], "stop before requesting another page");
+        } else {
+            let boundary = page_boundary.expect("the fixture records the last entry on the first page");
+            assert_eq!(
+                requests,
+                [
+                    first,
+                    LegacyLookupPage {
+                        before: Some(boundary),
+                        ..first
+                    }
+                ],
+                "formal lookup requests bounded pages with the previous page's last position"
+            );
+        }
+        let visited = visited.into_inner();
+        let count = if interrupted { 32 } else { 33 };
+        assert_eq!(
+            visited,
+            (33 - count..=32)
+                .rev()
+                .map(|index| format!("{HOSTED}-{index}"))
+                .collect::<Vec<_>>()
+        );
+        if interrupted {
+            assert!(saved.is_none());
+            assert_eq!(stop.restored_dispatch_count(), 0);
+            let plan = plan("ci.yml", "formal");
+            assert!(hub.host.execute(&plan, &commit, &stop, &Junit).await.unwrap().is_none());
+        } else {
+            let call = saved.expect("the second page contains the matching intent");
+            assert_eq!(call, format!("{HOSTED}-0"));
+            let plan = plan("ci.yml", &call);
+            assert_eq!(stop.restored_dispatch_count(), 1);
+            let failure = hub
+                .host
+                .execute(&plan, &commit, &stop, &Junit)
+                .await
+                .err()
+                .expect("without a receipt or listing the workflow remains unresolved");
+            assert!(failure.why.contains(&call), "{failure:?}");
+        }
+        assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_adopted_run_needs_a_claim_and_a_known_attempt_before_cancellation() {
+    use super::super::api::One;
+    use work::CheckCiOperation::{Claim, Dispatch, DispatchReceipt, Handoff};
+
+    let hub = recovery_hub(CLOCK_START);
+    let github = hub.github();
+    let main = hub.main_on_github();
+    let plan = plan("ci.yml", "original-check");
+    github.runs_go_on();
+    dispatch(&hub, &plan, &main, &plan.call).await;
+    let new = decide::RunId(2);
+    let old = decide::RunId(1);
+    let mut kept = work::Work::default();
+    kept.keep_check_ci(work::CheckCi {
+        at: decide::Seq(1),
+        run: old,
+        round: 1,
+        operation: Dispatch {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
+            commit: Some(main.clone()),
+            discovery_ms: Some(100),
+            runner: Some(HOSTED.into()),
+            prefix_completion: None,
+            evidence: Some(work::CheckCiDispatch {
+                repository: "o/r".into(),
+                reference: "main".into(),
+                input_digest: "wire".into(),
+                request: Some(work::CheckCiRequest {
+                    source: main.clone(),
+                    call: plan.call.clone(),
+                    role: Source::Full,
+                    again: 0,
+                    inputs_without_call: Some("sha256:workflow-inputs:v2:test".into()),
+                }),
+            }),
+        },
+    });
+    let receipt_at = kept.tick();
+    kept.keep_check_ci(work::CheckCi {
+        at: receipt_at,
+        run: decide::RunId(1),
+        round: 1,
+        operation: DispatchReceipt {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
+            run: work::CheckCiRun {
+                repository: "o/r".into(),
+                id: 1000,
+            },
+        },
+    });
+    let stop = Stop::never().check_ci(new, 1, &kept);
+    let operations: Vec<_> = kept
+        .check_ci_of(decide::RunId(1))
+        .map(|entry| work::CheckCiPlace {
+            run: entry.run,
+            at: entry.at,
+        })
+        .collect();
+    stop.restore_adopted(&operations, &kept);
+    let One::Run { mut run, .. } = github.one_run(1000.into(), None).await.unwrap() else {
+        panic!("the run exists")
+    };
+    hub.host
+        .cancel_run(&run, plan.workflow, &plan.call, &stop)
+        .await
+        .unwrap();
+    assert!(cancelled(&hub).is_empty());
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    for operation in [
+        Handoff {
+            basis: work::CheckCiPlace {
+                run: old,
+                at: decide::Seq(1),
+            },
+            predecessor: old,
+        },
+        Claim {
+            workflow: asking.workflow.clone(),
+            call: asking.call.clone(),
+        },
+    ] {
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            at,
+            run: new,
+            round: 1,
+            operation,
+        });
+    }
+    let stop = Stop::never().indexed_check_ci(new, 2, "check".into(), Arc::new(kept));
+    stop.restore_check_cleanup();
+    assert!(stop.adopted_dispatch(&asking));
+    assert!(stop.claimed_dispatch(&asking));
+    assert_eq!(stop.dispatch_run(&asking).unwrap().id, 1000);
+    for attempt in [None, Some(2)] {
+        run.attempt = attempt;
+        hub.host
+            .cancel_run(&run, plan.workflow, &plan.call, &stop)
+            .await
+            .unwrap();
+    }
+    assert!(cancelled(&hub).is_empty());
+    run.attempt = Some(1);
+    for _ in 0..2 {
+        hub.host
+            .cancel_run(&run, plan.workflow, &plan.call, &stop)
+            .await
+            .unwrap();
+    }
+    assert_eq!(cancelled(&hub), [1000]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn restarted_cleanup_cancels_the_claimed_run_after_a_refused_rerun_once() {
+    use work::CheckCiOperation::{Cancel, CancelReply, Claim, Dispatch, DispatchReceipt, Handoff, Rerun, RerunRefused};
+
+    let hub = recovery_hub(CLOCK_START);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let workflow = "ci.yml";
+    let predecessor = decide::RunId(1);
+    let owner = decide::RunId(2);
+    let target = 1032;
+    let mut kept = work::Work::default();
+    let record = |kept: &mut work::Work, run, round, operation| {
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            at,
+            run,
+            round,
+            operation,
+        });
+    };
+    github.runs_go_on();
+    github.hold_cancels();
+    for id in 1000..=target {
+        let call = format!("call-{id}");
+        dispatch(&hub, &plan(workflow, &call), &commit, &call).await;
+        record(
+            &mut kept,
+            predecessor,
+            1,
+            Dispatch {
+                workflow: workflow.into(),
+                call: call.clone(),
+                commit: Some(commit.clone()),
+                discovery_ms: Some(100),
+                runner: Some(HOSTED.into()),
+                prefix_completion: None,
+                evidence: Some(work::CheckCiDispatch {
+                    repository: github.repository().into(),
+                    reference: "main".into(),
+                    input_digest: call.clone(),
+                    request: Some(work::CheckCiRequest {
+                        source: commit.clone(),
+                        call: call.clone(),
+                        role: Source::Full,
+                        again: 0,
+                        inputs_without_call: Some(format!("sha256:workflow-inputs:v2:{id}")),
+                    }),
+                }),
+            },
+        );
+        record(
+            &mut kept,
+            predecessor,
+            1,
+            DispatchReceipt {
+                workflow: workflow.into(),
+                call: call.clone(),
+                run: work::CheckCiRun {
+                    repository: github.repository().into(),
+                    id,
+                },
+            },
+        );
+        if id < target {
+            record(
+                &mut kept,
+                predecessor,
+                1,
+                Cancel {
+                    workflow: workflow.into(),
+                    call,
+                    repository: github.repository().into(),
+                    id,
+                    attempt: 1,
+                },
+            );
+        }
+    }
+    record(
+        &mut kept,
+        owner,
+        1,
+        Handoff {
+            predecessor,
+            basis: work::CheckCiPlace {
+                run: predecessor,
+                at: decide::Seq(1),
+            },
+        },
+    );
+    for id in 1000..=target {
+        record(
+            &mut kept,
+            owner,
+            1,
+            Claim {
+                workflow: workflow.into(),
+                call: format!("call-{id}"),
+            },
+        );
+    }
+    record(&mut kept, owner, 1, Rerun { id: target, attempt: 2 });
+    record(&mut kept, owner, 1, RerunRefused { id: target, attempt: 2 });
+
+    for round in [2, 3] {
+        let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let hosting = service::RoundReply::new(WorkNumber(1), owner, to).hosting();
+        let stop =
+            Stop::never()
+                .hosting(hosting)
+                .indexed_check_ci(owner, round, "check".into(), Arc::new(kept.clone()));
+        let cleanup = crate::host::cancel_tracked(hub.host.as_ref(), &stop);
+        tokio::pin!(cleanup);
+        let mut written = Vec::new();
+        loop {
+            tokio::select! {
+                result = &mut cleanup => {
+                    result.expect("the current owner finishes cleanup");
+                    break;
+                }
+                message = events.recv() => {
+                    let Some(service::Message::HappenedAndKept {
+                        event: engine::Event::CheckCi { run, round: event_round, operation },
+                        kept: reply, ..
+                    }) = message else {
+                        panic!("expected a saved workflow operation");
+                    };
+                    assert_eq!((run, event_round), (owner, round));
+                    written.push(operation.clone());
+                    record(&mut kept, run, event_round, operation);
+                    reply.send(true).expect("cleanup waits for the journal");
+                }
+            }
+        }
+        if round == 2 {
+            assert_eq!(
+                written,
+                [
+                    Cancel {
+                        workflow: workflow.into(),
+                        call: format!("call-{target}"),
+                        repository: github.repository().into(),
+                        id: target,
+                        attempt: 1,
+                    },
+                    CancelReply {
+                        repository: github.repository().into(),
+                        id: target,
+                        attempt: 1,
+                        error: None,
+                    },
+                ]
+            );
+        } else {
+            assert!(written.is_empty(), "restart repeats a cancellation write: {written:?}");
+        }
+        assert_eq!(cancelled(&hub), [target]);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -1536,7 +2339,7 @@ case "$route" in
   */runs/*/artifacts) body='{{"total_count":0,"artifacts":[]}}' ;;
   */runs/*)
     id=${{route##*/}}
-    printf 'HTTP/2 200 OK\r\n\r\n{{"id":%s,"display_title":"check","created_at":"2026-12-29T20:31:00Z","status":"completed","conclusion":"success","run_attempt":1,"html_url":"https://github.com/o/r/runs/%s"}}' "$id" "$id"
+    printf 'HTTP/2 200 OK\r\n\r\n{{"id":%s,"head_sha":"fcc8a877e5856069edf4d7bda358d62cc9f4a8ba","display_title":"check","created_at":"2026-12-29T20:31:00Z","status":"completed","conclusion":"success","run_attempt":1,"html_url":"https://github.com/o/r/runs/%s"}}' "$id" "$id"
     exit 0 ;;
   *) exit 1 ;;
 esac
@@ -1561,6 +2364,7 @@ printf 'HTTP/2 200 OK\r\n\r\n%s' "$body"
         )
     };
     let run = decide::RunId(129);
+    let source = "fcc8a877e5856069edf4d7bda358d62cc9f4a8ba";
     let mut kept = work::Work::default();
     let plans: Vec<_> = workflows
         .iter()
@@ -1578,6 +2382,18 @@ printf 'HTTP/2 200 OK\r\n\r\n%s' "$body"
                 commit: Some(commit.into()),
                 discovery_ms: None,
                 runner: Some(HOSTED.into()),
+                evidence: Some(work::CheckCiDispatch {
+                    repository: "o/r".into(),
+                    reference: "main".into(),
+                    input_digest: DispatchInputs::new(&[]).digest().unwrap(),
+                    request: Some(work::CheckCiRequest {
+                        source: source.into(),
+                        call: plan.call.clone(),
+                        role: if index == 0 { Source::First } else { Source::Full },
+                        again: 0,
+                        inputs_without_call: None,
+                    }),
+                }),
                 prefix_completion: None,
             },
             DispatchReceipt {
@@ -1637,6 +2453,38 @@ printf 'HTTP/2 200 OK\r\n\r\n%s' "$body"
     let restored = Stop::never().check_ci(run, 4, &kept);
     let host = open();
     read(&host, &restored, workflows.len()).await;
+    let new = decide::RunId(131);
+    let mut released = Stop::never().check_ci(new, 1, &kept);
+    released.set_check_source(source);
+    let operations: Vec<_> = kept
+        .check_ci_of(run)
+        .map(|operation| work::CheckCiPlace { run, at: operation.at })
+        .collect();
+    released.restore_adopted(&operations, &kept);
+    for (index, plan) in plans.iter().enumerate() {
+        let asking = EarlyRun {
+            workflow: plan.workflow.into(),
+            call: "new-check".into(),
+        };
+        let role = if index == 0 { Source::First } else { Source::Full };
+        let recovered = host.saved_check_call(
+            &asking,
+            (role, 0),
+            &[HOSTED.into()],
+            (commit, "call"),
+            &released,
+            |_, _| Ok(Vec::new()),
+        );
+        assert_eq!(recovered.as_deref(), Some(plan.call.as_str()));
+        released
+            .claim_dispatch(&EarlyRun {
+                call: plan.call.clone(),
+                ..asking
+            })
+            .await
+            .unwrap();
+    }
+    read(&host, &released, workflows.len()).await;
     assert!(!writes.exists(), "recovery must not dispatch, rerun or cancel");
 }
 
@@ -1693,6 +2541,89 @@ async fn a_terminal_cancelled_receipt_can_be_replaced_by_a_new_dispatch() {
     let result = hub.host.execute(&plan, &commit, &stop, &Junit).await.unwrap().unwrap();
     assert_eq!(result.run.id, 1001);
     assert_eq!(stop.listed_run_ids(plan.workflow, &plan.call), [1000, 1001]);
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatch_sent_after_restart_excludes_ids_saved_before_a_refusal() {
+    use work::CheckCiOperation::{Dispatch, DispatchReceipt, DispatchRefused};
+
+    let hub = recovery_hub(CLOCK_START);
+    let github = hub.github();
+    let commit = hub.main_on_github();
+    let plan = plan("ci.yml", "same-formal-call");
+    github.of_workflow(plan.workflow, &commit, vec![check("check", Outcome::Passed)], None);
+    dispatch(&hub, &plan, &commit, &plan.call).await;
+    github.attempt_of(plan.workflow, 0, Some(2));
+
+    let run = decide::RunId(1);
+    let mut kept = work::Work::default();
+    let intent = || Dispatch {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+        commit: Some(commit.clone()),
+        discovery_ms: Some(100),
+        runner: Some(HOSTED.into()),
+        prefix_completion: None,
+        evidence: Some(work::CheckCiDispatch {
+            repository: github.repository().into(),
+            reference: "main".into(),
+            input_digest: "wire".into(),
+            request: Some(work::CheckCiRequest {
+                source: commit.clone(),
+                call: plan.call.clone(),
+                role: Source::Full,
+                again: 0,
+                inputs_without_call: Some("sha256:workflow-inputs:v2:same".into()),
+            }),
+        }),
+    };
+    for operation in [
+        intent(),
+        DispatchReceipt {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
+            run: work::CheckCiRun {
+                repository: github.repository().into(),
+                id: 1000,
+            },
+        },
+        intent(),
+        DispatchRefused {
+            workflow: plan.workflow.into(),
+            call: plan.call.clone(),
+        },
+    ] {
+        let at = kept.tick();
+        kept.keep_check_ci(work::CheckCi {
+            at,
+            run,
+            round: 1,
+            operation,
+        });
+    }
+    assert_eq!(kept.check_recovery.dispatches(run).count(), 0);
+    let stop = Stop::never().indexed_check_ci(run, 2, "check".into(), Arc::new(kept));
+    assert!(stop.listed_run_ids(plan.workflow, &plan.call).is_empty());
+
+    github.return_invalid_dispatch_details();
+    let inputs = [("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
+    let sent = hub
+        .host
+        .dispatch_check(plan.workflow, &plan.call, &commit, HOSTED, &inputs, None, &stop)
+        .await;
+    assert!(matches!(sent, Ok(Some(Ok(())))));
+    let asking = EarlyRun {
+        workflow: plan.workflow.into(),
+        call: plan.call.clone(),
+    };
+    assert!(stop.awaits_listing(&asking));
+    assert_eq!(stop.listed_run_ids(plan.workflow, &plan.call), [1000]);
+    let matched = hub.host.execute(&plan, &commit, &stop, &Junit).await.unwrap().unwrap();
+    assert_eq!(
+        matched.run.id, 1001,
+        "only the newly dispatched run can satisfy discovery"
+    );
     assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 2);
 }
 
@@ -1969,6 +2900,7 @@ async fn cleanup_reports_two_candidates_without_cancelling_either() {
                 commit: None,
                 discovery_ms: Some(100),
                 runner: Some(HOSTED.into()),
+                evidence: None,
                 prefix_completion: None,
             },
         ),
@@ -2057,10 +2989,8 @@ async fn a_merge_check_recovers_its_dispatch_when_only_the_dated_listing_shows_i
     let github = hub.github();
     let commit = hub.main_on_github();
     let mut plan = plan("ci.yml", "4a70decf000041288000000000000001");
-    plan.inputs = Inputs::Fixed(vec![
-        ("commit".into(), commit.clone()),
-        ("call".into(), plan.call.clone()),
-    ]);
+    let inputs = vec![("commit".into(), commit.clone()), ("call".into(), plan.call.clone())];
+    plan.inputs = Inputs::Fixed(inputs.clone());
     github.of_workflow(plan.workflow, &commit, vec![check("check", Outcome::Passed)], None);
     github.hide_later_runs();
     let (stop, _tell, mut messages) = journal(1, &work::Work::default());
@@ -2076,6 +3006,12 @@ async fn a_merge_check_recovers_its_dispatch_when_only_the_dated_listing_shows_i
                 commit: Some(commit.clone()),
                 discovery_ms: Some(100),
                 runner: Some(HOSTED.into()),
+                evidence: Some(work::CheckCiDispatch {
+                    repository: "o/r".into(),
+                    reference: "main".into(),
+                    input_digest: DispatchInputs::new(&inputs).digest().unwrap(),
+                    request: None,
+                }),
                 prefix_completion: None,
             }
         );
@@ -2611,6 +3547,7 @@ async fn full_workflows_resume_by_their_own_deadlines_beside_a_fresh_dispatch() 
             commit: None,
             discovery_ms: Some(100),
             runner: Some("nuc".into()),
+            evidence: None,
             prefix_completion: None,
         },
     });
@@ -3194,7 +4131,7 @@ async fn cleanup_waits_for_the_saved_rerun_when_github_still_shows_the_first_att
     github.rerun_shows_after(2);
     github.rerun_job(rerun.job).await.expect("GitHub accepted the rerun");
 
-    let recovered = recovered_cleanup(&plan, rerun.run, Some(2));
+    let recovered = recovered_cleanup(&plan, rerun.run, Some((2, true)));
     crate::host::cancel_tracked(hub.host.as_ref(), &recovered)
         .await
         .expect("the saved attempt appears within the cleanup window");
@@ -3230,7 +4167,7 @@ async fn cleanup_reads_the_current_attempt_by_id_when_the_listing_stays_behind()
     };
     assert_eq!((run.attempt, run.completed), (Some(2), false));
 
-    let recovered = recovered_cleanup(&plan, rerun.run, Some(2));
+    let recovered = recovered_cleanup(&plan, rerun.run, Some((2, true)));
     for _ in 0..2 {
         crate::host::cancel_tracked(hub.host.as_ref(), &recovered)
             .await
@@ -3251,7 +4188,7 @@ async fn cleanup_reports_the_saved_attempt_if_only_the_old_attempt_appears() {
     github.rerun_shows_after(100);
     github.rerun_job(rerun.job).await.expect("GitHub accepted the rerun");
 
-    let recovered = recovered_cleanup(&plan, rerun.run, Some(2));
+    let recovered = recovered_cleanup(&plan, rerun.run, Some((2, true)));
     crate::host::cancel_tracked(hub.host.as_ref(), &recovered)
         .await
         .expect_err("the saved attempt never appeared");
@@ -3265,8 +4202,8 @@ async fn cleanup_reports_the_saved_attempt_if_only_the_old_attempt_appears() {
     );
 }
 
-fn recovered_cleanup(plan: &Plan<'_>, id: u64, attempt: Option<u64>) -> Stop {
-    use work::CheckCiOperation::{Listed, Rerun};
+fn recovered_cleanup(plan: &Plan<'_>, id: u64, rerun: Option<(u64, bool)>) -> Stop {
+    use work::CheckCiOperation::{Listed, Rerun, RerunAccepted};
     let run = decide::RunId(1);
     let mut kept = work::Work::default();
     kept.keep_check_ci(work::CheckCi {
@@ -3280,15 +4217,70 @@ fn recovered_cleanup(plan: &Plan<'_>, id: u64, attempt: Option<u64>) -> Stop {
             confirmed: None,
         },
     });
-    if let Some(attempt) = attempt {
+    if let Some((attempt, accepted)) = rerun {
         kept.keep_check_ci(work::CheckCi {
             at: decide::Seq(2),
             run,
             round: 1,
             operation: Rerun { id, attempt },
         });
+        if accepted {
+            kept.keep_check_ci(work::CheckCi {
+                at: decide::Seq(3),
+                run,
+                round: 1,
+                operation: RerunAccepted { id, attempt },
+            });
+        }
     }
     Stop::never().check_ci(run, 2, &kept)
+}
+
+#[tokio::test(start_paused = true)]
+async fn cleanup_does_not_cancel_an_external_attempt_matching_an_unconfirmed_intent() {
+    let hub = Hub::new();
+    let plan = plan("ci.yml", "merge-check");
+    let rerun = finished_run(&hub, &plan, &hub.main_on_github()).await;
+    let github = hub.github();
+    github.reruns_go_on();
+    github.rerun_externally(rerun.run);
+    let stop = recovered_cleanup(&plan, rerun.run, Some((2, false)));
+    let failure = crate::host::cancel_tracked(hub.host.as_ref(), &stop)
+        .await
+        .expect_err("the engine has no acknowledgement of attempt 2");
+    assert!(failure.why.contains("attempt 2"), "{failure:?}");
+    assert!(cancelled(&hub).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_running_attempt_with_unconfirmed_ownership_does_not_enter_cancellation_wait() {
+    for off in [false, true] {
+        let hub = Hub::new();
+        let mut plan = plan("ci.yml", "merge-check");
+        let commit = hub.main_on_github();
+        let rerun = finished_run(&hub, &plan, &commit).await;
+        let github = hub.github();
+        github.reruns_go_on();
+        github.rerun_externally(rerun.run);
+        plan.rerun = Some(rerun);
+        let (_red, seen) = tokio::sync::watch::channel(if off { vec!["lint".to_string()] } else { Vec::new() });
+        plan.beside_first = off.then_some(&seen);
+        let stop = recovered_cleanup(&plan, rerun.run, Some((2, false)));
+        let result = hub.host.execute(&plan, &commit, &stop, &Junit).await;
+        if off {
+            assert!(result.unwrap().is_none());
+            assert!(
+                stop.cancellation_problems()
+                    .iter()
+                    .any(|why| why.contains("left running"))
+            );
+        } else {
+            let error = result.err().expect("the timed-out attempt is still active");
+            assert!(error.why.contains("left running"), "{error:?}");
+        }
+        assert!(cancelled(&hub).is_empty());
+        assert_eq!(github.going_on(&commit), [rerun.run]);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -3473,6 +4465,10 @@ async fn cleanup_keeps_its_rerun_wait_after_another_listing_holds_the_lock() {
             confirmed: None,
         },
         work::CheckCiOperation::Rerun {
+            id: rerun.run,
+            attempt: 2,
+        },
+        work::CheckCiOperation::RerunAccepted {
             id: rerun.run,
             attempt: 2,
         },
@@ -4372,6 +5368,7 @@ async fn late_review_group(case: LateReview) {
             commit: Some(commit.clone()),
             discovery_ms: Some(100),
             runner: Some(HOSTED.into()),
+            evidence: None,
             prefix_completion: None,
         };
         kept.keep_check_ci(work::CheckCi {

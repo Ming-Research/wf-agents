@@ -11,6 +11,7 @@ use super::lots::{
 };
 use super::*;
 use crate::acts::answering::Answering;
+use crate::acts::ends::write_outside;
 use crate::host::{LotVerdict, Part};
 
 /// The full workflow the project asks for on the earlier commits.
@@ -254,11 +255,12 @@ async fn a_failed_tail_can_find_a_different_first_failure_while_the_prefix_reply
 
 #[tokio::test]
 async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run() {
-    use crate::acts::ends::{listed_round, write_outside};
+    use crate::acts::ends::listed_round;
     use crate::acts::lots::started;
-    use crate::host::github::api::{Api, DispatchReceipt};
+    use crate::host::github::api::{Api, DispatchInputs, DispatchReceipt};
     use service::{Message, RoundReply, Rounds};
-    use work::CheckCiOperation;
+    use store::{Dependents, First, Storage, Store};
+    use work::{CheckCi, CheckCiOperation, Moment, Time};
 
     let hub = Hub::new().with(proof_early).with(with_manifest);
     let (list, places, _) = started(
@@ -292,6 +294,14 @@ async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run()
             "lot",
             "Checked and merged together, in this order: W2, W3, W4.",
         );
+        let at = kept.tick();
+        kept.records.push_started(decide::Started {
+            run: RunId(5),
+            cell: "check".into(),
+            at,
+            because: Vec::new(),
+            basis: Default::default(),
+        });
         let head = run(&place.dir, &["rev-parse", "HEAD"]);
         let mut round = listed_round("check", kept, &head);
         round.work = work;
@@ -302,12 +312,29 @@ async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run()
     let number = owner.number;
     let first = list[0];
     let tail = list[2];
+    let operations = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let journal = operations.clone();
     let (receipt_to, mut receipt) = tokio::sync::mpsc::unbounded_channel();
     let (returned_to, mut returned) = tokio::sync::mpsc::unbounded_channel();
     let (tail_to, mut tail_ended) = tokio::sync::mpsc::unbounded_channel();
     let pump = tokio::spawn(async move {
         let mut cancelled_run = None;
         while let Some(message) = events.recv().await {
+            if let Message::HappenedAndKept {
+                work,
+                event:
+                    engine::Event::CheckCi {
+                        run: owner,
+                        round,
+                        operation,
+                    },
+                ..
+            } = &message
+                && *work == first
+            {
+                assert_eq!((*owner, *round), (run, number));
+                journal.lock().unwrap().push(operation.clone());
+            }
             match message {
                 Message::HappenedAndKept {
                     work,
@@ -391,7 +418,7 @@ async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run()
                 .dispatch_request(
                     "ci.yml",
                     "main",
-                    &[("commit".into(), prefix.clone()), ("call".into(), call.into())],
+                    DispatchInputs::new(&[("commit".into(), prefix.clone()), ("call".into(), call.into())]),
                     true,
                 )
                 .await
@@ -407,7 +434,7 @@ async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run()
             "Checked and merged together, in this order: W2, W3.",
         );
         let (cancel_started, cancel_reply) = github.hold_next_cancel_reply();
-        acts.stop(owner, RoundReply::new(first, run, to.clone()));
+        acts.stop(owner.clone(), RoundReply::new(first, run, to.clone()));
         assert!(
             returned.try_recv().is_err(),
             "the stopped owner must wait for the HTTP reply"
@@ -431,11 +458,95 @@ async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run()
             returned.try_recv().is_err(),
             "the owner must await the cancellation response"
         );
+        let directory = tempfile::tempdir().unwrap();
+        let db = directory.path().join("relisted.sqlite");
+        let mut store = Store::open(&db).unwrap();
+        let time = Time(fake::CLOCK_START);
+        let (_, saved) = store
+            .add(
+                &First {
+                    title: "Relisted check".into(),
+                    level: None,
+                    project: None,
+                    depends_on: Vec::new(),
+                    tags: Vec::new(),
+                    continues: None,
+                },
+                "relisted-check",
+                time,
+                &work::Work::default(),
+                Dependents::default(),
+            )
+            .unwrap();
+        let mut pending = (*owner.kept).clone();
+        let first_place = pending.records.written.first().unwrap().at;
+        let began = pending.moments.first().unwrap().at;
+        pending.moments.insert(
+            0,
+            Moment {
+                from: first_place,
+                at: began,
+                launch: None,
+                applied: None,
+            },
+        );
+        let records = operations.lock().unwrap().clone();
+        assert!(matches!(records.last(), Some(CheckCiOperation::Cancel { id, .. }) if *id == owned_id));
+        for operation in records {
+            let at = pending.tick();
+            pending.keep_check_ci(CheckCi {
+                run,
+                round: number,
+                at,
+                operation,
+            });
+        }
+        store.save(saved, &pending).unwrap();
+        drop(store);
+        let store = Store::open(&db).unwrap();
+        let mut restarted_round = owner.clone();
+        restarted_round.kept = Arc::new(store.load(saved).unwrap());
+        let restarted = crate::acts::Acts::new(
+            hub.host.clone(),
+            hub.repo.project.clone(),
+            hub.repo.data.clone(),
+            crate::git::tests::TAG.into(),
+            crate::acts::words(),
+        )
+        .declared_by(service::Swap::new(crate::acts::Protecting {
+            tree: "design/".into(),
+            ..Default::default()
+        }));
+        let (restarted_to, mut restarted_events) = tokio::sync::mpsc::unbounded_channel();
+        restarted.stop(restarted_round.clone(), RoundReply::new(first, run, restarted_to));
+        loop {
+            match restarted_events.recv().await.unwrap() {
+                Message::Happened {
+                    event: engine::Event::Returned { run: owner, came, .. },
+                    ..
+                } => {
+                    assert_eq!(owner, run);
+                    assert!(came.writes.is_empty());
+                    break;
+                }
+                Message::HappenedAndKept { .. } => {
+                    panic!("cleanup must not write another intent while GitHub's reply is unknown")
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(cancelled(&hub), [owned_id]);
+        let mut in_flight = github.going_on(&prefix);
+        in_flight.sort_unstable();
+        let mut expected = [replacement.clone(), vec![owned_id]].concat();
+        expected.sort_unstable();
+        assert_eq!(in_flight, expected);
+        let cancelled_by_new = Box::pin(cancel_one_from_the_new_lot(&hub, &restarted, restarted_round)).await;
         assert!(cancel_reply.send(None).is_ok(), "cleanup still waits for GitHub");
         let (recorded, came) = returned.recv().await.expect("the old round returns after cleanup");
         assert_eq!(recorded, owned_id);
         assert!(came.writes.is_empty(), "a replaced check returns no verdict");
-        assert_eq!(cancelled(&hub), [owned_id]);
+        assert_eq!(cancelled(&hub), [owned_id, cancelled_by_new]);
         assert_eq!(
             github.going_on(&prefix),
             replacement,
@@ -446,6 +557,108 @@ async fn relisting_with_a_prefix_reply_in_flight_only_cancels_the_original_run()
     .expect("the actual relist and cleanup finish");
     drop(to);
     pump.await.unwrap();
+}
+
+/// The successor runs a new singleton lot while GitHub still owes the abandoned lot a reply.
+async fn cancel_one_from_the_new_lot(
+    hub: &Hub,
+    acts: &crate::acts::Acts<GitHub<fake::Fake>>,
+    mut round: service::Round,
+) -> u64 {
+    use service::{Message, RoundReply, Rounds};
+    use work::CheckCiOperation;
+
+    let old = round.run;
+    round.run = RunId(old.0 + 1);
+    let work = round.work;
+    let kept = Arc::make_mut(&mut round.kept);
+    let at = kept.tick();
+    kept.records.push_abandoned(decide::Abandoned {
+        run: old,
+        at,
+        guarded: false,
+        why: None,
+    });
+    let list = format!("Checked and merged together, in this order: {work}.");
+    write_outside(kept, "lot", &list);
+    let at = kept.tick();
+    kept.records.push_started(decide::Started {
+        run: round.run,
+        cell: round.cell.id.clone(),
+        at,
+        because: Vec::new(),
+        basis: Default::default(),
+    });
+    let at = kept.tick();
+    kept.records.push_rounds(decide::Round { run: round.run, at });
+    kept.moments.push(work::Moment {
+        from: at,
+        at: work::Time(fake::CLOCK_START),
+        launch: None,
+        applied: None,
+    });
+    hub.github().attempt_of(PROOF, 0, Some(2));
+    let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let reply = || RoundReply::new(work, round.run, to.clone());
+    acts.give(round.clone(), reply());
+    let mut ids = BTreeMap::new();
+    while ids.len() < 2 {
+        match events.recv().await.unwrap() {
+            Message::HappenedAndKept {
+                event: engine::Event::CheckCi { run, operation, .. },
+                kept,
+                ..
+            } => {
+                assert_eq!(run, round.run);
+                if let CheckCiOperation::DispatchReceipt { workflow, run, .. } = operation {
+                    ids.insert(workflow, run.id);
+                }
+                kept.send(true).unwrap();
+            }
+            Message::HappenedAndKept { kept, .. } => kept.send(true).unwrap(),
+            Message::Happened {
+                event: engine::Event::Failed { why, .. },
+                ..
+            } => panic!("the successor failed: {why}"),
+            _ => {}
+        }
+    }
+    let own = ids["ci.yml"];
+    let foreign = ids[PROOF];
+    write_outside(Arc::make_mut(&mut round.kept), "lot", &list);
+    let reply = RoundReply::new(work, round.run, to);
+    acts.stop(round.clone(), reply);
+    loop {
+        match events.recv().await.unwrap() {
+            Message::HappenedAndKept {
+                event: engine::Event::CheckCi { run, operation, .. },
+                kept,
+                ..
+            } => {
+                assert_eq!(run, round.run);
+                if let CheckCiOperation::Cancel { id, attempt, .. } = operation {
+                    assert_eq!((id, attempt), (own, 1));
+                }
+                kept.send(true).unwrap();
+            }
+            Message::HappenedAndKept { kept, .. } => kept.send(true).unwrap(),
+            Message::Happened {
+                event: engine::Event::Returned { came, .. },
+                ..
+            } => {
+                assert!(came.writes.is_empty());
+                break;
+            }
+            Message::Happened {
+                event: engine::Event::Failed { why, .. },
+                ..
+            } => panic!("the successor failed: {why}"),
+            _ => {}
+        }
+    }
+    assert!(cancelled(hub).contains(&own));
+    assert!(!cancelled(hub).contains(&foreign));
+    own
 }
 
 #[tokio::test]

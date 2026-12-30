@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
+use sha2::{Digest, Sha256};
+
 use crate::host::Failed;
 
 /// A pull request, as far as the host reads it.
@@ -186,6 +188,8 @@ impl CancelReply {
 pub struct Run {
     /// Its number.
     pub id: u64,
+    /// The revision of the workflow's ref, which can differ from the commit passed as an input.
+    pub source: Option<String>,
     /// Its name, as the workflow's `run-name` made it.
     pub title: String,
     /// Whether GitHub says it is under way or complete. One it says is queued may still have started: once a job has
@@ -224,6 +228,42 @@ pub enum DispatchReceipt {
     Run(u64),
     NoDetails,
     InvalidDetails,
+}
+
+/// The input map the host sends with a workflow dispatch, ordered by key for the recorded digest.
+pub struct DispatchInputs<'a> {
+    pub map: BTreeMap<&'a str, &'a str>,
+    #[cfg(test)]
+    pub supplied: &'a [(String, String)],
+}
+
+impl<'a> DispatchInputs<'a> {
+    pub fn new(inputs: &'a [(String, String)]) -> Self {
+        Self {
+            map: inputs
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect(),
+            #[cfg(test)]
+            supplied: inputs,
+        }
+    }
+
+    pub fn digest(&self) -> Result<String, Failed> {
+        let encoded = serde_json::to_vec(&self.map)
+            .map_err(|_| Failed::refused("Could not encode the workflow dispatch inputs."))?;
+        Ok(format!("sha256:v1:{:x}", Sha256::digest(encoded)))
+    }
+
+    /// Compares dispatches with different call values while retaining the name of the correlation field.
+    pub(super) fn comparison_digest(mut self, call_input: &str) -> Result<String, Failed> {
+        if let Some(value) = self.map.get_mut(call_input) {
+            *value = "";
+        }
+        let encoded = serde_json::to_vec(&(call_input, self.map))
+            .map_err(|_| Failed::refused("Could not encode the comparable workflow dispatch inputs."))?;
+        Ok(format!("sha256:workflow-inputs:v2:{:x}", Sha256::digest(encoded)))
+    }
 }
 
 /// What GitHub answered to a look at the runs of a workflow.
@@ -517,7 +557,11 @@ pub trait Api: Send + Sync + 'static {
         branch: &str,
         inputs: &[(String, String)],
     ) -> impl Future<Output = Result<(), Failed>> + Send {
-        async move { self.dispatch_request(workflow, branch, inputs, false).await.map(|_| ()) }
+        async move {
+            self.dispatch_request(workflow, branch, DispatchInputs::new(inputs), false)
+                .await
+                .map(|_| ())
+        }
     }
 
     /// Asks GitHub to include the run ID in the response when the check can keep it.
@@ -525,7 +569,7 @@ pub trait Api: Send + Sync + 'static {
         &self,
         workflow: &str,
         branch: &str,
-        inputs: &[(String, String)],
+        inputs: DispatchInputs<'_>,
         return_details: bool,
     ) -> impl Future<Output = Result<DispatchReceipt, Failed>> + Send;
 

@@ -1495,7 +1495,9 @@ fn a_file_before_the_verdicts_on_lots_were_kept_is_migrated_and_then_keeps_a_ver
 
 #[test]
 fn a_merge_checks_workflow_operations_load_back_in_order() {
-    use work::CheckCiOperation::{Cancel, CancelReply, Dispatch, DispatchReceipt, Listed, Rerun, RerunAccepted};
+    use work::CheckCiOperation::{
+        Adopt, Basis, Cancel, CancelReply, Claim, Dispatch, DispatchReceipt, Listed, Rerun, RerunAccepted, Retire,
+    };
 
     let mut driver = Driver::saved();
     driver.wrote("request", Outsider::Person, None);
@@ -1503,12 +1505,23 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
     let round = driver.work.records.rounds_of(run).0;
     let repository = "https://github.com/o/r.git";
     for operation in [
+        Basis(work::CheckCiBasis {
+            main: "main-commit".into(),
+            members: vec![work::CheckCiMember {
+                work: 1,
+                run,
+                date_run: run,
+                head: "work-head".into(),
+                commit: "candidate".into(),
+            }],
+        }),
         Dispatch {
             workflow: "ci.yml".into(),
             call: "old-check".into(),
             commit: None,
             discovery_ms: Some(600_000),
             runner: Some("nuc".into()),
+            evidence: None,
             prefix_completion: None,
         },
         Listed {
@@ -1523,6 +1536,12 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
             commit: None,
             discovery_ms: Some(600_000),
             runner: Some("nuc".into()),
+            evidence: Some(work::CheckCiDispatch {
+                repository: "o/r".into(),
+                reference: "main".into(),
+                input_digest: "sha256:v1:4bfe".into(),
+                request: None,
+            }),
             prefix_completion: Some(work::PrefixCompletion {
                 tail_work: 4,
                 tail_run: decide::RunId(7),
@@ -1564,7 +1583,34 @@ fn a_merge_checks_workflow_operations_load_back_in_order() {
     ] {
         driver.on(Event::CheckCi { run, round, operation });
     }
-    assert_eq!(driver.work.check_ci.len(), 9);
+    let mut original = driver.work.check_ci_of(run);
+    let basis = work::CheckCiPlace {
+        run,
+        at: original.next().expect("the basis was kept").at,
+    };
+    let operations = original.map(|entry| work::CheckCiPlace { run, at: entry.at }).collect();
+    driver.end(hands_in(&[("text", None)]));
+    let (current, _) = driver.under_way();
+    assert_ne!(current, run);
+    let round = driver.work.records.rounds_of(current).0;
+    for operation in [
+        Adopt { basis, operations },
+        Claim {
+            workflow: "ci.yml".into(),
+            call: "new-check".into(),
+        },
+        Retire {
+            workflow: "ci.yml".into(),
+            call: "new-check".into(),
+        },
+    ] {
+        driver.on(Event::CheckCi {
+            run: current,
+            round,
+            operation,
+        });
+    }
+    assert_eq!(driver.work.check_ci.len(), 13);
 }
 
 #[test]

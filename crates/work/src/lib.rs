@@ -16,6 +16,7 @@ use decide::{BlockId, CellId, HaltId, Hindrance, List, Map, Records, RunId, Seq,
 use serde::{Deserialize, Serialize};
 
 pub mod began_on;
+pub mod check_recovery;
 pub mod conflicts;
 pub mod conversation;
 pub mod end_asked;
@@ -164,6 +165,8 @@ pub struct Work {
     pub workflow_cancellations: Keyed<(WorkflowCancelKey, bool), WorkflowCancellation>,
     /// Hosted workflow operations, indexed by check run and record position.
     pub check_ci: Keyed<(RunId, Seq), CheckCi>,
+    /// Derived lookup positions rebuilt as hosted operations are loaded.
+    pub check_recovery: check_recovery::CheckRecovery,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
     pub timed: List<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
@@ -379,6 +382,7 @@ macro_rules! latest_of_every_entry {
 
 impl Work {
     pub fn keep_check_ci(&mut self, entry: CheckCi) {
+        self.check_recovery.keep(&entry, &self.check_ci);
         self.check_ci.insert((entry.run, entry.at), entry);
     }
 
@@ -427,6 +431,7 @@ impl Work {
             restored,
             workflow_cancellations,
             check_ci,
+            check_recovery,
             timed,
             short_of_time,
             pulls,
@@ -481,6 +486,7 @@ impl Work {
             restored: restored.clone(),
             workflow_cancellations: workflow_cancellations.clone(),
             check_ci: check_ci.clone(),
+            check_recovery: check_recovery.clone(),
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
@@ -887,6 +893,27 @@ pub struct CheckCi {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckCiOperation {
+    /// The commits a formal lot checked before it asked the host to judge them.
+    Basis(CheckCiBasis),
+    /// The original basis and dispatch records a replacement formal check took over.
+    Adopt {
+        basis: CheckCiPlace,
+        operations: Vec<CheckCiPlace>,
+    },
+    /// The immediately preceding formal check whose dispatches can be matched on demand.
+    Handoff {
+        basis: CheckCiPlace,
+        predecessor: RunId,
+    },
+    /// The current check matched a recovered operation's effective inputs and can act on it.
+    Claim {
+        workflow: String,
+        call: String,
+    },
+    Retire {
+        workflow: String,
+        call: String,
+    },
     Dispatch {
         workflow: String,
         call: String,
@@ -899,6 +926,9 @@ pub enum CheckCiOperation {
         /// The runner sent with the dispatch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         runner: Option<String>,
+        /// The effective inputs and dispatch destination, kept before the request is sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence: Option<CheckCiDispatch>,
         /// The lot that reserved this prefix for early completion.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefix_completion: Option<PrefixCompletion>,
@@ -940,6 +970,11 @@ pub enum CheckCiOperation {
         id: u64,
         attempt: u64,
     },
+    /// GitHub reported the bound attempt finished.
+    Ended {
+        id: u64,
+        attempt: u64,
+    },
     CancelReply {
         repository: String,
         id: u64,
@@ -952,6 +987,49 @@ pub enum CheckCiOperation {
 pub struct CheckCiRun {
     pub repository: String,
     pub id: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCiDispatch {
+    pub repository: String,
+    pub reference: String,
+    pub input_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<CheckCiRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCiRequest {
+    pub source: String,
+    /// The logical request before its effective input map gives it a dispatch call.
+    pub call: String,
+    pub role: timed::Source,
+    pub again: u32,
+    /// Digest of effective inputs with the wire call's value blanked for comparison across checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs_without_call: Option<String>,
+}
+
+/// A record belonging to the same work as the check that refers to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCiPlace {
+    pub run: RunId,
+    pub at: Seq,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCiBasis {
+    pub main: String,
+    pub members: Vec<CheckCiMember>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCiMember {
+    pub work: u64,
+    pub run: RunId,
+    pub date_run: RunId,
+    pub head: String,
+    pub commit: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

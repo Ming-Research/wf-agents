@@ -76,6 +76,7 @@ mod pushed_runs;
 mod queued;
 mod record;
 mod red;
+mod released;
 mod reran;
 mod schedule_forms;
 pub(super) mod seeded;

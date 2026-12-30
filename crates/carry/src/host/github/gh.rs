@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 
 use super::Credential;
 use super::api::{
-    Api, Artifact, COMMITS, CancelReply, Check, CheckRun, DispatchReceipt, File, Jobs, Latest, Layer, Listed,
-    NewCheckRun, OPEN_PULLS, One, Outcome, Past, Pull, Pushed, RateLimit, Run, RunAt, Runner, Runners, State, Step,
-    Taken, WINDOW, Window,
+    Api, Artifact, COMMITS, CancelReply, Check, CheckRun, DispatchInputs, DispatchReceipt, File, Jobs, Latest, Layer,
+    Listed, NewCheckRun, OPEN_PULLS, One, Outcome, Past, Pull, Pushed, RateLimit, Run, RunAt, Runner, Runners, State,
+    Step, Taken, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::{Failed, HttpRequest};
@@ -660,14 +660,11 @@ impl Api for Gh {
         &self,
         workflow: &str,
         branch: &str,
-        inputs: &[(String, String)],
+        inputs: DispatchInputs<'_>,
         return_details: bool,
     ) -> Result<DispatchReceipt, Failed> {
         let path = format!("repos/{}/actions/workflows/{workflow}/dispatches", self.repository);
-        let inputs: serde_json::Map<String, Value> = (inputs.iter())
-            .map(|(name, value)| (name.clone(), Value::String(value.clone())))
-            .collect();
-        let mut asked = json!({ "ref": branch, "inputs": inputs });
+        let mut asked = json!({ "ref": branch, "inputs": inputs.map });
         if return_details {
             asked["return_run_details"] = Value::Bool(true);
         }
@@ -1410,6 +1407,7 @@ fn run(run: &Value) -> Option<Run> {
     };
     Some(Run {
         id: run["id"].as_u64()?,
+        source: run["head_sha"].as_str().map(str::to_string),
         title: run["display_title"].as_str()?.to_string(),
         started: matches!(status, "in_progress" | "completed"),
         completed,

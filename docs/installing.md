@@ -772,6 +772,31 @@ previously identified runs.
 A cancellation response acknowledges the request. A run that completes during cancellation supplies its actual result.
 Only a confirmed terminal cancellation can make that run eligible for the existing redispatch rules.
 
+### Reusing runs after a merge check is let on
+
+A pause gives up the merge turn. The next formal check can recover runs from the immediately preceding interrupted
+formal check, including after a precheck or an engine restart. It compares the base, ordered works and heads, and
+rebuilds the lot's commits with their original dates. It uses the earlier dispatches only if the rebuilt commits match.
+A completed or superseding formal check ends the lookup.
+
+The check matches each dispatch's workflow, source revision, role and effective inputs. A retry with matching inputs
+uses the original call and its discovery records. Different inputs name a separate call. Older records still support
+the recovery they supported within a single check. A new check verifies the workflow afresh when those records cannot
+establish a match. When a matching dispatch has no receipt, the check first uses the original discovery window and
+keeps a unique match. An unresolved or ambiguous match follows the usual wait and pause rules.
+
+Opening a work rebuilds its in-memory index from the operation journal. A formal check uses that index to
+find the dispatches for the candidate, workflow and inputs it is judging. Confirmed bindings for other
+inputs remain available if the settings change back.
+
+The new check reads the matching run's jobs and results again. A receipt, saved timing or precheck supplies no formal
+verdict. A confirmed first attempt can be reused. An unproven archive from a later attempt requires fresh verification.
+If only the summary job of an adopted run failed and its archive is needed, the check dispatches that workflow afresh.
+A check's own dispatches keep the existing summary-only rerun rule.
+
+Only the check that owns a dispatch may request cleanup. It checks the observed attempt before cancelling an adopted
+run. GitHub accepts the run ID alone, so a rerun started independently after that read can race the cancellation.
+
 ### The runs a lot's check was judged by
 
 A project whose own check on main is to skip what the engine's check ran already can have the engine record, for each

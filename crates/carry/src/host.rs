@@ -939,14 +939,26 @@ async fn cancel_earlier(host: &impl Host, branch: &Branch<'_>, runs: &[EarlyRun]
 
 /// Cancels the workflows the stop tracked. Look once for those GitHub already listed, before waiting for late ones.
 pub(crate) async fn cancel_tracked(host: &impl Host, stop: &Stop) -> Result<(), Failed> {
-    let (awaited, listed): (Vec<_>, Vec<_>) = stop.ran().into_iter().partition(|run| stop.awaits_listing(run));
+    let live = stop.ran();
+    let (awaited, listed): (Vec<_>, Vec<_>) = live.iter().cloned().partition(|run| stop.awaits_listing(run));
+    let seen = live.into_iter().collect();
     let mut failed = None;
     let cleanup = stop.cleanup();
-    for (runs, just_asked) in [(listed, false), (awaited, true)] {
-        if !runs.is_empty()
-            && let Err(why) = host.cancel_ahead(&runs, just_asked, &cleanup).await
-        {
-            failed.get_or_insert(why);
+    for (mut page, just_asked) in [(listed, false), (awaited, true)] {
+        let mut after = decide::Seq(0);
+        loop {
+            for chunk in page.chunks(32) {
+                let runs: Vec<_> = chunk.iter().filter(|run| stop.needs_cleanup(run)).cloned().collect();
+                if !runs.is_empty()
+                    && let Err(why) = host.cancel_ahead(&runs, just_asked, &cleanup).await
+                {
+                    failed.get_or_insert(why);
+                }
+            }
+            let Some(next) = stop.restore_cleanup_page(just_asked, &mut after, 32, &seen) else {
+                break;
+            };
+            page = next;
         }
     }
     // default: no failed cancellation request means every request was accepted or unnecessary.
@@ -960,6 +972,11 @@ pub trait Host: Send + Sync + 'static {
     type CheckSettings: Send + Sync;
 
     fn check_settings(&self) -> Self::CheckSettings;
+
+    /// Whether the host can reread workflow runs from a preceding formal check.
+    fn recovers_check_dispatches(&self) -> bool {
+        false
+    }
 
     /// The head of the main branch, brought into the local repository where it is kept elsewhere: what a work starts
     /// from and is checked against.
@@ -1445,6 +1462,10 @@ impl<H: Host> Host for Arc<H> {
 
     fn check_settings(&self) -> Self::CheckSettings {
         (**self).check_settings()
+    }
+
+    fn recovers_check_dispatches(&self) -> bool {
+        (**self).recovers_check_dispatches()
     }
 
     async fn main(&self) -> Result<String, String> {

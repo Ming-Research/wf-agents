@@ -62,7 +62,8 @@ pub(crate) mod lots;
 mod precheck;
 #[cfg(test)]
 #[path = "acts/tests/precheck.rs"]
-mod precheck_tests;
+pub(crate) mod precheck_tests;
+mod recovery;
 
 pub use line::{Line, LineWatch, RECENT};
 
@@ -614,8 +615,10 @@ pub(crate) async fn restore_dispatch_limits(
     stop: &Stop,
 ) -> Result<usize, Failed> {
     let legacy: BTreeMap<_, _> = kept
-        .check_ci_of(run)
-        .filter_map(|entry| {
+        .check_recovery
+        .without_limit(run)
+        .filter_map(|place| {
+            let entry = kept.check_ci.get(&(place.run, place.at))?;
             let work::CheckCiOperation::Dispatch { workflow, call, .. } = &entry.operation else {
                 return None;
             };
@@ -714,7 +717,11 @@ impl<H: Host> Rounds for Acts<H> {
             .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
         if round.cell.act.as_deref() == Some("check") {
-            stop = stop.check_ci(round.run, round.number, &round.kept);
+            stop = if self.inner.host.recovers_check_dispatches() {
+                stop.indexed_check_ci(round.run, round.number, round.cell.id.clone(), round.kept.clone())
+            } else {
+                stop.check_ci(round.run, round.number, &round.kept)
+            };
         }
         let watched = Watched {
             list: lot_version(&round),
@@ -815,9 +822,12 @@ impl<H: Host> Rounds for Acts<H> {
             if !was_given && round.cell.act.as_deref() == Some("check") && check_was_relisted(&round) {
                 let inner = self.inner.clone();
                 let teller = reply.teller();
-                let stop = Stop::never()
-                    .hosting(reply.hosting())
-                    .check_ci(round.run, round.number, &round.kept);
+                let stop = Stop::never().hosting(reply.hosting());
+                let stop = if inner.host.recovers_check_dispatches() {
+                    stop.indexed_check_ci(round.run, round.number, round.cell.id.clone(), round.kept.clone())
+                } else {
+                    stop.check_ci(round.run, round.number, &round.kept)
+                };
                 tokio::spawn(async move {
                     inner.cancel_whole(inner.host.as_ref(), &round, &stop).await;
                     Inner::<H>::observe_cancellation(&round, &teller, &stop);
@@ -2078,6 +2088,9 @@ async fn check_lot(
         hold: None,
         landed: false,
     };
+    if stop.formal_check().is_some() {
+        stop.set_check_source(&checked.main);
+    }
     // The change the merge makes against main under the protected paths waits for the owner's yes: the host is not
     // asked while it does, nor where it cannot be looked at.
     if let Some(ask) = &gate.protecting.words {
@@ -2139,43 +2152,71 @@ async fn check_lot(
             return Ok(Some(checked));
         }
     }
-    // The commit is made on the commit of the work before it in its lot, where it has one, else on main.
-    let before = match lot {
-        Some(lot) if lot.at > 0 => {
-            let at_before = lot.at - 1;
-            let Some(before) = lot
-                .gather
-                .when(stop, |shared| {
-                    shared.entries.get(&at_before).map(|entry| entry.commit.clone())
-                })
-                .await
-            else {
-                return Ok(None);
-            };
-            Some(before)
-        }
-        _ => None,
-    };
-    let (before, tree) = match before {
-        Some(before) => {
-            let design = (gate.tree, gate.protecting.tree.as_str());
-            match onto(project, place, repository, (&before, &head), design, words).await? {
-                Ok(tree) => (before, tree),
-                Err(left) => {
-                    if let Some(lotted) = &mut checked.lot {
-                        lotted.left = Some((before, left));
+    let landing = host.landing(branch, &checked.main, &head, stop).await?;
+    let (main, live_head, live_tree, landing_inputs) = (checked.main.as_str(), head.as_str(), &tree, &landing);
+    let design = (gate.tree, gate.protecting.tree.as_str());
+    let rebuilt = recovery::rebuild(lot, stop, branch.work, main, live_head, |before, date| async move {
+        let candidate_tree = if before == main {
+            live_tree.clone()
+        } else {
+            match onto(project, place, repository, (&before, live_head), design, words).await? {
+                Ok(tree) => tree,
+                // The ordinary construction reports the conflict in the new lot.
+                // default: a conflict cannot reconstruct the original candidate.
+                Err(_) => return Ok(None),
+            }
+        };
+        let _held = repository.lock().await;
+        Ok(Some(
+            git::commit_tree(project, (&before, live_head, &candidate_tree), landing_inputs, date).await?,
+        ))
+    })
+    .await?;
+    let Some(rebuilt) = rebuilt else { return Ok(None) };
+    let (commit, before) = if let Some(rebuilt) = &rebuilt {
+        let _held = repository.lock().await;
+        git::keep_landing_commit(project, place, &rebuilt.commit).await?;
+        (rebuilt.commit.clone(), rebuilt.parent.clone())
+    } else {
+        // The commit is made on the preceding work's commit, or on main for the first work.
+        let before = match lot {
+            Some(lot) if lot.at > 0 => {
+                let at_before = lot.at - 1;
+                let Some(before) = lot
+                    .gather
+                    .when(stop, |shared| {
+                        shared.entries.get(&at_before).map(|entry| entry.commit.clone())
+                    })
+                    .await
+                else {
+                    return Ok(None);
+                };
+                Some(before)
+            }
+            _ => None,
+        };
+        let (before, tree) = match before {
+            Some(before) => {
+                let design = (gate.tree, gate.protecting.tree.as_str());
+                match onto(project, place, repository, (&before, &head), design, words).await? {
+                    Ok(tree) => (before, tree),
+                    Err(left) => {
+                        if let Some(lotted) = &mut checked.lot {
+                            lotted.left = Some((before, left));
+                        }
+                        return Ok(Some(checked));
                     }
-                    return Ok(Some(checked));
                 }
             }
-        }
-        None => (checked.main.clone(), tree),
-    };
-    let landing = host.landing(branch, &checked.main, &head, stop).await?;
-    checked.commit = {
+            None => (checked.main.clone(), tree),
+        };
         let _held = repository.lock().await;
-        git::land(project, place, (&before, &head, &tree), &landing, at).await?
+        (
+            git::land(project, place, (&before, &head, &tree), &landing, at).await?,
+            before,
+        )
     };
+    checked.commit = commit;
     checked.made = true;
     let entry = LotEntry::new(branch, head, checked.commit.clone());
     // Each work of a lot brings its own early run before its commit, so that the last reads all of them.
@@ -2188,6 +2229,7 @@ async fn check_lot(
         None => {
             let early: Vec<_> = early.into_iter().collect();
             let commits = std::slice::from_ref(&entry);
+            recovery::keep(None, stop, &checked.main, commits, rebuilt.as_ref()).await?;
             ahead::follow(
                 host,
                 project,
@@ -2213,6 +2255,7 @@ async fn check_lot(
             if lot.last() {
                 let entries: Vec<_> = lot.gather.read(|shared| shared.entries.values().cloned().collect());
                 let early: Vec<_> = lot.gather.read(|shared| shared.early.values().cloned().collect());
+                recovery::keep(Some(lot), stop, &checked.main, &entries, rebuilt.as_ref()).await?;
                 ahead::follow(
                     host,
                     project,

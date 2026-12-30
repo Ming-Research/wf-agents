@@ -49,6 +49,10 @@ impl<H: Host> Host for Answering<H> {
         self.host.check_settings()
     }
 
+    fn recovers_check_dispatches(&self) -> bool {
+        self.host.recovers_check_dispatches()
+    }
+
     async fn main(&self) -> Result<String, String> {
         let main = self.host.main().await;
         self.tell(main.is_ok());
