@@ -264,7 +264,7 @@ it('follows the visible builder independently and counts only direct answers', a
       bubbles: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
     }));
     expect(detail.textContent).toContain('Batch');
-    expect(detail.textContent).toContain('300s ran');
+    expect(detail.textContent).toContain('5m 0s ran');
     expect(detail.querySelector('a')?.textContent).toBe('W10');
     const first = activity.querySelector('svg')!.firstChild;
     send({ name: 'builder', sample: { ...reading(0), cpu: 75 } });
