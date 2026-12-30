@@ -1397,6 +1397,8 @@ pub struct Named {
     pub commit: Option<String>,
     /// The commit selected by the lock step of this call, kept apart from the revision the agent names.
     pub(crate) lock_commit: Option<String>,
+    /// What the lock step said, also needed when the host saves a direct answer for replay.
+    pub(crate) lock_said: Option<String>,
     /// Whether the project's lock files are to be brought up to date first, which the tool does before it asks the host
     /// for anything: a host reads nothing of it.
     pub lock: bool,
@@ -1434,6 +1436,13 @@ pub struct Measure {
 }
 
 impl Named {
+    pub(crate) fn with_lock(&self, result: String) -> String {
+        match &self.lock_said {
+            Some(said) => format!("{said}\n\n{result}"),
+            None => result,
+        }
+    }
+
     pub(crate) fn revision(&self) -> Option<&str> {
         self.lock_commit.as_deref().or(self.commit.as_deref())
     }

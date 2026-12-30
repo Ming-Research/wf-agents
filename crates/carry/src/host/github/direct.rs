@@ -9,7 +9,6 @@ use std::path::Path;
 use std::pin::Pin;
 use std::time::Duration;
 
-use flow::agents::CiFast;
 use serde_json::{Value, json};
 use store::WorkNumber;
 use tokio::time::Instant;
@@ -175,12 +174,13 @@ impl<A: Api> GitHub<A> {
     pub(super) async fn direct(
         &self,
         machine: &Direct,
-        fast: &CiFast,
-        can_host: bool,
+        workflow: Option<&str>,
         request: Request<'_>,
         named: &Named,
         stop: &Stop,
+        tell: impl FnOnce(Vec<String>) -> String,
     ) -> Result<Answer, Failed> {
+        let fast = &request.given.ci.as_ref().expect("a direct command was selected").fast;
         let command = fast.direct.as_deref().expect("a direct command was selected");
         let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
         let budget = self
@@ -194,10 +194,10 @@ impl<A: Api> GitHub<A> {
         let mut record = Record::read(&dir)?;
         let hosted = |mut record: Record, say: bool| -> Result<Answer, Failed> {
             // A hold for a missing runner dispatches nothing. The next try may use the builder.
-            if !can_host {
+            let Some(workflow) = workflow else {
                 return Ok(Answer::Hosted(None));
-            }
-            record.call(request.asking, request.commit).hosted = Some(fast.workflow.clone());
+            };
+            record.call(request.asking, request.commit).hosted = Some(workflow.to_owned());
             record.save(&dir)?;
             Ok(Answer::Hosted(say.then(|| {
                 "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
@@ -216,7 +216,7 @@ impl<A: Api> GitHub<A> {
         let mut input = self.work_input(request.work);
         let repository = input["repository"].as_str().expect("repository path");
         let destination = format!("{}:{repository}", machine.ssh);
-        record.call(request.asking, commit);
+        record.call(request.asking, commit).hosted = None;
         record.targets.insert(
             destination.clone(),
             Target {
@@ -266,7 +266,9 @@ impl<A: Api> GitHub<A> {
         };
         drop(placed);
         let (answer, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
-        record::replace(&dir.join("answers"), &call, answer.as_bytes())?;
+        let answer = tell(vec![answer]);
+        let complete = named.with_lock(answer.clone());
+        record::replace(&dir.join("answers"), &call, complete.as_bytes())?;
         stop.timed(reading);
         Ok(Answer::Done(answer))
     }

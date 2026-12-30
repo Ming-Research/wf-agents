@@ -114,7 +114,8 @@ five minutes, at `ci.fast.too_long` if shorter, or when the engine closes the re
 that limit to report where the build stopped. A command failure, timeout or unreadable result is
 reported to the caller. If the push cannot reach the machine or ssh disconnects before a result, the engine uses
 the hosted workflow if a runner is available. It records that choice before dispatch so a restart follows the
-same workflow. With no runner it holds the request and can retry it directly. It announces the switch to hosted
+same workflow. If GitHub confirms that all runs of the call were cancelled, the engine can retry it directly.
+With no runner configured it holds the request without choosing a workflow. It announces the switch to hosted
 once and tries the machine again on the next request after a minute. If the connection breaks after a verified
 document arrives, the test results stand but the command's verdict and completed run time are unknown.
 

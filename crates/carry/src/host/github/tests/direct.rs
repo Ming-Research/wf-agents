@@ -461,11 +461,11 @@ async fn a_second_call_for_the_work_waits_before_taking_a_slot() {
     };
     let stop = Stop::never();
     let names = named(&["a"], &[]);
-    let mut next =
-        std::pin::pin!(
-            hub.host
-                .direct(&dest, &given.ci.as_ref().unwrap().fast, true, request, &names, &stop,)
-        );
+    let mut next = std::pin::pin!(
+        hub.host
+            .direct(&dest, Some("fast.yml"), request, &names, &stop, |lines| lines
+                .join("\n\n"))
+    );
     assert!(next.as_mut().now_or_never().is_none());
     assert_eq!(machines.placed("ssh/builder"), 1);
     let _other = machines.writer(WorkNumber(2)).await;
@@ -808,5 +808,71 @@ async fn losing_the_local_dispatch_record_cannot_reset_the_builders_number() {
         assert_eq!(received["call"], input["call"]);
         std::fs::remove_file(&path).unwrap();
         restart(&mut hub);
+    }
+}
+
+#[tokio::test]
+async fn a_cancelled_fallback_can_retry_direct_while_the_runner_is_offline() {
+    let (hub, builder) = enabled(super::queued::on_14900k(Hub::new()));
+    hub.committed().await;
+    hub.github().queue_runs();
+    builder.unavailable.store(true, Ordering::Relaxed);
+    let call = hub.call();
+    let request = named(&["a"], &[]);
+    let place = hub.place();
+    let branch = branch(&place);
+    let repository = Mutex::new(());
+    let mut stop = Stop::never();
+    let first = hub.host.run_tests(&branch, &request, call, &repository, &mut stop);
+    let (held, ()) = tokio::join!(first, stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    assert_eq!(
+        held.unwrap_err().hindrance.unwrap().obstacle,
+        decide::Obstacle::NoRunner
+    );
+    assert_eq!(cancelled(&hub), [1000]);
+    assert!(hub.host.earlier_direct(WORK, call).unwrap().unwrap().hosted.is_some());
+
+    advance(60).await;
+    builder.unavailable.store(false, Ordering::Relaxed);
+    builder.reply(0, GREEN);
+    let said = ask(&hub, &request, call, Stop::never()).await.unwrap();
+    assert!(said.contains("a: passed"), "{said}");
+    assert!(hub.host.earlier_direct(WORK, call).unwrap().unwrap().hosted.is_none());
+    assert_eq!(hub.dispatched().len(), 1);
+}
+
+#[tokio::test]
+async fn replay_includes_the_untracked_files_or_the_lock_outcome() {
+    use crate::tools::tests::{answer_with_stop, two_lock_files};
+    for (input, expected) in [
+        (r#"{"tests":["a"]}"#, "excluded.txt"),
+        (r#"{"lock":true,"tests":["a"]}"#, "LOCK-STANDING"),
+    ] {
+        let (mut hub, builder) = enabled(Hub::new());
+        hub.committed().await;
+        let file = hub.place().dir.join("excluded.txt");
+        if expected == "excluded.txt" {
+            std::fs::write(&file, "outside the commit").unwrap();
+        }
+        let id = HaltId(1);
+        let (mut stop, mut heard) = hosted(Asking::Call(id), &[]);
+        builder.reply(0, GREEN);
+        let locking = two_lock_files();
+        let first = answer_with_stop(&hub.host, &hub.repo, "run_tests", input, &locking, true, &mut stop).await;
+        assert!(first.contains(expected) && first.contains("a: passed"), "{first}");
+        let mut kept = work::Work::default();
+        kept.timed.push(work::Timed {
+            at: decide::Seq(1),
+            reading: ends::timed(&mut heard).pop().unwrap(),
+        });
+        restart(&mut hub);
+        if file.exists() {
+            std::fs::remove_file(file).unwrap();
+        }
+        let mut stop = Stop::never().workflow_call(id, Arc::new(kept));
+        let again = answer_with_stop(&hub.host, &hub.repo, "run_tests", input, &locking, true, &mut stop).await;
+        assert_eq!(again, first);
+        assert_eq!(builder.calls.lock().unwrap().len(), 1);
     }
 }

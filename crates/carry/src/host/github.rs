@@ -1890,26 +1890,35 @@ impl<A: Api> GitHub<A> {
 
         let resumed = previous.and_then(|call| call.hosted);
         let mut fast = fast.cloned();
-        if let Some(workflow) = resumed {
-            if let Some(fast) = &mut fast {
+        // A cancellation request alone does not mean the run ended. Reuse the hosted lookup
+        // below unless GitHub confirms that every run of this call was cancelled.
+        let mut listed = None;
+        let try_direct = match (resumed, &mut fast) {
+            (None, _) => eligible,
+            (Some(_), None) => false,
+            (Some(workflow), Some(fast)) => {
                 fast.workflow = workflow;
+                let Some(runs) = self.fast_runs(fast, request, named, stop).await? else {
+                    return Ok(None);
+                };
+                let cancelled = runs.all_cancelled();
+                listed = Some(runs);
+                cancelled
             }
-        } else if eligible
-            && let Some(ci) = ci
-            && ci.fast.direct.is_some()
+        };
+        if try_direct
+            && ci.is_some_and(|ci| ci.fast.direct.is_some())
             && let Some(machine) = &self.tuned().direct
         {
-            let direct = self.direct(machine, &ci.fast, fast.is_some(), request, named, stop);
+            let workflow = fast.as_ref().map(|fast| fast.workflow.as_str());
+            let direct = self.direct(machine, workflow, request, named, stop, tell);
             let answer = tokio::select! {
                 biased;
                 () = stop.told() => return Ok(None),
                 answer = direct => answer?,
             };
             match answer {
-                direct::Answer::Done(result) => {
-                    said.push(result);
-                    return Ok(Some(tell(said)));
-                }
+                direct::Answer::Done(result) => return Ok(Some(result)),
                 direct::Answer::Hosted(Some(note)) => said.push(note),
                 direct::Answer::Hosted(None) => {}
             }
@@ -1962,9 +1971,10 @@ impl<A: Api> GitHub<A> {
                 // Ordinary checks can read the base and earlier fast runs while the push is in flight. A request
                 // with a named push workflow has already checked which commit reached its trial branch.
                 let ((), base, earlier) = tokio::join!(pushed.notified(), self.base_read(&commit), async {
-                    match fast {
-                        Some(fast) => self.fast_runs(fast, request, named, stop).await,
-                        None => Ok(None),
+                    match (listed, fast) {
+                        (Some(runs), _) => Ok(Some(runs)),
+                        (None, Some(fast)) => self.fast_runs(fast, request, named, stop).await,
+                        (None, None) => Ok(None),
                     }
                 });
                 let base = match measure.is_empty() {

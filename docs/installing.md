@@ -11,12 +11,11 @@ The program is made by the workflow `build.yml` on each push to `main`, for macO
 the flows built into it, and kept 30 days as the artifact `wf-agents-macos-arm64-<commit>`. Nothing is compiled on the
 machine that installs. The program says the commit it was built from in `wf-agents --version`.
 
-The engine needs git 2.43 or newer on the machine it runs on: it reads what a fetch from GitHub wrote from what
-`git fetch --porcelain` prints, and it compares a protected file's change across main with `git merge-file
---object-id`, which older gits do not know. The engine does not look at git's version as it starts; with a git older
-than 2.41 each fetch from GitHub fails, saying that git 2.41 or newer is needed, and with 2.41 or 2.42 the look at a
-protected file whose change main has moved fails, saying git's words. The full workflow tests the engine's crates
-that run git, `carry` and `carry_base`, on git 2.43.0.
+The engine needs git 2.43 or newer on the machine it runs on. The full workflow tests the engine's crates
+that run git, `carry` and `carry_base`, on git 2.43.0. The engine does not check git's version at startup.
+With git older than 2.41 each fetch from GitHub fails because the engine reads `git fetch --porcelain`.
+To compare a protected change across main the engine uses `git merge-file` on private copies of the files.
+Git 2.53.0 can abort when given object IDs directly.
 
 The `PATH` the engine gives the agents' programs must give `python3` 3.11 or later, which scripts the agents run need;
 the one macOS keeps at `/usr/bin/python3` is older.
