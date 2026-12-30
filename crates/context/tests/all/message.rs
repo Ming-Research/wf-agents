@@ -881,6 +881,7 @@ fn entered_anew_with_results(
 ) -> Entered {
     let changes = sim.changes(round);
     let carried = context::Carried {
+        project_notice: None,
         about: context::sim::FOR,
         main: None,
         compared: &sim.compared,
@@ -3027,6 +3028,7 @@ fn what_changed_in_versions_given_in_place_of_their_own_is_what_changed_in_what_
     ]);
     let changes = sim.changes(&round);
     let carried = context::Carried {
+        project_notice: None,
         about: context::sim::FOR,
         main: None,
         compared: &sim.compared,
@@ -3068,6 +3070,7 @@ fn what_is_given_in_place_of_a_versions_content_is_given_within_the_bound_and_it
     let given_as = BTreeMap::from([((BlockId::from("tree"), Seq(place)), long.clone())]);
     let changes = sim.changes(&round);
     let carried = context::Carried {
+        project_notice: None,
         about: context::sim::FOR,
         main: None,
         compared: &sim.compared,
@@ -3121,6 +3124,7 @@ fn a_version_given_with_what_each_test_said_cut_says_how_much_the_records_hold_a
         let added = BTreeMap::from([((BlockId::from("request"), Seq(place)), Vec::new())]);
         let changes = sim.changes(&round);
         let carried = context::Carried {
+            project_notice: None,
             about: context::sim::FOR,
             main: None,
             compared: &sim.compared,
@@ -3222,6 +3226,7 @@ fn the_line_after_the_fence_counts_the_bytes_of_the_records_that_are_not_in_the_
     let given_as = BTreeMap::from([((BlockId::from("request"), Seq(place)), given)]);
     let changes = sim.changes(&round);
     let carried = context::Carried {
+        project_notice: None,
         about: context::sim::FOR,
         main: None,
         compared: &sim.compared,
@@ -3294,6 +3299,7 @@ fn the_bytes_left_out_are_counted_where_the_bound_keeps_the_marker_of_one_cut_an
     let added = BTreeMap::from([(key, marks)]);
     let changes = sim.changes(&round);
     let carried = context::Carried {
+        project_notice: None,
         about: context::sim::FOR,
         main: None,
         compared: &sim.compared,

@@ -117,6 +117,7 @@ fn a_round_is_sent_each_new_entry_with_its_item_after_it_once_and_other_entries_
     context::with_items(&sim.work, &mut given_as, &items);
     let changes = sim.changes(&round);
     let carried = context::Carried {
+        project_notice: None,
         about: context::sim::FOR,
         main: None,
         compared: &sim.compared,

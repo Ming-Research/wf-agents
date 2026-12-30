@@ -236,8 +236,27 @@ pub fn trial_flow() -> Compiled {
     TRIAL_FLOW.clone()
 }
 
-/// The trial flow with the design tree as a block the build reads, and the files beside the flows that say what a tree
-/// is and what agents may do, the last without reading files where `files` is not set; each compiled once.
+/// The two repository flows that have ordinary recipients for project notices.
+fn notice_flows() -> [Compiled; 2] {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let names = |words: &str| words.split_whitespace().map(str::to_string).collect();
+    let has = flow::Has {
+        sources: names(
+            "completion_hold answer asked dependencies handed_in main start running head test_times                         expected_files protected_reasons ahead precheck lot merge_first fork_runs test_runs tree conversation",
+        ),
+        acts: names(
+            "start check mergeable ahead precheck landable merge conclude prepare_completion check_completion complete_unchanged",
+        ),
+        tools: names("fork item_text query run_tests version conversation"),
+        ..Default::default()
+    };
+    ["engineer", "study"].map(|name| {
+        let source = flow::read(&root.join(name)).expect("the notice recipient flow is read");
+        flow::compile(&source, &has).expect("the notice recipient flow compiles")
+    })
+}
+
+/// The trial with the design tree as a block the build reads.
 fn tree_flow(files: bool) -> Compiled {
     static WITH_FILES: LazyLock<Compiled> = LazyLock::new(|| compile_tree_flow(true));
     static WITHOUT_FILES: LazyLock<Compiled> = LazyLock::new(|| compile_tree_flow(false));
@@ -1500,7 +1519,7 @@ impl Recording {
     /// So what is to be done is read from the work as the store holds it, with each such text the store does not hold
     /// taken from `held`, the work as the loop held it when it handed this out; any other text missing from the store
     /// is missing still.
-    fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit, held: &Work) {
+    fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit, held: &Work, flow: &Compiled) {
         let mut kept = (self.reader.lock().expect("the store beside the loop's"))
             .load(work)
             .expect("the store has the work");
@@ -1514,7 +1533,7 @@ impl Recording {
             }
         }
         assert!(
-            engine::pending(&TRIAL_FLOW, &kept).contains(&effect),
+            engine::pending(flow, &kept).contains(&effect),
             "{effect:?} of work {} is handed out, and the store does not hold it as to be done",
             work.0
         );
@@ -1537,19 +1556,31 @@ impl Rounds for Recording {
             given: round.given.clone(),
         };
         let unit = Unit::Round(round.work, round.run, round.number);
-        self.hand(round.work, effect, unit, &round.kept);
+        self.hand(round.work, effect, unit, &round.kept, &round.flow);
         self.scripted.give(round, reply);
     }
 
     fn stop(&self, round: Round, reply: RoundReply) {
         let unit = Unit::Round(round.work, round.run, round.number);
-        self.hand(round.work, Effect::Stop { run: round.run }, unit, &round.kept);
+        self.hand(
+            round.work,
+            Effect::Stop { run: round.run },
+            unit,
+            &round.kept,
+            &round.flow,
+        );
         self.scripted.stop(round, reply);
     }
 
     fn release(&self, release: Release, reply: ReleaseReply) {
         let effect = Effect::Release { end: release.end };
-        self.hand(release.work, effect, Unit::Release(release.work), &release.kept);
+        self.hand(
+            release.work,
+            effect,
+            Unit::Release(release.work),
+            &release.kept,
+            &release.flow,
+        );
         self.scripted.release(release, reply);
     }
 }
@@ -1587,7 +1618,13 @@ impl Tools for Recording {
                 input: call.input.clone(),
             }),
         };
-        self.hand(call.work, effect, Unit::Call(call.work, call.call), &call.kept);
+        self.hand(
+            call.work,
+            effect,
+            Unit::Call(call.work, call.call),
+            &call.kept,
+            &TRIAL_FLOW,
+        );
         (self.called.lock().expect("the calls given")).push(Called {
             work: call.work,
             call: call.call,
@@ -1606,7 +1643,13 @@ impl Tools for Recording {
 
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         let unit = Unit::Call(call.work, call.call);
-        self.hand(call.work, Effect::Withdraw { halt: call.call }, unit, &call.kept);
+        self.hand(
+            call.work,
+            Effect::Withdraw { halt: call.call },
+            unit,
+            &call.kept,
+            &TRIAL_FLOW,
+        );
         self.scripted.withdraw(call, reply);
     }
 }

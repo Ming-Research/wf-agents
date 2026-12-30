@@ -37,6 +37,10 @@ The policy's classes stand as trees under the root, and a class that waits for n
 The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
 
+### decision an-architect-maintains-one-current-project-notice
+An architect may publish, view and withdraw its project's current notice, which ordinary engineer and study agent rounds read without changing waits or merge turns.
+- rejected: an agent proposed continuing to send individual work messages; the architect rejected it for the owner, because work that starts later can miss them and each recipient must be told again when the request expires.
+
 ### decision what-waits-for-a-person-is-the-owners
 What the engine holds for a person (a limit, a spent budget, a pause after a fault) is the owner's to let on, and the architect's while his switch is on, bar a stopped exchange or a safety refusal.
 - replaced: The architect letting on a work paused for a provider's safety refusal, as every other pause, was on main; the architect changed it for the owner, because the boundary must not rest on its care: one resume would send the refused content to the same service again, at the owner's cost.

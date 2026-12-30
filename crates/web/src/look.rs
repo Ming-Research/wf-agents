@@ -43,7 +43,7 @@ use crate::works::{Failure, Halt, Maker, Now, Obstacle, Outages, Pauser, Summary
 const LEAST_ROOM: usize = 2048;
 
 /// The views a request may name, each by its key.
-const VIEWS: [&str; 13] = [
+const VIEWS: [&str; 14] = [
     "item",
     "items",
     "text",
@@ -57,6 +57,7 @@ const VIEWS: [&str; 13] = [
     "main",
     "accounts",
     "messages",
+    "project_notice",
 ];
 
 /// The views of the tool `look`, in the words of its file, as the engine's loop asks for them.
@@ -93,6 +94,7 @@ impl Looking {
 /// A view as a request names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum View {
+    ProjectNotice,
     /// The item of this number, whole, or one of its parts from a byte of it on, the course read before a time where
     /// one is asked.
     Item {
@@ -355,6 +357,33 @@ impl Looking {
         let levels = &standing.levels;
         match read(said, view) {
             Err(why) => said.text("refused", &[("why", &why)]),
+            Ok(View::ProjectNotice) => {
+                let Some(project) = said.project else {
+                    return said.text("project_notice_no_project", &[]);
+                };
+                if !driver
+                    .work(work)
+                    .is_some_and(|held| driver.root_of(project) == Some(held.item.number))
+                {
+                    return said.text("project_notice_no_project", &[]);
+                }
+                match driver.project_notice(project) {
+                    Ok(Some(store::ProjectNotice {
+                        revision,
+                        text: Some(text),
+                    })) => {
+                        let heading = said.text("project_notice_active", &[("revision", &revision.to_string())]);
+                        let result = format!("{heading}\n\n{}", flow::system::fenced(&text));
+                        if result.len() > left {
+                            said.text("project_notice_read_alone", &[])
+                        } else {
+                            result
+                        }
+                    }
+                    Ok(_) => said.text("project_notice_none", &[]),
+                    Err(fault) => said.text("refused", &[("why", &fault.to_string())]),
+                }
+            }
             Ok(View::Item { item, part }) => item::view(driver, levels, said, (item, part), left.min(self.bounds.item)),
             Ok(View::Recipients(item)) => {
                 let room = left.min(self.bounds.item);
@@ -462,7 +491,7 @@ impl Looking {
 fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
     let views = VIEWS
         .into_iter()
-        .filter(|&name| name != "messages" || said.tool.look_property(name));
+        .filter(|&name| !matches!(name, "messages" | "project_notice") || said.tool.look_property(name));
     let no_view = || said.text("no_view", &[("views", &ticked(&views.clone().collect::<Vec<_>>()))]);
     let Some(object) = view.as_object() else {
         return Err(no_view());
@@ -489,6 +518,12 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         .collect();
     if !more.is_empty() {
         return Err(said.text("not_taken", &[("view", name), ("keys", &ticked(&more))]));
+    }
+    if name == "project_notice" {
+        return match &object[name] {
+            Value::Bool(true) => Ok(View::ProjectNotice),
+            other => Err(not_a_value(said, name, other)),
+        };
     }
     let whole = |key: &str| number(said, object, key);
     let named_by = |key: &str| -> Result<Option<String>, String> {

@@ -36,6 +36,8 @@ pub enum Fill {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chars: Option<u64>,
     },
+    /// The project notice state sent to the session. No revision means the notice was withdrawn.
+    ProjectNotice { revision: Option<u64>, chars: u64 },
     /// A version of a block, whole: the version is named by the place of the entry that wrote it.
     Whole { block: BlockId, version: Seq },
     /// A version of a block, as what changed in it since an earlier version: one the session held, or the one the cell
@@ -98,7 +100,7 @@ pub fn check(work: &Work) -> Result<(), FillFault> {
                 Fill::SentBack { round } if *round == 0 || *round > f.round => {
                     return Err(FillFault::NotEarlier(f.at));
                 }
-                Fill::Part { .. } | Fill::Results(_) | Fill::SentBack { .. } => continue,
+                Fill::Part { .. } | Fill::ProjectNotice { .. } | Fill::Results(_) | Fill::SentBack { .. } => continue,
             };
             if !std::iter::once(version).chain(since).all(|v| records.wrote(block, v)) {
                 return Err(FillFault::NoVersion(f.at));

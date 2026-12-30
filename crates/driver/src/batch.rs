@@ -157,6 +157,8 @@ pub enum Spot {
 /// One act of a batch, on the item it names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BatchAct {
+    PublishNotice(String),
+    WithdrawNotice(u64),
     Add(Adding),
     Change {
         item: Named,
@@ -295,6 +297,7 @@ pub struct Observing {
 /// What an act of a batch may not reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OutOfReach {
+    NoticeNotCurrent,
     /// The work that asks is no project's root: its item is of no project, or not on a flow whose items stand at a
     /// root. Every act of the batch is refused.
     NotARoot,
@@ -543,6 +546,7 @@ impl LimitChange {
 /// What the acts of a batch make, worked out on copies of what the driver holds before anything is kept.
 #[derive(Default)]
 struct Copies {
+    notices: Vec<store::ProjectNotice>,
     /// How many acts of the batch so far are adds, those refused among them.
     adds: usize,
     /// Each work an act reached, as the acts leave it.
@@ -610,6 +614,7 @@ enum Disposition {
 /// reaches, the batch's reason and maker, the time, the numbers the store gives the next item and work, and the
 /// observations the acts name, as the store holds them.
 struct OnCopies<'d> {
+    notice: Option<store::ProjectNotice>,
     driver: &'d Driver,
     owner_messages: Vec<crate::watched::OwnerMessage>,
     project: String,
@@ -747,7 +752,19 @@ impl Driver {
             Ok(observations) => observations,
             Err(fault) => return Err(self.stop(Fault::Store(fault), false)),
         };
+        let notice = if acts
+            .iter()
+            .any(|act| matches!(act, BatchAct::PublishNotice(_) | BatchAct::WithdrawNotice(_)))
+        {
+            match self.project_notice(&project) {
+                Ok(notice) => notice,
+                Err(fault) => return Err(self.stop(Fault::Store(fault), false)),
+            }
+        } else {
+            None
+        };
         let on = OnCopies {
+            notice,
             driver: self,
             owner_messages: self.owner_messages_given(asking, halt.run),
             project: project.clone(),
@@ -1024,6 +1041,7 @@ impl Driver {
             observed,
             observations,
             requests,
+            notices,
             closing,
             ..
         } = copies;
@@ -1037,6 +1055,7 @@ impl Driver {
             observed: &observed,
             observations: &observations,
             requests: &requests,
+            notices: &notices,
             closing: closing.as_ref(),
         };
         match write_batch(self.store.as_mut(), now, (why, by), &made) {
@@ -1203,6 +1222,7 @@ struct Made<'a> {
     observed: &'a [NewObservation],
     observations: &'a [(u64, ObservationChange)],
     requests: &'a [String],
+    notices: &'a [store::ProjectNotice],
     closing: Option<&'a PullClosing>,
 }
 
@@ -1258,6 +1278,9 @@ fn write_batch(
             if let Err(refused) = changed {
                 return Ok(Err(refused));
             }
+        }
+        for notice in made.notices {
+            store.keep_project_notice(by, why, now, notice).map_err(Fault::Store)?;
         }
         for words in made.requests {
             store.keep_overseer_request(by, words, now).map_err(Fault::Store)?;
@@ -1832,6 +1855,22 @@ impl OnCopies<'_> {
             } => {
                 // Kept whether or not an overseer reads it: it stands among the overseer's messages until answered.
                 copies.requests.push(words);
+                Ok(())
+            }
+            BatchAct::PublishNotice(_) | BatchAct::WithdrawNotice(_) => {
+                let latest = copies.notices.last().or(self.notice.as_ref());
+                // default: the first notice event in a project has revision one.
+                let revision = latest.map_or(1, |notice| notice.revision + 1);
+                let text = match act {
+                    BatchAct::PublishNotice(text) => Some(text),
+                    BatchAct::WithdrawNotice(expected)
+                        if latest.is_some_and(|notice| notice.revision == expected && notice.text.is_some()) =>
+                    {
+                        None
+                    }
+                    _ => return Err(BatchRefused::OutOfReach(OutOfReach::NoticeNotCurrent)),
+                };
+                copies.notices.push(store::ProjectNotice { revision, text });
                 Ok(())
             }
             BatchAct::Observe(observing) => self.observe(observing, copies),

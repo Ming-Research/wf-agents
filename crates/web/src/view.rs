@@ -793,6 +793,10 @@ pub enum What {
     EntriesNotLatest {
         block: String,
     },
+    /// The cell is given the project notice in another kind than its latest.
+    NoticeNotLatest {
+        block: String,
+    },
     /// A cell is given a block as its latest entries, and the block is no record of entries.
     NotARecord {
         block: String,
@@ -864,6 +868,7 @@ pub enum What {
         writers: Vec<(String, String)>,
     },
     /// An engine cell says how it is given the block, and it has no session.
+    WatchesProjectNotice,
     EngineIsGiven {
         block: String,
     },
@@ -1361,6 +1366,7 @@ impl What {
             F::VerdictWithoutDialogue { verdict } => What::VerdictWithoutDialogue { verdict },
             F::EntriesWithoutTree { block } => What::EntriesWithoutTree { block },
             F::EntriesNotLatest { block } => What::EntriesNotLatest { block },
+            F::NoticeNotLatest { block } => What::NoticeNotLatest { block },
             F::NotARecord { block } => What::NotARecord { block },
             F::CannotQueue { block } => What::CannotQueue { block },
             F::LinesNotChecked { block } => What::LinesNotChecked { block },
@@ -1388,6 +1394,7 @@ impl What {
                 writers,
             },
             F::EngineIsGiven { block } => What::EngineIsGiven { block },
+            F::WatchesProjectNotice => What::WatchesProjectNotice,
             F::RunByNothing => What::RunByNothing,
             F::NoKind { block } => What::NoKind { block },
             F::NotWatched { block } => What::NotWatched { block },

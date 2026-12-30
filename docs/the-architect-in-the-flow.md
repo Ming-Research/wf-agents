@@ -405,6 +405,12 @@ rounds and goes wrong. The architect uses `look` for views the engine works out 
 in its return (decision tools-are-asked-for-in-the-return). It shares `item_text` with the engineer flow to find and read
 numbered block text. The earlier `look` text view uses the same block reader.
 
+An architect can publish a temporary notice for its project with `{"publish_notice":"..."}` in `act`. A publication
+replaces any active notice. The `look` view `{"project_notice":true}` gives the current text and revision, or says
+there is no active notice. To withdraw it, use `{"withdraw_notice":7}` with the revision read from that view. A stale
+revision is refused. A notice is guidance for the next ordinary engineer or study agent round. Existing checks and
+waits continue. Use the item's conversation for individual arrangements and requests for an answer.
+
 - `look` only reads; `act` changes items, and each act is kept with the architect of the project, the round, and why.
 - Each tool's file says how many requests of it one return holds (`requests`): one of `act` and one of `look` by
   design, as one batch makes every act and one request of `look` holds ten views; 32 of `query` and 8 of `version`,

@@ -4236,3 +4236,90 @@ fn a_hold_the_architect_said_of_after_the_owner_stays_the_owners() {
 fn the_question_before_the_merge_of_a_hold_the_overseer_set_is_the_owners() {
     leaves_the_owners_hold("hold_before_merge", HeldBy::Overseer);
 }
+
+#[test]
+fn a_project_notice_replacement_and_withdrawal_are_local_and_atomic() {
+    let mut h = H::with(vec![telling_keeper(), plain()]);
+    let (our_item, ours) = root(&mut h);
+    let theirs = root_of_two(&mut h);
+    let call = asks(&mut h, ours);
+    let batch = h.act_batch(
+        ours,
+        call,
+        "Conserve CI.",
+        vec![BatchAct::PublishNotice("Batch checks.".into())],
+    );
+    assert!(batch.made(), "{batch:?}");
+    let active = Some(store::ProjectNotice {
+        revision: 1,
+        text: Some("Batch checks.".into()),
+    });
+    assert_eq!(h.d().project_notice(PROJECT).unwrap(), active);
+    assert_eq!(h.d().project_notice("two").unwrap(), None);
+
+    h.let_on(theirs);
+    let call = asks(&mut h, theirs);
+    let batch = h.act_batch(
+        theirs,
+        call,
+        "Coordinate work in the second project.",
+        vec![BatchAct::PublishNotice("Keep the current check running.".into())],
+    );
+    assert!(batch.made(), "{batch:?}");
+    let their_notice = Some(store::ProjectNotice {
+        revision: 1,
+        text: Some("Keep the current check running.".into()),
+    });
+    assert_eq!(h.d().project_notice("two").unwrap(), their_notice);
+    assert_eq!(h.d().project_notice(PROJECT).unwrap(), active);
+
+    let before = h.d().works().count();
+    let call = asks(&mut h, ours);
+    let batch = h.act_batch(
+        ours,
+        call,
+        "Change the guidance.",
+        vec![
+            adding("Review the build", "plain", vec![Named::Item(our_item)]),
+            BatchAct::PublishNotice("CI recovered.".into()),
+            BatchAct::WithdrawNotice(1),
+        ],
+    );
+    assert_eq!(refusals(&batch), [out(2, OutOfReach::NoticeNotCurrent)]);
+    assert_eq!(h.d().works().count(), before, "the refused batch added an item");
+    assert_eq!(h.d().project_notice(PROJECT).unwrap(), active);
+
+    let call = asks(&mut h, ours);
+    let batch = h.act_batch(
+        ours,
+        call,
+        "End the guidance.",
+        vec![
+            BatchAct::PublishNotice("CI recovered.".into()),
+            BatchAct::WithdrawNotice(2),
+        ],
+    );
+    assert!(batch.made(), "{batch:?}");
+    h.restart();
+    let duplicate = h.refused(|driver, now| {
+        driver
+            .act_batch(
+                now,
+                (ours, call),
+                "Replay after restart.",
+                vec![BatchAct::PublishNotice("Must not return.".into())],
+                &Default::default(),
+                |_| String::new(),
+            )
+            .map(drop)
+    });
+    assert_eq!(refusal(duplicate), engine::Refused::AlreadyDone(call));
+    assert_eq!(
+        h.d().project_notice(PROJECT).unwrap(),
+        Some(store::ProjectNotice {
+            revision: 3,
+            text: None
+        })
+    );
+    assert_eq!(h.d().project_notice("two").unwrap(), their_notice);
+}

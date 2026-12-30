@@ -3603,6 +3603,7 @@ impl Service {
                 ahead,
                 account: self.account_of(kept.item),
                 named_items: BTreeMap::new(),
+                project_notice: None,
             };
             Ok((round, spec.kind))
         };
@@ -3615,6 +3616,16 @@ impl Service {
             } => {
                 let (mut round, kind) = round(*run, cell, *number, given.clone())?;
                 round.named_items = self.named_items(now, &round);
+                if round.cell.project_notice(&flow).is_some()
+                    && !engine::replies_only(&flow, &round.kept, *run)
+                    && let Some(project) = round.item.project.as_deref()
+                {
+                    round.project_notice = self
+                        .driver
+                        .project_notice(project)
+                        .map_err(|fault| Missing::Records(fault.to_string()))?
+                        .and_then(|notice| notice.text.map(|text| (notice.revision, text)));
+                }
                 let reply = RoundReply::new(work, *run, self.to.clone());
                 self.rounds(kind).give(round, reply);
             }
@@ -8270,6 +8281,7 @@ mod tests {
             ahead: Default::default(),
             account: None,
             named_items: BTreeMap::new(),
+            project_notice: None,
         };
         let message = going
             .service

@@ -696,10 +696,8 @@ fn a_tools_place_is_filled_from_its_own_file() {
     );
 }
 
-// Every agent's cell is given every cell's questions first, each question as it stands and each answer given, not every
-// version (item #1833: a new session was sent each replaced question and file difference), and is run by data of its own
-// alone (design document `data-and-context`, 33, 35, 45): of the messages of the item's conversation, only those to its
-// own line. The project's guide is in the system prompt, not among them.
+// Ordinary agent rounds read the current project notice. Every agent cell gets each question as it stands with its
+// answer (item #1833), and takes conversation messages only for its own line (data-and-context, 33, 35, 45).
 #[test]
 fn every_agent_gets_the_questions_but_only_its_own_lines_messages() {
     let flow = engineer();
@@ -708,8 +706,18 @@ fn every_agent_gets_the_questions_but_only_its_own_lines_messages() {
         let alike: Vec<_> = (cell.given.iter())
             .take_while(|g| g.list == flow::Listed::EveryAgent)
             .collect();
-        assert!(!alike.is_empty(), "{id}");
-        for given in alike {
+        let questions = if flow.flow.messages_only(&cell.id) {
+            assert!(cell.project_notice(&flow).is_none(), "{id}");
+            alike.as_slice()
+        } else {
+            let (notice, questions) = alike.split_first().expect("the shared input begins with the notice");
+            assert_eq!(notice.block.as_str(), flow::PROJECT_NOTICE, "{id}");
+            assert_eq!(notice.kind, flow::InputKind::Latest, "{id}");
+            assert!(cell.project_notice(&flow).is_some(), "{id}");
+            questions
+        };
+        assert!(!questions.is_empty(), "{id}");
+        for given in questions {
             let block = given.block.as_str();
             assert_eq!(given.kind, flow::InputKind::OpenAndAnswered, "{id}: {block}");
             assert!(block.ends_with("_questions"), "{id}: {block}");

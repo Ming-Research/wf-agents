@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use decide::HaltId;
 use driver::NewItem;
-use service::{Act, Message, PullClosed, Script, Scripted};
+use service::{Act, Message, PullClosed, Rounds, Script, Scripted};
 use store::{ItemNumber, NewObservation, Observations, WorkNumber};
 use work::{Ask, Halt, Time, Work};
 
@@ -1089,4 +1089,224 @@ async fn a_batch_whose_host_was_asked_as_the_process_stopped_is_asked_again_and_
     }
     assert_eq!(works(&trial), before + 1);
     assert_eq!(*views.held.lock().expect("the counts"), [before + 1]);
+}
+
+struct NoticeOffer {
+    work: WorkNumber,
+    cell: decide::CellId,
+    number: usize,
+    kind: flow::Kind,
+    notice: Option<(u64, String)>,
+}
+
+/// Records the notice offered at dispatch, then lets the scripted carrier answer the round.
+struct NoticeRounds {
+    scripted: Arc<Scripted>,
+    offers: Mutex<Vec<NoticeOffer>>,
+}
+
+impl Rounds for NoticeRounds {
+    fn give(&self, round: service::Round, reply: service::RoundReply) {
+        self.offers.lock().unwrap().push(NoticeOffer {
+            work: round.work,
+            cell: round.cell.id.clone(),
+            number: round.number,
+            kind: round.cell.kind,
+            notice: round.project_notice.clone(),
+        });
+        self.scripted.give(round, reply);
+    }
+
+    fn stop(&self, round: service::Round, reply: service::RoundReply) {
+        self.scripted.stop(round, reply);
+    }
+
+    fn release(&self, release: service::Release, reply: service::ReleaseReply) {
+        self.scripted.release(release, reply);
+    }
+}
+
+async fn take_notice_event(service: &mut service::Service, inbox: &mut service::Inbox, waiting_for: &str) {
+    let message = tokio::time::timeout(std::time::Duration::from_secs(120), inbox.recv())
+        .await
+        .unwrap_or_else(|_| panic!("no event while waiting for {waiting_for}"))
+        .expect("the loop's channel is open");
+    service.take(message).expect("the loop takes the event");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_published_notice_is_read_at_dispatch_and_does_not_open_work() {
+    let publish = act(r#"{"why":"Conserve CI.","acts":[{"publish_notice":"Batch checks."}]}"#);
+    let script = Script::read(&format!(
+        "{}\n{}",
+        script_text_asking(&publish),
+        r#"
+[[flows.engineer.rounds]]
+cell = "R0"
+took = {ms = 30000}
+hands_in = [{block = "tree_entries", content = "principle lean-agent-input"}]
+[[flows.engineer.rounds]]
+cell = "R1"
+took = {ms = 60000}
+[[flows.study.rounds]]
+cell = "R0"
+took = {ms = 30000}
+hands_in = [{block = "tree_entries", content = "principle lean-agent-input"}]
+[[flows.study.rounds]]
+cell = "R1"
+took = {ms = 60000}
+"#,
+    ))
+    .unwrap();
+    let scripted = Arc::new(Scripted::new(script));
+    let rounds = Arc::new(NoticeRounds {
+        scripted: scripted.clone(),
+        offers: Mutex::new(Vec::new()),
+    });
+    let carriers = service::Carriers {
+        agents: rounds.clone(),
+        acts: rounds.clone(),
+        tools: scripted.clone(),
+        outside: scripted.clone(),
+        host: Some(scripted),
+        slots: [("trial".to_string(), super::SLOTS), ("other".to_string(), super::SLOTS)].into(),
+        engine_project: Scripted::ENGINE_PROJECT.to_string(),
+        children: None,
+        root_level: None,
+        run_pages: Default::default(),
+        tokens: Arc::new(service::KeptTokens::new()),
+        account_programs: service::Swap::new(Vec::new()),
+        halts: Scripted::halts(),
+        fork_tool: None,
+        conversation_tool: None,
+        item_text_tool: None,
+        views: None,
+        acting: Some(acting()),
+    };
+    let flows = super::notice_flows()
+        .into_iter()
+        .chain([super::keeper_flow(), repo_flows::home()])
+        .collect();
+    let (mut service, mut inbox) = service::Service::open(
+        Box::new(store::Store::in_memory().unwrap()),
+        flows,
+        carriers,
+        Arc::new(service::TokioClock::new(super::START)),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .expect("the loop opens");
+    let (root, architect) = super::add_placed(
+        &mut service,
+        NewItem {
+            flow: KEEPER.to_string(),
+            root: true,
+            ..new_item("Keep the project", &[])
+        },
+    );
+    let let_on = |service: &mut service::Service, work| {
+        let (acted, taken) = super::let_on(service, work);
+        taken.expect("the loop takes the owner's request");
+        acted.expect("the work is let on");
+    };
+    let with_flow = |title: &str, flow: &str, project: &str, root: ItemNumber| NewItem {
+        project: project.into(),
+        under: vec![root],
+        flow: flow.into(),
+        writes: vec![driver::FirstWrite {
+            block: "background".into(),
+            content: "Check the plan.".into(),
+            value: None,
+        }],
+        ..new_item(title, &[])
+    };
+    let (_, engineer) = super::add_placed(&mut service, with_flow("Existing engineer", "engineer", "trial", root));
+    let (_, study) = super::add_placed(&mut service, with_flow("Existing study", "study", "trial", root));
+    let (_, later_engineer) = super::add_placed(&mut service, with_flow("Later engineer", "engineer", "trial", root));
+    let is_offer = |offer: &NoticeOffer, work, cell, number| {
+        offer.work == work && offer.cell.as_str() == cell && offer.number == number
+    };
+    let offered = |work, cell, number| {
+        rounds
+            .offers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|offer| is_offer(offer, work, cell, number))
+    };
+    for work in [engineer, study] {
+        let_on(&mut service, work);
+    }
+    while ![engineer, study].into_iter().all(|work| offered(work, "R0", 1)) {
+        take_notice_event(&mut service, &mut inbox, "both existing works to begin").await;
+    }
+    assert!(rounds.offers.lock().unwrap().iter().all(|offer| offer.notice.is_none()));
+    let_on(&mut service, architect);
+    while service.driver().project_notice("trial").unwrap().is_none() {
+        take_notice_event(&mut service, &mut inbox, "the architect to publish the notice").await;
+    }
+    assert!(
+        service
+            .driver()
+            .work(later_engineer)
+            .unwrap()
+            .work
+            .records
+            .started
+            .is_empty()
+    );
+
+    let (_, later_study) = super::add_placed(&mut service, with_flow("Later study", "study", "trial", root));
+    let (other_root, _) = super::add_placed(
+        &mut service,
+        NewItem {
+            project: "other".into(),
+            ..home()
+        },
+    );
+    let (_, foreign) = super::add_placed(
+        &mut service,
+        with_flow("Another project's study", "study", "other", other_root),
+    );
+    for work in [later_engineer, later_study, foreign] {
+        let_on(&mut service, work);
+    }
+    let recipients = [
+        (engineer, "R1"),
+        (study, "R1"),
+        (later_engineer, "R0"),
+        (later_study, "R0"),
+    ];
+    // The root's review follows its build, which publishes the notice before producing code.
+    let controls = [(architect, "review", 1), (later_study, "S1", 1), (foreign, "R0", 1)];
+    let expected: Vec<_> = recipients
+        .iter()
+        .map(|&(work, cell)| (work, cell, 1))
+        .chain(controls)
+        .collect();
+    while let Some(&(work, cell, number)) = expected
+        .iter()
+        .find(|&&(work, cell, number)| !offered(work, cell, number))
+    {
+        let waiting_for = format!("work {} to offer {cell} round {number}", work.0);
+        take_notice_event(&mut service, &mut inbox, &waiting_for).await;
+    }
+    let offers = rounds.offers.lock().unwrap();
+    for (work, cell) in recipients {
+        let offer = offers.iter().find(|offer| is_offer(offer, work, cell, 1)).unwrap();
+        assert_eq!(
+            offer.notice,
+            Some((1, "Batch checks.".into())),
+            "work {} at {cell}",
+            work.0
+        );
+    }
+    for (work, cell, number) in controls {
+        let offer = offers.iter().find(|offer| is_offer(offer, work, cell, number)).unwrap();
+        if cell == "S1" {
+            assert_eq!(offer.kind, flow::Kind::Engine);
+        } else {
+            assert_eq!(offer.kind, flow::Kind::Agent);
+        }
+        assert_eq!(offer.notice, None, "work {} at {cell}", work.0);
+    }
 }

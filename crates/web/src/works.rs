@@ -2566,6 +2566,7 @@ fn sent_of(
         for fill in &work.filled[position].fills {
             let (what, chars) = match fill {
                 FillOf::Part { part, chars, .. } => (format!("the {part} part of the message"), *chars),
+                FillOf::ProjectNotice { chars, .. } => ("the project notice".to_string(), Some(*chars)),
                 FillOf::Whole { block, version: at } => {
                     let (number, chars) = version(block, *at)?;
                     (format!("{block} version {number}"), chars)
@@ -3065,6 +3066,9 @@ impl Fill {
     fn of(fill: &FillOf, records: &Records) -> Result<Fill, Broken> {
         Ok(match fill {
             FillOf::Part { part, .. } => Fill::Part { part: part.clone() },
+            FillOf::ProjectNotice { .. } => Fill::Part {
+                part: flow::PROJECT_NOTICE.to_string(),
+            },
             FillOf::Whole { block, version } => Fill::Whole {
                 block: block.to_string(),
                 version: numbered(records, block, *version)?,

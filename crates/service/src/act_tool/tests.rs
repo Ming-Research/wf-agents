@@ -50,6 +50,25 @@ fn item(n: u64) -> Named {
     Named::Item(ItemNumber(n))
 }
 
+#[test]
+fn an_architect_can_publish_and_withdraw_a_notice_without_naming_an_item() {
+    let publish = request(r#"{"publish_notice":"Batch changes before requesting CI."}"#);
+    let withdraw = request(r#"{"withdraw_notice":1}"#);
+
+    assert_eq!(
+        acts(&publish),
+        [BatchAct::PublishNotice("Batch changes before requesting CI.".into())]
+    );
+    assert_eq!(acts(&withdraw), [BatchAct::WithdrawNotice(1)]);
+    for act in [
+        r#"{"publish_notice":" "}"#,
+        r#"{"withdraw_notice":0}"#,
+        r#"{"publish_notice":"Hello.","project":"other"}"#,
+    ] {
+        assert!(!refused(&request(act)).is_empty());
+    }
+}
+
 /// A change of the item of this number.
 fn change(n: u64, change: Changing) -> BatchAct {
     BatchAct::Change { item: item(n), change }

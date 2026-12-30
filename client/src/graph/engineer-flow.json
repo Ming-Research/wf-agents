@@ -2856,6 +2856,66 @@
       },
       {
         "default": null,
+        "name": "project_notice",
+        "readBy": {
+          "cells": [
+            "R0",
+            "R1",
+            "R2",
+            "D1",
+            "D2",
+            "P1",
+            "P2",
+            "Q1",
+            "Q2",
+            "I1",
+            "T1",
+            "T2",
+            "T3",
+            "T4"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "The project's current temporary notice, read at the next ordinary agent round.",
+        "writes": [
+          [
+            "active",
+            [
+              {
+                "piece": "text",
+                "text": "Project notice "
+              },
+              {
+                "name": "revision",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ". This notice replaces all earlier project notices."
+              }
+            ]
+          ],
+          [
+            "inactive",
+            [
+              {
+                "piece": "text",
+                "text": "There is no active project notice. All earlier project notices have expired."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "outside": "project_notice",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "protected_reasons",
         "readBy": {
           "cells": [
@@ -4695,6 +4755,11 @@
         "act": null,
         "given": [
           {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
+          {
             "block": "r1_questions",
             "kind": "openAndAnswered",
             "list": "every_agent"
@@ -4792,6 +4857,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "d1_questions",
             "kind": "openAndAnswered",
@@ -5057,6 +5127,11 @@
         "act": null,
         "given": [
           {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
+          {
             "block": "r1_questions",
             "kind": "openAndAnswered",
             "list": "every_agent"
@@ -5198,6 +5273,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "q1_questions",
             "kind": "openAndAnswered",
@@ -5447,6 +5527,11 @@
         "act": null,
         "given": [
           {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
+          {
             "block": "r1_questions",
             "kind": "openAndAnswered",
             "list": "every_agent"
@@ -5588,6 +5673,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "r1_questions",
             "kind": "openAndAnswered",
@@ -5761,6 +5851,11 @@
         "act": null,
         "given": [
           {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
+          {
             "block": "r1_questions",
             "kind": "openAndAnswered",
             "list": "every_agent"
@@ -5921,6 +6016,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "r1_questions",
             "kind": "openAndAnswered",
@@ -6153,6 +6253,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "r1_questions",
             "kind": "openAndAnswered",
@@ -6392,6 +6497,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "r1_questions",
             "kind": "openAndAnswered",
@@ -6849,6 +6959,11 @@
         "act": null,
         "given": [
           {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
+          {
             "block": "r1_questions",
             "kind": "openAndAnswered",
             "list": "every_agent"
@@ -7068,6 +7183,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "r1_questions",
             "kind": "openAndAnswered",
@@ -7339,6 +7459,11 @@
         "act": null,
         "given": [
           {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
+          {
             "block": "r1_questions",
             "kind": "openAndAnswered",
             "list": "every_agent"
@@ -7546,6 +7671,11 @@
       {
         "act": null,
         "given": [
+          {
+            "block": "project_notice",
+            "kind": "latest",
+            "list": "every_agent"
+          },
           {
             "block": "r1_questions",
             "kind": "openAndAnswered",
@@ -8601,9 +8731,16 @@
     ],
     "everyAgent": {
       "kinds": {
+        "project_notice": "latest",
         "{each}_questions": "openAndAnswered"
       },
       "reads": [
+        {
+          "blocks": [
+            "project_notice"
+          ],
+          "name": "project_notice"
+        },
         {
           "blocks": [
             "r1_questions",

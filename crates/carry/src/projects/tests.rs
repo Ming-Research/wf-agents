@@ -143,6 +143,7 @@ fn round(item: Item) -> Round {
         ahead: Default::default(),
         account: None,
         named_items: Default::default(),
+        project_notice: None,
     }
 }
 

@@ -48,6 +48,8 @@ words = '''
     On a `remark`, give `"awaits": "overseer"`, another project's name or `"#n"` where you can answer only once that
     party writes to you, or item n ends or a line of it writes to you: the wait then counts as dealt with, and is
     given to you again at such a message, whatever it says, to answer or mark again.
+  - `{"publish_notice":"..."}`: publish one temporary notice for your project, replacing any active one.
+  - `{"withdraw_notice":7}`: withdraw the active notice at the revision shown by `look`.
   - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: message the owner or a line in `look item`'s `recipients`.
     Check current merge status before requesting work. `after` names the latest message you read.
     `"wait": "reference"` only explains a delivered wait to the owner. `"fyi": true` marks a line message asking
@@ -118,6 +120,9 @@ tell_bytes = 4096
 question_bytes = 4096
 
 [texts]
+long_notice = "a project notice takes at most {most} bytes"
+notice_revision = "name a positive project notice revision from look"
+notice_not_current = "that project notice is no longer active; use look to see the current notice"
 unreadable = "Nothing was done: the request is not `{\"why\": \"...\", \"acts\": [...]}`: {error}."
 second = "Nothing was done: one return holds one batch of `act`, and this is a second. Put every act in one batch."
 made = "Every act was made."
@@ -243,6 +248,8 @@ follow = { type = "string" }
 remark = { type = "string" }
 reserved_for_owner = { type = "string", enum = ["project_rule", "owner_decision", "no_longer_reserved"] }
 answer = { type = "string" }
+publish_notice = { type = "string" }
+withdraw_notice = { type = "integer" }
 talk = { type = "string" }
 to = { type = "string" }
 fyi = { type = "boolean" }

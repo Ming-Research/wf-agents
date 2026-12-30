@@ -6,6 +6,7 @@
 words = '''
 `look`: up to ten views per request, one per object.
   Example: `{"tools":{"look":[[{"item":721},{"items":0}]]}}`.
+  - `{"project_notice":true}`: the active project notice, with its revision for withdrawal.
   - `{"item": n}`: item details. Your project's items include talk, question remarks and any current merge check notice.
     `{"item": n, "part": "recipients"}` gives current recipients and the latest message number, which conveys no read position.
   - `{"messages": 0, "sender": "architect", "recipient": "owner", "before": 1797593760000}`: recorded roles and message
@@ -106,6 +107,10 @@ line_chars = 160
 # known, or none: `unknown` and `none`. Of an item: `named` (`{title}` its title), and `other` where it is of another
 # project than the asking work's, `{project}` its project, or `no_project`.
 [texts]
+project_notice_active = "Project notice revision {revision}"
+project_notice_none = "There is no active project notice."
+project_notice_no_project = "Only the project's architect can read its notice here."
+project_notice_read_alone = "Ask for the project notice alone to read its whole text."
 exact_wait_open = "{wait} still waits. {why}"
 exact_wait_gone = "{wait} no longer waits on the owner."
 exact_wait_unrecognized = "That wait reference was not delivered to this run."
@@ -613,4 +618,4 @@ accounts_cannot_run = "; the program cannot run under the account"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { messages = { type = "integer" }, sender = { type = "string" }, recipient = { type = "string" }, since = { type = "integer" }, after_item = { type = "integer" }, after_message = { type = "integer" }, numbered = { type = "boolean" }, item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string", enum = ["head", "now", "talk", "card", "blocks", "dependencies", "questions", "course", "pull", "runs", "recipients"] }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, count = { type = "integer" }, after_branch = { type = "string" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { project_notice = { type = "boolean" }, messages = { type = "integer" }, sender = { type = "string" }, recipient = { type = "string" }, since = { type = "integer" }, after_item = { type = "integer" }, after_message = { type = "integer" }, numbered = { type = "boolean" }, item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string", enum = ["head", "now", "talk", "card", "blocks", "dependencies", "questions", "course", "pull", "runs", "recipients"] }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, count = { type = "integer" }, after_branch = { type = "string" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

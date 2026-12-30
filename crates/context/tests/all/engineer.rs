@@ -2887,6 +2887,130 @@ fn only_the_owner_messages_are_delivered_while_the_line_is_paused() {
     assert!(!text.contains("Why did this pass?"));
 }
 
+#[test]
+fn a_reply_while_paused_leaves_the_notice_for_the_next_work_round() {
+    use work::talk::Who;
+    let notice = (1, "Batch CI requests.");
+    let (mut sim, review) = until("R1");
+    tried(&mut sim, &review);
+    sim.take(Event::Paused {
+        by: decide::Pauser::Engine,
+        why: None,
+        waits_for: vec![],
+        batch: None,
+    });
+    sim.hands_in(&review, &RESEARCHED);
+    sim.take(item_message(Who::Owner, "engineer", "Check the premises again."));
+    let reply = sim.round().expect("a reply to the owner is due");
+    let input = sim.enter_with_notice(&reply, false, Some(notice));
+    assert!(!input.text.contains(notice.1));
+    assert!(
+        !input
+            .fills
+            .iter()
+            .any(|fill| matches!(fill, Fill::Part { part, .. } if part == flow::PROJECT_NOTICE))
+    );
+    sim.tries(&reply, 1, input.fills);
+    sim.replies(reply.run, "I will check them once the work goes on.");
+    sim.returns(&reply, Came::works(vec![], vec![]), 0);
+    sim.take(Event::Resumed);
+    let work = sim.round().expect("the ordinary round is due");
+    let input = sim.enter_with_notice(&work, false, Some(notice));
+    assert!(input.text.contains(notice.1));
+}
+
+#[test]
+fn a_project_notice_is_rendered_in_its_declared_context_position() {
+    let (sim, round) = until("R1");
+    let input = sim.enter_with_notice(&round, true, Some((1, "Batch CI requests.")));
+    let first = input
+        .sent
+        .iter()
+        .find(|part| part.part == "context")
+        .expect("the round has context");
+    assert_eq!(first.block.as_deref(), Some("project_notice"));
+    assert!(context::text::as_written(&first.pieces).contains("Batch CI requests."));
+}
+
+#[test]
+fn a_project_notice_cannot_open_a_fence_around_later_context() {
+    let (sim, round) = until("R1");
+    let body = "Here is the log.\n```text\nCI queue busy  \n";
+    let input = sim.enter_with_notice(&round, true, Some((1, body)));
+    let enclosed = format!("\n\n````\n{body}\n````\n\n## `tree_entries`");
+    assert!(
+        input.text.contains(&enclosed),
+        "{}",
+        test_support::cut(&input.text, 2_000)
+    );
+}
+
+// The notice plan includes ordinary continuations after tool results.
+#[test]
+fn a_tool_continuation_receives_a_notice_published_during_the_previous_round() {
+    let (mut sim, round) = until("R1");
+    tried(&mut sim, &round);
+    sim.returns(
+        &round,
+        Came::asks(vec![engine::Ask::Tool {
+            name: "query".into(),
+            input: "SELECT 1".into(),
+        }]),
+        0,
+    );
+    sim.done(*sim.calls().last().expect("the query"), "Query result: 1.");
+    let continuation = sim.round().expect("the query's continuation");
+    assert_eq!(continuation.cell, round.cell);
+    assert!(!sim.begins(&continuation));
+    let input = sim.enter_with_notice(&continuation, false, Some((1, "Batch CI requests.")));
+    assert!(input.text.contains("Query result: 1."));
+    assert!(input.text.contains("Batch CI requests."));
+}
+
+// The notice plan bases expiry on what reached the session. A try that stopped
+// before receiving its input cannot make a later round report an expiry.
+#[test]
+fn a_notice_in_an_unreceived_try_does_not_leave_an_expiry_in_the_session() {
+    let (mut sim, round) = until("R1");
+    let notice = "Batch CI requests.";
+    let first = sim.enter_with_notice(&round, sim.begins(&round), Some((1, notice)));
+    assert!(first.text.contains(notice));
+    sim.tries(&round, 1, first.fills);
+    sim.take(Event::Measured {
+        run: round.run,
+        attempt: 1,
+        measures: work::Measures {
+            received: false,
+            ..Default::default()
+        },
+    });
+
+    // The notice is withdrawn before the same round is offered again.
+    let retried = sim.enter_with_notice(&round, false, None);
+    let expiry = "All earlier project notices have expired.";
+    assert!(!retried.text.contains(notice));
+    assert!(!retried.text.contains(expiry));
+    sim.tries(&round, 2, retried.fills);
+    sim.returns(
+        &round,
+        Came::asks(vec![engine::Ask::Tool {
+            name: "query".into(),
+            input: "SELECT 1".into(),
+        }]),
+        0,
+    );
+    sim.done(*sim.calls().last().expect("the query"), "Query result: 1.");
+    let continuation = sim.round().expect("the query's continuation");
+    assert_eq!(continuation.cell, round.cell);
+    assert!(!sim.begins(&continuation));
+    let input = sim.enter_with_notice(&continuation, false, None);
+    assert!(input.text.contains("Query result: 1."));
+    assert!(
+        !input.text.contains(expiry),
+        "the only try sent the notice never received it"
+    );
+}
+
 // Decision a-held-back-work-holds-an-answer-and-answers-messages: an owner's message that asks for a change while the
 // work is paused is given with the held back header, and its round replies and changes nothing: a return of it that
 // writes is sent back, one that only replies and names nothing is taken. The message then runs no cell while the pause
@@ -3276,4 +3400,13 @@ fn an_editor_filled_after_a_pass_is_told_of_it_with_the_architects_request() {
         "{}",
         test_support::cut(&entered.text, 4_000)
     );
+}
+
+#[test]
+fn a_running_engineer_line_receives_the_main_notice_at_implementation() {
+    let (sim, round) = until("I1");
+    assert!(!sim.begins(&round), "the engineer line has already run");
+    let reminder = "Merge main only to resolve a conflict or use a needed change.";
+    let entered = sim.enter_with_notice(&round, false, Some((1, reminder)));
+    assert!(entered.text.contains(reminder));
 }

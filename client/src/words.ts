@@ -217,6 +217,8 @@ export function faultWords(fault: Fault): string {
       return `${w.block} names entries of the design tree, but no datum of the flow is the design tree.`;
     case 'entriesNotLatest':
       return `${w.block} names entries of the design tree, and is given only as its latest version.`;
+    case 'noticeNotLatest':
+      return `${w.block} is a project notice and must use the latest input kind.`;
     case 'notARecord':
       return `${w.block} is given as entries of a record, but is no record of entries, as a cell's words are.`;
     case 'cannotQueue':
@@ -263,6 +265,8 @@ export function faultWords(fault: Fault): string {
       return `The cell watches ${w.watched}, but it runs only where ${w.needs}, and each writer of ${w.block} runs only where it cannot: ${w.writers
         .map(([cell, when]) => `${cell} (${when})`)
         .join('; ')}; ${w.watched} can never be new to it.`;
+    case 'watchesProjectNotice':
+      return 'A project notice may be read but not watched.';
     case 'engineIsGiven':
       return `An engine's cell says how it is given ${w.block}, but it has no session.`;
     case 'runByNothing':

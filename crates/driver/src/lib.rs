@@ -8164,6 +8164,10 @@ impl Driver {
 
     /// The observations this selection gives, as the store keeps them now, read on the store's own connection: nothing
     /// the driver decides reads them, and only a view an agent asks for, worked out on the loop, reads them here.
+    pub fn project_notice(&self, project: &str) -> Result<Option<store::ProjectNotice>, store::Fault> {
+        self.store.project_notice(project)
+    }
+
     pub fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
         self.store.observations(selection)
     }

@@ -857,7 +857,11 @@ async fn the_engineer_flow_s_cells_are_given_as_their_files_write_what_they_watc
             .collect();
         let mut expected: Vec<(String, String)> = Vec::new();
         if agent {
+            let replies_only = own.get("messages_only").and_then(toml::Value::as_bool) == Some(true);
             for block in every_read.iter().filter(|b| !mine.contains(b)) {
+                if replies_only && block == "project_notice" {
+                    continue;
+                }
                 expected.push((block.clone(), "every_agent".to_string()));
             }
             for list in ["reads", "watches"] {

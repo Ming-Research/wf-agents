@@ -190,3 +190,29 @@ fn the_overseers_words_past_the_latest_message_are_refused_and_nothing_is_kept()
     );
     assert_eq!(overseer_says(&mut store, "alpha", 1, 40), 2);
 }
+
+#[test]
+fn a_project_notice_keeps_its_active_and_withdrawn_states_across_reopening() {
+    let db = Db::new();
+    let publisher = architect("alpha", 3, 7);
+    let active = store::ProjectNotice {
+        revision: 1,
+        text: Some("Batch checks.".into()),
+    };
+    db.open()
+        .keep_project_notice(&publisher, "Conserve CI.", Time(10), &active)
+        .unwrap();
+
+    let mut reopened = db.open();
+    assert_eq!(reopened.project_notice("alpha").unwrap(), Some(active));
+    assert_eq!(reopened.project_notice("beta").unwrap(), None);
+    let withdrawn = store::ProjectNotice {
+        revision: 2,
+        text: None,
+    };
+    reopened
+        .keep_project_notice(&architect("alpha", 3, 8), "CI recovered.", Time(20), &withdrawn)
+        .unwrap();
+    drop(reopened);
+    assert_eq!(db.open().project_notice("alpha").unwrap(), Some(withdrawn));
+}

@@ -280,6 +280,8 @@ pub struct Line {
 /// The source of the block the engine writes of whether a work leads the merge queue.
 pub const MERGE_FIRST: &str = "merge_first";
 
+pub const PROJECT_NOTICE: &str = "project_notice";
+
 /// When a work that main keeps sending back leads the merge queue of its project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeFirst {
@@ -491,6 +493,16 @@ impl Watched {
 }
 
 impl CellSpec {
+    /// The project notice a normal agent round reads at dispatch, where the flow declares it.
+    pub fn project_notice<'a>(&'a self, flow: &'a Compiled) -> Option<(&'a BlockId, &'a Block)> {
+        self.given.iter().find_map(|given| {
+            flow.blocks
+                .get(&given.block)
+                .filter(|block| block.writers.outside.as_deref() == Some(PROJECT_NOTICE))
+                .map(|block| (&given.block, block))
+        })
+    }
+
     /// What the cell watches that ran a round these blocks ran, in the order it is watched: what its agent is told is
     /// new to it, and may name as dealt with.
     pub fn ran<'a>(&'a self, ran_by: &'a [BlockId]) -> impl Iterator<Item = &'a Watched> + 'a {
@@ -771,6 +783,8 @@ pub enum FaultKind {
     /// The cell is given the block, whose lines name entries of the design tree (`names_tree_entries`), in another
     /// kind than its latest: what changed in its names is not what changed in the entries' text.
     EntriesNotLatest { block: String },
+    /// A project notice must be read as its latest state.
+    NoticeNotLatest { block: String },
     /// A cell, or every agent cell, is given the block as its latest entries (`latest_entries`) or as the entries new
     /// to the cell (`new_entries`), and the block is no record of entries, each version an entry beside those before
     /// it, as a cell's questions and a line's messages are: its versions are no entries.
@@ -833,6 +847,8 @@ pub enum FaultKind {
     },
     /// An engine cell says how it is given the block: it has no session to keep supplied with it.
     EngineIsGiven { block: String },
+    /// A cell watches a project notice, which is only read when a round is offered.
+    WatchesProjectNotice,
     /// An agent cell that watches nothing: it would never be entered.
     RunByNothing,
     /// The cell does not say of a block it is given what its session must hold of it.
@@ -2305,6 +2321,7 @@ impl<'a> Definition<'a> {
                 faults.push(at("names_tree_entries", what));
             }
             if let Some(source) = &block.outside
+                && source != PROJECT_NOTICE
                 && !has.sources.contains(source)
             {
                 let what = FaultKind::UnknownSource {
@@ -2335,7 +2352,14 @@ impl<'a> Definition<'a> {
             // for those the engine fills only then.
             if let Some(source) = &block.outside {
                 let written = !self.uses[name.as_str()].writers.is_empty();
-                let always = has.texts.get(source).into_iter().flatten();
+                let notice = ["active".to_string(), "inactive".to_string()];
+                let notice = (source == PROJECT_NOTICE).then_some(notice.iter());
+                let always = has
+                    .texts
+                    .get(source)
+                    .into_iter()
+                    .flatten()
+                    .chain(notice.into_iter().flatten());
                 let with_cells = (has.cell_texts.get(source).filter(|_| written)).into_iter().flatten();
                 let turning = (has.turning_texts.get(source).filter(|_| block.interrupts))
                     .into_iter()
@@ -3150,12 +3174,15 @@ impl<'a> Definition<'a> {
             .map(|(_, kind)| *kind)
     }
 
-    /// The fault of giving the block in this kind, where the kind does not fit it: the latest entries or the new
-    /// entries of a block that is no record of entries, and either kind of questions of a block that is no
-    /// cell's questions. None where the kind fits it, as every other kind fits every block.
+    /// The fault of giving the block in a kind its source or contents do not support.
     fn unfit(&self, block: &str, kind: InputKind) -> Option<FaultKind> {
         let declared = self.flow.blocks.get(block);
         let outside = declared.and_then(|b| b.outside.as_deref());
+        if outside == Some(PROJECT_NOTICE) && kind != InputKind::Latest {
+            return Some(FaultKind::NoticeNotLatest {
+                block: block.to_string(),
+            });
+        }
         let record = declared.is_some_and(|b| b.records_entries);
         let block = block.to_string();
         match kind {
@@ -3216,6 +3243,15 @@ impl<'a> Definition<'a> {
         }
         let mut given: Vec<Given> = Vec::new();
         let mut give = |block: BlockId, kind: Option<InputKind>, list: Listed| {
+            if file.messages_only
+                && self
+                    .flow
+                    .blocks
+                    .get(block.as_str())
+                    .is_some_and(|data| data.outside.as_deref() == Some(PROJECT_NOTICE))
+            {
+                return;
+            }
             if !given.iter().any(|g| g.block == block) {
                 // A block given with no kind is a fault of the definition, which then compiles to nothing.
                 // default: a block given with no kind is read as `Latest` only where the definition is already faulted
@@ -3317,7 +3353,16 @@ impl<'a> Definition<'a> {
                 let again = names[..i].contains(name) || (list == "reads" && file.watches.contains(name));
                 let kindless = (self.members(name).into_iter())
                     .find(|b| !file.kinds.contains_key(b.as_str()) && self.every_kind(b.as_str()).is_none());
-                let what = if again {
+                let notice = list == "watches"
+                    && self.members(name).iter().any(|id| {
+                        self.flow
+                            .blocks
+                            .get(id.as_str())
+                            .is_some_and(|block| block.outside.as_deref() == Some(PROJECT_NOTICE))
+                    });
+                let what = if notice {
+                    FaultKind::WatchesProjectNotice
+                } else if again {
                     FaultKind::Twice { name: name.clone() }
                 } else if !known(name) {
                     FaultKind::NoSuchBlock { block: name.clone() }

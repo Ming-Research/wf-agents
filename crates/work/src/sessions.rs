@@ -216,6 +216,32 @@ pub fn wrote_into(work: &Work, run: RunId, number: usize) -> bool {
     crate::measured::of_round(&work.measured, run, number).is_some_and(|m| m.received)
 }
 
+/// Whether this particular filling reached the session. Measures belong to the try that reported them, while the
+/// round's token spend belongs only to its last try.
+pub fn filling_reached(work: &Work, fill: &crate::Filled, ended: Seq) -> bool {
+    let same_round = |run, round| run == fill.run && round == fill.round;
+    let after_fill = work.ran.partition_point(|r| r.at <= fill.at);
+    let before_end = work.ran.partition_point(|r| r.at < ended);
+    let next_try = (after_fill..before_end)
+        .filter_map(|i| work.ran.get(i))
+        .find(|r| same_round(r.run, r.round));
+    // default: without another try, this try's measures can be recorded until the round ends.
+    let try_end = next_try.map_or(ended, |r| r.at);
+    let first_measure = work.measured.partition_point(|m| m.at <= fill.at);
+    let after_measures = work.measured.partition_point(|m| m.at < try_end);
+    if (first_measure..after_measures)
+        .filter_map(|i| work.measured.get(i))
+        .any(|m| {
+            same_round(m.run, m.round)
+                && m.attempt == fill.attempt
+                && (m.measures.received || m.measures.model_calls > 0)
+        })
+    {
+        return true;
+    }
+    next_try.is_none() && work.spent.get(&(fill.run, fill.round)).is_some_and(spent)
+}
+
 /// Of the round of this number of the run, on the line whose rounds `on_line` tells: which of the line's sessions it
 /// runs in, and whether it begins that session, which it does where no round of the line that took its session before
 /// it, from the same session, put its message into it ([`wrote_into`]).

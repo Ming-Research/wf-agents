@@ -207,7 +207,7 @@ impl Sim {
 
     /// The situation the round is entered in, as [`Sim::enter`] has it, with no message made.
     pub fn situation(&self, round: &Given, anew: bool) -> Entered {
-        self.entered(round, self.main(round), anew, false)
+        self.entered(round, self.main(round), anew, false, None)
     }
 
     /// What came of taking main in as the round's run started, where its cell takes main in: by the run's number, each
@@ -246,12 +246,25 @@ impl Sim {
 
     /// What the round is sent, with this come of taking main in.
     pub fn enter_with(&self, round: &Given, main: Option<Main>, anew: bool) -> Entered {
-        self.entered(round, main, anew, true)
+        self.entered(round, main, anew, true, None)
     }
 
-    fn entered(&self, round: &Given, main: Option<Main>, anew: bool, message: bool) -> Entered {
+    /// What the round is sent with the active project notice supplied by dispatch.
+    pub fn enter_with_notice(&self, round: &Given, anew: bool, notice: Option<(u64, &str)>) -> Entered {
+        self.entered(round, self.main(round), anew, true, notice)
+    }
+
+    fn entered(
+        &self,
+        round: &Given,
+        main: Option<Main>,
+        anew: bool,
+        message: bool,
+        project_notice: Option<(u64, &str)>,
+    ) -> Entered {
         let (flow, words, changes) = (&self.flow, &self.words, &self.changes(round));
         let carried = crate::Carried {
+            project_notice,
             about: FOR,
             main: main.as_ref(),
             compared: &self.compared,

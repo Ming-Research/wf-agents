@@ -139,6 +139,8 @@ pub struct Run {
     pub named: Settings,
     /// Each datum of the cell's context that has a version, by its name.
     pub data: BTreeMap<BlockId, Datum>,
+    /// A project notice filled for the flow's read-only context input.
+    pub project_notice: Option<(BlockId, String)>,
     /// Of each datum or group the cell watches that is new to it, by its name, each block of it that ran the round,
     /// in the order the flow names them, with the version the cell last worked from and the versions that changed its
     /// meaning (design document `data-and-context`, 10 and 11). A datum has its own block alone.
@@ -541,6 +543,18 @@ pub fn message(
             Part::Context => {
                 for given in &self::given(words, cell) {
                     let name = given.block.as_str();
+                    if let Values::Run(run) = values
+                        && let Some((block, text)) = &run.project_notice
+                        && block == &given.block
+                    {
+                        out.push(Sent {
+                            part: part.part.name().to_string(),
+                            block: Some(name.to_string()),
+                            form: Form::Text,
+                            pieces: vec![Piece::Text { text: text.clone() }],
+                        });
+                        continue;
+                    }
                     // default: a datum the situation has no entry for is taken as lacked, which sends it whole, the
                     // safe side.
                     let stands = situation.data.get(name).copied().unwrap_or(Stands::Lacks);

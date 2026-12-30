@@ -1002,6 +1002,8 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['talk', 'Said in'],
   ['ask_item', 'Asked in'],
   ['withdraw_question', 'Withdrew a question in'],
+  ['publish_notice', 'Published a project notice'],
+  ['withdraw_notice', 'Withdrew the project notice'],
   ['tell', 'Told'],
   ['observe', 'Reported'],
   ['observations', 'Dealt with the observations'],

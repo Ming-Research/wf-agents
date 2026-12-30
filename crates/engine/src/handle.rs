@@ -2928,6 +2928,7 @@ fn message_of(work: &Work, run: RunId, number: usize) -> String {
     let named: Vec<String> = (filled.fills.iter())
         .map(|fill| match fill {
             Fill::Part { part, .. } => part.clone(),
+            Fill::ProjectNotice { .. } => flow::PROJECT_NOTICE.to_string(),
             Fill::Whole { block, .. } | Fill::Change { block, .. } => block.as_str().to_string(),
             Fill::Results(_) => "results".to_string(),
             Fill::SentBack { .. } => "sent-back reason".to_string(),

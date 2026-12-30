@@ -120,6 +120,7 @@ pub(crate) fn round(asked: &str, before: Option<&str>) -> Round {
         known_tests: Default::default(),
         account: None,
         named_items: Default::default(),
+        project_notice: None,
     }
 }
 

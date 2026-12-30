@@ -2414,6 +2414,7 @@ fn enabling_answers_hands_on_even_the_waits_left_out_of_look_owner() {
     driver.set_architect_answers(Time(now + S), true).unwrap();
     let words = repo_flows::beside();
     let carried = context::Carried {
+        project_notice: None,
         about: context::For {
             work: "W1",
             item: "#1",
@@ -2878,7 +2879,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
         (
             r#"{"nothing": 1}"#,
             "it names no view: the views are `item`, `items`, `text`, `recent`, `order`, `layer`, `search`, \
-             `observations`, `owner`, `pulls`, `main`, `accounts`, `messages`",
+             `observations`, `owner`, `pulls`, `main`, `accounts`, `messages`, `project_notice`",
         ),
     ] {
         let result = look(&driver, &looking, START, "trial", &format!("[{input}]"));

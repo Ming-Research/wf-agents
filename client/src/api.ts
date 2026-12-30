@@ -303,6 +303,7 @@ export type What =
   | { kind: 'entriesWithoutTree'; block: string }
   /// The cell is given a block that names entries of the design tree in another kind than its latest.
   | { kind: 'entriesNotLatest'; block: string }
+  | { kind: 'noticeNotLatest'; block: string }
   /// A cell is given a block as its latest entries or its new entries, and the block is no record of entries.
   | { kind: 'notARecord'; block: string }
   /// A cell is given a block as the entries new to it, and does not watch it, writes it, or the block reaches a round
@@ -337,6 +338,7 @@ export type What =
   | { kind: 'partInSection'; name: string }
   /// The item's card names a block the engine writes from the item's conversation.
   | { kind: 'conversationOnCard'; block: string }
+  | { kind: 'watchesProjectNotice' }
   | { kind: 'engineIsGiven'; block: string }
   /// A `do` is said for the block, and the cell does not watch it.
   | { kind: 'notWatched'; block: string }

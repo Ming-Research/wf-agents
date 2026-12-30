@@ -1197,3 +1197,45 @@ fn what_every_agent_cell_reads_takes_the_latest_entries_and_the_open_questions_o
         [at(FLOW_FILE, "every_agent.kinds.request", request)]
     );
 }
+
+#[test]
+fn project_notices_only_allow_the_latest_input_kind() {
+    let mut shared = engineer();
+    shared.flow = shared
+        .flow
+        .replace("project_notice = \"latest\"", "project_notice = \"all\"");
+    let faults = faults_with(&shared, &engineers_has());
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert_eq!(faults[0].field, "every_agent.kinds.project_notice");
+
+    let mut own = engineer();
+    let cell = own.cells.get_mut("I1").expect("the implementation cell");
+    *cell = cell.replace("reads = [", "reads = [\"project_notice\", ");
+    cell.push_str("\nproject_notice = \"last_and_latest\"\n");
+    let faults = faults_with(&own, &engineers_has());
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert_eq!(faults[0].field, "kinds.project_notice");
+}
+
+// The notice plan says a notice is read-only and cannot make a round due.
+#[test]
+fn a_project_notice_cannot_be_watched_directly_or_through_a_group() {
+    for watched in ["project_notice", "briefing"] {
+        let mut source = engineer();
+        if watched == "briefing" {
+            source.flow = source
+                .flow
+                .replace("[groups]\n", "[groups]\nbriefing = [\"project_notice\"]\n");
+        }
+        let cell = source.cells.get_mut("I1").expect("the implementation cell");
+        *cell = cell.replace("watches = [\n", &format!("watches = [\n  \"{watched}\",\n"));
+        cell.push_str("\nproject_notice = \"latest\"\n");
+        let faults = faults_with(&source, &engineers_has());
+        assert!(
+            faults
+                .iter()
+                .any(|fault| { fault.field == "watches[0]" && matches!(fault.what, WatchesProjectNotice) }),
+            "{watched}: {faults:?}"
+        );
+    }
+}

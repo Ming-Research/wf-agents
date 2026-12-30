@@ -1122,6 +1122,7 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EntriesNotLatest { block } => {
             format!("{block} names entries of the design tree, and is given only as its latest version")
         }
+        F::NoticeNotLatest { block } => format!("{block} is a project notice and must use the latest input kind"),
         F::NotARecord { block } => {
             format!("{block} is given as entries of a record, but is no record of entries, as a cell's words are")
         }
@@ -1190,6 +1191,7 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EngineIsGiven { block } => {
             format!("an engine's cell says how it is given {block}, but it has no session")
         }
+        F::WatchesProjectNotice => "a project notice may be read but not watched".to_string(),
         F::RunByNothing => "nothing runs this agent's cell, so it would never be entered".to_string(),
         F::NoKind { block } => format!("the cell is given {block}, but does not say its kind"),
         F::NotWatched { block } => format!("there is a do for {block}, but {block} is not watched"),

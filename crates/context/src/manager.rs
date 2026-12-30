@@ -71,6 +71,7 @@ pub type Added = BTreeMap<(BlockId, Seq), Vec<(usize, usize)>>;
 #[derive(Clone, Copy, Debug)]
 pub struct Carried<'a> {
     pub about: For<'a>,
+    pub project_notice: Option<(u64, &'a str)>,
     pub main: Option<&'a Main>,
     /// The blocks whose versions the carrier compares itself, as git compares the design tree's and the head's: what
     /// changed in one is what the carrier says, and a session that holds none of its versions is told it has read none
@@ -549,6 +550,25 @@ fn entered(
         let now = Fill::part(&part, &text);
         if held.parts.iter().any(|held| held.same_part(&now)) {
             situation.holds.push(part);
+        }
+    }
+    if message
+        && let Some((id, block)) = cell.project_notice(flow)
+        && !engine::replies_only(flow, work, run)
+    {
+        let revision = carried.project_notice.map(|(revision, _)| revision);
+        let notice = match carried.project_notice {
+            Some((revision, body)) if held.notice != Some(revision) => {
+                let heading = block.writes.must("active").replace("{revision}", &revision.to_string());
+                Some(format!("{heading}\n\n{}", crate::text::fenced(body)))
+            }
+            None if held.notice.is_some() => Some(block.writes.must("inactive").to_string()),
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            let chars = notice.chars().count() as u64;
+            values.project_notice = Some((id.clone(), notice));
+            filling.insert(id, vec![Fill::ProjectNotice { revision, chars }]);
         }
     }
     let sent = match message {
@@ -1267,6 +1287,8 @@ struct Held {
     changes: BTreeSet<(BlockId, Seq, Seq)>,
     /// The parts of the message it keeps, as they were filled.
     parts: Vec<Fill>,
+    /// The active revision the session still holds.
+    notice: Option<u64>,
     /// The calls whose results it was given.
     results: BTreeSet<HaltId>,
     /// The rounds of the round's own run whose reasons for sending back it was given, by their numbers.
@@ -1344,13 +1366,30 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
     let given_to = |reading: &decide::Reading, block: &BlockId| reading.blocks.values().any(|b| b == block);
     let filled_kept = |block: &BlockId, at: Seq| since(at).all(|r| !r.renames(block) && !given_to(r, block));
     let read_kept = |block: &BlockId, at: Seq| since(at).all(|r| !given_to(r, block));
-    // What was filled since the session last held nothing, read from there on.
-    for f in work.filled.since(top, |f| f.at).iter() {
-        let in_it = rounds.iter().any(|(r, k, ..)| *r == f.run && *k == f.round);
-        if !in_it || f.at <= top || f.at >= began || !reached(f.run, f.round) {
+    // Read the fills newest first so an earlier notice is checked only if no later one reached the session.
+    let mut notice = None;
+    for f in work.filled.since(top, |f| f.at).iter().rev() {
+        if f.at <= top || f.at >= began {
             continue;
         }
+        let before = rounds.partition_point(|&(_, _, from, _)| from < f.at);
+        let Some(&(r, k, _, ended)) = before.checked_sub(1).and_then(|i| rounds.get(i)) else {
+            continue;
+        };
+        if r != f.run || k != f.round || f.at >= ended {
+            continue;
+        }
+        let round_reached = reached(f.run, f.round);
         for fill in &f.fills {
+            if let Fill::ProjectNotice { revision, .. } = fill {
+                if notice.is_none() && work::sessions::filling_reached(work, f, ended) {
+                    notice = Some(*revision);
+                }
+                continue;
+            }
+            if !round_reached {
+                continue;
+            }
             match fill {
                 Fill::Whole { block, version } => {
                     if filled_kept(block, f.at) {
@@ -1364,6 +1403,7 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
                     }
                 }
                 Fill::Part { .. } => held.parts.push(fill.clone()),
+                Fill::ProjectNotice { .. } => {}
                 Fill::Results(calls) => held.results.extend(calls.iter().copied()),
                 Fill::SentBack { round } if f.run == run => {
                     held.sent_back.insert(*round);
@@ -1372,6 +1412,7 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
             }
         }
     }
+    held.notice = notice.flatten();
     // What the rounds handed in, and what was put into each that reached the model while it ran; and what the last
     // return in the session handed in, a round that failed having returned nothing.
     let mut last: Option<(Seq, Vec<(BlockId, Seq)>)> = None;
@@ -1431,6 +1472,10 @@ mod tests {
             ("lines/two.toml", ""),
             ("blocks/request.toml", "from = \"owner\"\n"),
             ("blocks/said.toml", ""),
+            (
+                "blocks/notice.toml",
+                include_str!("../../../flow/data/project_notice.toml"),
+            ),
         ]);
         let cell = |title: &str, line: &str, rest: &str| {
             let head = format!("title = \"{title}\"\nkind = \"agent\"\n");
@@ -1439,7 +1484,7 @@ mod tests {
         let talk = cell(
             "Talk",
             "one",
-            "watches = [\"request\"]\noutputs = [\"said\"]\n\n[kinds]\nrequest = \"latest\"\n",
+            "watches = [\"request\"]\nreads = [\"notice\"]\noutputs = [\"said\"]\n\n[kinds]\nrequest = \"latest\"\nnotice = \"latest\"\n",
         );
         let hear = cell(
             "Hear",
@@ -1453,6 +1498,134 @@ mod tests {
         };
         let compiled = flow::compile(&source, &flow::Has::default()).expect("the flow compiles");
         Sim::of(compiled, repo_flows::beside())
+    }
+
+    #[test]
+    fn a_resumed_session_reads_the_current_notice_or_that_its_old_notice_expired() {
+        for current in [Some((2, "Batch CI requests.")), None] {
+            let mut sim = talking();
+            let enter_notice = |sim: &mut Sim, request: &str, notice| {
+                sim.writes("request", request);
+                let round = sim.round().expect("an ordinary agent round");
+                let anew = sim.begins(&round);
+                let carried = Carried {
+                    project_notice: notice,
+                    about: crate::sim::FOR,
+                    main: None,
+                    compared: &BTreeSet::new(),
+                    changes: &BTreeMap::new(),
+                    against: &BTreeMap::new(),
+                    given_as: &BTreeMap::new(),
+                    added: &BTreeMap::new(),
+                    named: &sim.named,
+                    results: &BTreeMap::new(),
+                };
+                let entered = enter(
+                    &sim.flow,
+                    &sim.words,
+                    &sim.work,
+                    round.run,
+                    round.number,
+                    &carried,
+                    anew,
+                )
+                .expect("the round receives its input");
+                sim.tries(&round, 1, entered.fills);
+                sim.hands_in(&round, &[("said", request, None)]);
+                carry(sim, &[]);
+                entered.text
+            };
+            let original = enter_notice(&mut sim, "First request.", Some((1, "Merge main only where needed.")));
+            assert!(original.contains("Merge main only where needed."));
+            let resumed = enter_notice(&mut sim, "Second request.", current);
+            assert!(!resumed.contains("Merge main only where needed."));
+            if current.is_some() {
+                assert!(resumed.contains("This notice replaces all earlier project notices."));
+                assert!(resumed.contains("Batch CI requests."));
+            } else {
+                assert!(resumed.contains("All earlier project notices have expired."));
+                assert!(!resumed.contains("Batch CI requests."));
+            }
+            let writes = &mut std::sync::Arc::make_mut(&mut sim.flow)
+                .blocks
+                .get_mut(&BlockId::from("notice"))
+                .expect("the notice block")
+                .writes;
+            for (name, text) in &mut writes.0 {
+                match name.as_str() {
+                    "active" => *text = "Project notice {revision}. It replaces every earlier notice.".into(),
+                    "inactive" => *text = "Earlier project notices have expired.".into(),
+                    _ => {}
+                }
+            }
+            let later = enter_notice(&mut sim, "Third request.", current);
+            assert!(!later.contains("Batch CI requests."));
+            assert!(!later.contains("project notices have expired."));
+        }
+    }
+
+    #[test]
+    fn notice_receipt_reads_only_its_attempt_and_stops_at_the_latest_delivery() {
+        let mut sim = talking();
+        sim.writes("request", "Read the notice.");
+        let round = sim.round().expect("the first talk round");
+        let notice = |revision| Fill::ProjectNotice {
+            revision: Some(revision),
+            chars: 10,
+        };
+        let measure = |run, attempt, received| engine::Event::Measured {
+            run,
+            attempt,
+            measures: work::Measures {
+                received,
+                ..Default::default()
+            },
+        };
+        sim.tries(&round, 1, vec![notice(1)]);
+        sim.take(measure(round.run, 1, false));
+        sim.tries(&round, 2, vec![notice(2)]);
+        sim.take(measure(round.run, 2, true));
+        sim.hands_in(&round, &[("said", "Done.", None)]);
+        let ended = sim.work.records.returns_of_run(round.run)[0].at;
+        let first = sim.work.filled.first().expect("the first attempt's fill").clone();
+        let read_first_attempt = |work: &Work| {
+            let before = decide::entries_read();
+            let received = work::sessions::filling_reached(work, &first, ended);
+            (received, decide::entries_read() - before)
+        };
+        let before_later_rounds = read_first_attempt(&sim.work);
+        let hear = sim.round().expect("the hear round");
+        sim.tries(&hear, 1, vec![]);
+        sim.take(measure(hear.run, 1, true));
+        sim.hands_in(&hear, &[]);
+        sim.writes("request", "Read again.");
+        let next = sim.round().expect("the next talk round");
+        let began = began_at(&sim.work, next.run, next.number).expect("the round began");
+        let read_notice = |work: &Work| {
+            let before = decide::entries_read();
+            let revision = held(&sim.flow, work, "one", next.run, began).notice;
+            (revision, decide::entries_read() - before)
+        };
+        let with_old_notice = read_notice(&sim.work);
+        let mut without_old_notice = sim.work.clone();
+        without_old_notice.filled[0].fills.clear();
+
+        assert_eq!(
+            before_later_rounds,
+            (false, 2),
+            "read the next try boundary and the first try's measure"
+        );
+        assert_eq!(
+            read_first_attempt(&sim.work),
+            before_later_rounds,
+            "later rounds add no receipt reads"
+        );
+        assert_eq!(with_old_notice.0, Some(2));
+        assert_eq!(
+            with_old_notice,
+            read_notice(&without_old_notice),
+            "a newer delivered notice ends the search"
+        );
     }
 
     /// The round under way is carried out in its session as it stands, and hands these blocks in.
@@ -1510,6 +1683,7 @@ mod tests {
         let (changes, given_as, added, results) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
         let compared = BTreeSet::new();
         let carried = Carried {
+            project_notice: None,
             about: crate::sim::FOR,
             main: None,
             compared: &compared,

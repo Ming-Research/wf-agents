@@ -1426,6 +1426,10 @@ impl Inner {
                 context::with_items(work, &mut given_as, &round.named_items);
                 let declared = of.declared();
                 let carried = context::Carried {
+                    project_notice: round
+                        .project_notice
+                        .as_ref()
+                        .map(|(revision, body)| (*revision, body.as_str())),
                     about,
                     main: told.as_ref(),
                     compared: &compared,
@@ -8273,6 +8277,98 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(kept_files(), before);
     }
 
+    #[tokio::test]
+    async fn a_reopened_store_resumes_compacted_notice_context_and_replays_the_original() {
+        use store::Storage;
+        let dir = tempfile::tempdir().unwrap();
+        let data = std::path::absolute(dir.path()).unwrap();
+        let (agents, _repo, fork) = resending(&data, Vec::new());
+        let (flow, words) = engineer();
+        let mut sim = context::sim::Sim::of(flow, words);
+        sim.wrote("dependencies", "", Some("ready"), decide::Outsider::Outside);
+        sim.writes("background", "Greet the user.");
+        let start = sim.round().unwrap();
+        sim.hands_in(&start, &[("place", "The branch and worktree.", None)]);
+        let first = sim.round().unwrap();
+        let original = sim.enter_with_notice(&first, sim.begins(&first), Some((1, "Merge main only where needed.")));
+        sim.tries(&first, 1, original.fills);
+        sim.returns(
+            &first,
+            Came::hands_in(vec![engine::Handed {
+                block: "tree_entries".into(),
+                content: "principle lean-agent-input".into(),
+                matters: true,
+                value: None,
+            }]),
+            1,
+        );
+        let next = sim.round().unwrap();
+        assert_eq!(sim.line(&first), sim.line(&next));
+        assert!(!sim.begins(&next), "compaction keeps the session");
+        let path = data.join(store::FILE);
+        let mut store = store::Store::open(&path).unwrap();
+        let (_, number) = store
+            .add(
+                &store::First {
+                    title: "Greet".into(),
+                    level: None,
+                    project: Some("trial".into()),
+                    depends_on: Vec::new(),
+                    tags: Vec::new(),
+                    continues: None,
+                },
+                "engineer",
+                work::Time(1),
+                &sim.work,
+                store::Dependents::default(),
+            )
+            .unwrap();
+        let write = |store: &mut store::Store, revision, text: Option<&str>| {
+            let actor = work::Actor::Architect {
+                project: "trial".into(),
+                work: 1,
+                run: RunId(1),
+                call: HaltId(revision),
+            };
+            let notice = store::ProjectNotice {
+                revision,
+                text: text.map(str::to_string),
+            };
+            store
+                .keep_project_notice(&actor, "Coordinate work.", work::Time(revision), &notice)
+                .unwrap();
+        };
+        write(&mut store, 1, Some("Merge main only where needed."));
+        let mut resend = fork.resend.unwrap();
+        resend.run = first.run;
+        resend.round = first.number;
+        let base = kept::base(&data, number, first.run, first.number);
+        std::fs::create_dir_all(base.parent().unwrap()).unwrap();
+        keep_told(&base, 1, &kept::at(&base, 1).0, &original.text)
+            .await
+            .unwrap();
+        write(&mut store, 2, Some("Batch changes before requesting CI."));
+        for active in [true, false] {
+            if !active {
+                write(&mut store, 3, None);
+            }
+            drop(store);
+            store = store::Store::open(&path).unwrap();
+            sim.work = store.load(number).unwrap();
+            let state = store.project_notice("trial").unwrap().unwrap();
+            let current = state.text.as_deref().map(|text| (state.revision, text));
+            let resumed = sim.enter_with_notice(&next, sim.begins(&next), current);
+            assert!(!resumed.text.contains("Merge main only where needed."));
+            assert_eq!(resumed.text.contains("Batch changes before requesting CI."), active);
+            assert_eq!(
+                resumed.text.contains("All earlier project notices have expired."),
+                !active
+            );
+            let replayed = agents.inner.resent_message(number, &resend).await.unwrap();
+            assert_eq!(replayed, original.text);
+        }
+    }
+
     // A replaced section reaches the program and nothing else differs; a section the message does not hold starts no
     // program. Fails where the message goes unchanged, or a fork is started for a section there is none of.
     #[tokio::test]
@@ -10351,6 +10447,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 program: "claude".to_string(),
             }),
             named_items: Default::default(),
+            project_notice: None,
         };
         let key = (round.work, round.run, round.number);
         (agents.inner.said.lock().unwrap()).insert(key, Arc::default());

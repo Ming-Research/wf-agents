@@ -618,6 +618,8 @@ fn read_batch(
             let item = if named == "add" {
                 adds_seen += 1;
                 adds.get(adds_seen - 1).map(|item| item.0)
+            } else if matches!(named.as_str(), "publish_notice" | "withdraw_notice") {
+                None
             } else {
                 reaches(&names)
             };
@@ -795,6 +797,16 @@ mod tests {
         {"pause": "#44", "until": "Waits for #43.", "waits_for": ["#43"]},
         {"talk": "#1", "after": 3, "text": "Done."}
     ]}"##;
+
+    #[test]
+    fn a_project_notice_batch_keeps_its_values_without_item_targets() {
+        let input = r##"{"why":"Coordinate CI.","acts":[{"publish_notice":"#2407"},{"withdraw_notice":2407}]}"##;
+        let batch = read_batch(HaltId(9), input, None, Some(&made(&[])), (ACTS_SHOWN, true));
+        assert_eq!(batch.acts.len(), 2);
+        assert_eq!(batch.acts[0].names.text, "#2407");
+        assert_eq!(batch.acts[1].names.text, "2407");
+        assert!(batch.acts.iter().all(|act| act.item.is_none()));
+    }
 
     #[test]
     fn a_batch_record_shows_account_pins_merge_holds_and_the_line_of_a_session_request() {

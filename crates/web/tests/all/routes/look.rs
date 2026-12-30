@@ -270,7 +270,7 @@ async fn each_recipient_view_matches_the_architects_conversation_and_the_stored_
     carriers.conversation_tool = Some(repo_flows::beside().tools.remove("conversation").unwrap());
     let (mut service, _inbox) = Service::open(
         Box::new(store),
-        vec![trial, keeper_flow()],
+        vec![trial, keeper_flow(3)],
         carriers,
         std::sync::Arc::new(TokioClock::new(work::Time(START))),
         driver::Launch::new("test", &["claude"]),
@@ -722,10 +722,17 @@ async fn an_architect_is_shown_a_running_and_a_passed_merge_check_wherever_it_lo
 
     let store = crate::routes::with_account_in_use(Store::in_memory().unwrap(), "claude");
     let mut carriers = Scripted::new(crate::routes::trial_script()).carriers(&projects());
-    carriers.conversation_tool = Some(repo_flows::beside().tools.remove("conversation").unwrap());
+    let mut tools = repo_flows::beside().tools;
+    carriers.conversation_tool = tools.remove("conversation");
+    carriers.acting = Some(std::sync::Arc::new(service::Acting {
+        tool: tools.remove("act").unwrap(),
+        levels: levels(),
+    }));
+    carriers.views = Some(std::sync::Arc::new(looking(|_| {})));
+    carriers.slots = project_slots(3);
     let (mut service, _inbox) = Service::open(
         Box::new(store),
-        vec![checked_flow(), keeper_flow()],
+        vec![checked_flow(), keeper_flow(32)],
         carriers,
         std::sync::Arc::new(TokioClock::new(work::Time(START))),
         driver::Launch::new("test", &["claude"]),
@@ -771,7 +778,12 @@ async fn an_architect_is_shown_a_running_and_a_passed_merge_check_wherever_it_lo
                 engine::Effect::Round { run, .. } if todo.work == work => Some(run),
                 _ => None,
             })
-            .expect("a round is under way")
+            .unwrap_or_else(|| {
+                panic!(
+                    "a round of {work:?} is due: {:?}",
+                    service.driver().view(work).map(|view| view.decision)
+                )
+            })
     };
     let returns = |service: &mut Service, work, came| {
         let run = round(service, work);
@@ -811,6 +823,104 @@ async fn an_architect_is_shown_a_running_and_a_passed_merge_check_wherever_it_lo
                 item now, so this work can land first.";
 
     returns(&mut service, work, hands_in("mended", None));
+    let (waiting_item, waiter) = add(&mut service, "checked", Some(root));
+    let (reply, mut result) = tokio::sync::oneshot::channel();
+    service
+        .take(Message::Scope {
+            act: ScopeAct::Open(waiting_item),
+            by: work::Actor::Owner,
+            reply,
+        })
+        .unwrap();
+    result.try_recv().unwrap().unwrap();
+    returns(&mut service, waiter, hands_in("mended", None));
+    let call_of = |service: &mut Service, caller, tool: &str, input: serde_json::Value| {
+        returns(
+            service,
+            caller,
+            engine::Came::asks(vec![work::Ask::Tool {
+                name: tool.into(),
+                input: input.to_string(),
+            }]),
+        );
+        let kept = service.driver().work(caller).unwrap();
+        let halt = kept.work.records.halted.iter().next_back().unwrap().halt;
+        kept.work.results[&halt].read().unwrap().to_string()
+    };
+    let act = |service: &mut Service, acts: serde_json::Value| {
+        call_of(
+            service,
+            architect,
+            "act",
+            serde_json::json!({"why":"Coordinate CI.","acts":acts}),
+        )
+    };
+    let notice =
+        |service: &mut Service| call_of(service, architect, "look", serde_json::json!([{"project_notice":true}]));
+    let control = |service: &Service| {
+        let driver = service.driver();
+        let pending = driver
+            .pending()
+            .into_iter()
+            .filter(|todo| [work, waiter].contains(&todo.work))
+            .collect::<Vec<_>>();
+        let turns = driver
+            .turn_spans()
+            .into_iter()
+            .filter(|(_, number, _)| [work, waiter].contains(number))
+            .collect::<Vec<_>>();
+        (
+            [work, waiter].map(|number| driver.view(number).unwrap()),
+            pending,
+            turns,
+        )
+    };
+    let before = control(&service);
+    assert!(before.1.iter().any(|todo| todo.work == work
+        && matches!(&todo.effect,
+            engine::Effect::Round {cell, ..} if cell.as_str() == "check"
+        )));
+    assert!(before.1.iter().all(|todo| todo.work != waiter));
+    assert!(before.2.iter().any(|(_, number, spans)| {
+        *number == waiter
+            && spans
+                .last()
+                .is_some_and(|span| span.until.is_none() && matches!(span.stand, work::Stand::Wants { .. }))
+    }));
+    let original = "Batch CI requests.  ";
+    assert!(act(&mut service, serde_json::json!([{"publish_notice":original}])).contains("Every act was made."));
+    assert_eq!(control(&service), before, "publication changed the check or the wait");
+    let shown_notice = notice(&mut service);
+    let active = service.driver().project_notice("trial").unwrap();
+    assert!(shown_notice.contains("Project notice revision 1"), "{shown_notice}");
+    assert!(shown_notice.contains(&format!("{original}\n")), "{shown_notice}");
+    for refused in [
+        serde_json::json!({"publish_notice":" "}),
+        serde_json::json!({"publish_notice":"x".repeat(4097)}),
+        serde_json::json!({"publish_notice":"Other.","project":"other"}),
+        serde_json::json!({"withdraw_notice":1}),
+    ] {
+        let result = act(
+            &mut service,
+            serde_json::json!([{"publish_notice":"Must not land."},refused]),
+        );
+        assert!(result.contains("Nothing was done"), "{result}");
+        assert_eq!(service.driver().project_notice("trial").unwrap(), active);
+        assert_eq!(control(&service), before);
+    }
+    assert!(
+        act(
+            &mut service,
+            serde_json::json!([{"publish_notice":"Replace the notice."}])
+        )
+        .contains("Every act was made.")
+    );
+    assert_eq!(control(&service), before, "replacement changed the check or the wait");
+    let replaced = notice(&mut service);
+    assert!(replaced.contains("Project notice revision 2") && replaced.contains("Replace the notice."));
+    assert!(act(&mut service, serde_json::json!([{"withdraw_notice":2}])).contains("Every act was made."));
+    assert!(notice(&mut service).contains("There is no active project notice."));
+    assert_eq!(control(&service), before, "withdrawal changed the check or the wait");
     let running = format!("Merge check running.{then}");
     for view in shown(&mut service) {
         assert_eq!(view.matches(&running).count(), 1, "{view}");
@@ -818,6 +928,43 @@ async fn an_architect_is_shown_a_running_and_a_passed_merge_check_wherever_it_lo
     let views = serde_json::json!([{"item": item.0}, {"item": item.0, "part": "recipients"}]);
     let other = look(service.driver(), &looking(|_| {}), START, "other", &views.to_string());
     assert!(!other.contains("Merge check"), "{other}");
+
+    // An active project notice still allows a targeted request and reply on the waiting work.
+    assert!(
+        act(
+            &mut service,
+            serde_json::json!([{"publish_notice":"Keep the current check going."}])
+        )
+        .contains("Every act was made.")
+    );
+    let request = "Tell me whether the proof is ready.";
+    assert!(
+        act(
+            &mut service,
+            serde_json::json!([{"talk":waiting_item.to_string(),"to":"engineer","after":0,"text":request}])
+        )
+        .contains("Every act was made.")
+    );
+    let kept = service.driver().work(waiter).unwrap();
+    let mut sim = context::sim::Sim::of(kept.flow.clone(), repo_flows::beside());
+    sim.work = kept.work.clone();
+    let receiving = sim.round().expect("the targeted request runs the engineer");
+    assert_eq!(receiving.cell.as_str(), "mend");
+    let input = sim.enter(&receiving, true);
+    assert!(input.text.contains(request), "{}", input.text);
+    let reply = "The proof is ready.";
+    let sent = call_of(
+        &mut service,
+        waiter,
+        "conversation",
+        serde_json::json!({"to":"architect","text":reply}),
+    );
+    assert!(sent.contains("architect"), "{sent}");
+    let kept = service.driver().work(waiter).unwrap();
+    let delivered = work::talk::message(kept.work, 2).unwrap();
+    assert_eq!(delivered.to, work::talk::Who::Architect);
+    assert_eq!(delivered.text, reply);
+    assert_eq!(service.driver().project_notice("trial").unwrap().unwrap().revision, 4);
 
     let run = round(&service, work);
     let check = work::LotCheck {
@@ -848,10 +995,11 @@ async fn an_architect_is_shown_a_running_and_a_passed_merge_check_wherever_it_lo
     }
 }
 
-fn keeper_flow() -> flow::Compiled {
+fn keeper_flow(calls: u32) -> flow::Compiled {
     let source = flow::Source {
-        flow: "name = 'keeper'\nroot = true\norder = ['keep']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3"
-            .into(),
+        flow: format!(
+            "name = 'keeper'\nroot = true\norder = ['keep']\n[limits]\nruns = 2\nreturns = 2\ncalls = {calls}\nleaves = 3"
+        ),
         files: test_support::texts(&[
             ("lines/keeper.toml", ""),
             ("blocks/start.toml", "from = 'start'\nwrites = { text = 'Started.' }"),
@@ -868,7 +1016,7 @@ fn keeper_flow() -> flow::Compiled {
 fn a_numbered_continuation_guides_an_attributed_insert_and_can_still_read_the_old_version() {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::routes::with_account_in_use(Store::open(dir.path().join("store.sqlite")).unwrap(), "claude");
-    let mut driver = driver_over_with(store, [keeper_flow()]);
+    let mut driver = driver_over_with(store, [keeper_flow(3)]);
     let (root, architect, _, _) = driver
         .add(
             work::Time(START),
@@ -2279,4 +2427,66 @@ fn the_view_of_an_item_says_a_wait_still_to_come_as_a_time_to_come() {
         .find(|line| line.contains("the engine's wait until"))
         .unwrap_or_else(|| panic!("no wait is said: {result}"));
     assert!(line.contains("(in "), "{line}");
+}
+
+#[test]
+fn an_architects_notice_view_reads_its_own_revision_and_withdrawal() {
+    use store::Storage;
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let other = home(&mut driver, "other");
+    let (_, work) = add(&mut driver, ("Work of the project", "trial", "Check it."), &[root], &[]);
+    let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let by = work::Actor::Architect {
+        project: "trial".into(),
+        work: root.0,
+        run: decide::RunId(1),
+        call: decide::HaltId(1),
+    };
+    let text = "Batch changes before requesting CI.  ";
+    let active = store::ProjectNotice {
+        revision: 1,
+        text: Some(text.into()),
+    };
+    store
+        .keep_project_notice(&by, "Conserve CI.", work::Time(START), &active)
+        .unwrap();
+
+    let views = looking(|_| {});
+    let read = |work, project| {
+        views.look(
+            &driver,
+            work::Time(START),
+            (work, Some(project)),
+            r#"[{"project_notice":true}]"#,
+            None,
+        )
+    };
+    let shown = read(WorkNumber(root.0), "trial");
+    assert!(shown.contains("Project notice revision 1"), "{shown}");
+    assert!(shown.contains(&format!("{text}\n")), "{shown}");
+    let foreign = read(WorkNumber(other.0), "other");
+    assert!(foreign.contains("There is no active project notice."), "{foreign}");
+    let denied = read(work, "trial");
+    assert!(denied.contains("Only the project's architect"), "{denied}");
+    let selector = views.look(
+        &driver,
+        work::Time(START),
+        (WorkNumber(other.0), Some("other")),
+        r#"[{"project_notice":true,"project":"trial"}]"#,
+        None,
+    );
+    assert!(selector.contains("`project_notice` takes no `project`"), "{selector}");
+    assert!(!selector.contains(text), "{selector}");
+
+    let withdrawn = store::ProjectNotice {
+        revision: 2,
+        text: None,
+    };
+    store
+        .keep_project_notice(&by, "Capacity recovered.", work::Time(START), &withdrawn)
+        .unwrap();
+    let shown = read(WorkNumber(root.0), "trial");
+    assert!(shown.contains("There is no active project notice."), "{shown}");
+    assert!(!shown.contains(text), "{shown}");
 }

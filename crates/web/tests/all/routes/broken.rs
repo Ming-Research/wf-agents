@@ -487,6 +487,20 @@ impl Storage for Unreadable {
         self.store.batch_outcomes(work, calls)
     }
 
+    fn project_notice(&self, project: &str) -> Result<Option<store::ProjectNotice>, store::Fault> {
+        self.store.project_notice(project)
+    }
+
+    fn keep_project_notice(
+        &mut self,
+        by: &work::Actor,
+        why: &str,
+        at: work::Time,
+        notice: &store::ProjectNotice,
+    ) -> Result<(), store::Fault> {
+        self.store.keep_project_notice(by, why, at, notice)
+    }
+
     fn keep_overseer_request(&mut self, by: &work::Actor, words: &str, at: work::Time) -> Result<(), Fault> {
         self.store.keep_overseer_request(by, words, at)
     }

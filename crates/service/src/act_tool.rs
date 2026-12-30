@@ -38,7 +38,7 @@ pub fn observation_number(text: &str) -> Option<u64> {
 }
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 21] = [
+pub const ACTS: [(&str, &[&str]); 23] = [
     ("add", &["as", "level", "flow", "under", "write", "tags", "continues"]),
     (
         "change",
@@ -76,6 +76,8 @@ pub const ACTS: [(&str, &[&str]); 21] = [
     ("talk", &["to", "after", "text", "wait", "fyi"]),
     ("ask_item", &["choice"]),
     ("withdraw_question", &["message", "reason"]),
+    ("publish_notice", &[]),
+    ("withdraw_notice", &[]),
     ("tell", &["text"]),
     ("observe", &["text", "tags", "engine"]),
     ("observations", &["take_into", "delete"]),
@@ -265,8 +267,10 @@ impl Reader<'_> {
         let named: Vec<&'static str> = (ACTS.iter())
             .filter(|(name, _)| self.act.contains_key(*name))
             .filter(|(name, _)| {
-                !matches!(*name, "new_session" | "ask_item" | "withdraw_question")
-                    || self.acting.tool.act_property(name)
+                !matches!(
+                    *name,
+                    "new_session" | "ask_item" | "withdraw_question" | "publish_notice" | "withdraw_notice"
+                ) || self.acting.tool.act_property(name)
             })
             .map(|(name, _)| *name)
             .collect();
@@ -629,6 +633,25 @@ impl Reader<'_> {
                 let reason = self.required_words(name, "reason", faults);
                 if let (Some(item), Some(message), Some(reason)) = (item, message, reason) {
                     acts.push(BatchAct::WithdrawItemQuestion { item, message, reason });
+                }
+            }
+            "publish_notice" => {
+                if let Some(text) = self.required_words(name, name, faults) {
+                    let most = self.acting.tool.tell_bytes.expect("act bounds its texts");
+                    if text.len() > most {
+                        faults.push(self.said("long_notice", &[("most", &most.to_string())]));
+                    } else {
+                        acts.push(BatchAct::PublishNotice(text));
+                    }
+                }
+            }
+            "withdraw_notice" => {
+                if let Some(revision) = self.number(name, name, true, faults) {
+                    if revision == 0 {
+                        faults.push(self.said("notice_revision", &[]));
+                    } else {
+                        acts.push(BatchAct::WithdrawNotice(revision));
+                    }
                 }
             }
             "tell" => {
@@ -1097,6 +1120,7 @@ impl Words<'_> {
             OutOfReach::AwaitsAnswersOff => self.said("awaits_answers_off", &[]),
             OutOfReach::AwaitsReserved => self.said("awaits_reserved", &[]),
             OutOfReach::AwaitsEnded(item) => at_item("awaits_ended", item),
+            OutOfReach::NoticeNotCurrent => self.said("notice_not_current", &[]),
             OutOfReach::OwnProject => self.said("own_project", &[]),
             OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),
             OutOfReach::PullOfWork { pull, item } => {

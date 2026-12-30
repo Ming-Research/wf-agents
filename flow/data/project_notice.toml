@@ -1,0 +1,6 @@
+from = "project_notice"
+what = "The project's current temporary notice, read at the next ordinary agent round."
+
+[writes]
+active = "Project notice {revision}. This notice replaces all earlier project notices."
+inactive = "There is no active project notice. All earlier project notices have expired."

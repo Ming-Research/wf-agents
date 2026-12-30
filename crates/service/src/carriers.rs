@@ -1782,6 +1782,8 @@ pub struct Round {
     /// loop handed the round out. Empty for a stop, a telling or a cell given no
     /// such datum. The carrier adds these details with `context::with_items`.
     pub named_items: BTreeMap<(BlockId, Seq), String>,
+    /// The active notice chosen when the normal agent round is offered.
+    pub project_notice: Option<(u64, String)>,
 }
 
 /// Whether a work's next measurement slice can be dispatched from the machine queue.

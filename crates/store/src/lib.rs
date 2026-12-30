@@ -241,6 +241,13 @@ pub struct MeasurementTurns {
     pub unfinished: Vec<TurnTaken>,
 }
 
+/// The latest project notice event. A revision with no text withdraws the notice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectNotice {
+    pub revision: u64,
+    pub text: Option<String>,
+}
+
 /// What came of a batch of the tool `act` the engine answered, kept under the call that asked for it (the tables
 /// `act_batches` and `act_adds`): whether it was made, and the number each add of it gave its item, in the order of the
 /// adds, none of a batch refused.
@@ -1189,6 +1196,9 @@ pub trait Storage {
     /// next message between the overseer and its architect (module `overseer_messages`), in one transaction, which
     /// joins a scope that is open: kept with the batch of `act` that makes it, so that a batch keeps it or not as it
     /// keeps the rest. A request of anyone but a project's architect is refused.
+    fn project_notice(&self, project: &str) -> Result<Option<ProjectNotice>, Fault>;
+    fn keep_project_notice(&mut self, by: &Actor, why: &str, at: Time, notice: &ProjectNotice) -> Result<(), Fault>;
+
     fn keep_overseer_request(&mut self, by: &Actor, words: &str, at: Time) -> Result<(), Fault>;
 
     /// Keeps the overseer's words to the architect of the project, said by whom `said` names with the project, at `at`,
@@ -2341,6 +2351,45 @@ impl Storage for Store {
             outcomes.insert(*call, BatchOutcome { made: made == 1, adds });
         }
         Ok(outcomes)
+    }
+
+    fn project_notice(&self, project: &str) -> Result<Option<ProjectNotice>, Fault> {
+        let notice = cached(
+            &self.db,
+            "SELECT revision, text FROM project_notices WHERE project = ?1 ORDER BY revision DESC LIMIT 1",
+        )?
+        .query_row([project], |row| {
+            Ok(ProjectNotice {
+                revision: row.get(0)?,
+                text: row.get(1)?,
+            })
+        })
+        .optional()?;
+        Ok(notice)
+    }
+
+    fn keep_project_notice(&mut self, by: &Actor, why: &str, at: Time, notice: &ProjectNotice) -> Result<(), Fault> {
+        let Actor::Architect { project, .. } = by else {
+            return Err(Fault::Value {
+                table: "project_notices",
+                message: "only a project's architect can change its notice".to_string(),
+            });
+        };
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO project_notices (project, revision, text, at, actor, why) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    project,
+                    notice.revision,
+                    notice.text,
+                    at.0,
+                    tables::json("project_notices", by)?,
+                    why
+                ],
+            )?;
+            Ok(())
+        })
     }
 
     fn keep_overseer_request(&mut self, by: &Actor, words: &str, at: Time) -> Result<(), Fault> {

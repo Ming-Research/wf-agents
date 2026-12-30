@@ -548,6 +548,7 @@ fn starting(item: Item) -> Round {
         known_tests: Default::default(),
         account: None,
         named_items: Default::default(),
+        project_notice: None,
     }
 }
 
@@ -620,6 +621,7 @@ fn checking(item: Item, mut kept: Work) -> Round {
         known_tests: Default::default(),
         account: None,
         named_items: Default::default(),
+        project_notice: None,
     }
 }
 
@@ -1393,6 +1395,7 @@ fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
         known_tests: Default::default(),
         account: None,
         named_items: Default::default(),
+        project_notice: None,
     }
 }
 
@@ -2216,6 +2219,7 @@ pub(crate) fn listed_round(act: &str, mut kept: Work, head: &str) -> Round {
         known_tests: Default::default(),
         account: None,
         named_items: Default::default(),
+        project_notice: None,
     }
 }
 

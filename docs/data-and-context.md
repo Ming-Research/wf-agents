@@ -159,6 +159,16 @@ The session wrote the doubt, so nothing is filled. Had the session been
 reopened after the doubt was written, the writer would run next all the same, and the doubt would be filled, since the
 new session lacks it.
 
+### Project notices
+
+An ordinary engineer or study agent round reads the active project notice when the engine offers the round. A notice
+change starts no run, sends nothing to a running round, and changes no wait or merge turn. Engine acts, architect
+rounds and dedicated message-only rounds receive no notice. A session is sent a new active revision with a statement
+that it replaces all earlier project notices. When a session last held an active notice and the project's current
+state is inactive, it is told that all earlier notices have expired. The fill records the revision or withdrawal
+state, and the engine counts it only when that attempt reached the session. A new live attempt uses the current
+state and a historical resend uses the saved message.
+
 ## The kinds of what a cell is given
 
 17. Each datum a cell watches or reads is given in one of seven kinds, which says what the context must hold of it when
