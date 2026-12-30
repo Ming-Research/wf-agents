@@ -63,11 +63,11 @@ the wait for checks, about 6 hours of the 20.
 
    | Cell | Who | What it does |
    |---|---|---|
-   | B1 Gather | engine | Takes `mq` as it stands, with every work in it, as the batch. It names each work whose merge conflicts and leaves it to B3. A work that comes later waits for the next batch. |
+   | B1 Gather | engine | Freezes `mq` as the batch's own branch, with every work in it, and begins a new `mq` from main for the works that come later. It names each work whose merge conflicts and leaves it to B3. |
    | B2 Check | engine | Runs every check a merge needs on the branch: on the machine what it can run, the rest hosted. It reports all failures at once. |
    | B3 Mend | agent | Resolves the conflicts and mends the failures. It may leave a work out, with the reason. |
    | B4 Review | agent | Reads only what B3 wrote: whether a statement, a definition, a test or a rule was weakened, and whether each work still does what its item asks. |
-   | B5 Land | engine | Moves main to the commit B2 passed and no other, through one pull request, and ends the works in it as merged. It makes `mq` anew from main and the works that came meanwhile. |
+   | B5 Land | engine | Moves main to the commit B2 passed and no other, through one pull request, and ends the works in it as merged. It then makes `mq` anew from the new main and merges the waiting works into it again; one that conflicts now is treated as on entering. |
 
    B3 runs only where B1 or B2 found something, and B4 only where B3 wrote something. After B3 the walk goes back to
    B2, and it lands once B2 and B4 passed on the same commit.
@@ -78,7 +78,10 @@ the wait for checks, about 6 hours of the 20.
    without them. The reason is written to the work, whose engineer goes on from it, and told to the architect, who
    decides whether the item changes.
 7. **Main is not checked again** at the merge: its files are those B2 passed.
-8. **After a stop of the engine** the batch goes on from its records: the branch, the works in it and the checks that
+8. **`mq` never goes on from an earlier batch.** Nothing is tested on it before it is frozen, so making it anew costs a
+   few merges, and a work left out leaves no trace in it. One batch is mended at a time; works that come meanwhile make
+   the next one larger.
+9. **After a stop of the engine** the batch goes on from its records: the branch, the works in it and the checks that
    passed.
 
 ## Part 3. Rust projects
