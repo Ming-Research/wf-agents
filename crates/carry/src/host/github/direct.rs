@@ -173,12 +173,13 @@ impl<A: Api> GitHub<A> {
     pub(super) async fn direct(
         &self,
         machine: &Direct,
-        command: &str,
         fast: &CiFast,
+        can_host: bool,
         request: Request<'_>,
         named: &Named,
         stop: &Stop,
     ) -> Result<Answer, Failed> {
+        let command = fast.direct.as_deref().expect("a direct command was selected");
         let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
         let budget = self
             .budget(request.given, request.asking)?
@@ -189,9 +190,12 @@ impl<A: Api> GitHub<A> {
         let _writer = self.config.machines.writer(request.work).await;
         let dir = self.direct_dir(request.work);
         let mut record = Record::read(&dir)?;
-        let attempt = record.attempt(request.asking, request.commit).number;
         let hosted = |mut record: Record, say: bool| -> Result<Answer, Failed> {
-            record.attempt(request.asking, request.commit).hosted = Some(fast.workflow.clone());
+            // A hold for a missing runner dispatches nothing. The next try may use the builder.
+            if !can_host {
+                return Ok(Answer::Hosted(None));
+            }
+            record.call(request.asking, request.commit).hosted = Some(fast.workflow.clone());
             record.save(&dir)?;
             Ok(Answer::Hosted(say.then(|| {
                 "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
@@ -210,6 +214,7 @@ impl<A: Api> GitHub<A> {
         let mut input = self.work_input(request.work);
         let repository = input["repository"].as_str().expect("repository path");
         let destination = format!("{}:{repository}", machine.ssh);
+        record.call(request.asking, commit);
         record.targets.insert(
             destination.clone(),
             Target {
@@ -229,7 +234,6 @@ impl<A: Api> GitHub<A> {
         }
         input["commit"] = json!(commit);
         input["call"] = json!(call);
-        input["attempt"] = json!(attempt);
         input["base"] = json!(base.commit);
         input["tests"] = json!(named.tests.iter().map(|s| s.trim()).collect::<Vec<_>>());
         input["checks"] = json!(named.checks);
@@ -276,11 +280,10 @@ impl<A: Api> GitHub<A> {
         let _writer = self.config.machines.writer(work).await;
         let dir = self.direct_dir(work);
         let mut record = Record::read(&dir)?;
+        record.ending(&dir)?;
         if record.targets.is_empty() {
             return Ok(());
         }
-        let attempt = record.ending();
-        record.save(&dir)?;
         let answers = dir.join("answers");
         if let Err(why) = std::fs::remove_dir_all(&answers)
             && why.kind() != std::io::ErrorKind::NotFound
@@ -298,7 +301,6 @@ impl<A: Api> GitHub<A> {
                 "repository": target.repository,
                 "installation": self.config.installation.to_string(),
                 "work": work.0,
-                "attempt": attempt,
             });
             let reply = self
                 .ssh
@@ -317,7 +319,7 @@ impl<A: Api> GitHub<A> {
                 record.targets.remove(&key);
             }
         }
-        record.save(&dir)?;
+        record.ending(&dir)?;
         if record.targets.is_empty() {
             Ok(())
         } else {
