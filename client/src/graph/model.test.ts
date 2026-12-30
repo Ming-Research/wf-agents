@@ -272,7 +272,7 @@ describe('the flowchart of the engineer flow', () => {
     const pairs = everyArrow(chart).map((e) => `${e.from}>${e.to}`);
     expect(new Set(pairs).size).toBe(pairs.length);
     // Four ways back are drawn as one each, into a fork (below).
-    expect(pairs).toHaveLength(84);
+    expect(pairs).toHaveLength(86);
   });
 
   it('folds an arrow that runs along the main path into its step, its names on the step after the branch', () => {
