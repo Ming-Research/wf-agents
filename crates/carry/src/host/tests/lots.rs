@@ -441,6 +441,58 @@ async fn a_host_failure_fails_the_round_only_where_the_search_needs_that_step() 
     assert_eq!(failed.why, "GitHub did not answer");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_required_search_read_404_ends_sibling_waits_without_canceling_their_runs() {
+    let retry = || {
+        Failed::refused("HTTP 404: Not Found (GET repos/o/r/actions/runs/12/jobs)")
+            .with_http(404, "GET")
+            .retry_known_read(true)
+    };
+    let host = judging([passing(), passing(), passing()])
+        .noting_runs()
+        .judges_commit("c1", Err(retry()))
+        .taking("c1", 20)
+        .taking("c2", NEVER)
+        .taking("c3", NEVER);
+    let place = Place {
+        branch: "w/4".to_string(),
+        dir: std::path::PathBuf::from("/nowhere"),
+    };
+    let branch = last(&place);
+    let entries = entries();
+    let repository = Mutex::new(());
+    let mut stop = Stop::never();
+    let checked = lot_verdict(
+        &host,
+        &branch,
+        &entries,
+        "m",
+        (Asking::Round(RunId(9), 1), &repository),
+        &mut stop,
+    );
+    let failed = tokio::time::timeout(std::time::Duration::from_millis(100), checked)
+        .await
+        .expect("the required read cannot wait for other verdicts")
+        .expect_err("the check must be retried");
+    assert_eq!(failed, retry());
+    let mut stopped = host.stopped();
+    stopped.sort();
+    assert_eq!(stopped, ["c2", "c3"]);
+    assert_eq!(host.told_cancels(), [false, false]);
+    assert_eq!(stop.ran().len(), 4, "the round retains every run");
+
+    let host = judging([passing(), passing(), failing("the third fails")])
+        .judges_commit("c1", Err(retry()))
+        .taking("c1", 10)
+        .taking("c3", 20);
+    let found = found_on(&host).await.unwrap().unwrap();
+    assert_eq!(found.red.map(|(at, _)| at), Some(2));
+    assert!(
+        host.stopped().is_empty(),
+        "a later passing commit ruled out the faulty read"
+    );
+}
+
 /// What the lot of four comes to, given what each commit before the last comes to (`p` passes, `f` fails, `h` is held,
 /// `e` is a failure of the host) and after how many milliseconds: worked out from what is asked of the search, not from
 /// its code. After each moment at which answers arrive, the commits after the last known to pass are read in order: the

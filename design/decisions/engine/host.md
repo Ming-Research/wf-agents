@@ -118,6 +118,11 @@ A retry reads earlier runs by work, check run, workflow, commit, retry kind, sel
 A fault of GitHub's on any look at a run the check judges by ends that workflow's wait and so the round, which the engine tries again after a wait.
 - rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
 
+### decision github-request-errors-name-the-safe-route
+Errors of explicit GitHub API requests, including installation token requests, give the method, safe route, available HTTP status and recognized reasons, and say when the cause is unknown.
+- replaced: Putting GitHub's response text and command errors into the failure was on main; the architect changed it for the owner, because the text can echo credentials and signed addresses and a 404 did not identify its request.
+- rejected: an agent proposed retaining error text after removing known sensitive values; the architect rejected it for the owner, because unfamiliar credential formats or private echoes could still enter the records.
+
 ### decision a-job-list-short-of-its-total-fails-in-passing
 A run's job list short of its total, its page after the last empty, fails in passing and is read again; artifact and check-run lists short of their totals are refused at once.
 - rejected: an agent proposed a set of rules of its own for a job list short of its total; the architect rejected it for the owner, because a short job list is one transient fault like the others, which the existing eight tries (about 20 minutes) already serve.

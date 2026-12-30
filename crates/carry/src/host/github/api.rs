@@ -166,8 +166,8 @@ impl From<u64> for RunAt {
 pub enum CancelReply {
     Accepted,
     Conflict,
-    Refused(String),
-    Limited { why: String, retry: decide::Retry },
+    Refused(Failed),
+    Limited { failed: Failed, retry: decide::Retry },
     TimedOut(Failed),
 }
 
@@ -176,9 +176,7 @@ impl CancelReply {
     pub(super) fn require(self) -> Result<(), Failed> {
         match self {
             Self::Accepted | Self::Conflict => Ok(()),
-            Self::Refused(why) => Err(Failed::refused(why)),
-            Self::Limited { why, retry } => Err(Failed::held(why, decide::Obstacle::Limit, Some(retry))),
-            Self::TimedOut(failed) => Err(failed),
+            Self::Refused(failed) | Self::Limited { failed, .. } | Self::TimedOut(failed) => Err(failed),
         }
     }
 }

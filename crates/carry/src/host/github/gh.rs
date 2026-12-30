@@ -22,7 +22,7 @@ use super::api::{
     Taken, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
-use crate::host::Failed;
+use crate::host::{Failed, HttpRequest};
 use crate::process::Unrun;
 use crate::programs::Purpose;
 use decide::{Obstacle, Retry};
@@ -74,6 +74,24 @@ pub(super) struct Answer {
     limited: bool,
     retry: Option<Retry>,
     tag: Option<String>,
+}
+
+impl Answer {
+    pub(super) fn json(&self, method: &str, path: &str) -> Result<Value, Failed> {
+        read_json(&self.body, |error| format!("GitHub's answer is not JSON: {error}"))
+            .map_err(|failed| invalid_response(self.status, method, path, failed))
+    }
+}
+
+pub(super) fn invalid_response(status: u16, method: &str, path: &str, failed: impl Into<Failed>) -> Failed {
+    failed
+        .into()
+        .said(|why| format!("HTTP {status} ({method} {}): {why}", safe_route(path)))
+        .with_http(status, method)
+}
+
+fn missing_field(path: &str, field: &str) -> Failed {
+    invalid_response(200, "GET", path, format!("GitHub's answer has no `{field}`"))
 }
 
 /// How long a limit is waited out when GitHub says nothing of when it may be asked again, in seconds: at least a
@@ -141,6 +159,7 @@ impl Gh {
     /// Asks GitHub as [`Gh::ask`] does, `gh` given these flags beside.
     async fn ask_with(&self, method: &str, path: &str, body: Option<Value>, flags: &[&str]) -> Result<Answer, Failed> {
         let token = self.credential.token().await?;
+        let request = format!("GitHub {method} {}", safe_route(path));
         let gh = self.command.get();
         let mut args = vec![
             "api",
@@ -170,30 +189,36 @@ impl Gh {
         let output = crate::process::output_given(command, &input, self.limit)
             .await
             .map_err(|unrun| match unrun {
-                Unrun::Timeout(_) => timed_out(&format!("{gh} api {method} {path}"), self.limit),
-                Unrun::Cannot(why) => why,
+                Unrun::Timeout(_) => timed_out(&request, self.limit),
+                Unrun::Cannot(_) => format!("{request} could not start the GitHub CLI"),
             })?;
         let out = String::from_utf8_lossy(&output.stdout);
         match included(&out) {
             Some(answer) => Ok(answer),
-            None => Err(Failed::from(format!(
-                "{} api {method} {path} gave no answer ({}): {}",
-                gh,
+            None => Err(no_answer(
+                &request,
                 output.status,
-                String::from_utf8_lossy(&output.stderr).trim_end()
-            ))),
+                &String::from_utf8_lossy(&output.stderr),
+            )),
         }
     }
 
     /// Runs `gh` with these arguments, given up after `limit`; gives what it printed, or what it said where it failed,
     /// or why the credential gave no token, in which case `gh` is not run.
     async fn output(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
-        let bytes = self.output_bytes(args, limit).await?;
+        let request = format!("GitHub CLI {} {}", args[0], args[1]);
+        let bytes = self.output_bytes(args, "", &request, limit).await?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// As [`Gh::output`], what it printed given as the bytes it is, as the zip of an artifact is.
-    async fn output_bytes(&self, args: &[&str], limit: Duration) -> Result<Vec<u8>, Failed> {
+    async fn output_bytes(
+        &self,
+        args: &[&str],
+        method: &str,
+        request: &str,
+        limit: Duration,
+    ) -> Result<Vec<u8>, Failed> {
         let token = self.credential.token().await?;
         let gh = self.command.get();
         let mut command = crate::programs::command(Purpose::GitHub(&gh));
@@ -205,18 +230,18 @@ impl Gh {
         let output = crate::process::output(command, limit)
             .await
             .map_err(|unrun| match unrun {
-                Unrun::Timeout(_) => timed_out(&format!("{gh} {}", args[..2].join(" ")), limit),
-                Unrun::Cannot(why) => why,
+                Unrun::Timeout(_) => told_by_its_words(timed_out(request, limit)),
+                Unrun::Cannot(_) => Failed::from(format!("{request} could not start the GitHub CLI")),
             })?;
         if output.status.success() {
             return Ok(output.stdout);
         }
-        Err(Failed::from(format!(
-            "{} {} failed: {}",
-            gh,
-            args[..2].join(" "),
-            String::from_utf8_lossy(&output.stderr).trim_end()
-        )))
+        Err(command_failure(
+            method,
+            request,
+            output.status,
+            &String::from_utf8_lossy(&output.stderr),
+        ))
     }
 
     /// Whether the repository's owner is an organisation, which has runners of its own to list: asked of GitHub the
@@ -244,7 +269,7 @@ impl Gh {
                 .map_err(|failed| failed.why)?;
             let listed = listed["runners"]
                 .as_array()
-                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `runners`"))?;
+                .ok_or_else(|| missing_field(path, "runners").why)?;
             runners.extend(listed.iter().map(runner));
             if listed.len() < 100 {
                 break;
@@ -259,7 +284,7 @@ impl Gh {
         if ok.contains(&answer.status) {
             Ok(answer.body)
         } else {
-            Err(refused(&answer))
+            Err(refused(&answer, method, path))
         }
     }
 
@@ -271,10 +296,12 @@ impl Gh {
         body: Option<Value>,
         ok: &[u16],
     ) -> Result<Value, Failed> {
-        let body = self.want(method, path, body, ok).await?;
-        read_json(&body, |e| {
-            format!("GitHub's answer to {method} {path} is not JSON: {e}")
-        })
+        let answer = self.ask(method, path, body).await?;
+        if ok.contains(&answer.status) {
+            answer.json(method, path)
+        } else {
+            Err(refused(&answer, method, path))
+        }
     }
 
     /// What a list GitHub answers holds under `key`, the pages after the first read as well: GitHub gives a page of at
@@ -291,27 +318,27 @@ impl Gh {
         per_page: usize,
         short: Short,
     ) -> Result<Vec<Value>, Failed> {
-        let missing = |what: &str| format!("GitHub's answer to GET {path} has no `{what}`");
-        let mut all = first[key].as_array().ok_or_else(|| missing(key))?.clone();
-        let total = first["total_count"].as_u64().ok_or_else(|| missing("total_count"))?;
+        let mut all = first[key].as_array().ok_or_else(|| missing_field(path, key))?.clone();
+        let total = first["total_count"]
+            .as_u64()
+            .ok_or_else(|| missing_field(path, "total_count"))?;
         let mut page = 1;
         while (all.len() as u64) < total {
             page += 1;
             let paged = format!("{path}&page={page}");
             let more = self.json("GET", &paged, None, &[200]).await?;
-            let more = more[key]
-                .as_array()
-                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `{key}`"))?;
+            let more = more[key].as_array().ok_or_else(|| missing_field(&paged, key))?;
             if more.is_empty() || more.len() > per_page {
                 let why = format!(
-                    "GitHub's answer to GET {paged} holds {} {key}, where {} of {total} are read and a page holds {per_page}",
+                    "GitHub's answer holds {} {key} on page {page}, where {} of {total} are read and a page holds {per_page}",
                     more.len(),
-                    all.len()
+                    all.len(),
                 );
-                return Err(match more.is_empty() {
+                let failed = match more.is_empty() {
                     true => short.failed(why),
                     false => Failed::from(why),
-                });
+                };
+                return Err(invalid_response(200, "GET", &paged, failed));
             }
             all.extend(more.iter().cloned());
         }
@@ -330,8 +357,13 @@ impl Gh {
             let listed = self.json("GET", &path, None, &[200]).await?;
             let listed = listed
                 .as_array()
-                .ok_or("GitHub's list of pull requests is not a list")?;
-            open.extend(listed.iter().map(pull).collect::<Result<Vec<_>, String>>()?);
+                .ok_or_else(|| invalid_response(200, "GET", &path, "GitHub's list of pull requests is not a list"))?;
+            let pulls = listed
+                .iter()
+                .map(pull)
+                .collect::<Result<Vec<_>, String>>()
+                .map_err(|failed| invalid_response(200, "GET", &path, failed))?;
+            open.extend(pulls);
             if open.len() > OPEN_PULLS {
                 return Err(format!("the repository holds more than {OPEN_PULLS} open pull requests").into());
             }
@@ -353,13 +385,13 @@ impl Api for Gh {
         let answer = self.ask("GET", &path, None).await?;
         match answer.status {
             200 => {
-                let value = read_json(&answer.body, |e| {
-                    format!("GitHub's answer to GET {path} is not JSON: {e}")
-                })?;
-                Ok(Some(pull(&value)?))
+                let value = answer.json("GET", &path)?;
+                pull(&value)
+                    .map(Some)
+                    .map_err(|failed| invalid_response(200, "GET", &path, failed))
             }
             404 => Ok(None),
-            _ => Err(refused(&answer)),
+            _ => Err(refused(&answer, "GET", &path)),
         }
     }
 
@@ -373,8 +405,12 @@ impl Api for Gh {
         let listed = self.json("GET", &path, None, &[200]).await?;
         let pulls = listed
             .as_array()
-            .ok_or("GitHub's list of pull requests is not a list")?;
-        Ok(pulls.iter().map(pull).collect::<Result<_, String>>()?)
+            .ok_or_else(|| invalid_response(200, "GET", &path, "GitHub's list of pull requests is not a list"))?;
+        pulls
+            .iter()
+            .map(pull)
+            .collect::<Result<_, String>>()
+            .map_err(|failed| invalid_response(200, "GET", &path, failed))
     }
 
     async fn open_pulls(&self) -> Result<Vec<Pull>, Failed> {
@@ -399,7 +435,8 @@ impl Api for Gh {
 
     async fn open(&self, branch: &str, base: &str, title: &str, body: &str) -> Result<Pull, Failed> {
         let (method, path, asked) = opening(&self.repository, branch, base, title, body);
-        Ok(pull(&self.json(method, &path, Some(asked), &[201]).await?)?)
+        pull(&self.json(method, &path, Some(asked), &[201]).await?)
+            .map_err(|failed| invalid_response(201, method, &path, failed))
     }
 
     async fn runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Listed, Failed> {
@@ -414,17 +451,14 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed = read_json(&answer.body, |e| {
-                    format!("GitHub's answer to GET {path} is not JSON: {e}")
-                })?;
+                let listed = answer.json("GET", &path)?;
                 // The latest page alone is read, and each look asks for it anew: the list of every run is long, and
                 // GitHub gives no more than the latest thousand of it, whatever its total. Whether the page is the
                 // whole list, GitHub's total says.
                 let runs = listed["workflow_runs"]
                     .as_array()
-                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
-                let total = (listed["total_count"].as_u64())
-                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `total_count`"))?;
+                    .ok_or_else(|| missing_field(&path, "workflow_runs"))?;
+                let total = (listed["total_count"].as_u64()).ok_or_else(|| missing_field(&path, "total_count"))?;
                 Ok(Listed::Runs {
                     runs: read_all(&path, "workflow_runs", runs, run)?,
                     all: total <= runs.len() as u64,
@@ -432,10 +466,13 @@ impl Api for Gh {
                 })
             }
             304 if tag.is_some() => Ok(Listed::Unchanged),
-            304 => {
-                Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
-            }
-            _ => Err(refused(&answer)),
+            304 => Err(invalid_response(
+                304,
+                "GET",
+                &path,
+                "GitHub answered unchanged though it was sent no entity tag",
+            )),
+            _ => Err(refused(&answer, "GET", &path)),
         }
     }
 
@@ -455,15 +492,16 @@ impl Api for Gh {
             let listed = self.json("GET", &paged, None, &[200]).await?;
             let entries = listed["workflow_runs"]
                 .as_array()
-                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `workflow_runs`"))?;
+                .ok_or_else(|| missing_field(&paged, "workflow_runs"))?;
             let total = listed["total_count"]
                 .as_u64()
-                .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `total_count`"))?;
+                .ok_or_else(|| missing_field(&paged, "total_count"))?;
             reported = reported.max(total);
             if entries.len() > PAGE {
                 return Err(format!(
                     "GitHub's answer to GET {paged} holds {} `workflow_runs`, where a page holds {PAGE}",
-                    entries.len()
+                    entries.len(),
+                    paged = safe_route(&paged)
                 )
                 .into());
             }
@@ -501,10 +539,10 @@ impl Api for Gh {
             let listed = self.json("GET", &path, None, &[200]).await?;
             let entries = listed["workflow_runs"]
                 .as_array()
-                .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
+                .ok_or_else(|| missing_field(&path, "workflow_runs"))?;
             let total = listed["total_count"]
                 .as_u64()
-                .ok_or_else(|| format!("GitHub's answer to GET {path} has no `total_count`"))?;
+                .ok_or_else(|| missing_field(&path, "total_count"))?;
             complete &= total == entries.len() as u64 && entries.len() <= PAGE;
             for run in read_all(&path, "workflow_runs", entries, run)? {
                 if !run.completed {
@@ -527,30 +565,36 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let value = read_json(&answer.body, |e| {
-                    format!("GitHub's answer to GET {path} is not JSON: {e}")
-                })?;
+                let value = answer.json("GET", &path)?;
                 if let Some(repository) = value["repository"]["full_name"].as_str()
                     && !repository.eq_ignore_ascii_case(&self.repository)
                 {
-                    return Err(Failed::passing(format!(
-                        "GitHub's answer to GET {path} names repository {repository}, expected {}",
-                        self.repository
-                    )));
+                    return Err(invalid_response(
+                        200,
+                        "GET",
+                        &path,
+                        Failed::passing("GitHub's answer names a different repository than expected"),
+                    ));
                 }
                 // A run just made may not be filled in yet: the failure is one in passing, as [`read_all`] gives.
                 let run = run(&value).ok_or_else(|| {
-                    Failed::passing(format!(
-                        "GitHub's answer to GET {path} has no id, name, status, address or time to read the run by"
-                    ))
+                    invalid_response(
+                        200,
+                        "GET",
+                        &path,
+                        Failed::passing("GitHub's answer has no id, name, status, address or time to read the run by"),
+                    )
                 })?;
                 Ok(One::Run { run, tag: answer.tag })
             }
             304 if tag.is_some() => Ok(One::Unchanged),
-            304 => {
-                Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
-            }
-            _ => Err(refused(&answer)),
+            304 => Err(invalid_response(
+                304,
+                "GET",
+                &path,
+                "GitHub answered unchanged though it was sent no entity tag",
+            )),
+            _ => Err(refused(&answer, "GET", &path)),
         }
     }
 
@@ -564,20 +608,29 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed: Value = serde_json::from_str(&answer.body)
-                    .map_err(|e| format!("GitHub's answer to GET {path} is not JSON: {e}"))?;
-                let runs = (listed["workflow_runs"].as_array())
-                    .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
+                // A malformed listing is a failed reading even if its JSON ends mid-value.
+                let listed: Value = serde_json::from_str(&answer.body).map_err(|error| {
+                    invalid_response(
+                        answer.status,
+                        "GET",
+                        &path,
+                        format!("GitHub's answer is not JSON: {error}"),
+                    )
+                })?;
+                let runs = (listed["workflow_runs"].as_array()).ok_or_else(|| missing_field(&path, "workflow_runs"))?;
                 Ok(Latest::Runs {
                     runs: read_all(&path, "workflow_runs", runs, past)?,
                     tag: answer.tag,
                 })
             }
             304 if tag.is_some() => Ok(Latest::Unchanged),
-            304 => {
-                Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
-            }
-            _ => Err(refused(&answer)),
+            304 => Err(invalid_response(
+                304,
+                "GET",
+                &path,
+                "GitHub answered unchanged though it was sent no entity tag",
+            )),
+            _ => Err(refused(&answer, "GET", &path)),
         }
     }
 
@@ -588,10 +641,8 @@ impl Api for Gh {
             query_value(branch),
         );
         let answer = self.json("GET", &path, None, &[200]).await?;
-        let runs = (answer["workflow_runs"].as_array())
-            .ok_or_else(|| format!("GitHub's answer to GET {path} has no `workflow_runs`"))?;
-        let total = (answer["total_count"].as_u64())
-            .ok_or_else(|| format!("GitHub's answer to GET {path} has no `total_count`"))?;
+        let runs = (answer["workflow_runs"].as_array()).ok_or_else(|| missing_field(&path, "workflow_runs"))?;
+        let total = (answer["total_count"].as_u64()).ok_or_else(|| missing_field(&path, "total_count"))?;
         let pushed = read_all(&path, "workflow_runs", runs, pushed)?;
         Ok((pushed, total <= runs.len() as u64))
     }
@@ -601,7 +652,7 @@ impl Api for Gh {
         let answer = self.json("GET", &path, None, &[200]).await?;
         match answer["state"].as_str() {
             Some(state) => Ok(state.to_string()),
-            None => Err(format!("GitHub's answer to GET {path} has no `state`").into()),
+            None => Err(missing_field(&path, "state")),
         }
     }
 
@@ -634,7 +685,7 @@ impl Api for Gh {
                 })
             }
             200 | 204 => Ok(DispatchReceipt::NoDetails),
-            _ => Err(refused(&answer)),
+            _ => Err(refused(&answer, "POST", &path)),
         }
     }
 
@@ -644,13 +695,13 @@ impl Api for Gh {
         match answer.status {
             202 => Ok(CancelReply::Accepted),
             409 => Ok(CancelReply::Conflict),
-            408 => Ok(CancelReply::TimedOut(refused(&answer))),
+            408 => Ok(CancelReply::TimedOut(refused(&answer, "POST", &path))),
             400..=499 if answer.limited => Ok(CancelReply::Limited {
-                why: refusal(&answer),
+                failed: refused(&answer, "POST", &path),
                 retry: limit_retry(&answer),
             }),
-            400..=499 => Ok(CancelReply::Refused(refusal(&answer))),
-            _ => Err(refused(&answer)),
+            400..=499 => Ok(CancelReply::Refused(refused(&answer, "POST", &path))),
+            _ => Err(refused(&answer, "POST", &path)),
         }
     }
 
@@ -668,9 +719,7 @@ impl Api for Gh {
         let answer = self.ask_with("GET", &path, None, &flags).await?;
         match answer.status {
             200 => {
-                let listed = read_json(&answer.body, |e| {
-                    format!("GitHub's answer to GET {path} is not JSON: {e}")
-                })?;
+                let listed = answer.json("GET", &path)?;
                 let jobs = self.listed(&path, "jobs", listed, 100, Short::Passing).await?;
                 Ok(Jobs::Listed {
                     jobs: read_all(&path, "jobs", &jobs, job)?,
@@ -678,10 +727,13 @@ impl Api for Gh {
                 })
             }
             304 if tag.is_some() => Ok(Jobs::Unchanged),
-            304 => {
-                Err(format!("GitHub answered GET {path} with 304, unchanged, though it was sent no entity tag").into())
-            }
-            _ => Err(refused(&answer)),
+            304 => Err(invalid_response(
+                304,
+                "GET",
+                &path,
+                "GitHub answered unchanged though it was sent no entity tag",
+            )),
+            _ => Err(refused(&answer, "GET", &path)),
         }
     }
 
@@ -706,9 +758,7 @@ impl Api for Gh {
     async fn branch_head(&self, branch: &str) -> Result<String, Failed> {
         let path = format!("repos/{}/commits/{branch}", self.repository);
         let found = self.json("GET", &path, None, &[200]).await?;
-        let sha = found["sha"]
-            .as_str()
-            .ok_or_else(|| format!("GitHub's answer to GET {path} has no `sha`"))?;
+        let sha = found["sha"].as_str().ok_or_else(|| missing_field(&path, "sha"))?;
         Ok(sha.to_string())
     }
 
@@ -718,7 +768,7 @@ impl Api for Gh {
         let number = |key: &str| {
             core[key]
                 .as_u64()
-                .ok_or_else(|| format!("GitHub's answer to GET rate_limit has no `resources.core.{key}`"))
+                .ok_or_else(|| missing_field("rate_limit", &format!("resources.core.{key}")))
         };
         Ok(RateLimit {
             limit: number("limit")?,
@@ -732,18 +782,16 @@ impl Api for Gh {
         let first = self.json("GET", &path, None, &[200]).await?;
         let listed = self.listed(&path, "artifacts", first, 100, Short::Refused).await?;
         let mut artifacts = Vec::new();
-        for (name, taken) in newest_of_each_name(&listed, name)? {
+        let artifacts_by_name =
+            newest_of_each_name(&listed, name).map_err(|failed| invalid_response(200, "GET", &path, failed))?;
+        for (name, taken) in artifacts_by_name {
             let zip = format!("repos/{}/actions/artifacts/{}/zip", self.repository, taken.id);
             // The bytes of a zip hold escape sequences as any others, which `gh` refuses unless told to allow them.
             let args = ["api", zip.as_str(), "--allow-escape-sequences"];
-            let bytes = match self.output_bytes(&args, self.limit).await {
-                Ok(bytes) => bytes,
-                // The credential gave no token, and said of what kind its failure is.
-                Err(why) if why.kind.is_some() => return Err(why),
-                Err(why) => return Err(told_by_the_command(why.why)),
-            };
-            let files = unzipped(&bytes)
-                .map_err(|why| format!("the zip of the artifact {name} of run {run} cannot be unpacked: {why}"))?;
+            let request = format!("GitHub GET {}", safe_route(&zip));
+            let bytes = self.output_bytes(&args, "GET", &request, self.limit).await?;
+            let files =
+                unzipped(&bytes).map_err(|_| format!("{request}: the artifact archive could not be unpacked"))?;
             artifacts.push(Artifact { name, files, taken });
         }
         Ok(artifacts
@@ -761,7 +809,7 @@ impl Api for Gh {
         if answer.status == 200 {
             Ok(answer.body)
         } else {
-            Err(refused(&answer))
+            Err(refused(&answer, "GET", &path))
         }
     }
 
@@ -779,7 +827,14 @@ impl Api for Gh {
     async fn commit_pulls(&self, base: &str, commits: &[String]) -> Result<BTreeMap<String, Vec<u64>>, Failed> {
         let (method, path, asked) = pulling(&self.repository, commits)?;
         let answer = self.json(method, &path, Some(asked), &[200]).await?;
-        read_pulls(&answer, base, commits)
+        read_pulls(&answer, base, commits).map_err(|failed| {
+            // An explicit GraphQL refusal already names its response. Add it to failures that read the data.
+            if failed.http.is_some() {
+                failed
+            } else {
+                invalid_response(200, method, &path, failed)
+            }
+        })
     }
 
     async fn ready(&self, node: &str) -> Result<(), Failed> {
@@ -787,13 +842,7 @@ impl Api for Gh {
         let answer = self.json(method, &path, Some(asked), &[200]).await?;
         // GraphQL says what it refused with a status of 200.
         match answer["errors"].as_array() {
-            Some(errors) if !errors.is_empty() => {
-                let words: Vec<&str> = errors.iter().filter_map(|e| e["message"].as_str()).collect();
-                Err(Failed::refused(format!(
-                    "GitHub did not make the pull request ready: {}",
-                    words.join("; ")
-                )))
-            }
+            Some(errors) if !errors.is_empty() => Err(graphql_refusal("did not make the pull request ready", errors)),
             _ => Ok(()),
         }
     }
@@ -819,12 +868,20 @@ impl Api for Gh {
         let listed = self
             .listed(&path, "check_runs", first, CHECK_RUNS_PAGE, Short::Refused)
             .await?;
-        Ok(listed.iter().map(check_run).collect::<Result<_, String>>()?)
+        listed
+            .iter()
+            .map(check_run)
+            .collect::<Result<_, String>>()
+            .map_err(|failed| invalid_response(200, "GET", &path, failed))
     }
 
     async fn create_check_run(&self, made: &NewCheckRun) -> Result<CheckRun, Failed> {
         let (method, path, asked) = recording(&self.repository, made);
-        Ok(check_run(&self.json(method, &path, Some(asked), &[201]).await?)?)
+        let answer = self.ask(method, &path, Some(asked)).await?;
+        if answer.status != 201 {
+            return Err(refused(&answer, method, &path).with_http(answer.status, HttpRequest::CreateCheckRun));
+        }
+        check_run(&answer.json(method, &path)?).map_err(|failed| invalid_response(answer.status, method, &path, failed))
     }
 }
 
@@ -950,11 +1007,10 @@ pub(crate) fn read_pulls(answer: &Value, base: &str, commits: &[String]) -> Resu
     if let Some(errors) = answer["errors"].as_array()
         && !errors.is_empty()
     {
-        let words: Vec<&str> = errors.iter().filter_map(|e| e["message"].as_str()).collect();
-        return Err(Failed::refused(format!(
-            "GitHub did not say which pull requests the commits are part of: {}",
-            words.join("; ")
-        )));
+        return Err(graphql_refusal(
+            "did not say which pull requests the commits are part of",
+            errors,
+        ));
     }
     let lacks = |what: String| {
         Failed::from(format!(
@@ -1044,9 +1100,10 @@ pub(crate) fn environment(
 pub(super) fn included(out: &str) -> Option<Answer> {
     let (head, body) = (out.split_once("\r\n\r\n")).or_else(|| out.split_once("\n\n"))?;
     let mut lines = head.lines();
-    // default: an answer whose status line cannot be read is none and the caller says it gave no answer, while a Retry-
-    // After or reset time that is not a number is no wait named and `refused` then holds for the stated minute.
-    let status: u16 = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
+    let mut status_line = lines.next()?.split_whitespace();
+    status_line.next()?.strip_prefix("HTTP/")?;
+    // default: a malformed HTTP status leaves no answer to classify, and the caller reports it.
+    let status: u16 = status_line.next()?.parse().ok()?;
     let headers: Vec<(String, &str)> = (lines.filter_map(|line| line.split_once(':')))
         .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim()))
         .collect();
@@ -1100,15 +1157,16 @@ pub(super) fn read_json(body: &str, say: impl FnOnce(&serde_json::Error) -> Stri
 /// (429, or another refusal that says it limits them) passes by itself, and only keeps what asked from being done for
 /// now, with when it may be asked again where GitHub says; a limit that says nothing of when is not asked again for at
 /// least a minute ([`LIMIT_WAIT`]); any other is a refusal no wait mends, whatever its words.
-pub(super) fn refused(answer: &Answer) -> Failed {
-    let why = refusal(answer);
-    if answer.status >= 500 {
+pub(super) fn refused(answer: &Answer, method: &str, path: &str) -> Failed {
+    let why = refusal_at(answer, method, path);
+    let failed = if answer.status >= 500 {
         Failed::held(why, Obstacle::Fault, answer.retry)
     } else if answer.limited {
         Failed::held(why, Obstacle::Limit, Some(limit_retry(answer)))
     } else {
         Failed::refused(why)
-    }
+    };
+    failed.with_http(answer.status, method)
 }
 
 fn limit_retry(answer: &Answer) -> Retry {
@@ -1116,40 +1174,145 @@ fn limit_retry(answer: &Answer) -> Retry {
     answer.retry.unwrap_or(Retry::In(LIMIT_WAIT))
 }
 
-/// A failure of a `gh` command other than `gh api`: it says what GitHub refused as `HTTP <status>: <words>` on its
-/// standard error and gives no headers. A fault of GitHub's own (5xx) and its limit (429, or a 403 whose words name a
-/// rate limit) are held as `refused` holds them, a limit for a minute as nothing of when is given; any other failure is
-/// the network's where its words say so ([`told_by_its_words`]), and is otherwise as it is.
-fn told_by_the_command(why: String) -> Failed {
-    // default: a failure whose status is not one it knows keeps its own words as a refusal or the network's, and is not
-    // made normal.
-    let status = (why.find("HTTP ")).and_then(|at| why[at + "HTTP ".len()..].get(..3)?.parse::<u16>().ok());
-    match status {
-        Some(500..=599) => Failed::held(why, Obstacle::Fault, None),
-        Some(429) => Failed::held(why, Obstacle::Limit, Some(Retry::In(LIMIT_WAIT))),
-        Some(403) if why.to_ascii_lowercase().contains("rate limit") => {
-            Failed::held(why, Obstacle::Limit, Some(Retry::In(LIMIT_WAIT)))
-        }
-        _ => told_by_its_words(why),
+/// Only the method and repository-relative route identify a request in diagnostics.
+pub(super) fn safe_route(path: &str) -> &str {
+    // default: a path without a query or fragment is reported as it stands if it is a safe relative route.
+    let route = path.split(['?', '#']).next().unwrap_or(path);
+    if !route.starts_with('/')
+        && !route.contains("//")
+        && route
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte))
+    {
+        route
+    } else {
+        "[request path withheld]"
     }
 }
 
-/// GitHub's words for why it did not do what it was asked, with the status.
+pub(super) fn no_answer(request: &str, status: std::process::ExitStatus, stderr: &str) -> Failed {
+    let failed = told_by_its_words(stderr.to_owned());
+    let why = if failed.hindrance.is_some() {
+        format!("{request} gave no answer because the connection failed ({status})")
+    } else if let Some(reason) = safe_reason(stderr.trim()) {
+        format!("{request}: {reason}")
+    } else {
+        format!("{request} gave no answer ({status}, cause unknown)")
+    };
+    failed.said(|_| why)
+}
+
+/// The CLI's diagnostic for an HTTP response when it reads binary data without headers.
+fn command_status(stderr: &str) -> Option<u16> {
+    let line = stderr.lines().next()?.trim();
+    let digits = if let Some((status, _)) = line.strip_prefix("HTTP ").and_then(|line| line.split_once(": ")) {
+        status
+    } else if let Some(status) = line.strip_prefix("gh: HTTP ").filter(|status| status.len() == 3) {
+        status
+    } else {
+        let (_, status) = line.strip_prefix("gh: ")?.rsplit_once(" (HTTP ")?;
+        status.strip_suffix(')')?
+    };
+    // default: if the command did not report a numeric HTTP status, classify the failure as no answer.
+    let status = digits.parse::<u16>().ok()?;
+    (digits.len() == 3 && (100..=599).contains(&status)).then_some(status)
+}
+
+fn command_failure(method: &str, request: &str, status: std::process::ExitStatus, stderr: &str) -> Failed {
+    let Some(http) = command_status(stderr) else {
+        return no_answer(request, status, stderr);
+    };
+    let why = format!(
+        "HTTP {http}: {} ({request}, further cause unknown)",
+        status_reason(http)
+    );
+    let failed = match http {
+        500..=599 => Failed::held(why, Obstacle::Fault, None),
+        429 => Failed::held(why, Obstacle::Limit, Some(Retry::In(LIMIT_WAIT))),
+        403 if stderr.to_ascii_lowercase().contains("rate limit") => {
+            Failed::held(why, Obstacle::Limit, Some(Retry::In(LIMIT_WAIT)))
+        }
+        _ => Failed::refused(why),
+    };
+    failed.with_http(http, method)
+}
+
+fn status_reason(status: u16) -> &'static str {
+    match status {
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500..=599 => "GitHub server error",
+        _ => "Unexpected response",
+    }
+}
+
+fn refusal_at(answer: &Answer, method: &str, path: &str) -> String {
+    format!("{} ({method} {})", refusal(answer), safe_route(path))
+}
+
+/// A response may echo request values. Say only recognized reasons, independent of the wording of other messages.
 fn refusal(answer: &Answer) -> String {
-    // default: a body that is not JSON gives no GitHub message and the trimmed body text is said in its place.
+    // default: a body that is not JSON supplies no reason beyond the status.
     let said: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
-    let mut words: Vec<String> = said["message"].as_str().map(str::to_string).into_iter().collect();
+    let mut messages = Vec::new();
+    messages.extend(said["message"].as_str());
     // The answer of a merge that cannot be made gives its words in `details`.
-    words.extend(said["details"]["message"].as_str().map(str::to_string));
+    messages.extend(said["details"]["message"].as_str());
     for error in said["errors"].as_array().into_iter().flatten() {
         if let Some(message) = error["message"].as_str().or_else(|| error.as_str()) {
-            words.push(message.to_string());
+            messages.push(message);
         }
     }
-    if words.is_empty() {
-        words.push(answer.body.trim().chars().take(300).collect());
+    let reasons: Vec<&str> = messages.into_iter().filter_map(safe_reason).collect();
+    if reasons.is_empty() {
+        return format!(
+            "HTTP {}: {} (further cause unknown)",
+            answer.status,
+            status_reason(answer.status)
+        );
     }
-    format!("HTTP {}: {}", answer.status, words.join("; "))
+    format!("HTTP {}: {}", answer.status, reasons.join("; "))
+}
+
+fn graphql_refusal(action: &str, errors: &[Value]) -> Failed {
+    let mut why = format!("HTTP 200 (POST graphql): GitHub {action}");
+    let mut reasons = errors
+        .iter()
+        .filter_map(|error| safe_reason(error["message"].as_str()?))
+        .peekable();
+    if reasons.peek().is_none() {
+        why.push_str(" (cause unknown)");
+    }
+    for reason in reasons {
+        why.push_str(". ");
+        why.push_str(reason);
+    }
+    Failed::refused(why).with_http(200, "POST")
+}
+
+fn safe_reason(message: &str) -> Option<&'static str> {
+    const REASONS: &[&str] = &[
+        "Not Found",
+        "Bad credentials",
+        "Forbidden",
+        "A JSON web token could not be decoded",
+        "Resource not accessible by integration",
+        "Resource not accessible by personal access token",
+        "Head branch was modified. Review and try the merge again.",
+        "Validation Failed",
+        "A pull request already exists",
+        "No ref found",
+        "Could not resolve to a Repository",
+        "You have exceeded a secondary rate limit",
+        "could not view the release",
+        "a release with the same tag name already exists",
+    ];
+    REASONS.iter().copied().find(|reason| *reason == message)
 }
 
 /// A pull request, as GitHub's REST API gives it.
@@ -1164,7 +1327,7 @@ fn pull(value: &Value) -> Result<Pull, String> {
         (_, true) => State::Merged,
         (Some("open"), false) => State::Open,
         (Some("closed"), false) => State::Closed,
-        (other, _) => return Err(format!("a pull request is in a state GitHub does not give: {other:?}")),
+        _ => return Err("GitHub did not give a recognized pull request state".to_string()),
     };
     Ok(Pull {
         number: value["number"].as_u64().ok_or("a pull request has no number")?,
@@ -1210,7 +1373,8 @@ fn read_all<T>(path: &str, key: &str, entries: &[Value], read: fn(&Value) -> Opt
         left => Err(Failed::passing(format!(
             "GitHub's answer to GET {path} lists {left} of its {} `{key}` with no id, name, status, address or time to \
              read them by",
-            entries.len()
+            entries.len(),
+            path = safe_route(path)
         ))),
     }
 }

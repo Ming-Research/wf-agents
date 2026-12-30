@@ -345,24 +345,27 @@ impl<A: Api> GitHub<A> {
                 time: self.config.machines.now()?,
             },
             CancelReply::Conflict => WorkflowCancelState::Conflict,
-            CancelReply::Refused(why) => WorkflowCancelState::Refused {
-                why: why.clone(),
+            CancelReply::Refused(failed) => WorkflowCancelState::Refused {
+                why: failed.why.clone(),
                 retry_at: None,
             },
-            CancelReply::Limited { why, retry } => {
+            CancelReply::Limited { failed, retry } => {
                 let since = self.config.machines.now()?;
                 let until = match retry {
                     Retry::In(seconds) => since.0.saturating_add(seconds.saturating_mul(1000)),
                     Retry::At(seconds) => seconds.saturating_mul(1000),
                 };
                 WorkflowCancelState::Refused {
-                    why: why.clone(),
+                    why: failed.why.clone(),
                     retry_at: Some(Time(until)),
                 }
             }
             CancelReply::TimedOut(failed) => {
                 let retry = failed.hindrance.and_then(|held| held.retry);
-                return Err(Failed::held(&failed.why, Obstacle::Network, retry));
+                return Err(Failed {
+                    http: failed.http,
+                    ..Failed::held(&failed.why, Obstacle::Network, retry)
+                });
             }
         };
         if !stop.keep_workflow_cancel(key, answer).await {
@@ -370,8 +373,8 @@ impl<A: Api> GitHub<A> {
                 "The engine could not keep GitHub's answer to the cancellation",
             ));
         }
-        if let CancelReply::Limited { why, retry } = reply {
-            return Err(Failed::held(why, Obstacle::Limit, Some(retry)));
+        if let CancelReply::Limited { failed, .. } = reply {
+            return Err(failed);
         }
         let deadline = if matches!(reply, CancelReply::Accepted) {
             answered + limit
@@ -421,7 +424,7 @@ impl Cancellation {
         {
             Some(WorkflowCancelState::Accepted { time }) => (*time, Some(CancelReply::Accepted)),
             Some(WorkflowCancelState::Conflict) => (*time, Some(CancelReply::Conflict)),
-            Some(WorkflowCancelState::Refused { why, .. }) => (*time, Some(CancelReply::Refused(why.clone()))),
+            Some(WorkflowCancelState::Refused { why, .. }) => (*time, Some(CancelReply::Refused(Failed::refused(why)))),
             // The intent could have been saved before sending or before the answer was lost.
             None => (*time, None),
             Some(WorkflowCancelState::Intent { .. }) => {
@@ -447,7 +450,7 @@ impl Cancellation {
             Some(CancelReply::Accepted) if run.cancelled() => Ended::OverLimit,
             Some(CancelReply::Accepted) => Ended::Never,
             Some(CancelReply::Conflict) => Ended::Conflict,
-            Some(CancelReply::Refused(why)) => Ended::Refused(why.clone()),
+            Some(CancelReply::Refused(failed)) => Ended::Refused(failed.why.clone()),
             Some(CancelReply::Limited { .. } | CancelReply::TimedOut(_)) => {
                 unreachable!("the wait must be handed to the engine before reading the run again")
             }

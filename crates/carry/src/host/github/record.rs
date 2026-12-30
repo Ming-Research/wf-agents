@@ -20,7 +20,7 @@ use serde::Serialize;
 use super::api::{Api, CheckRun, NewCheckRun};
 use super::fast::Adopted;
 use super::lot::LotInput;
-use crate::host::Failed;
+use crate::host::{Failed, HttpFailure, HttpRequest};
 
 /// One run in the record: the workflow's file, the run's number and the attempt of the run that was judged.
 #[derive(Serialize)]
@@ -49,9 +49,14 @@ pub(super) fn text(input: &LotInput<'_>, runs: &[(&Adopted, u64)]) -> Result<Str
 }
 
 /// Whether GitHub refused the creation for want of permission: its refusal, of the kind no wait mends, with the status
-/// 403 its words begin with.
+/// 403.
 pub(super) fn forbidden(failed: &Failed) -> bool {
-    failed.kind == Some(Failure::Other) && failed.why.starts_with("HTTP 403")
+    failed.kind == Some(Failure::Other)
+        && failed.http
+            == Some(HttpFailure {
+                status: 403,
+                request: HttpRequest::CreateCheckRun,
+            })
 }
 
 /// The runs the record is made of, each with its attempt, in the order of the workflows.
@@ -111,7 +116,11 @@ pub(super) async fn publish(
     };
     let named = attempts(words, commit, runs)?;
     let text = text(input, &named)?;
-    let before = api.check_runs(commit, &words.name, app).await?;
+    // The caller has pushed the commit successfully before publishing its record.
+    let before = api
+        .check_runs(commit, &words.name, app)
+        .await
+        .map_err(|failed| failed.retry_known_read(true))?;
     if let Some(same) = before.into_iter().find(|made| made.text == text) {
         return Ok(same);
     }

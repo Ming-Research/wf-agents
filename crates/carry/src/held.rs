@@ -59,6 +59,10 @@ pub(crate) struct Stop {
     /// Where this is a step of a lot's search: true once the search is settled, which tells the step to stop as it has
     /// no need of its verdict ([`Stop::probe`]).
     settled: Option<watch::Receiver<bool>>,
+    /// An unreadable resource ends this check's waits without asking GitHub to cancel its runs.
+    read_retry: Option<watch::Sender<Option<crate::host::Failed>>>,
+    /// The lot still needs a judgment blocked by a retryable read in another search step.
+    search_retry: Option<watch::Receiver<bool>>,
     /// Whether the runs asked for are kept as the round is told to stop ([`Stop::keeper`]).
     keeps: Arc<AtomicBool>,
     /// Whether only runs already asked for are waited for ([`Stop::following`]).
@@ -138,7 +142,7 @@ pub(crate) struct Stop {
     /// How long what is carried out has run, and how long of it it waited for others.
     clock: Clock,
     /// What the host says of what it read, which the verdict of a check says among its notes, each once.
-    read_notes: Mutex<Vec<String>>,
+    read_notes: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone)]
@@ -318,6 +322,8 @@ impl Stop {
         Stop {
             told,
             settled: None,
+            read_retry: None,
+            search_retry: None,
             keeps: Arc::default(),
             found_only: false,
             failed_whole: Arc::default(),
@@ -354,7 +360,7 @@ impl Stop {
             ended_turns: Vec::new(),
             measurement: None,
             clock: Clock::new(),
-            read_notes: Mutex::default(),
+            read_notes: Arc::default(),
         }
     }
 
@@ -364,9 +370,21 @@ impl Stop {
     /// one that ends leaves the others' places said, no verdict takes another's notes, and a step the search stops
     /// cancels only its own runs.
     pub(crate) fn probe(&self, place: usize, settled: watch::Receiver<bool>) -> Stop {
+        let mut stop = self.share();
+        stop.settled = Some(settled);
+        stop.speaker = place + 1;
+        stop.ran = Arc::default();
+        stop.observes_prefixes = false;
+        stop.read_notes = Arc::default();
+        stop
+    }
+
+    fn share(&self) -> Stop {
         Stop {
             told: self.told.clone(),
-            settled: Some(settled),
+            settled: self.settled.clone(),
+            read_retry: self.read_retry.clone(),
+            search_retry: self.search_retry.clone(),
             keeps: self.keeps.clone(),
             found_only: self.found_only,
             failed_whole: self.failed_whole.clone(),
@@ -374,7 +392,7 @@ impl Stop {
             measuring: Mutex::default(),
             saying: self.saying.clone(),
             says: self.says.clone(),
-            speaker: place + 1,
+            speaker: self.speaker,
             hosting: self.hosting.clone(),
             workflow_call: self.workflow_call.clone(),
             check_round: self.check_round,
@@ -387,11 +405,11 @@ impl Stop {
             known_tests: self.known_tests.clone(),
             early: self.early.clone(),
             follows: self.follows.clone(),
-            ran: Arc::default(),
+            ran: self.ran.clone(),
             awaited: self.awaited.clone(),
             cancellations: self.cancellations.clone(),
             prefixes: self.prefixes.clone(),
-            observes_prefixes: false,
+            observes_prefixes: self.observes_prefixes,
             prefix_dispatches: self.prefix_dispatches.clone(),
             red_on_main: self.red_on_main.clone(),
             red_checks_on_main: self.red_checks_on_main.clone(),
@@ -403,8 +421,41 @@ impl Stop {
             ended_turns: self.ended_turns.clone(),
             measurement: self.measurement.clone(),
             clock: self.clock.clone(),
-            read_notes: Mutex::default(),
+            read_notes: self.read_notes.clone(),
         }
+    }
+
+    /// A merge check can end its waits for a retry. It still shares the round's dispatch and cancellation records.
+    pub(crate) fn interruptible_reads(&self) -> Stop {
+        let mut stop = self.share();
+        stop.read_retry = Some(watch::channel(None).0);
+        stop
+    }
+
+    pub(crate) fn retry_known_read(&self, failed: crate::host::Failed) -> crate::host::Failed {
+        let passing = failed.retry_known_read(self.records_check_ci());
+        if passing.is_known_read_retry()
+            && !self.was_told()
+            && let Some(retry) = &self.read_retry
+        {
+            retry.send_if_modified(|reason| {
+                if reason.is_some() {
+                    return false;
+                }
+                *reason = Some(passing.clone());
+                true
+            });
+        }
+        passing
+    }
+
+    pub(crate) fn read_retry(&self) -> Option<crate::host::Failed> {
+        self.read_retry.as_ref()?.borrow().clone()
+    }
+
+    pub(crate) fn retry_search_on(mut self, retry: watch::Receiver<bool>) -> Stop {
+        self.search_retry = Some(retry);
+        self
     }
 
     /// The stop of a check's own work beside its verdict, told once `settled` says the verdict has arrived.
@@ -1576,7 +1627,10 @@ impl Stop {
 
     /// Whether the round or call has already been told to stop, or this step of a lot's search has.
     pub(crate) fn was_told(&self) -> bool {
-        *self.told.borrow() || self.search_settled()
+        *self.told.borrow()
+            || self.search_settled()
+            || self.search_retry.as_ref().is_some_and(|retry| *retry.borrow())
+            || self.read_retry.as_ref().is_some_and(|reason| reason.borrow().is_some())
     }
 
     /// Whether this is a step of a lot's search that the search told to stop, having its answer without it. The runs
@@ -1596,13 +1650,28 @@ impl Stop {
                 std::future::pending::<()>().await;
             }
         }
-        match &self.settled {
-            None => heard(self.told.clone()).await,
-            Some(settled) => tokio::select! {
-                // default: both say one thing, to stop, so which is heard first does not matter.
+        async fn heard_if_present(told: Option<&watch::Receiver<bool>>) {
+            match told {
+                Some(told) => heard(told.clone()).await,
+                None => std::future::pending::<()>().await,
+            }
+        }
+        let stopped = async {
+            tokio::select! {
                 () = heard(self.told.clone()) => {}
-                () = heard(settled.clone()) => {}
-            },
+                () = heard_if_present(self.settled.as_ref()) => {}
+                () = heard_if_present(self.search_retry.as_ref()) => {}
+            }
+        };
+        if let Some(retry) = &self.read_retry {
+            let mut retry = retry.subscribe();
+            tokio::select! {
+                () = stopped => {}
+                // default: the borrowed sender stays open, so only a retry can wake this branch.
+                _ = retry.wait_for(Option::is_some) => {}
+            }
+        } else {
+            stopped.await;
         }
     }
 }

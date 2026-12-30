@@ -760,6 +760,11 @@ discovery limit. If the lookup finds several eligible runs, GitHub reports more 
 found and there is no further lookup, the engine explains the outcome when it pauses for the missing run. If GitHub is
 temporarily unreadable, the existing retry rules apply to the check and it reuses the original dispatch.
 
+If GitHub answers 404 to a read of a resource the check has evidence exists, the round ends and retries after a wait.
+Examples include a run named in a dispatch receipt and an artifact named in a listing. After eight retries with no
+success, the work pauses. The reason gives the method, safe resource path and HTTP status. It omits query values,
+signed download addresses and unrecognized response text.
+
 If a first check fails or a verdict is already certain, the check can proceed with its verdict and report any dispatch
 it could not confirm for cancellation. When several candidates match an outstanding dispatch, cleanup can still cancel
 previously identified runs.

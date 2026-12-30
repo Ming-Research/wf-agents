@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use service::{Clock, Swap};
 
-use super::gh::{Answer, LIMIT, epoch, included, read_json, refused};
+use super::gh::{Answer, LIMIT, epoch, included, invalid_response, no_answer, refused};
 use crate::host::Failed;
 use crate::process::Unrun;
 use crate::programs::Purpose;
@@ -183,13 +183,6 @@ impl App {
             return Ok(held.token.clone());
         }
         let got = self.exchanged(now, &named).await?;
-        if got.expires <= now + FRESH_FOR {
-            return Err(Failed::refused(format!(
-                "GitHub gave the engine's GitHub App a token that expires {} seconds after the engine's clock reads, \
-                 less than the {FRESH_FOR} a call needs: the machine's clock may be wrong",
-                got.expires.saturating_sub(now)
-            )));
-        }
         let token = got.token.clone();
         *held = Some(got);
         Ok(token)
@@ -212,19 +205,28 @@ impl App {
                 named.id, named.installation
             )
         };
-        let answer = (self.asked(&signed, named).await).map_err(|failed| failed.said(said))?;
+        let path = format!("app/installations/{}/access_tokens", named.installation);
+        let answer = (self.asked(&signed, &path).await).map_err(|failed| failed.said(said))?;
         if answer.status != 201 {
-            return Err(refused(&answer).said(said));
+            return Err(refused(&answer, "POST", &path).said(said));
         }
-        let answer = read_json(&answer.body, |e| said(format!("its answer is not JSON: {e}")))?;
-        let token = (answer["token"].as_str())
+        let invalid = |why| invalid_response(answer.status, "POST", &path, Failed::refused(why)).said(said);
+        let body = answer.json("POST", &path).map_err(|failed| failed.said(said))?;
+        let token = (body["token"].as_str())
             .filter(|token| !token.is_empty())
-            .ok_or_else(|| Failed::refused(said("its answer holds no token".to_string())))?;
-        let expires = (answer["expires_at"].as_str())
+            .ok_or_else(|| invalid("its answer holds no token".to_string()))?;
+        let expires = (body["expires_at"].as_str())
             .and_then(epoch)
             // default: a missing token, or a time that cannot be read, is refused with the words of why.
             .and_then(|seconds| u64::try_from(seconds).ok())
-            .ok_or_else(|| Failed::refused(said("its answer says no time the token expires".to_string())))?;
+            .ok_or_else(|| invalid("its answer says no time the token expires".to_string()))?;
+        if expires <= now + FRESH_FOR {
+            return Err(invalid(format!(
+                "its token expires {} seconds after the engine's clock reads, less than the {FRESH_FOR} a call needs: \
+                 the machine's clock may be wrong",
+                expires.saturating_sub(now)
+            )));
+        }
         Ok(Held {
             token: token.to_string(),
             expires,
@@ -235,8 +237,9 @@ impl App {
     /// GitHub's answer to the request for a token of the installation, which `curl` sends with this token for the App
     /// in the header `Authorization: Bearer`, read from its standard input; or why `curl` gave no answer. `curl` is
     /// given up as a call of `gh` is ([`LIMIT`]).
-    async fn asked(&self, signed: &str, named: &Named) -> Result<Answer, Failed> {
-        let url = format!("{}/app/installations/{}/access_tokens", self.api, named.installation);
+    async fn asked(&self, signed: &str, path: &str) -> Result<Answer, Failed> {
+        let url = format!("{}/{path}", self.api);
+        let request = format!("GitHub POST {path}");
         let mut command = crate::programs::command(Purpose::AppToken(&self.curl));
         command
             // `--disable` comes first, so that no `.curlrc` of the home directory is read.
@@ -258,21 +261,19 @@ impl App {
             .await
             .map_err(|unrun| match unrun {
                 Unrun::Timeout(_) => format!(
-                    "{} POST {url} did not end within {} seconds, and was stopped",
-                    self.curl,
+                    "{request} did not end within {} seconds, and was stopped",
                     LIMIT.as_secs()
                 ),
-                Unrun::Cannot(why) => why,
+                Unrun::Cannot(_) => format!("{request} could not start curl"),
             })?;
         // `curl` ends well whatever GitHub's status, and otherwise only where no answer came.
         match included(&String::from_utf8_lossy(&output.stdout)) {
             Some(answer) if output.status.success() => Ok(answer),
-            _ => Err(Failed::from(format!(
-                "{} POST {url} gave no answer ({}): {}",
-                self.curl,
+            _ => Err(no_answer(
+                &request,
                 output.status,
-                String::from_utf8_lossy(&output.stderr).trim_end()
-            ))),
+                &String::from_utf8_lossy(&output.stderr),
+            )),
         }
     }
 

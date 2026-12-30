@@ -638,6 +638,46 @@ fn an_answer_is_read_with_its_status_and_a_refusal_in_githubs_words() {
     assert_eq!(included("gh: not logged in"), None);
 }
 
+#[test]
+fn only_an_http_404_refusal_of_a_known_get_can_pass_in_time() {
+    use decide::run::Failure;
+    let response = |status, message| included(&answer(status, message)).unwrap();
+    let absent = response("404 Not Found", "{}");
+    let read = refused(&absent, "GET", "repos/o/r/actions/runs/12");
+    assert_eq!(read.clone().retry_known_read(false).kind, Some(Failure::Other));
+    assert_eq!(
+        read.said(|_| "elsewhere".into()).retry_known_read(true).kind,
+        Some(Failure::Passing)
+    );
+    let write = refused(&absent, "POST", "repos/o/r/actions/jobs/12/rerun");
+    assert_eq!(write.retry_known_read(true).kind, Some(Failure::Other));
+    let hidden = refused(&response("403 Forbidden", "{}"), "GET", "repos/o/r/actions/runs/12");
+    assert_eq!(
+        hidden.said(|_| "HTTP 404".into()).retry_known_read(true).kind,
+        Some(Failure::Other)
+    );
+    let limited = refused(
+        &response("404 Not Found\r\nRetry-After: 30", "{}"),
+        "GET",
+        "repos/o/r/actions/runs/12",
+    );
+    assert_eq!(limited.retry_known_read(true).kind, Some(Failure::Held));
+}
+
+#[tokio::test]
+async fn a_missing_pull_and_a_deleted_branch_keep_their_existing_404_semantics() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_answering(dir.path(), &answer("404 Not Found", "{}"));
+    assert!(gh.pull(12).await.unwrap().is_none());
+    gh.delete("work-12").await.expect("the branch is already absent");
+    let missing = gh
+        .branch_head("work-12")
+        .await
+        .expect_err("a missing branch has no head");
+    assert_eq!(missing.kind, Some(decide::run::Failure::Other));
+    assert!(missing.why.contains("GET repos/o/r/commits/work-12"), "{missing}");
+}
+
 // GitHub's refusal is of the kind its status tells, whatever its words: its own fault, or its limit on the requests it
 // takes, passes by itself; any other refusal waits for the owner, though its words name a timeout.
 #[test]
@@ -645,7 +685,7 @@ fn a_refusal_is_of_the_kind_its_status_tells_whatever_its_words() {
     use decide::run::Failure;
     let kind = |head: &str| {
         let out = format!("{head}\r\nContent-Type: application/json\r\n\r\n{{\"message\":\"Connection timed out\"}}");
-        refused(&included(&out).expect("an answer")).kind
+        refused(&included(&out).expect("an answer"), "GET", "rate_limit").kind
     };
     for passes in [
         "HTTP/2.0 500 Internal Server Error",
@@ -674,7 +714,7 @@ fn a_limit_says_when_it_may_be_asked_again_as_github_says_it() {
     use decide::{Obstacle, Retry};
     let held = |head: &str, message: &str| {
         let out = format!("{head}\r\nContent-Type: application/json\r\n\r\n{{\"message\":\"{message}\"}}");
-        refused(&included(&out).expect("an answer"))
+        refused(&included(&out).expect("an answer"), "GET", "rate_limit")
             .hindrance
             .map(|held| (held.obstacle, held.retry))
     };
@@ -819,7 +859,7 @@ async fn a_jobs_log_is_asked_for_with_its_escapes_allowed_and_given_as_github_ga
         "{asked:?}"
     );
     let refused = gh.log(6).await.expect_err("no log");
-    assert_eq!(refused.why, "HTTP 404: Not Found");
+    assert_eq!(refused.why, "HTTP 404: Not Found (GET repos/o/r/actions/jobs/6/logs)");
 }
 
 /// An open pull request of this number, as GitHub lists it: a draft where the number is even.
@@ -1756,7 +1796,7 @@ async fn a_list_of_jobs_with_no_total_is_refused_and_one_short_of_its_total_fail
         .jobs(9_u64.into(), None)
         .await
         .expect_err("an empty page");
-    assert!(short.why.contains("page=2"), "{}", short.why);
+    assert!(short.why.contains("on page 2"), "{}", short.why);
     assert!(short.why.contains("where 100 of 150 are read"), "{}", short.why);
     assert_eq!(short.kind, Some(decide::run::Failure::Passing), "{short:?}");
     assert_eq!(short.hindrance, None, "{short:?}");
@@ -1951,7 +1991,7 @@ async fn a_layer_that_is_refused_is_unread_in_githubs_words_and_the_other_is_sti
     let runners = gh.runners().await;
     assert_eq!(
         runners.repository,
-        Err("HTTP 403: Resource not accessible by personal access token".to_string())
+        Err("HTTP 403: Resource not accessible by personal access token (GET repos/o/r/actions/runners)".to_string())
     );
     assert_eq!(runners.organisation.expect("asked").map(|list| list.len()), Ok(2));
     let dir = tempfile::tempdir().unwrap();
@@ -1961,7 +2001,7 @@ async fn a_layer_that_is_refused_is_unread_in_githubs_words_and_the_other_is_sti
     assert_eq!(
         runners.organisation,
         Some(Err(
-            "HTTP 403: Resource not accessible by personal access token".to_string()
+            "HTTP 403: Resource not accessible by personal access token (GET orgs/o/actions/runners)".to_string()
         ))
     );
 }
@@ -2209,7 +2249,9 @@ fn a_429_that_says_nothing_of_when_is_asked_again_after_at_least_a_minute() {
         ),
     ] {
         let out = format!("{head}\r\nContent-Type: application/json\r\n\r\n{{\"message\":\"{message}\"}}");
-        let held = refused(&included(&out).expect("an answer")).hindrance.expect("held");
+        let held = refused(&included(&out).expect("an answer"), "GET", "rate_limit")
+            .hindrance
+            .expect("held");
         let waits = match held.retry {
             Some(Retry::In(seconds)) => seconds,
             other => panic!("{head}: a wait of at least a minute, not {other:?}"),
@@ -2224,7 +2266,9 @@ fn a_429_that_says_nothing_of_when_is_asked_again_after_at_least_a_minute() {
 fn a_503_that_says_when_to_ask_again_is_not_asked_again_before_then() {
     use decide::Retry;
     let out = "HTTP/2.0 503 Service Unavailable\r\nretry-after: 120\r\n\r\n{\"message\":\"Service Unavailable\"}";
-    let held = refused(&included(out).expect("an answer")).hindrance.expect("held");
+    let held = refused(&included(out).expect("an answer"), "GET", "rate_limit")
+        .hindrance
+        .expect("held");
     assert_eq!(held.retry, Some(Retry::In(120)));
 }
 
@@ -2387,7 +2431,13 @@ async fn a_page_longer_than_the_page_size_asked_for_refuses_the_list() {
         .jobs(9_u64.into(), None)
         .await
         .expect_err("a page of 101 where a page holds 100");
-    assert!(refused.why.contains("page=2"), "{}", refused.why);
+    assert!(
+        refused.why.contains("GET repos/o/r/actions/runs/9/jobs"),
+        "{}",
+        refused.why
+    );
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    assert!(asked.contains("page=2"), "{asked}");
     assert_eq!(
         refused.kind, None,
         "a page longer than the page is refused for every list: {refused:?}"
@@ -2722,7 +2772,10 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     );
     let dir = tempfile::tempdir().unwrap();
     let gh = gh_answering(dir.path(), &answer("404 Not Found", r#"{"message":"Not Found"}"#));
-    assert!(gh.one_run(12_u64.into(), None).await.is_err());
+    let refused = gh.one_run(12_u64.into(), None).await.expect_err("no such run");
+    assert!(refused.why.contains("HTTP 404"), "{refused}");
+    assert!(refused.why.contains("GET "), "{refused}");
+    assert!(refused.why.contains("repos/o/r/actions/runs/12"), "{refused}");
     let dir = tempfile::tempdir().unwrap();
     let mut no_time = run_11();
     no_time.as_object_mut().unwrap().remove("created_at");
@@ -2734,6 +2787,139 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
     assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
     assert_eq!(refused.hindrance, None, "{refused:?}");
+}
+
+#[tokio::test]
+async fn invalid_json_in_the_latest_runs_names_the_response_without_becoming_a_network_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    for body in ["private-response", r#"{"workflow_runs":"#] {
+        let gh = gh_answering(dir.path(), &answer("200 OK", body));
+        let failed = gh
+            .latest_runs("nightly.yml", "private-query", None)
+            .await
+            .expect_err("GitHub did not return a list");
+        assert!(
+            failed
+                .why
+                .contains("HTTP 200 (GET repos/o/r/actions/workflows/nightly.yml/runs)"),
+            "{failed}"
+        );
+        assert!(failed.why.contains("not JSON"), "{failed}");
+        for private in ["private-response", "private-query"] {
+            assert!(!failed.why.contains(private), "{failed}");
+        }
+        assert_eq!(failed.kind, None, "{failed:?}");
+        assert_eq!(failed.hindrance, None, "{failed:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_incomplete_commit_pull_query_names_its_http_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let commit = "a".repeat(40);
+    for (body, reason, kind) in [
+        (r#"{"data":{},"message":"private-response"}"#, "data.repository", None),
+        (
+            r#"{"errors":[{"message":"private-response"}]}"#,
+            "cause unknown",
+            Some(decide::run::Failure::Other),
+        ),
+    ] {
+        let gh = gh_answering(dir.path(), &answer("200 OK", body));
+        let failed = gh
+            .commit_pulls("main", std::slice::from_ref(&commit))
+            .await
+            .expect_err("GitHub did not return the commit's pull requests");
+        assert!(failed.why.contains("HTTP 200 (POST graphql)"), "{failed}");
+        assert_eq!(failed.why.matches("HTTP 200").count(), 1, "{failed}");
+        assert!(failed.why.contains(reason), "{failed}");
+        assert!(!failed.why.contains("private-response"), "{failed}");
+        assert_eq!(failed.kind, kind, "{failed:?}");
+        assert_eq!(failed.hindrance, None, "{failed:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_github_error_names_the_request_without_echoing_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let message = "the-token https://redirect.invalid/file?signature=private-signature";
+    let path = "repos/o/r/actions/runs/12?token=private-query#private-fragment";
+    for (status, body) in [
+        ("404 Not Found", json!({ "message": message }).to_string()),
+        ("200 OK", format!("not JSON: {message}")),
+    ] {
+        let failed = gh_answering(dir.path(), &answer(status, &body))
+            .json("GET", path, None, &[200])
+            .await
+            .unwrap_err();
+        assert!(failed.why.contains("GET repos/o/r/actions/runs/12"), "{failed}");
+        if status.starts_with("404") {
+            assert!(failed.why.contains("cause unknown"), "{failed}");
+        }
+        for secret in ["the-token", "private-signature", "private-query", "private-fragment"] {
+            assert!(!failed.why.contains(secret), "{failed}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_artifact_download_reports_its_api_route_and_keeps_redirect_details_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_whose_download_fails(
+        dir.path(),
+        "gh: the-token https://redirect.invalid/file?sig=private-signature (HTTP 404)",
+    );
+    let failed = gh.artifact(9, "test-results").await.unwrap_err();
+    assert!(failed.why.contains("HTTP 404"), "{failed}");
+    assert!(failed.why.contains("GET repos/o/r/actions/artifacts/1/zip"), "{failed}");
+    for private in ["the-token", "redirect.invalid", "private-signature"] {
+        assert!(!failed.why.contains(private), "{failed}");
+    }
+    assert_eq!(failed.retry_known_read(true).kind, Some(decide::run::Failure::Passing));
+}
+
+#[tokio::test]
+async fn an_artifact_download_with_a_status_only_cli_error_can_be_retried() {
+    let dir = tempfile::tempdir().unwrap();
+    // gh api prints the status alone for an error without a message, such as an empty response from the artifact host.
+    let gh = gh_whose_download_fails(dir.path(), "gh: HTTP 404");
+    let failed = gh.artifact(9, "test-results").await.unwrap_err();
+    assert_eq!(
+        failed.clone().retry_known_read(true).kind,
+        Some(decide::run::Failure::Passing),
+        "the artifact listing established the download target: {failed}"
+    );
+    assert!(failed.why.contains("HTTP 404"), "{failed}");
+    assert!(failed.why.contains("GET repos/o/r/actions/artifacts/1/zip"), "{failed}");
+}
+
+#[tokio::test]
+async fn an_unrecognised_cli_error_names_the_request_without_stderr() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s\\n' \"$GH_TOKEN https://redirect.invalid/file?signature=private-signature\" >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".into()),
+        dir.path(),
+    );
+    let failure = gh
+        .json("GET", "repos/o/r/actions/runs/12?token=private-query", None, &[200])
+        .await
+        .unwrap_err();
+    assert!(failure.why.contains("GET repos/o/r/actions/runs/12"), "{failure}");
+    assert!(failure.why.contains("cause unknown"), "{failure}");
+    for private in ["the-token", "redirect.invalid", "private-signature", "private-query"] {
+        assert!(!failure.why.contains(private), "{failure}");
+    }
 }
 
 // The question of which pull requests commits are part of is one GraphQL request, with an aliased lookup of each commit
@@ -2917,6 +3103,16 @@ fn a_job_ended_by_its_conclusion_says_its_time_and_its_wait_for_a_runner_as_a_co
     assert_eq!(seen, read("completed"));
 }
 
+fn told_by_the_command(stderr: String) -> Failed {
+    use std::os::unix::process::ExitStatusExt;
+    command_failure(
+        "GET",
+        "GitHub GET repos/o/r",
+        std::process::ExitStatus::from_raw(1 << 8),
+        &stderr,
+    )
+}
+
 // A `gh` command other than `api` says a failure to get any response in the Go library's shape, with the address in
 // quotes, as an artifact's download does: it only keeps what asked from being done for now, and is held as the
 // network's. A failure that gives a status says the host answered: a fault of GitHub's own stays one, and a refusal
@@ -2942,7 +3138,11 @@ fn a_gh_command_that_got_no_response_is_held_as_the_networks_and_one_that_got_a_
     );
     let refused =
         told_by_the_command("HTTP 404: Not Found (https://api.github.com/repos/o/r/actions/runs/7)".to_string());
-    assert_eq!((refused.kind, refused.hindrance), (None, None), "{refused:?}");
+    assert_eq!(
+        (refused.kind, refused.hindrance),
+        (Some(Failure::Other), None),
+        "{refused:?}"
+    );
 }
 
 // A `gh` request that got no response is said by Go's net/http as `<Verb> "<address>": <cause>`, the verb being the
@@ -3166,13 +3366,53 @@ async fn a_403_to_a_check_run_is_the_refusal_for_want_of_the_permission_and_a_42
         let dir = tempfile::tempdir().unwrap();
         let gh = gh_with_answer(dir.path(), status, &json!({ "message": message }));
         let failed = gh.create_check_run(&made).await.expect_err("refused");
-        assert!(failed.why.ends_with(message), "{}", failed.why);
+        let code = status.split_whitespace().next().unwrap();
+        assert_eq!(
+            failed.why,
+            format!("HTTP {code}: {message} (POST repos/o/r/check-runs)")
+        );
         assert_eq!(
             super::super::record::forbidden(&failed),
             forbidden,
             "{status}: {failed:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_check_run_with_missing_fields_identifies_the_safe_request_and_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = NewCheckRun {
+        name: "private-check-query".into(),
+        commit: "c0ffee".into(),
+        title: String::new(),
+        summary: String::new(),
+        text: String::new(),
+    };
+    let created = gh_answering(dir.path(), &answer("201 Created", "{}"))
+        .create_check_run(&made)
+        .await
+        .unwrap_err();
+    assert!(
+        created.why.contains("HTTP 201 (POST repos/o/r/check-runs)"),
+        "{created}"
+    );
+    assert!(created.why.contains("has no name"), "{created}");
+    assert_eq!(created.kind, None);
+
+    let listed = gh_answering(dir.path(), &answer("200 OK", r#"{"total_count":1,"check_runs":[{}]}"#))
+        .check_runs(&made.commit, &made.name, 7)
+        .await
+        .unwrap_err();
+    assert!(
+        listed
+            .why
+            .contains("HTTP 200 (GET repos/o/r/commits/c0ffee/check-runs)"),
+        "{listed}"
+    );
+    assert!(listed.why.contains("has no name"), "{listed}");
+    assert!(!listed.why.contains(&made.name), "{listed}");
+    assert_eq!(listed.kind, None);
 }
 
 #[tokio::test]
@@ -3221,7 +3461,7 @@ async fn a_workflow_cancellation_distinguishes_acceptance_conflict_and_a_definit
     );
     assert!(matches!(
         gh.cancel(11).await,
-        Ok(CancelReply::Refused(why)) if why == "HTTP 403: Resource not accessible by integration"
+        Ok(CancelReply::Refused(failed)) if failed.why == "HTTP 403: Resource not accessible by integration (POST repos/o/r/actions/runs/11/cancel)"
     ));
     let gh = gh_answering(
         dir.path(),
@@ -3390,7 +3630,8 @@ async fn a_download_of_an_artifact_that_passes_its_limit_is_held_as_the_networks
     let text = r#"#!/bin/sh
 case "$*" in
 *actions/runs/9/artifacts*) cat '{dir}/listed' ;;
-*) : > '{dir}/downloading'; exec sleep 30 ;;
+*) printf '%s\n' "$GH_TOKEN https://redirect.invalid/file?signature=private-signature" >&2
+   : > '{dir}/downloading'; exec sleep 30 ;;
 esac
 "#
     .replace("{dir}", &dir.path().display().to_string());
@@ -3414,7 +3655,15 @@ esac
     }
     tokio::time::pause();
     let failed = call.await.expect_err("given up");
-    assert!(failed.why.contains("/zip did not end within"), "{failed}");
+    assert!(
+        failed
+            .why
+            .contains("GET repos/o/r/actions/artifacts/10/zip did not end within"),
+        "{failed}"
+    );
+    for private in ["the-token", "redirect.invalid", "private-signature"] {
+        assert!(!failed.why.contains(private), "{failed}");
+    }
     let (kind, _) = crate::acts::failing::kind(&failed, async || Some(true)).await;
     assert_eq!(kind, Failure::Held, "{failed:?}");
 }

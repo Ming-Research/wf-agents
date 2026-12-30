@@ -4226,11 +4226,10 @@ impl<A: Api> GitHub<A> {
                         waited
                     }
                 });
-            // Every wait goes on to its end, so that no run is left unread and each that ended says its time.
+            // Keep the readings that finish. A 404 that ends the round releases the other waits, and the
+            // next round reads the runs the check already asked for.
             let waited = futures_util::future::join_all(waits).await;
-            if waited.iter().any(|one| matches!(one, Ok(None))) {
-                return Ok(None);
-            }
+            let stopped = waited.iter().any(|one| matches!(one, Ok(None)));
             let mut ended = Vec::new();
             let mut failed = BTreeMap::new();
             for (part, (workflow, one)) in full.workflows.iter().zip(waited).enumerate() {
@@ -4268,6 +4267,12 @@ impl<A: Api> GitHub<A> {
                         ended.push(None);
                     }
                 }
+            }
+            if let Some(retry) = stop.read_retry() {
+                return Err(retry);
+            }
+            if stopped {
+                return Ok(None);
             }
             let failure = failed.values().next().cloned();
             let mut progress = lookup_failed.progress();
@@ -4349,7 +4354,11 @@ impl<A: Api> GitHub<A> {
         }
         let summing = match summing {
             Some(summing) => summing,
-            None => self.summing_of(on.workflow, main).await,
+            None => tokio::select! {
+                biased;
+                () = stop.told() => return Ok(None),
+                summing = self.summing_of(on.workflow, main) => summing,
+            },
         };
         let (red, rerun) = match how_again(&first, named, &summing) {
             None => {
@@ -4549,7 +4558,9 @@ impl<A: Api> GitHub<A> {
             // An earlier workflow listing can still show attempt 1 after GitHub has replaced it.
             let run = tokio::select! {
                 () = stop.told() => return Ok(None),
-                run = self.looks.run(&self.api, rerun.run, Duration::ZERO) => run?,
+                run = self.looks.run(&self.api, rerun.run, Duration::ZERO) => {
+                    run.map_err(|failed| stop.retry_known_read(failed))?
+                },
             };
             Some((run.attempt, run.completed && run.cancelled()))
         } else {
@@ -7293,7 +7304,27 @@ impl<A: Api> GitHub<A> {
     /// the whole check where `part` is it ([`GitHub::judge_full`]). Where what failed cannot be judged on the commit, as a
     /// test skipped there or one a unit not built may hold, a check not run, or results that could not be read, the
     /// commit is judged by the whole check, and a note says why. None where it was told to stop.
-    pub(super) async fn judge_part(
+    pub(super) fn judge_part<'a>(
+        &'a self,
+        request: Request<'a>,
+        main: &'a str,
+        part: &'a Part,
+        stop: &'a Stop,
+    ) -> impl Future<Output = Result<Option<Judgment>, Failed>> + 'a {
+        // Several judgments of one lot can be live at once. Keep their wait state off the caller's stack.
+        Box::pin(async move {
+            let reads = stop.records_check_ci().then(|| stop.interruptible_reads());
+            // default: a check without saved dispatches keeps its ordinary stop.
+            let stop = reads.as_ref().unwrap_or(stop);
+            let judged = self.judge_part_wait(request, main, part, stop).await;
+            match stop.read_retry() {
+                Some(failed) => Err(failed),
+                None => judged,
+            }
+        })
+    }
+
+    async fn judge_part_wait(
         &self,
         request: Request<'_>,
         main: &str,
@@ -8160,7 +8191,18 @@ impl<A: Api> GitHub<A> {
         let cut_for_time = cut_short && !called;
         // Once GitHub ends the run, its files and final jobs can be read together. Act on a red job as soon as
         // the jobs settle. Keep a download that finishes first, but never judge it before the jobs.
-        let download = self.api.artifact(run.id, plan.results);
+        let run_id = run.id;
+        let download = async {
+            let files = self
+                .api
+                .artifact(run_id, plan.results)
+                .await
+                .map_err(|failed| stop.retry_known_read(failed));
+            match files {
+                Err(failed) if failed.kind == Some(decide::run::Failure::Passing) => Err(failed),
+                files => Ok(files),
+            }
+        };
         tokio::pin!(download);
         let mut downloaded = None;
         let attempt = prefix_jobs(&run, &asking, stop);
@@ -8173,7 +8215,7 @@ impl<A: Api> GitHub<A> {
                 biased;
                 jobs = &mut ending => jobs?,
                 files = &mut download, if !cut_for_time => {
-                    downloaded = Some(files);
+                    downloaded = Some(files?);
                     ending.await?
                 }
             }
@@ -8203,14 +8245,16 @@ impl<A: Api> GitHub<A> {
                 Some(files) => files,
                 None => tokio::select! {
                     () = stop.told() => return Ok(None),
-                    files = download => files,
+                    files = download => files?,
                 },
             };
             if attempt.attempt.is_some() {
                 // Artifacts are listed by run ID, so recheck the attempt after the download.
                 let current = tokio::select! {
                     () = stop.told() => return Ok(None),
-                    run = self.looks.run(&self.api, run.id, Duration::ZERO) => run?,
+                    run = self.looks.run(&self.api, run.id, Duration::ZERO) => {
+                        run.map_err(|failed| stop.retry_known_read(failed))?
+                    },
                 };
                 if current.attempt != attempt.attempt {
                     stop.retire_prefix_call(&asking);
@@ -8274,7 +8318,11 @@ impl<A: Api> GitHub<A> {
             (true, false, false) => Cut::OverLimit,
         };
         let read_logs = logs_to_read(cut, &jobs, reader.unexplained(&jobs, &results));
-        let ends = self.step_ends(&jobs, &read_logs).await?;
+        let ends = tokio::select! {
+            biased;
+            () = stop.told() => return Ok(None),
+            ends = self.step_ends(&jobs, &read_logs) => ends?,
+        };
         let runner_check_problem = if unresolved_runners.is_empty() {
             runner_check_unreadable
         } else {
@@ -8399,7 +8447,9 @@ impl<A: Api> GitHub<A> {
         stop: &Stop,
     ) -> Result<Option<Vec<Check>>, Failed> {
         tokio::select! {
-            jobs = self.looks.jobs(&self.api, run, within) => Ok(Some(jobs?)),
+            jobs = self.looks.jobs(&self.api, run, within) => {
+                jobs.map(Some).map_err(|failed| stop.retry_known_read(failed))
+            },
             () = stop.told() => Ok(None),
         }
     }
@@ -8672,7 +8722,9 @@ impl<A: Api> GitHub<A> {
                 .any(|run| run.id == id && (binding.is_none() || unseen_rerun_attempt(run, stop).is_none()))
         {
             let run = tokio::select! {
-                run = self.looks.run(&self.api, id, within) => run?,
+                run = self.looks.run(&self.api, id, within) => {
+                    run.map_err(|failed| stop.retry_known_read(failed))?
+                },
                 () = stop.told() => return Ok(None),
             };
             mine = vec![run];
@@ -8711,7 +8763,13 @@ impl<A: Api> GitHub<A> {
                     continue;
                 }
                 let run = tokio::select! {
-                    run = self.looks.run(&self.api, id, within) => run,
+                    run = self.looks.run(&self.api, id, within) => {
+                        if seeking == Seeking::Cleanup {
+                            run
+                        } else {
+                            run.map_err(|failed| stop.retry_known_read(failed))
+                        }
+                    },
                     () = stop.told() => return Ok(None),
                 };
                 let run = run.and_then(|run| {

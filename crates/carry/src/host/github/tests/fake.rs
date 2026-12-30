@@ -10,13 +10,14 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::api::{
     Api, Artifact, CancelReply, Check, CheckRun, DispatchReceipt, File, Jobs, Latest, Layer, Listed, NewCheckRun, One,
     Past, Pull, Pushed, RateLimit, Run, Runners, State, Taken, WINDOW, Window,
 };
+use super::gh::Gh;
 use crate::host::Failed;
 
 /// GitHub, as far as the host reaches it.
@@ -112,6 +113,8 @@ struct Kept {
     refuses_workflow: BTreeMap<String, String>,
     /// Why reading what a run uploaded is refused, where it is.
     refuses_artifact: Option<String>,
+    refuses_workflow_artifact: Option<(String, String)>,
+    command_artifact: Option<(u64, Arc<Gh>)>,
     /// How many artifacts of each name a run is said to hold; none is one.
     copies: usize,
     /// Why reading the log of a job is refused, where it is.
@@ -194,6 +197,7 @@ struct Kept {
     jobs_delay: Option<Duration>,
     /// Pauses the next jobs request just before taking its snapshot.
     held_jobs: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
+    held_log: Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>,
     /// The looks at a run by its number, in order.
     run_looked: Vec<Looked>,
     /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
@@ -619,6 +623,14 @@ impl Fake {
         self.kept().refuses_artifact = why.map(str::to_string);
     }
 
+    pub(crate) fn refuse_workflow_artifact(&self, workflow: &str, why: Option<&str>) {
+        self.kept().refuses_workflow_artifact = why.map(|why| (workflow.to_owned(), why.to_owned()));
+    }
+
+    pub(crate) fn read_artifact_by_command(&self, run: u64, command: Option<Gh>) {
+        self.kept().command_artifact = command.map(|command| (run, Arc::new(command)));
+    }
+
     /// Lists a run by hand of the workflow on the branch, complete, with these jobs, as GitHub lists one a person
     /// started.
     pub(crate) fn ran(&self, workflow: &str, branch: &str, jobs: Vec<Check>) {
@@ -756,6 +768,13 @@ impl Fake {
         let (began, waiting) = tokio::sync::oneshot::channel();
         let (release, finish) = tokio::sync::oneshot::channel();
         self.kept().held_jobs = Some((began, finish));
+        (waiting, release)
+    }
+
+    pub(crate) fn hold_next_log(&self) -> (tokio::sync::oneshot::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (began, waiting) = tokio::sync::oneshot::channel();
+        let (release, finish) = tokio::sync::oneshot::channel();
+        self.kept().held_log = Some((began, finish));
         (waiting, release)
     }
 
@@ -1542,7 +1561,7 @@ fn answered(why: &str) -> Failed {
     match status {
         Some(status) if status >= 500 => Failed::held(why, decide::Obstacle::Fault, None),
         Some(429) => Failed::held(why, decide::Obstacle::Limit, Some(decide::Retry::In(60))),
-        Some(_) => Failed::refused(why),
+        Some(status) => Failed::refused(why).with_http(status, ""),
         None => Failed::from(why),
     }
 }
@@ -2139,11 +2158,12 @@ impl Api for Fake {
         }
         let mut kept = self.kept();
         if let Some(why) = kept.cancellation_refusal {
-            return Ok(super::api::CancelReply::Refused(why.to_string()));
+            return Ok(super::api::CancelReply::Refused(answered(why)));
         }
         if let Some(retry) = kept.cancellation_limit {
             return Ok(super::api::CancelReply::Limited {
-                why: "HTTP 429: Rate limit".to_string(),
+                failed: Failed::held("HTTP 429: Rate limit", decide::Obstacle::Limit, Some(retry))
+                    .with_http(429, "POST"),
                 retry,
             });
         }
@@ -2315,15 +2335,33 @@ impl Api for Fake {
 
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<Artifact>>, Failed> {
         self.kept().calls.push("artifact");
+        let command = self
+            .kept()
+            .command_artifact
+            .as_ref()
+            .filter(|(id, _)| *id == run)
+            .map(|(_, command)| Arc::clone(command));
+        if let Some(command) = command {
+            return Box::pin(command.artifact(run, name)).await;
+        }
         let mut kept = self.kept();
         if kept.rerun_after_artifact == Some(run) {
             kept.rerun_after_artifact = None;
             kept.rerun_after_current_read = Some(run);
         }
-        if let Some(why) = &kept.refuses_artifact {
-            return Err(answered(why));
-        }
         let asked = (kept.runs.iter()).find(|d| d.run.id == run && !d.another && !d.run.cancelled());
+        let workflow_error = kept
+            .refuses_workflow_artifact
+            .as_ref()
+            .filter(|(workflow, _)| asked.is_some_and(|run| &run.workflow == workflow))
+            .map(|(_, why)| why);
+        if let Some(why) = kept.refuses_artifact.as_ref().or(workflow_error) {
+            let failed = answered(why);
+            return Err(match failed.http {
+                Some(http) => failed.with_http(http.status, "GET"),
+                None => failed,
+            });
+        }
         let artifact = match asked {
             Some(d) => kept.given(d).and_then(|(_, a)| a.clone()),
             None => (kept.scheduled.iter())
@@ -2345,6 +2383,11 @@ impl Api for Fake {
     }
 
     async fn log(&self, job: u64) -> Result<String, Failed> {
+        let held = self.kept().held_log.take();
+        if let Some((began, finish)) = held {
+            let _ = began.send(());
+            let _ = finish.await;
+        }
         self.kept().calls.push("log");
         let mut kept = self.kept();
         kept.asked.push(Asked::Log(job));
@@ -2425,7 +2468,11 @@ impl Api for Fake {
         });
         kept.recorded.push(made.clone());
         if let Some(why) = &kept.refuses_check_run {
-            return Err(answered(why));
+            let mut failed = answered(why);
+            if let Some(http) = &mut failed.http {
+                http.request = crate::host::HttpRequest::CreateCheckRun;
+            }
+            return Err(failed);
         }
         let created = CheckRun {
             name: made.name.clone(),

@@ -953,11 +953,30 @@ fn a_check_failing_in_passing_after_its_lots_verdict_pauses_its_work_at_the_nint
         assert_eq!(begun(&h.stops(b)), [(b, "check")], "try {tried}");
     }
     assert_eq!(check_runs(&h, a), runs, "one run of the check");
-    let todos = super::outage::fails(&mut h, a, decide::run::Failure::Passing, None);
+    let reason = "HTTP 404: Not Found (GET repos/o/r/actions/runs/12/jobs)";
+    let (run, ..) = h.round(a);
+    let spent = h.spent();
+    let todos = h.on(
+        a,
+        Event::Failed {
+            run,
+            why: reason.to_string(),
+            failure: decide::run::Failure::Passing,
+            resets: None,
+            hindrance: None,
+            spent,
+            stopped_after_ms: None,
+        },
+    );
     assert_eq!(begun(&todos), Vec::<(WorkNumber, &str)>::new());
+    let records = &h.d().work(a).unwrap().work.records;
+    assert!(decide::paused(records), "paused at the ninth failure");
     assert!(
-        decide::paused(&h.d().work(a).unwrap().work.records),
-        "paused at the ninth failure"
+        records
+            .pauses
+            .last()
+            .and_then(|pause| pause.why.as_deref())
+            .is_some_and(|why| why.contains(reason))
     );
 }
 
@@ -1067,6 +1086,18 @@ fn letting_on_one_member_of_a_paused_lot_checks_it_without_its_paused_peer() {
     assert_eq!(h.d().held(b), Some(Holder::Pause));
     assert_eq!(begun(&h.let_on(b)), []);
     assert_eq!(kept_from(&h, b), Some(a));
+}
+
+#[test]
+fn letting_on_a_paused_single_work_check_retries_its_original_run() {
+    let (mut h, added, _) = due(1, 1);
+    let work = added[0].1;
+    let original = check_runs(&h, work);
+    let wait = fails(&mut h, work);
+    assert!(begun(&pauses(&mut h, work)).is_empty());
+    assert!(begun(&h.answer(work, wait)).is_empty());
+    assert_eq!(begun(&h.let_on(work)), [(work, "check")]);
+    assert_eq!(check_runs(&h, work), original);
 }
 
 #[test]

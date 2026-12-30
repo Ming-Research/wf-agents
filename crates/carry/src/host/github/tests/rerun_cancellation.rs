@@ -1072,16 +1072,10 @@ esac
         .await
         .err()
         .expect("repository mismatch rejects the wait");
-    assert!(
-        failure.why.contains("names repository another/repository"),
-        "{failure:?}"
-    );
+    assert!(failure.why.contains("names a different repository"), "{failure:?}");
     write_run("another/repository", "queued");
     let failure = crate::host::cancel_tracked(&host, &stop).await.unwrap_err();
-    assert!(
-        failure.why.contains("names repository another/repository"),
-        "{failure:?}"
-    );
+    assert!(failure.why.contains("names a different repository"), "{failure:?}");
     assert!(!cancels.exists());
     assert_eq!(stop.dispatch_run(&asking), Some(confirmed.clone()));
 
@@ -1107,6 +1101,543 @@ esac
     write_run("o/r", "queued");
     crate::host::cancel_tracked(&host, &stop).await.unwrap();
     assert_eq!(std::fs::read_to_string(cancels).unwrap(), "1000\n");
+}
+
+#[tokio::test]
+async fn a_known_read_404_ends_the_round_while_other_workflows_are_running() {
+    use decide::run::Failure;
+
+    for first_checks in [false, true] {
+        let hub = recovery_hub(CLOCK_START).with(|config| {
+            let ci = config.ci.as_mut().unwrap();
+            ci.full.workflows.push("slow.yml".into());
+            if first_checks {
+                ci.full.first_checks.push("lint".into());
+            }
+        });
+        let commit = hub.main_on_github();
+        hub.green(&commit);
+        let github = hub.github();
+        github.return_dispatch_details();
+        github.runs_go_on();
+        let (mut log_started, mut release_log) = (None, None);
+        if first_checks {
+            github.of_workflow(
+                "slow.yml",
+                &commit,
+                vec![check("lint", Outcome::Failed("red".into()))],
+                None,
+            );
+            let (started, release) = github.hold_next_log();
+            log_started = Some(started);
+            release_log = Some(release);
+        }
+        let given = hub.host.given_cell().get();
+        let run = decide::RunId(1);
+        let request = Request {
+            work: WorkNumber(1),
+            commit: &commit,
+            asking: Asking::Round(run, 1),
+            again: 0,
+            runs: Runs::Own,
+            given: &given,
+            lot_input: None,
+            reads: None,
+        };
+        let stop = Stop::never().check_ci(run, 1, &work::Work::default());
+        let count = if first_checks { 3 } else { 2 };
+        let dispatched = || github.calls().iter().filter(|&&call| call == "dispatch").count();
+        let check = async {
+            let judged = hub.host.judge_part(request, &commit, &Part::Whole, &stop);
+            let ready = async {
+                while dispatched() < count {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                if let Some(started) = log_started {
+                    github.finish_workflow("slow.yml");
+                    started.await.expect("the sibling is reading its optional log");
+                }
+                github.refuse_artifact(Some("HTTP 404: Not Found"));
+                github.finish_workflow("ci.yml");
+            };
+            tokio::join!(judged, ready).0
+        };
+        let failure = tokio::time::timeout(Duration::from_millis(300), check)
+            .await
+            .expect("the 404 ends the round while the other runs are active")
+            .err()
+            .expect("the round fails without a verdict");
+        assert_eq!(failure.kind, Some(Failure::Passing));
+        assert!(failure.why.contains("HTTP 404"), "{failure}");
+        assert!(cancelled(&hub).is_empty());
+        assert_eq!(github.going_on(&commit).len(), count - 1 - usize::from(first_checks));
+        assert_eq!(stop.ran().len(), count);
+        if let Some(release) = release_log {
+            assert!(release.send(()).is_err(), "the optional log read has stopped");
+            continue;
+        }
+
+        github.refuse_artifact(None);
+        github.finish_runs();
+        let next = Request {
+            asking: Asking::Round(run, 2),
+            ..request
+        };
+        let judgment = hub
+            .host
+            .judge_part(next, &commit, &Part::Whole, &stop)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(judgment.verdict.failed.is_none());
+        assert_eq!(dispatched(), count);
+        assert!(cancelled(&hub).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_check_paused_by_nine_github_404s_reopens_its_readings_and_resumes() {
+    a_check_retries_a_github_404(9).await;
+}
+
+#[tokio::test]
+async fn a_check_recovers_from_a_zip_404_after_its_wait() {
+    a_check_retries_a_github_404(1).await;
+}
+
+// Feed the GitHub host's reports to the engine as an act's carrier does. The clock advances to each
+// requested wake, so the test checks the real wait and pause decisions without sleeping through them.
+async fn a_check_retries_a_github_404(failures: usize) {
+    use super::super::{Credential, gh::Gh};
+    use decide::{Outsider, Pauser, run::Failure};
+    use engine::{Came, Effect, Event, handle};
+    use service::{Message, RoundReply};
+    use std::os::unix::fs::PermissionsExt;
+    use store::{Dependents, First, Storage, Store};
+    use work::{CheckCiOperation, Halt, Spent, Time};
+
+    let mut source = flow::Source {
+        flow: "name = \"check-recovery\"\norder = [\"check\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3"
+            .into(),
+        cells: [(
+            "check".into(),
+            "title = \"Check\"\nkind = \"engine\"\nact = \"check\"\nwatches = [\"main\"]\noutputs = [\"verdict\"]"
+                .into(),
+        )]
+        .into(),
+        files: [
+            ("blocks/main.toml".into(), "from = \"main\"".into()),
+            ("blocks/verdict.toml".into(), "shown = true".into()),
+        ]
+        .into(),
+    };
+    source.files.insert(
+        flow::source::waits_file(),
+        include_str!("../../../../../../flow/agents/waits.toml").into(),
+    );
+    let flow = flow::compile(
+        &source,
+        &flow::Has {
+            acts: ["check".into()].into(),
+            sources: ["main".into()].into(),
+            ..flow::Has::default()
+        },
+    )
+    .expect("the check flow compiles");
+    let hub = recovery_hub(CLOCK_START).with(|config| {
+        config.ci.as_mut().unwrap().full.workflows.push("slow.yml".into());
+    });
+    let commit = hub.main_on_github();
+    hub.green(&commit);
+    let github = hub.github();
+    github.return_dispatch_details();
+    let dir = tempfile::tempdir().unwrap();
+    let route = if failures == 1 {
+        let script = dir.path().join("gh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+case "$*" in
+  *repos/o/r/actions/runs/1001/artifacts*)
+    printf 'HTTP/2 200 OK\r\n\r\n%s' '{"total_count":1,"artifacts":[{"id":42,"name":"test-results","created_at":"2026-12-29T20:31:00Z","expired":false}]}'
+    ;;
+  *repos/o/r/actions/artifacts/42/zip*)
+    printf '%s\n' 'gh: HTTP 404' >&2
+    exit 1
+    ;;
+  *) exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        github.read_artifact_by_command(
+            1001,
+            Some(Gh::new(
+                &script.display().to_string(),
+                "o/r",
+                Credential::Given("the-token".into()),
+                dir.path(),
+            )),
+        );
+        "repos/o/r/actions/artifacts/42/zip"
+    } else {
+        let route = "repos/o/r/actions/runs/1001/artifacts";
+        github.refuse_workflow_artifact("slow.yml", Some(&format!("HTTP 404: Not Found (GET {route})")));
+        route
+    };
+
+    let db = dir.path().join("work.sqlite");
+    let mut store = Store::open(&db).unwrap();
+    let mut kept = work::Work::default();
+    let mut now = Time(CLOCK_START);
+    let (_, work) = store
+        .add(
+            &First {
+                title: "Check recovery".into(),
+                level: None,
+                project: None,
+                depends_on: Vec::new(),
+                tags: Vec::new(),
+                continues: None,
+            },
+            "check-recovery",
+            now,
+            &kept,
+            Dependents::default(),
+        )
+        .unwrap();
+    let mut effects = handle(
+        &flow,
+        &mut kept,
+        now.into(),
+        Event::Wrote {
+            block: "main".into(),
+            by: Outsider::Outside,
+            content: commit.clone(),
+            matters: true,
+            value: None,
+        },
+    )
+    .unwrap();
+    let [Effect::Round { run, .. }] = &effects[..] else {
+        panic!("the formal check begins: {effects:?}");
+    };
+    let run = *run;
+    let given = hub.host.given_cell().get();
+    let readings = |kept: &work::Work, round| {
+        let asking = format!("run/{}/round/{round}", run.0);
+        kept.timed
+            .iter()
+            .filter(|timed| timed.reading.asking == asking)
+            .map(|timed| {
+                let reading = &timed.reading;
+                assert_eq!(reading.commit, commit);
+                assert_eq!(reading.again, 0);
+                assert!(!reading.jobs.is_empty());
+                assert!(reading.jobs.iter().all(|job| job.passed == Some(true)));
+                reading.run.unwrap()
+            })
+            .collect::<BTreeSet<_>>()
+    };
+
+    let last = failures + 1;
+    for round in 1..=last {
+        assert!(
+            matches!(&effects[..], [Effect::Round { run: tried, number, cell, .. }]
+                if *tried == run && *number == round && cell.as_str() == "check"),
+            "round {round} of the original check: {effects:?}"
+        );
+        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+        let reply = RoundReply::new(work, run, send);
+        let stop = Stop::never().hosting(reply.hosting()).check_ci(run, round, &kept);
+        let carrier = async {
+            let request = Request {
+                work,
+                commit: &commit,
+                asking: Asking::Round(run, round),
+                again: 0,
+                runs: Runs::Own,
+                given: &given,
+                lot_input: None,
+                reads: None,
+            };
+            match hub.host.judge_part(request, &commit, &Part::Whole, &stop).await {
+                Err(failed) => {
+                    let (kind, hindrance) = crate::acts::failing::kind(&failed, async || Some(true)).await;
+                    reply.act_failed(kind, hindrance, None, failed.why);
+                }
+                Ok(Some(judged)) => {
+                    assert!(judged.verdict.failed.is_none());
+                    reply.ended(
+                        Came::hands_in(vec![work::Handed {
+                            block: "verdict".into(),
+                            content: "passed".into(),
+                            matters: true,
+                            value: None,
+                        }]),
+                        Spent::NOTHING,
+                    );
+                }
+                Ok(None) => panic!("the check stopped before it had a verdict"),
+            }
+        };
+        let engine = async {
+            loop {
+                let (event, ack) = match receive.recv().await.expect("the carrier reports its round") {
+                    Message::Happened { event, .. } => (event, None),
+                    Message::HappenedAndKept { event, kept, .. } => (event, Some(kept)),
+                    _ => panic!("unexpected carrier message"),
+                };
+                let ended = match &event {
+                    Event::Failed {
+                        failure, why: found, ..
+                    } => {
+                        assert!(round < last);
+                        assert_eq!(*failure, Failure::Passing, "{found}");
+                        assert!(found.contains("HTTP 404"), "{found}");
+                        assert!(found.contains(&format!("GET {route}")), "{found}");
+                        true
+                    }
+                    Event::Returned { .. } => {
+                        assert_eq!(round, last, "a dispatch receipt cannot pass the check");
+                        true
+                    }
+                    _ => false,
+                };
+                let next = handle(&flow, &mut kept, now.into(), event).unwrap();
+                if let Some(ack) = ack {
+                    store.save(work, &kept).unwrap();
+                    ack.send(true).expect("the carrier waits for the persisted operation");
+                }
+                if ended {
+                    if matches!(round, 1 | 9) {
+                        store.save(work, &kept).unwrap();
+                    }
+                    break next;
+                }
+                assert!(next.is_empty(), "{next:?}");
+            }
+        };
+        effects = tokio::join!(carrier, engine).1;
+        if round == failures {
+            github.read_artifact_by_command(1001, None);
+            github.refuse_workflow_artifact("slow.yml", None);
+        }
+        match round {
+            round if round == last => {
+                assert_eq!(readings(&kept, 1), [1000].into());
+                assert_eq!(readings(&kept, round), [1000, 1001].into());
+            }
+            1..=8 => {
+                let [
+                    Effect::Halt {
+                        halt,
+                        run: waiting,
+                        what: Halt::Wait { until, failed },
+                    },
+                ] = &effects[..]
+                else {
+                    panic!("round {round} waits to be retried: {effects:?}");
+                };
+                assert_eq!(*waiting, run);
+                assert_eq!(*failed as usize, round);
+                assert_eq!(*until, Time(now.0 + decide::run::wait(*failed)));
+                assert!(!decide::paused(&kept.records));
+                now = *until;
+                effects = handle(
+                    &flow,
+                    &mut kept,
+                    now.into(),
+                    Event::Done {
+                        halt: *halt,
+                        result: String::new(),
+                    },
+                )
+                .unwrap();
+            }
+            9 => {
+                assert!(effects.is_empty(), "{effects:?}");
+                let pause = kept.records.pauses.last().unwrap();
+                assert_eq!(pause.by, Pauser::Engine);
+                let reason = pause.why.as_deref().expect("the engine records why it paused");
+                assert!(reason.contains("HTTP 404"), "{reason}");
+                assert!(reason.contains(&format!("GET {route}")), "{reason}");
+                drop(store);
+                store = Store::open(&db).unwrap();
+                kept = store.load(work).unwrap();
+                assert!(decide::paused(&kept.records));
+                assert_eq!(readings(&kept, 1), [1000].into());
+                now = Time(now.0 + 1);
+                effects = handle(&flow, &mut kept, now.into(), Event::Resumed).unwrap();
+                assert!(!decide::paused(&kept.records));
+            }
+            _ => unreachable!(),
+        }
+    }
+    let receipts: BTreeSet<_> = kept
+        .check_ci_of(run)
+        .filter_map(|entry| match &entry.operation {
+            CheckCiOperation::DispatchReceipt { run, .. } => Some(run.id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(receipts, [1000, 1001].into());
+    assert_eq!(github.calls().iter().filter(|&&call| call == "dispatch").count(), 2);
+    assert!(github.reruns_asked().is_empty());
+    assert!(cancelled(&hub).is_empty());
+}
+
+#[tokio::test]
+async fn saved_workflows_resume_after_known_reads_return_404_without_another_write() {
+    use super::super::{Credential, gh::Gh};
+    use decide::run::Failure;
+    use std::os::unix::fs::PermissionsExt;
+    use work::CheckCiOperation::{Dispatch, DispatchReceipt};
+
+    // The seven IDs and workflow names are from W2287. The HTTP responses are simulated.
+    let workflows = [
+        ("fast.yml", 52607645424_u64),
+        ("gate.yml", 52607676618),
+        ("io-hosts.yml", 52607677687),
+        ("sanitizers.yml", 52607677797),
+        ("proof.yml", 52607677538),
+        ("map-sanitizers.yml", 52607678095),
+        ("design-readiness.yml", 52607678265),
+    ];
+    let fixture = recovery_hub(CLOCK_START);
+    let commit = "9225e9caf1e17e05b2028124d13299b496f70233";
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gh");
+    let missing = dir.path().join("missing");
+    let writes = dir.path().join("writes");
+    std::fs::write(
+        &script,
+        format!(
+            r#"#!/bin/sh
+for path do
+  case "$path" in repos/*) break ;; esac
+done
+case "$*" in
+  *"--method POST"*|*"--method DELETE"*|*"--method PATCH"*)
+    printf '%s\n' "$path" >> '{}'
+    exit 1 ;;
+esac
+route=${{path%%\?*}}
+IFS= read -r missing < '{}'
+if [ "$route" = "$missing" ]; then
+  printf 'HTTP/2 404 Not Found\r\n\r\n{{}}'
+  exit 1
+fi
+case "$route" in
+  */workflows/*/runs) body='{{"total_count":0,"workflow_runs":[]}}' ;;
+  */runs/*/jobs)
+    body='{{"total_count":1,"jobs":[{{"id":1,"name":"check","status":"completed","conclusion":"success","html_url":"https://github.com/o/r/runs/1"}}]}}' ;;
+  */runs/*/artifacts) body='{{"total_count":0,"artifacts":[]}}' ;;
+  */runs/*)
+    id=${{route##*/}}
+    printf 'HTTP/2 200 OK\r\n\r\n{{"id":%s,"display_title":"check","created_at":"2026-12-29T20:31:00Z","status":"completed","conclusion":"success","run_attempt":1,"html_url":"https://github.com/o/r/runs/%s"}}' "$id" "$id"
+    exit 0 ;;
+  *) exit 1 ;;
+esac
+printf 'HTTP/2 200 OK\r\n\r\n%s' "$body"
+"#,
+            writes.display(),
+            missing.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let open = || {
+        GitHub::new(
+            Gh::new(
+                &script.display().to_string(),
+                "o/r",
+                Credential::Given("token".into()),
+                dir.path(),
+            ),
+            fixture.host.project.clone(),
+            fixture.host.config.clone(),
+        )
+    };
+    let run = decide::RunId(129);
+    let mut kept = work::Work::default();
+    let plans: Vec<_> = workflows
+        .iter()
+        .map(|(workflow, _)| {
+            let mut plan = plan(workflow, workflow);
+            plan.names_no_test = true;
+            plan
+        })
+        .collect();
+    for (index, ((_, id), plan)) in workflows.iter().zip(&plans).enumerate() {
+        for (offset, operation) in [
+            Dispatch {
+                workflow: plan.workflow.into(),
+                call: plan.call.clone(),
+                commit: Some(commit.into()),
+                discovery_ms: None,
+                runner: Some(HOSTED.into()),
+                prefix_completion: None,
+            },
+            DispatchReceipt {
+                workflow: plan.workflow.into(),
+                call: plan.call.clone(),
+                run: work::CheckCiRun {
+                    id: *id,
+                    repository: "o/r".into(),
+                },
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            kept.keep_check_ci(work::CheckCi {
+                at: decide::Seq((index * 2 + offset + 1) as u64),
+                run,
+                round: 1,
+                operation,
+            });
+        }
+    }
+
+    let host = open();
+    std::fs::write(&missing, "").unwrap();
+    let first = Stop::never().check_ci(run, 1, &kept);
+    let read = async |host: &GitHub<Gh>, stop: &Stop, count| {
+        futures_util::future::join_all(
+            plans
+                .iter()
+                .zip(workflows)
+                .take(count)
+                .map(|(plan, (_, id))| async move {
+                    let result = host.execute(plan, commit, stop, &Junit).await.unwrap().unwrap();
+                    assert_eq!(result.run.id, id);
+                    assert!(result.results.is_ok());
+                    assert!(result.jobs.iter().any(|job| job.outcome == Outcome::Passed));
+                }),
+        )
+        .await;
+    };
+    read(&host, &first, 6).await;
+    let last = plans.last().unwrap();
+    for (round, suffix) in (1..).zip(["", "/jobs", "/artifacts"]) {
+        let route = format!("repos/o/r/actions/runs/52607678265{suffix}");
+        std::fs::write(&missing, format!("{route}\n")).unwrap();
+        let stop = Stop::never().check_ci(run, round, &kept);
+        let failure = open()
+            .execute(last, commit, &stop, &Junit)
+            .await
+            .err()
+            .expect("a receipt cannot pass the workflow");
+        assert_eq!(failure.kind, Some(Failure::Passing), "{failure}");
+        assert!(failure.why.contains(&format!("GET {route}")), "{failure}");
+    }
+    std::fs::write(&missing, "").unwrap();
+    let restored = Stop::never().check_ci(run, 4, &kept);
+    let host = open();
+    read(&host, &restored, workflows.len()).await;
+    assert!(!writes.exists(), "recovery must not dispatch, rerun or cancel");
 }
 
 #[tokio::test(start_paused = true)]

@@ -128,7 +128,10 @@ async fn the_token_for_the_app_goes_as_bearer_and_on_no_command_line() {
         dir.path(),
     );
     let refused = (gh.json("POST", &path, None, &[201]).await).expect_err("gh's token is refused");
-    assert_eq!(refused.why, "HTTP 401: A JSON web token could not be decoded");
+    assert_eq!(
+        refused.why,
+        format!("HTTP 401: A JSON web token could not be decoded (POST {path})")
+    );
     assert_eq!(app.token().await.expect("a token"), "ghs_given-1");
     let calls = stand_in::calls(dir.path());
     assert_eq!(calls.len(), 2, "{calls:?}");
@@ -239,6 +242,12 @@ async fn no_call_is_made_without_the_installations_token_and_why_is_said() {
     std::fs::remove_file(dir.path().join("refuse")).unwrap();
     std::fs::write(dir.path().join("expires"), "2026-11-26T12:05:00Z").unwrap();
     let soon = gh.pulls("work-1").await.expect_err("a token that expires too soon");
+    assert!(
+        soon.why.contains(&format!(
+            "HTTP 201 (POST app/installations/{INSTALLATION}/access_tokens)"
+        )),
+        "{soon}"
+    );
     assert!(soon.why.contains("expires 300 seconds after"), "{soon}");
     assert!(soon.why.contains("the machine's clock may be wrong"), "{soon}");
     // A key that is no key: openssl cannot sign, and GitHub is not asked.
@@ -297,15 +306,72 @@ async fn a_request_for_a_token_that_got_no_answer_or_a_cut_one_is_held_as_the_ne
     ] {
         std::fs::write(dir.path().join("body"), body).unwrap();
         let failed = gh.pulls("work-1").await.expect_err("no token");
-        assert!(failed.why.contains("its answer is not JSON"), "{body:?}: {failed}");
+        assert!(failed.why.contains("answer is not JSON"), "{body:?}: {failed}");
         let expected = held.then_some(decide::Obstacle::Network);
         assert_eq!(failed.hindrance.map(|h| h.obstacle), expected, "{body:?}: {failed:?}");
         assert_eq!(failed.kind, held.then_some(Failure::Held), "{body:?}: {failed:?}");
     }
+    let request = format!("HTTP 201 (POST app/installations/{INSTALLATION}/access_tokens)");
+    for (body, reason) in [
+        (r#"{"message":"ghs_private"}"#, "its answer holds no token"),
+        (
+            r#"{"token":"ghs_private"}"#,
+            "its answer says no time the token expires",
+        ),
+    ] {
+        std::fs::write(dir.path().join("body"), body).unwrap();
+        let failed = gh.pulls("work-1").await.expect_err("no usable token");
+        assert!(failed.why.contains(&request), "{failed}");
+        assert!(failed.why.contains(reason), "{failed}");
+        assert!(!failed.why.contains("ghs_private"), "{failed}");
+        assert_eq!(failed.kind, Some(Failure::Other), "{failed:?}");
+    }
+    std::fs::write(dir.path().join("body"), r#"{"token":"ghs_private""#).unwrap();
+    let failed = gh.pulls("work-1").await.expect_err("the response ended early");
+    assert!(failed.why.contains(&request), "{failed}");
+    assert_eq!(failed.kind, Some(Failure::Held), "{failed:?}");
+    assert!(!failed.why.contains("ghs_private"), "{failed}");
+
+    std::fs::write(dir.path().join("refuse"), "404 Not Found").unwrap();
+    let failed = gh.one_run(52607678265_u64.into(), None).await.expect_err("no token");
+    assert!(
+        failed
+            .why
+            .contains(&format!("POST app/installations/{INSTALLATION}/access_tokens"))
+    );
+    assert!(!failed.why.contains("actions/runs"));
+    assert_eq!(failed.retry_known_read(true).kind, Some(Failure::Other));
+    std::fs::write(dir.path().join("refuse"), "403 Forbidden").unwrap();
+    let refused = gh
+        .create_check_run(&crate::host::github::api::NewCheckRun {
+            name: "wf-agents check".into(),
+            commit: "c0ffee".into(),
+            title: String::new(),
+            summary: String::new(),
+            text: String::new(),
+        })
+        .await
+        .expect_err("no token");
+    assert!(
+        refused
+            .why
+            .contains(&format!("POST app/installations/{INSTALLATION}/access_tokens"))
+    );
+    assert!(!crate::host::github::record::forbidden(&refused), "{refused}");
+    assert!(
+        !stand_in::calls(dir.path())
+            .iter()
+            .any(|(_, args)| args.contains("repos/o/r/check-runs")),
+        "the check-run request was never sent"
+    );
+    std::fs::remove_file(dir.path().join("refuse")).unwrap();
     std::fs::write(dir.path().join("drop"), "").unwrap();
     let failed = gh.pulls("work-1").await.expect_err("no answer");
-    assert!(failed.why.contains("curl: (52) Empty reply from server"), "{failed}");
-    assert_eq!(failed.kind, None, "no act told it: {failed:?}");
+    assert!(
+        failed.why.contains("gave no answer because the connection failed"),
+        "{failed}"
+    );
+    assert_eq!(failed.kind, Some(Failure::Held), "{failed:?}");
     let hindrance = Some(decide::Hindrance {
         obstacle: decide::Obstacle::Network,
         retry: None,

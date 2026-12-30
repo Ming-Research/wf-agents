@@ -142,6 +142,7 @@ impl RunKind {
 pub struct Failed {
     pub why: String,
     pub kind: Option<Failure>,
+    pub(crate) http: Option<HttpFailure>,
     /// Where the failure only keeps the host from doing what it was asked for now ([`Failure::Held`]), what keeps it
     /// and when it may be asked again where the host says: a call that asks for it is held, and asked again, instead of
     /// being answered with the failure, and a round of an act is waited out.
@@ -150,12 +151,32 @@ pub struct Failed {
     pub stopped_after: Option<std::time::Duration>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HttpFailure {
+    pub status: u16,
+    pub request: HttpRequest,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HttpRequest {
+    Read,
+    CreateCheckRun,
+    Other,
+}
+
+impl From<&str> for HttpRequest {
+    fn from(method: &str) -> Self {
+        if method == "GET" { Self::Read } else { Self::Other }
+    }
+}
+
 impl Failed {
     /// A failure that passes by itself: what failed is tried again after a wait.
     pub fn passing(why: impl Into<String>) -> Failed {
         Failed {
             why: why.into(),
             kind: Some(Failure::Passing),
+            http: None,
             hindrance: None,
             stopped_after: None,
         }
@@ -167,6 +188,7 @@ impl Failed {
         Failed {
             why: why.into(),
             kind: Some(Failure::Held),
+            http: None,
             hindrance: Some(Hindrance { obstacle, retry }),
             stopped_after: None,
         }
@@ -178,18 +200,45 @@ impl Failed {
         Failed {
             why: why.into(),
             kind: Some(Failure::Other),
+            http: None,
             hindrance: None,
             stopped_after: None,
         }
+    }
+
+    pub(crate) fn with_http(mut self, status: u16, request: impl Into<HttpRequest>) -> Self {
+        self.http = Some(HttpFailure {
+            status,
+            request: request.into(),
+        });
+        self
+    }
+
+    /// A read of a resource whose existence the caller has established can fail briefly with a 404.
+    pub(crate) fn retry_known_read(mut self, known: bool) -> Self {
+        if known && self.kind == Some(Failure::Other) && self.is_missing_read() {
+            self.kind = Some(Failure::Passing);
+        }
+        self
+    }
+
+    fn is_missing_read(&self) -> bool {
+        self.http
+            == Some(HttpFailure {
+                status: 404,
+                request: HttpRequest::Read,
+            })
+    }
+
+    pub(crate) fn is_known_read_retry(&self) -> bool {
+        self.kind == Some(Failure::Passing) && self.is_missing_read()
     }
 
     /// The same failure, of the same kind, in the words these make of its own.
     pub fn said(self, words: impl FnOnce(String) -> String) -> Failed {
         Failed {
             why: words(self.why),
-            kind: self.kind,
-            hindrance: self.hindrance,
-            stopped_after: self.stopped_after,
+            ..self
         }
     }
 }
@@ -199,6 +248,7 @@ impl From<String> for Failed {
         Failed {
             why,
             kind: None,
+            http: None,
             hindrance: None,
             stopped_after: None,
         }
@@ -582,11 +632,15 @@ impl Search {
     /// round is for: the commits the first that fails may still be among are all judged, or, where one of them is held,
     /// those before it are.
     pub(crate) fn settled(&self, came: &[(usize, Came)]) -> bool {
+        self.needed(came).all(|at| came.iter().any(|&(judged, _)| judged == at))
+    }
+
+    /// The places whose verdicts can still affect the search after the judgments already read.
+    fn needed(&self, came: &[(usize, Came)]) -> std::ops::Range<usize> {
         let mut search = *self;
-        let held = search.judged(came);
-        // default: with no commit held, those the first that fails may be among run to the last it may be.
-        let end = held.unwrap_or(search.to);
-        (search.from..end).all(|at| came.iter().any(|&(judged, _)| judged == at))
+        // default: with no held verdict, only places before the known failure can change the outcome.
+        let end = search.judged(came).unwrap_or(search.to);
+        search.from..end
     }
 
     /// The place of the first commit that fails, as the search stands.
@@ -710,8 +764,12 @@ pub(crate) async fn lot_verdict(
         let round = stop.round_told();
         // Judgments that go on together each have a stop of their own ([`Stop::probe`]); one alone is judged by this one.
         let (settle, settled) = watch::channel(false);
+        let (retry_search, retrying_search) = watch::channel(false);
         let mut probes: Vec<Stop> = if places.len() > 1 {
-            places.iter().map(|&at| stop.probe(at, settled.clone())).collect()
+            places
+                .iter()
+                .map(|&at| stop.probe(at, settled.clone()).retry_search_on(retrying_search.clone()))
+                .collect()
         } else {
             Vec::new()
         };
@@ -737,6 +795,7 @@ pub(crate) async fn lot_verdict(
         // The verdicts that arrived before the search was settled, by place, each with what it came to.
         let mut arrived = std::collections::BTreeMap::new();
         let mut failures = std::collections::BTreeMap::new();
+        let mut retry = None;
         let (mut stopped, mut late) = (false, 0);
         // Every judgment is waited for, one the search has no need of too, so that what it leaves behind is let go.
         while let Some(one) = judgments.next().await {
@@ -779,16 +838,29 @@ pub(crate) async fn lot_verdict(
             let so_far: Vec<(usize, Came)> = arrived.iter().map(|(&at, &(came, _))| (at, came)).collect();
             // A round told to stop settles no search, so that no step is told it is not needed: what the steps asked for
             // is left for the round given again to read.
-            if !stopped && !*round.borrow() && search.settled(&so_far) {
-                settle.send_replace(true);
+            if retry.is_none() && !*round.borrow() {
+                let needed = search.needed(&so_far);
+                if !stopped && search.settled(&so_far) {
+                    settle.send_replace(true);
+                } else if let Some(failed) = failures.iter().find_map(|(&at, failed)| {
+                    (failed.is_known_read_retry() && needed.contains(&at)).then(|| failed.clone())
+                }) {
+                    // The available verdicts still need the blocked step. End sibling waits, leaving their runs for
+                    // the next round. Settling the search instead would cancel those runs.
+                    retry = Some(failed);
+                    retry_search.send_replace(true);
+                }
             }
         }
         drop(judgments);
         // What the steps asked for is the round's: one told to stop for a new list of its lot cancels them all.
-        if *round.borrow() {
+        if *round.borrow() || retry.is_some() {
             for probe in &probes {
                 stop.take_ran(probe);
             }
+        }
+        if let Some(retry) = retry {
+            return Err(retry);
         }
         if *settle.borrow() {
             // What a step that ended with a failure left is read by nothing, as what a step told to stop left.

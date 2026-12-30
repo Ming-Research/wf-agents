@@ -987,7 +987,9 @@ async fn a_failure_of_another_workflow_cancels_the_early_runs() {
         let reason = "HTTP 403: cancellation refused";
         assert!(
             first_reply
-                .send(Some(super::super::api::CancelReply::Refused(reason.to_string())))
+                .send(Some(super::super::api::CancelReply::Refused(
+                    crate::host::Failed::refused(reason)
+                )))
                 .is_ok(),
             "the first cancellation waits for its reply"
         );
