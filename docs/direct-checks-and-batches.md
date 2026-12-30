@@ -202,12 +202,15 @@ asks; is each conflict resolved for both sides. B3 may answer a point instead of
 Where they still disagree after two exchanges, the work in question leaves the batch and waits for the architect, or the
 owner where the architect's answers are off. That is not counted as left out. Whoever decides writes how the point is to
 be settled, and the work goes to I1 with it and with B3's mend to read. No mend of one batch is carried into another.
+A dispute that belongs to no work of the batch, as over a failure main had before, gives the batch up, and the same
+person decides how that failure is mended.
 
 ### B5 Land
 
-1. In one step of the store it looks once more at each work (not held, not cancelled, its head the one checked, every
-   file answered for) and records in all of them that the landing is under way. Where one does not hold, none is
-   recorded and B1 goes on without it.
+1. In one step of the store it looks once more that nothing was withdrawn since `assembled`, and at each work (its head
+   the one checked, every file answered for), and records in all of them that the landing is under way. Where one does
+   not hold, none is recorded: the driver writes that work into `withdrawn` with the reason, which runs B1, and the work
+   goes to the cell of its engineer that the reason names.
 2. It publishes the result on the commit, in a form that names, for each check, the machine or the hosted run that
    passed. The workflows of a push to main read it and do not run again; until a project's scripts read this form, they
    run.
@@ -215,10 +218,11 @@ be settled, and the work goes to I1 with it and with B3's mend to read. No mend 
    became of it are recorded, and each outcome has one way on:
    - It landed: each work ends as merged, once.
    - Main had moved: the records of 1 are taken back, and B1 assembles the batch again on the new main.
-   - It was refused with main unmoved: the records of 1 are taken back, and the item says the refusal and waits. It
+   - It, or the publishing before it, was refused with main unmoved: the records of 1 are taken back, and the item says the refusal and waits. It
      tries again once someone lets it on.
 4. After a restart, or an answer that never came, it reads main's history. The landings are there: it landed. They are
-   not, and main is still where the batch began: it goes on from 2. Otherwise main had moved.
+   not, and main is still where the batch began: it goes on from 2 where the records of 1 stand, and else goes on
+   waiting. Otherwise main had moved.
 5. The machine's build of the batch becomes main's build. Where the batch was checked hosted there is none, and main's
    build is brought up to date after the landing.
 
