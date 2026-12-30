@@ -464,12 +464,12 @@ async fn a_second_call_for_the_work_waits_before_taking_a_slot() {
     let stop = Stop::never();
     let names = named(&["a"], &[]);
     let mut next = std::pin::pin!(hub.host.direct(
-        Some(&dest),
-        &given.ci.as_ref().unwrap().fast,
-        true,
+        (Some(&dest), &given.ci.as_ref().unwrap().fast),
+        Some("fast.yml"),
         request,
         &names,
         &stop,
+        |lines| lines.join("\n\n")
     ));
     assert!(next.as_mut().now_or_never().is_none());
     assert_eq!(machines.placed("ssh/builder"), 1);
@@ -889,8 +889,14 @@ async fn reach_goes_hosted_at_once_when_both_places_are_taken() {
 async fn reach_follows_the_hosted_run_after_a_restart_even_when_the_machine_is_back() {
     let (mut hub, builder) = enabled(Hub::new());
     let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("other")], Some(("test-results", junit_green())));
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &head,
+        vec![
+            (vec![passed("other")], Some(("test-results", junit_green()))),
+            (vec![passed("everything")], Some(("test-results", junit_green()))),
+        ],
+    );
     builder.unavailable.store(true, Ordering::Relaxed);
     let asking = hub.round();
     hub.github().runs_go_on();
@@ -899,14 +905,13 @@ async fn reach_follows_the_hosted_run_after_a_restart_even_when_the_machine_is_b
     hub.github().finish_runs();
     builder.unavailable.store(false, Ordering::Relaxed);
     let Asking::Round(run, _) = asking else { unreachable!() };
-    let again = try_reach(&hub, &head, Asking::Round(run, 2), Stop::never()).await;
-    assert!(
-        again
-            .expect_err("missing job is not the engineer's failure")
-            .why
-            .contains("everything")
-    );
-    assert_eq!(hub.dispatched().len(), 1);
+    // The first hosted run omitted the job. Restart again during the hosted retry.
+    super::again::cut_off(&hub, reach(&hub, &head, Asking::Round(run, 2), Stop::never())).await;
+    restart(&mut hub);
+    hub.github().finish_runs();
+    let again = reach(&hub, &head, Asking::Round(run, 3), Stop::never()).await;
+    assert!(again.failed.is_none());
+    assert_eq!(hub.dispatched().len(), 2);
     assert_eq!(builder.pushes.lock().unwrap().len(), 1);
 }
 
@@ -925,25 +930,35 @@ async fn a_reach_interrupted_on_the_machine_uses_the_same_call_on_restart() {
     }
     restart(&mut hub);
     builder.reply(124, GREEN);
+    hub.github().fast(&head, vec![passed("everything")], None);
     let Asking::Round(run, _) = asking else { unreachable!() };
     let stopped = try_reach(&hub, &head, Asking::Round(run, 2), Stop::never()).await;
-    assert!(stopped.expect_err("timeout has no verdict").why.contains("time limit"));
+    assert!(stopped.unwrap().failed.is_none());
     let calls = builder.calls.lock().unwrap();
     assert_eq!(calls[0], calls[1]);
-    assert!(hub.dispatched().is_empty());
+    assert_eq!(hub.dispatched().len(), 1);
 }
 
 #[tokio::test]
-async fn reach_keeps_an_unknown_verdict_on_bad_xml_or_a_lost_exit_status() {
+async fn reach_holds_only_after_two_unknown_verdicts_and_keeps_both_reasons() {
     let (hub, builder) = enabled(Hub::new());
     let head = hub.committed().await;
-    for (code, xml) in [(1, "broken"), (255, GREEN)] {
+    hub.github()
+        .fast(&head, vec![passed("other")], Some(("test-results", junit_green())));
+    for (code, xml, why) in [(1, "broken", "not XML"), (255, GREEN, "exit status is unknown")] {
         builder.reply(code, xml);
         let (stop, mut heard) = hosted(hub.call(), &[]);
         let asking = hub.round();
         let fault = try_reach(&hub, &head, asking, stop).await.unwrap_err();
         assert_eq!(fault.kind, Some(decide::run::Failure::Other));
-        let reading = ends::timed(&mut heard).pop().unwrap();
+        assert!(
+            fault.why.contains(why) && fault.why.contains("No verdict for everything"),
+            "{fault:?}"
+        );
+        let reading = ends::timed(&mut heard)
+            .into_iter()
+            .find(|r| r.workflow.is_empty())
+            .unwrap();
         assert_eq!(reading.jobs[0].passed, None);
         let mut kept = work::Work::default();
         kept.timed.push(work::Timed {
@@ -953,7 +968,8 @@ async fn reach_keeps_an_unknown_verdict_on_bad_xml_or_a_lost_exit_status() {
         let stop = Stop::never().reach(asking, Arc::new(kept));
         assert_eq!(try_reach(&hub, &head, asking, stop).await.unwrap_err(), fault);
     }
-    assert!(hub.dispatched().is_empty());
+    assert_eq!(hub.dispatched().len(), 2);
+    assert_eq!(builder.calls.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -968,7 +984,14 @@ async fn reach_cannot_pass_a_check_that_never_started() {
         ),
     );
     let (stop, mut heard) = hosted(hub.call(), &[]);
-    assert!(try_reach(&hub, &head, hub.round(), stop).await.is_err());
+    hub.github().fast(
+        &head,
+        vec![check("everything", Outcome::Failed("failure".into()))],
+        Some(("test-results", junit_green())),
+    );
+    let failed = reach(&hub, &head, hub.round(), stop).await.failed.unwrap();
+    assert!(failed.contains("everything"), "{failed}");
+    assert_eq!(hub.dispatched().len(), 1);
     assert_eq!(ends::timed(&mut heard)[0].jobs[0].passed, None);
 }
 
@@ -1043,4 +1066,70 @@ async fn reach_does_not_repeat_an_accepted_dispatch_that_is_not_listed_on_restar
     let (answer, ()) = tokio::join!(checking, reveal);
     assert_eq!(hub.dispatched().len(), 1);
     assert!(answer.unwrap().failed.is_none());
+}
+
+#[tokio::test]
+async fn a_cancelled_fallback_can_retry_direct_while_the_runner_is_offline() {
+    let (hub, builder) = enabled(super::queued::on_14900k(Hub::new()));
+    hub.committed().await;
+    hub.github().queue_runs();
+    builder.unavailable.store(true, Ordering::Relaxed);
+    let call = hub.call();
+    let request = named(&["a"], &[]);
+    let place = hub.place();
+    let branch = branch(&place);
+    let repository = Mutex::new(());
+    let mut stop = Stop::never();
+    let first = hub.host.run_tests(&branch, &request, call, &repository, &mut stop);
+    let (held, ()) = tokio::join!(first, stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    assert_eq!(
+        held.unwrap_err().hindrance.unwrap().obstacle,
+        decide::Obstacle::NoRunner
+    );
+    assert_eq!(cancelled(&hub), [1000]);
+    assert!(hub.host.earlier_direct(WORK, call).unwrap().unwrap().hosted.is_some());
+
+    advance(60).await;
+    builder.unavailable.store(false, Ordering::Relaxed);
+    builder.reply(0, GREEN);
+    let said = ask(&hub, &request, call, Stop::never()).await.unwrap();
+    assert!(said.contains("a: passed"), "{said}");
+    assert!(hub.host.earlier_direct(WORK, call).unwrap().unwrap().hosted.is_none());
+    assert_eq!(hub.dispatched().len(), 1);
+}
+
+#[tokio::test]
+async fn replay_includes_the_untracked_files_or_the_lock_outcome() {
+    use crate::tools::tests::{answer_with_stop, two_lock_files};
+    for (input, expected) in [
+        (r#"{"tests":["a"]}"#, "excluded.txt"),
+        (r#"{"lock":true,"tests":["a"]}"#, "LOCK-STANDING"),
+    ] {
+        let (mut hub, builder) = enabled(Hub::new());
+        hub.committed().await;
+        let file = hub.place().dir.join("excluded.txt");
+        if expected == "excluded.txt" {
+            std::fs::write(&file, "outside the commit").unwrap();
+        }
+        let id = HaltId(1);
+        let (mut stop, mut heard) = hosted(Asking::Call(id), &[]);
+        builder.reply(0, GREEN);
+        let locking = two_lock_files();
+        let first = answer_with_stop(&hub.host, &hub.repo, "run_tests", input, &locking, true, &mut stop).await;
+        assert!(first.contains(expected) && first.contains("a: passed"), "{first}");
+        let mut kept = work::Work::default();
+        kept.timed.push(work::Timed {
+            at: decide::Seq(1),
+            reading: ends::timed(&mut heard).pop().unwrap(),
+        });
+        restart(&mut hub);
+        if file.exists() {
+            std::fs::remove_file(file).unwrap();
+        }
+        let mut stop = Stop::never().workflow_call(id, Arc::new(kept));
+        let again = answer_with_stop(&hub.host, &hub.repo, "run_tests", input, &locking, true, &mut stop).await;
+        assert_eq!(again, first);
+        assert_eq!(builder.calls.lock().unwrap().len(), 1);
+    }
 }

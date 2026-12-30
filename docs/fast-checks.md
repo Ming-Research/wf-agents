@@ -115,7 +115,8 @@ five minutes, at `ci.fast.too_long` if shorter, or when the engine closes the re
 that limit to report where the build stopped. A command failure, timeout or unreadable result is
 reported to the caller. If the push cannot reach the machine or ssh disconnects before a result, the engine uses
 the hosted workflow if a runner is available. It records that choice before dispatch so a restart follows the
-same workflow. With no runner it holds the request and can retry it directly. It announces the switch to hosted
+same workflow. If GitHub confirms that all runs of the call were cancelled, the engine can retry it directly.
+With no runner configured it holds the request without choosing a workflow. It announces the switch to hosted
 once and tries the machine again on the next request after a minute. If the connection breaks after a verified
 document arrives, the test results stand but the command's verdict and completed run time are unknown.
 
@@ -152,8 +153,10 @@ tries the hosted workflow immediately. It also tries it where either side of the
 connection fails. With no runner the engine can try the builder again. Once it dispatches, it follows the same
 run across restarts, even while GitHub has yet to list it. A command that returns a failure gets no hosted retry.
 
-The engine holds the work if it has no verdict. This includes an unreadable result, a lost exit status, a
-timeout, a missing hosted job or a check that ran out of time before it started. Only a failure goes to I1.
+An unreadable result, a lost exit status, a timeout, a missing hosted job or a check that never started
+gives no verdict. The engine asks the hosted workflow once more on the same head, even if the first attempt
+was hosted. A restart follows that retry. If neither attempt gives a verdict, the engine holds the work for
+the owner and gives both reasons. Only a failure goes to I1.
 
 On GitHub the engine dispatches `ci.fast.workflow` on main for the same commit, with no named tests and
 `ci.fast.reach.checks` as the checks input. Give one or more distinct job names. Every named job must pass.

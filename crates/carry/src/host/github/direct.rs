@@ -185,13 +185,14 @@ impl<A: Api> GitHub<A> {
 
     pub(super) async fn direct(
         &self,
-        machine: Option<&Direct>,
-        fast: &CiFast,
-        can_host: bool,
+        destination: (Option<&Direct>, &CiFast),
+        workflow: Option<&str>,
         request: Request<'_>,
         named: &Named,
         stop: &Stop,
+        tell: impl FnOnce(Vec<String>) -> String,
     ) -> Result<Answer, Failed> {
+        let (machine, fast) = destination;
         let (action, limit, budget) = match self.budget(request.given, request.asking)? {
             Some(budget) => {
                 let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
@@ -210,10 +211,10 @@ impl<A: Api> GitHub<A> {
         let mut record = Record::read(&dir)?;
         let hosted = |mut record: Record, say: bool| -> Result<Answer, Failed> {
             // A hold for a missing runner dispatches nothing. The next try may use the builder.
-            if !can_host {
+            let Some(workflow) = workflow else {
                 return Ok(Answer::Hosted(None));
-            }
-            record.call(request.asking, request.commit).hosted = Some(fast.workflow.clone());
+            };
+            record.call(request.asking, request.commit).hosted = Some(workflow.to_owned());
             record.save(&dir)?;
             Ok(Answer::Hosted(say.then(|| {
                 "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
@@ -240,7 +241,7 @@ impl<A: Api> GitHub<A> {
         let mut input = self.work_input(request.work);
         let repository = input["repository"].as_str().expect("repository path");
         let destination = format!("{}:{repository}", machine.ssh);
-        record.call(request.asking, commit);
+        record.call(request.asking, commit).hosted = None;
         record.targets.insert(
             destination.clone(),
             Target {
@@ -290,7 +291,9 @@ impl<A: Api> GitHub<A> {
         };
         drop(placed);
         let (answer, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
-        record::replace(&dir.join("answers"), &call, answer.as_bytes())?;
+        let answer = tell(vec![answer]);
+        let complete = named.with_lock(answer.clone());
+        record::replace(&dir.join("answers"), &call, complete.as_bytes())?;
         let passed = reading.jobs[0].passed;
         stop.timed(reading);
         Ok(Answer::Done(answer, passed))
@@ -307,19 +310,19 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<Verdict>, Failed> {
         let work = branch.work;
         let reach = fast.reach.as_ref().ok_or("no reach check declared")?;
-        let verdict = |said: String, passed: Option<bool>| match passed {
-            Some(passed) => Ok(Some(Verdict {
+        let verdict = |said: String, passed: bool| {
+            Ok(Some(Verdict {
                 failed: (!passed).then_some(said),
                 ..Verdict::default()
-            })),
-            None => Err(Failed::refused(format!("The reach check gave no verdict. {said}"))),
+            }))
         };
-        if let Some((answer, passed)) = self.recorded_answer(work, asking, stop) {
-            return verdict(answer, passed);
+        let replay = self.recorded_answer(work, asking, stop);
+        if let Some((said, Some(passed))) = replay {
+            return verdict(said, passed);
         }
         git::configuration(&self.project, branch.place).await?;
         let given = self.given();
-        let request = Request {
+        let mut request = Request {
             work,
             commit,
             asking,
@@ -330,39 +333,93 @@ impl<A: Api> GitHub<A> {
             reads: None,
         };
         let missing = self.runner_missing(&fast.runners)?;
-        let resumed = self.earlier_direct(work, asking)?.and_then(|call| call.hosted);
-        if resumed.is_none() {
+        let mut hosted = fast.clone();
+        hosted.too_long.clone_from(&reach.too_long);
+        let checks = Named {
+            checks: reach.checks.clone(),
+            ..Named::default()
+        };
+        let previous = self.earlier_direct(work, asking)?.filter(|call| call.commit == commit);
+        let mut first = None;
+        let mut listed = None;
+        let mut try_direct = true;
+        if let Some(call) = previous {
+            first = call.unjudged;
+            request.again = u32::from(first.is_some());
+            if let Some(workflow) = call.hosted {
+                hosted.workflow = workflow;
+                try_direct = false;
+                // Only a confirmed cancellation gives the original request back to the builder.
+                if first.is_none() && missing.is_none() {
+                    let Some(runs) = self.fast_runs(&hosted, request, &checks, stop).await? else {
+                        return Ok(None);
+                    };
+                    try_direct = runs.all_cancelled();
+                    listed = Some(runs);
+                }
+            }
+        }
+        first = first.or_else(|| replay.map(|(said, _)| said));
+        if first.is_none() && try_direct {
             let tuned = self.tuned();
             let named = Named::default();
-            let direct = self.direct(tuned.direct.as_ref(), fast, missing.is_none(), request, &named, stop);
+            let direct = self.direct(
+                (tuned.direct.as_ref(), fast),
+                missing.is_none().then_some(hosted.workflow.as_str()),
+                request,
+                &named,
+                stop,
+                |lines| lines.join("\n\n"),
+            );
             let answer = tokio::select! {
                 biased;
                 () = stop.told() => return Ok(None),
                 answer = direct => answer?,
             };
             match answer {
-                Answer::Done(said, passed) => return verdict(said, passed),
+                Answer::Done(said, Some(passed)) => return verdict(said, passed),
+                Answer::Done(said, None) => first = Some(said),
                 Answer::Hosted(Some(note)) => engine_log::say!("{work}: {note}"),
                 Answer::Hosted(None) => {}
             }
         }
-        if let Some(why) = missing {
-            return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
-        }
-        let mut hosted = fast.clone();
-        hosted.too_long.clone_from(&reach.too_long);
-        if let Some(workflow) = resumed {
-            hosted.workflow = workflow;
-        }
         let trying = trial_branch(branch, asking);
-        self.push_to(commit, &format!("refs/heads/{trying}"), Push::Advance)
-            .await?;
-        let Some((said, passed)) = self.hosted_reach(&hosted, request, &reach.checks, stop).await? else {
-            return Ok(None);
+        let mut pushed = false;
+        let result = loop {
+            if let Some(why) = &first
+                && request.again == 0
+            {
+                self.retry_reach(request, &hosted.workflow, why).await?;
+                request.again = 1;
+                listed = None;
+            }
+            if let Some(why) = missing {
+                return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
+            }
+            if !pushed {
+                self.push_to(commit, &format!("refs/heads/{trying}"), Push::Advance)
+                    .await?;
+                pushed = true;
+            }
+            let Some((said, passed)) = self
+                .hosted_reach(&hosted, request, &checks, listed.take(), stop)
+                .await?
+            else {
+                return Ok(None);
+            };
+            if let Some(passed) = passed {
+                break verdict(said, passed);
+            }
+            if let Some(why) = first {
+                break Err(Failed::refused(format!(
+                    "The reach check gave no verdict twice on {commit}.\n\nFirst attempt\n{why}\n\nHosted retry\n{said}"
+                )));
+            }
+            first = Some(said);
         };
         // default: the work sweeps any trial branch left behind when it ends.
         let _ = self.api.delete(&trying).await;
-        verdict(said, passed)
+        result
     }
 
     pub(super) async fn remove_direct(&self, work: WorkNumber) -> Result<(), String> {

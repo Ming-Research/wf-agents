@@ -16,14 +16,19 @@ impl<A: Api> GitHub<A> {
         &self,
         fast: &CiFast,
         request: Request<'_>,
-        checks: &[String],
+        named: &Named,
+        listed: Option<FastRuns>,
         stop: &Stop,
     ) -> Result<Option<(String, Option<bool>)>, Failed> {
-        let named = Named {
-            checks: checks.to_vec(),
-            ..Named::default()
+        let ran = match listed {
+            Some(runs) => {
+                let base = self.base_of(request.commit).await;
+                self.execute_fast_on(fast, request, named, None, None, base, runs, stop)
+                    .await?
+            }
+            None => self.execute_fast(fast, request, named, None, None, stop).await?,
         };
-        let Some(ran) = self.execute_fast(fast, request, &named, None, None, stop).await? else {
+        let Some(ran) = ran else {
             return Ok(None);
         };
         let mut complete = ran.iter().all(|one| {
@@ -45,8 +50,8 @@ impl<A: Api> GitHub<A> {
             .result
             .as_ref()
             .ok_or("the words of run_tests have no [result]")?;
-        let mut lines = self.fast_lines(words, request, &named, stop, &Reports::of(&ran), None);
-        for name in checks {
+        let mut lines = self.fast_lines(words, request, named, stop, &Reports::of(&ran), None);
+        for name in &named.checks {
             if check_came(&ran, name) == CheckCame::NotRun {
                 complete = false;
                 lines.push(format!("No verdict for {name}."));

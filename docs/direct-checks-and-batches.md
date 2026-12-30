@@ -66,8 +66,9 @@ It clears the work's saved calls even if the machine was down and every call wen
    newer one. Removal advances the same counter and leaves it in place. The engine keeps no copy. A restart
    can retry an unfinished call even if another ran first. It gets a fresh number and keeps its call ID.
    Closing the input pipe stops the command and its children. The command must keep and replay a finished
-   call's result if the engine stopped before recording it. The engine saves the answer before publishing the
-   reading. Once that reading is recorded it returns the saved answer before checking the branch against main.
+   call's result if the engine stopped before recording it. The engine saves the whole answer, including the
+   lock step and any warning about untracked files, before publishing the reading. Once that reading is recorded
+   it returns the saved answer before checking the branch against main.
 3. The command writes one JUnit document in the form of the hosted workflow (`crates/carry/src/host/github/results.rs`),
    so the engine reads both alike.
 4. A direct request stops at 5 minutes or the fast workflow's limit if shorter. The command must report the file
@@ -102,6 +103,8 @@ it needs another run. The declaration is the fast table from main, including the
 to another table does not cost a run. A failure writes `reach_failed` for I1, which must commit a fix to run the
 check again. Since main moves only after the whole check passes, the engine treats a failure as the work's
 until shown otherwise, and three consecutive returns from the same cell bring a mistaken verdict to the owner.
+When the check gives no verdict, the engine tries once more on the same head on GitHub. If that too gives
+no verdict, it holds the work for the owner with both reasons.
 A project without `ci.fast.reach` and a submission without a change skip both places.
 
 The engine keeps separate counts for direct and reach checks on each ssh alias. It sends a reach check hosted
@@ -111,8 +114,9 @@ also when a direct request is waiting. The builder controls how much processor t
 
 If the machine cannot be reached or the connection breaks before a result, the engine tries it again after
 a minute. If a hosted runner is available the engine announces the switch once and saves the choice before dispatch.
-After a restart it follows that same run. With no runner it holds the call and leaves it free to try the machine
-again. A command that ran and failed gives a result and stays direct. A whole check goes hosted too.
+After a restart it follows that same run. Once GitHub confirms that every run of the call was cancelled,
+the engine can try the machine again. With no runner configured it holds the call without choosing a workflow.
+A command that ran and failed gives a result and stays direct. A whole check goes hosted too.
 The hosted workflows and their kept builds therefore stay.
 
 ### Rust

@@ -486,6 +486,13 @@ pub(super) struct FastRuns {
     listed: Vec<Run>,
 }
 
+impl FastRuns {
+    /// An empty listing cannot confirm that GitHub acted on a cancellation.
+    pub(super) fn all_cancelled(&self) -> bool {
+        !self.listed.is_empty() && self.listed.iter().all(Run::cancelled)
+    }
+}
+
 /// The checks the project runs first, looked up before asking for any full workflow.
 struct FirstRun<'a> {
     part: usize,
