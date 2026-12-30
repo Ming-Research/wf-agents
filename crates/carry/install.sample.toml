@@ -95,7 +95,7 @@ slots = 2
 # All projects using the alias share this many slots. See docs/fast-checks.md for the command and repository.
 # [projects.example.github.direct]
 # ssh = "builder"
-# slots = 2
+# slots = 6
 
 # The GitHub App the engine acts as on GitHub, needed where a project's repository or the copies of the database are
 # there: every call the engine makes of GitHub, through gh and through git over HTTPS, is given a token of the App's

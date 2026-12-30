@@ -96,6 +96,7 @@ impl Ssh for OpenSsh {
                     status: output.status.code(),
                     stdout: output.stdout,
                 },
+                // default: a result that never arrived is said by a status of none, which is read as unknown.
                 Err(_) => Reply {
                     status: None,
                     stdout: Vec::new(),
@@ -138,6 +139,7 @@ impl<A: Api> GitHub<A> {
         let read = stop.direct_reading(asking)?;
         let call = self.direct_call(work, asking, &read.commit);
         let path = self.direct_dir(work).join("answers").join(call);
+        // default: without the saved words the recorded verdict is given with the reason they cannot be read.
         Some(std::fs::read_to_string(path).unwrap_or_else(|why| {
             let verdict = match read
                 .jobs
@@ -273,7 +275,7 @@ impl<A: Api> GitHub<A> {
         let limit = Duration::from_secs(60);
         tokio::time::timeout(limit, self.remove_targets(work, limit))
             .await
-            .map_err(|_| format!("removing W{}'s direct builds took over a minute", work.0))?
+            .map_err(|_| format!("removing {work}'s direct builds took over a minute"))?
     }
 
     async fn remove_targets(&self, work: WorkNumber, limit: Duration) -> Result<(), String> {
@@ -324,8 +326,7 @@ impl<A: Api> GitHub<A> {
             Ok(())
         } else {
             Err(format!(
-                "removal of W{} was not confirmed by {:?}",
-                work.0,
+                "removal of {work} was not confirmed by {:?}",
                 record.targets.keys()
             ))
         }

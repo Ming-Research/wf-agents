@@ -31,6 +31,7 @@ impl<A: Api> GitHub<A> {
         words.no_junit = "The direct command gave no readable JUnit results. {why}".into();
         let mut jobs = Vec::new();
         let mut ends = Vec::new();
+        // default: a result that cannot be read has no cases, and its reason is said with the whole answer.
         if let Ok(run) = &mut results {
             for case in run.cases.extract_if(.., |case| case.test.unit == "checks") {
                 let id = jobs.len() as u64;
@@ -125,6 +126,7 @@ impl<A: Api> GitHub<A> {
             ),
             Some(_) => lines.insert(1, "The direct command failed.".into()),
         }
+        // default: a result that cannot be read counts no files, and its reason is said with the whole answer.
         if let Ok(run) = &results
             && let Some(files) = run.deferred
         {
