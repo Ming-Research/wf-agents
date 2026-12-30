@@ -1,0 +1,3 @@
+says = "The work has a head and its project asks for a reach check"
+kind = "all_content"
+reads = ["head", "reach_declaration"]

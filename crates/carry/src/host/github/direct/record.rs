@@ -50,7 +50,7 @@ impl Record {
     }
 
     pub fn attempt(&mut self, asking: Asking, commit: &str) -> &mut Attempt {
-        self.calls.entry(asking.name()).or_insert_with(|| {
+        self.calls.entry(asking.call_name()).or_insert_with(|| {
             self.last += 1;
             Attempt {
                 number: self.last,
@@ -89,6 +89,6 @@ impl<A: Api> GitHub<A> {
         work: WorkNumber,
         asking: Asking,
     ) -> Result<Option<Attempt>, String> {
-        Ok(Record::read(&self.direct_dir(work))?.calls.remove(&asking.name()))
+        Ok(Record::read(&self.direct_dir(work))?.calls.remove(&asking.call_name()))
     }
 }

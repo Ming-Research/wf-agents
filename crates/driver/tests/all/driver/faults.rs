@@ -39,6 +39,7 @@ fn has() -> Has {
     Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "handed_in",
@@ -67,6 +68,7 @@ fn has() -> Has {
             "start",
             "check",
             "mergeable",
+            "reach",
             "ahead",
             "precheck",
             "landable",
@@ -198,7 +200,7 @@ fn a_cells_handed_in_that_gives_no_words_is_refused_with_a_fault_on_the_file_tha
     let dir = copied();
     without(dir.path(), "data/of_a_cell/handed_in.toml", "text = ");
     let lacking = lacking(dir.path());
-    let blocks = ["d2_handed_in", "r2_handed_in"];
+    let blocks = ["d2_handed_in", "r2_handed_in", "t1_handed_in"];
     assert_eq!(lacking.len(), blocks.len(), "{lacking:?}");
     for ((file, block, keys), expected) in lacking.iter().zip(blocks) {
         assert!(file.ends_with("data/of_a_cell/handed_in.toml"), "{file}");
@@ -267,6 +269,7 @@ fn a_block_that_does_not_offer_the_value_the_engine_writes_is_refused() {
         [
             ("d2_handed_in".to_string(), vec!["yes".to_string()]),
             ("r2_handed_in".to_string(), vec!["yes".to_string()]),
+            ("t1_handed_in".to_string(), vec!["yes".to_string()]),
         ]
     );
 }

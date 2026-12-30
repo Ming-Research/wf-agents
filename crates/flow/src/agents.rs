@@ -1631,6 +1631,14 @@ impl Declaration {
         declaration.is_some_and(|declaration| declaration.ci.is_some_and(|ci| !ci.full.ahead.is_empty()))
     }
 
+    /// The reach check from main, including how to dispatch it if the machine is away.
+    /// Keep the inputs with the work so that a restart reads the same request.
+    pub fn reach_of(text: &str) -> Option<String> {
+        let fast = crate::strict::text::<Declaration>(text).value?.ci?.fast;
+        fast.reach.as_ref()?;
+        Some(serde_json::to_string(&fast).expect("a fast workflow has a JSON form"))
+    }
+
     /// How many waiting works the text of a declaration the engine could use has checked before their turn at once: none
     /// where it names no workflow to run on them.
     pub fn precheck_most(text: &str) -> Option<usize> {
@@ -1732,6 +1740,19 @@ impl Declaration {
                 && (command.trim().is_empty() || command.contains(char::is_control))
             {
                 faults.push("ci.fast.direct: give the name or path of the executable".to_string());
+            }
+            if let Some(reach) = &ci.fast.reach {
+                if let Err(why) = budget_of(&reach.too_long) {
+                    faults.push(format!("ci.fast.reach.too_long: {why}"));
+                }
+                if reach.checks.is_empty() || ci.fast.checks_input.trim().is_empty() {
+                    faults.push("ci.fast.reach needs hosted checks and ci.fast.checks_input".into());
+                }
+                for (i, name) in reach.checks.iter().enumerate() {
+                    if name.trim().is_empty() || reach.checks[..i].contains(name) {
+                        faults.push(format!("ci.fast.reach.checks: empty or repeated name {name:?}"));
+                    }
+                }
             }
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
@@ -2670,9 +2691,17 @@ pub fn is_a_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
+/// The check the engine asks for on the work's head. Its hosted jobs are separate from an agent's menu.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub struct Reach {
+    pub checks: Vec<String>,
+    pub too_long: String,
+}
+
 /// The fast workflow: dispatched by hand on a commit with the tests and checks to run, builds and runs only those.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct CiFast {
+    pub reach: Option<Reach>,
     /// The executable on the build machine, read from main. Its arguments and input come from the engine.
     pub direct: Option<String>,
     /// The workflow, by its file's name, always run by its file on the main branch.

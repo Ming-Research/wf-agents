@@ -15,7 +15,7 @@ use store::WorkNumber;
 use tokio::time::Instant;
 
 use super::fast::Request;
-use super::{Api, Failed, GitHub, Named, results};
+use super::{Api, Asking, Branch, Failed, GitHub, Named, Push, Verdict, fast, results, trial_branch};
 use crate::git::{self, With};
 use crate::held::Stop;
 use crate::process;
@@ -23,7 +23,7 @@ use crate::programs::{self, Git, Purpose};
 use crate::settings::Direct;
 
 pub(super) enum Answer {
-    Done(String),
+    Done(String, bool),
     Hosted(Option<String>),
 }
 
@@ -124,9 +124,18 @@ pub(super) struct Finished {
     pub results: Result<results::Run, String>,
 }
 
+impl super::Asking {
+    pub(crate) fn direct_job(self) -> &'static str {
+        match self {
+            Self::Call(_) => "direct",
+            Self::Round(..) => "reach",
+        }
+    }
+}
+
 impl<A: Api> GitHub<A> {
     fn direct_call(&self, work: WorkNumber, asking: super::Asking, commit: &str) -> String {
-        let name = format!("direct/{}/{}/{commit}", work.0, asking.name());
+        let name = format!("direct/{}/{}/{commit}", work.0, asking.call_name());
         uuid::Uuid::new_v5(&self.config.installation, name.as_bytes())
             .simple()
             .to_string()
@@ -134,17 +143,13 @@ impl<A: Api> GitHub<A> {
 
     /// The tool answer can be lost after the reading was saved. Use the answer saved before that
     /// reading. Even an old reading without its answer takes precedence over a second run.
-    pub(super) fn recorded_answer(&self, work: WorkNumber, asking: super::Asking, stop: &Stop) -> Option<String> {
+    pub(super) fn recorded_answer(&self, work: WorkNumber, asking: Asking, stop: &Stop) -> Option<(String, bool)> {
         let read = stop.direct_reading(asking)?;
+        let passed = read.jobs.iter().find(|job| job.name == asking.direct_job())?.passed;
         let call = self.direct_call(work, asking, &read.commit);
         let path = self.direct_dir(work).join("answers").join(call);
-        Some(std::fs::read_to_string(path).unwrap_or_else(|why| {
-            let verdict = match read
-                .jobs
-                .iter()
-                .find(|job| job.name == "direct")
-                .and_then(|job| job.passed)
-            {
+        let answer = std::fs::read_to_string(path).unwrap_or_else(|why| {
+            let verdict = match passed {
                 Some(true) => "passed",
                 Some(false) => "failed",
                 None => "had no verdict",
@@ -153,7 +158,8 @@ impl<A: Api> GitHub<A> {
                 "The recorded direct check of {} {verdict}. Its full answer is unavailable: {why}",
                 read.commit
             )
-        }))
+        });
+        Some((answer, passed == Some(true)))
     }
 
     fn work_input(&self, work: WorkNumber) -> Value {
@@ -179,11 +185,17 @@ impl<A: Api> GitHub<A> {
         named: &Named,
         stop: &Stop,
     ) -> Result<Answer, Failed> {
-        let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
-        let budget = self
-            .budget(request.given, request.asking)?
-            .expect("only calls go direct")
-            .min(limit.as_secs());
+        let (action, limit, budget) = match self.budget(request.given, request.asking)? {
+            Some(budget) => {
+                let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
+                ("run", limit, budget.min(limit.as_secs()))
+            }
+            None => {
+                let reach = fast.reach.as_ref().ok_or("no reach check declared")?;
+                let limit = flow::agents::span(&reach.too_long)?;
+                ("reach", limit, limit.as_secs())
+            }
+        };
         let waiting = Instant::now();
         let created = self.config.machines.now()?.0;
         let _writer = self.config.machines.writer(request.work).await;
@@ -197,7 +209,12 @@ impl<A: Api> GitHub<A> {
                 "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
             })))
         };
-        let Some((placed, _)) = self.config.machines.direct(machine, stop).await? else {
+        let machines = &self.config.machines;
+        let placed = match request.asking {
+            super::Asking::Round(..) => machines.reach(machine),
+            super::Asking::Call(_) => machines.direct(machine, stop).await?.map(|(placed, _)| placed),
+        };
+        let Some(placed) = placed else {
             return hosted(record, false);
         };
         let queued = waiting.elapsed().as_millis() as u64;
@@ -239,7 +256,7 @@ impl<A: Api> GitHub<A> {
             .ssh
             .command(
                 &machine.ssh,
-                &remote(command, "run", limit),
+                &remote(command, action, limit),
                 format!("{input}\n").as_bytes(),
                 limit,
             )
@@ -261,8 +278,80 @@ impl<A: Api> GitHub<A> {
         drop(placed);
         let (answer, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
         record::replace(&dir.join("answers"), &call, answer.as_bytes())?;
+        let passed = reading.jobs[0].passed == Some(true);
         stop.timed(reading);
-        Ok(Answer::Done(answer))
+        Ok(Answer::Done(answer, passed))
+    }
+
+    /// The work's recorded head is the input on both routes. No trial merge or agent selection.
+    pub(super) async fn check_reach(
+        &self,
+        branch: &Branch<'_>,
+        commit: &str,
+        fast: &CiFast,
+        asking: Asking,
+        stop: &Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        let work = branch.work;
+        let reach = fast.reach.as_ref().ok_or("no reach check declared")?;
+        let verdict = |said, passed: bool| {
+            Some(Verdict {
+                failed: (!passed).then_some(said),
+                ..Verdict::default()
+            })
+        };
+        if let Some((answer, passed)) = self.recorded_answer(work, asking, stop) {
+            return Ok(verdict(answer, passed));
+        }
+        git::configuration(&self.project, branch.place).await?;
+        let given = self.given();
+        let request = Request {
+            work,
+            commit,
+            asking,
+            again: 0,
+            runs: fast::Runs::Own,
+            given: &given,
+            lot_input: None,
+            reads: None,
+        };
+        let previous = self.earlier_direct(work, asking)?;
+        if previous.as_ref().is_none_or(|attempt| attempt.hosted.is_none()) {
+            if let (Some(command), Some(machine)) = (&fast.direct, &self.tuned().direct) {
+                let named = Named::default();
+                let direct = self.direct(machine, command, fast, request, &named, stop);
+                let answer = tokio::select! {
+                    biased;
+                    () = stop.told() => return Ok(None),
+                    answer = direct => answer?,
+                };
+                match answer {
+                    Answer::Done(said, passed) => return Ok(verdict(said, passed)),
+                    Answer::Hosted(Some(note)) => engine_log::say!("{work}: {note}"),
+                    Answer::Hosted(None) => {}
+                }
+            } else {
+                // A machine may be added while the workflow is running.
+                let _writer = self.config.machines.writer(work).await;
+                let dir = self.direct_dir(work);
+                let mut record = Record::read(&dir)?;
+                record.attempt(asking, commit).hosted = Some(fast.workflow.clone());
+                record.save(&dir)?;
+            }
+        }
+        let mut hosted = fast.clone();
+        hosted.too_long.clone_from(&reach.too_long);
+        if let Some(workflow) = previous.and_then(|a| a.hosted) {
+            hosted.workflow = workflow;
+        }
+        let trying = trial_branch(branch, asking);
+        self.push_to(commit, &format!("refs/heads/{trying}"), Push::Advance)
+            .await?;
+        let Some((said, passed)) = self.hosted_reach(&hosted, request, &reach.checks, stop).await? else {
+            return Ok(None);
+        };
+        let _ = self.api.delete(&trying).await;
+        Ok(verdict(said, passed))
     }
 
     pub(super) async fn remove_direct(&self, work: WorkNumber) -> Result<(), String> {

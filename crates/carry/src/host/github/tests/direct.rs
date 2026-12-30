@@ -69,6 +69,7 @@ fn machine(slots: usize) -> Direct {
     Direct {
         ssh: "builder".into(),
         slots,
+        reach_slots: 2,
     }
 }
 
@@ -253,6 +254,7 @@ async fn slots_are_shared_in_arrival_order_and_a_dropped_wait_leaves_the_queue()
     assert!(third.as_mut().now_or_never().is_none());
     assert!(fourth.as_mut().now_or_never().is_none());
     assert!(fifth.as_mut().now_or_never().is_none());
+    assert!(machines.reach(&dest).is_none(), "waiting direct checks come first");
     drop(fourth);
     drop(first);
     assert!(fifth.as_mut().now_or_never().is_none());
@@ -642,4 +644,111 @@ async fn a_late_older_attempt_cannot_write_after_a_newer_one() {
         .unwrap();
         assert_eq!(output.status.code(), Some(expected));
     }
+}
+
+async fn reach(hub: &Hub, head: &str, asking: Asking, stop: Stop) -> Verdict {
+    let mut fast = hub.host.given().ci.as_ref().unwrap().fast.clone();
+    fast.reach = Some(flow::agents::Reach {
+        checks: vec!["everything".into()],
+        too_long: "30m".into(),
+    });
+    hub.host
+        .reach(&branch(&hub.place()), head, &fast, asking, &stop)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn reach_checks_the_work_with_its_own_limit_and_keeps_the_whole_failure() {
+    let (mut hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    builder.reply(0, GREEN);
+    assert!(reach(&hub, &head, hub.round(), Stop::never()).await.failed.is_none());
+    let (command, input) = builder.calls.lock().unwrap()[0].clone();
+    assert!(command.ends_with(" reach 1800"), "{command}");
+    assert_eq!(input["seconds"], 1800);
+    assert_eq!(input["commit"], head);
+    assert_eq!(input["checks"], serde_json::json!([]));
+    let asking = hub.round();
+    let (stop, mut heard) = hosted(hub.call(), &[]);
+    builder.reply(1, &GREEN.replace(r#"<testcase name="a" time="0.25"/>"#, r#"<testcase name="a"><failure>first error</failure></testcase><testcase name="b"><failure>second error</failure></testcase>"#));
+    let failed = reach(&hub, &head, asking, stop).await.failed.unwrap();
+    assert!(
+        failed.contains("first error") && failed.contains("second error"),
+        "{failed}"
+    );
+    let reading = ends::timed(&mut heard).pop().unwrap();
+    assert_eq!(reading.jobs[0].name, "reach");
+    let mut kept = work::Work::default();
+    kept.timed.push(work::Timed {
+        at: decide::Seq(1),
+        reading,
+    });
+    restart(&mut hub);
+    let Asking::Round(run, _) = asking else { unreachable!() };
+    let again = Asking::Round(run, 2);
+    let stop = Stop::never().reach(again, Arc::new(kept));
+    assert_eq!(reach(&hub, &head, again, stop).await.failed.unwrap(), failed);
+    assert_eq!(builder.calls.lock().unwrap().len(), 2);
+    assert!(hub.dispatched().is_empty());
+}
+
+#[tokio::test]
+async fn reach_goes_hosted_at_once_when_both_places_are_taken() {
+    let (hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    let machines = &hub.host.config.machines;
+    let _one = machines.reach(&machine(1)).unwrap();
+    let _two = machines.reach(&machine(1)).unwrap();
+    let _direct = machines.direct(&machine(1), &Stop::never()).await.unwrap().unwrap();
+    hub.github()
+        .fast(&head, vec![passed("everything")], Some(("test-results", junit_green())));
+    let verdict = reach(&hub, &head, hub.round(), Stop::never()).await;
+    assert!(verdict.failed.is_none(), "{:?}", verdict.failed);
+    assert_eq!(values_named(&hub, "fast.yml", "checks"), [vec![r#"["everything"]"#]]);
+    assert!(builder.pushes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn reach_follows_the_hosted_run_after_a_restart_even_when_the_machine_is_back() {
+    let (mut hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("other")], Some(("test-results", junit_green())));
+    builder.unavailable.store(true, Ordering::Relaxed);
+    let asking = hub.round();
+    hub.github().runs_go_on();
+    super::again::cut_off(&hub, reach(&hub, &head, asking, Stop::never())).await;
+    restart(&mut hub);
+    hub.github().finish_runs();
+    builder.unavailable.store(false, Ordering::Relaxed);
+    let Asking::Round(run, _) = asking else { unreachable!() };
+    let again = reach(&hub, &head, Asking::Round(run, 2), Stop::never()).await;
+    assert!(again.failed.unwrap().contains("everything"));
+    assert_eq!(hub.dispatched().len(), 1);
+    assert_eq!(builder.pushes.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_reach_interrupted_on_the_machine_uses_the_same_call_and_attempt_on_restart() {
+    let (mut hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    let asking = hub.round();
+    builder.replies.lock().unwrap().push_back(Reply {
+        status: None,
+        stdout: vec![],
+    });
+    tokio::select! {
+        _ = reach(&hub, &head, asking, Stop::never()) => panic!("the builder is still running"),
+        () = builder.began.notified() => {}
+    }
+    restart(&mut hub);
+    builder.reply(124, GREEN);
+    let Asking::Round(run, _) = asking else { unreachable!() };
+    let stopped = reach(&hub, &head, Asking::Round(run, 2), Stop::never()).await;
+    assert!(stopped.failed.unwrap().contains("time limit"));
+    let calls = builder.calls.lock().unwrap();
+    assert_eq!(calls[0], calls[1]);
+    assert!(hub.dispatched().is_empty());
 }

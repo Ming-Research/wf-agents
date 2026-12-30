@@ -464,6 +464,12 @@ pub struct GitHub {
 pub struct Direct {
     pub ssh: String,
     pub slots: usize,
+    #[serde(default = "reach_slots")]
+    pub reach_slots: usize,
+}
+
+fn reach_slots() -> usize {
+    2
 }
 
 fn runners() -> Vec<String> {
@@ -1140,6 +1146,9 @@ impl GitHub {
                     "projects.{project}.github.repository: direct checks need a plain owner/name"
                 ));
             }
+            if direct.reach_slots == 0 {
+                wrong.push(format!("{key}.reach_slots: give at least one place for reach checks"));
+            }
             if direct.slots == 0 {
                 wrong.push(format!("{key}.slots: the machine must answer at least one request"));
             }
@@ -1266,12 +1275,18 @@ impl Settings {
             if let Some(github) = &project.github {
                 wrong.extend(github.wrong(name));
                 if let Some(direct) = &github.direct
-                    && let Some(other) = slots.insert(&direct.ssh, direct.slots)
-                    && other != direct.slots
+                    && let Some(other) = slots.insert(&direct.ssh, direct)
                 {
-                    wrong.push(format!(
-                        "projects.{name}.github.direct.slots: projects sharing an ssh name must give the same count"
-                    ));
+                    for (key, same) in [
+                        ("slots", other.slots == direct.slots),
+                        ("reach_slots", other.reach_slots == direct.reach_slots),
+                    ] {
+                        if !same {
+                            wrong.push(format!(
+                                "projects.{name}.github.direct.{key}: projects sharing an ssh name must give the same count"
+                            ));
+                        }
+                    }
                 }
                 if self.github_app.is_none() {
                     wrong.push(NO_APP.replace("{key}", &format!("projects.{name}.github")));

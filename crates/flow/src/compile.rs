@@ -1198,6 +1198,12 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
     let flow = Flow::new(cells, tests, outsiders)
         .map_err(|f| vec![fault(FLOW_FILE, "order", FaultKind::Flow(f))])?
         .with_defaults(defaults)
+        .with_reach(
+            specs
+                .iter()
+                .filter(|s| s.act.as_deref() == Some("reach"))
+                .map(|s| s.id.clone()),
+        )
         .with_line_inputs(parsed.own.lines.keys().map(|name| BlockId(name.clone())))
         .with_messages_only(message_tasks.into_values())
         .with_lines((specs.iter()).filter_map(|spec| Some((spec.id.clone(), spec.line.clone()?))))

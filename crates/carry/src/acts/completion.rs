@@ -643,6 +643,7 @@ pub(in crate::acts) mod tests {
                         "answer",
                         "asked",
                         "completion_hold",
+                        "reach_declaration",
                         "conversation",
                         "dependencies",
                         "expected_files",
@@ -664,6 +665,7 @@ pub(in crate::acts) mod tests {
                     acts: names(&[
                         "start",
                         "mergeable",
+                        "reach",
                         "prepare_completion",
                         "check_completion",
                         "complete_unchanged",

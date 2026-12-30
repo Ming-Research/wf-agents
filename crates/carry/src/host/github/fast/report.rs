@@ -5,6 +5,48 @@ use super::*;
 use crate::host::github::direct::Finished;
 
 impl<A: Api> GitHub<A> {
+    pub(in crate::host::github) async fn hosted_reach(
+        &self,
+        fast: &CiFast,
+        request: Request<'_>,
+        checks: &[String],
+        stop: &Stop,
+    ) -> Result<Option<(String, bool)>, Failed> {
+        if let Some(why) = self.runner_missing(&fast.runners)? {
+            return Err(Failed::held(why, Obstacle::NoRunner, None));
+        }
+        let named = Named {
+            checks: checks.to_vec(),
+            ..Named::default()
+        };
+        let Some(ran) = self.execute_fast(fast, request, &named, None, None, stop).await? else {
+            return Ok(None);
+        };
+        let passed = ran.iter().all(|one| {
+            one.cut == Cut::Never
+                && !one.red()
+                && one.run.conclusion.as_deref().is_none_or(|c| c == "success")
+                && one.results.as_ref().is_ok_and(|r| {
+                    r.unbuilt.is_empty()
+                        && r.cases
+                            .iter()
+                            .all(|c| matches!(c.outcome, results::Outcome::Passed | results::Outcome::Skipped))
+                })
+        }) && checks.iter().all(|name| check_came(&ran, name) == CheckCame::Passed);
+        let words = self
+            .tool()?
+            .result
+            .as_ref()
+            .ok_or("the words of run_tests have no [result]")?;
+        let mut lines = self.fast_lines(words, request, &named, stop, &Reports::of(&ran), None);
+        for name in checks {
+            if check_came(&ran, name) == CheckCame::NotRun {
+                lines.push(format!("No verdict for {name}."));
+            }
+        }
+        Ok(Some((lines.join("\n\n"), passed)))
+    }
+
     pub(in crate::host::github) fn direct_report(
         &self,
         request: Request<'_>,
@@ -61,12 +103,15 @@ impl<A: Api> GitHub<A> {
                     steps: Vec::new(),
                 });
             }
-            stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
+            if matches!(request.asking, Asking::Call(_)) {
+                stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
+            }
         }
         let cut_off = matches!(status, None | Some(124 | 255));
         let passed = status == Some(0)
             && results.as_ref().is_ok_and(|run| {
-                run.unbuilt.is_empty()
+                (matches!(request.asking, Asking::Call(_)) || run.deferred == Some(0))
+                    && run.unbuilt.is_empty()
                     && run
                         .cases
                         .iter()
@@ -91,7 +136,7 @@ impl<A: Api> GitHub<A> {
             base: Some(base),
             steps: Vec::new(),
             jobs: vec![Job {
-                name: "direct".into(),
+                name: request.asking.direct_job().into(),
                 millis: Some(millis),
                 queued_millis: Some(queued),
                 passed: (!cut_off).then_some(passed),

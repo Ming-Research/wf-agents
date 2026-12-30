@@ -5270,6 +5270,7 @@ mod tests {
         let has = flow::Has {
             sources: names(&[
                 "completion_hold",
+                "reach_declaration",
                 "answer",
                 "asked",
                 "dependencies",
@@ -5295,6 +5296,7 @@ mod tests {
                 "start",
                 "check",
                 "mergeable",
+                "reach",
                 "ahead",
                 "precheck",
                 "landable",

@@ -1399,6 +1399,19 @@ impl<A: Api> Host for GitHub<A> {
         self.recover_run(run).await
     }
 
+    async fn reach(
+        &self,
+        branch: &Branch<'_>,
+        commit: &str,
+        fast: &flow::agents::CiFast,
+        asking: Asking,
+        stop: &Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        self.check_reach(branch, commit, fast, asking, stop)
+            .await
+            .map_err(crate::acts::failing::told)
+    }
+
     async fn run_tests(
         &self,
         branch: &Branch<'_>,
@@ -1562,10 +1575,9 @@ fn heads(listed: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The branch on GitHub that the commit a call of `run_tests` runs is pushed to, which the workflow checks out: one for
-/// each call, so that calls asked together do not take each other's branch.
+/// One branch for each tool call or reach run. A retried round uses the same branch.
 fn trial_branch(branch: &Branch<'_>, asking: Asking) -> String {
-    format!("{TRIALS}{}/{}", branch.place.branch, asking.name())
+    format!("{TRIALS}{}/{}", branch.place.branch, asking.call_name())
 }
 
 /// The pattern of git's that takes the name of every branch the check of the work pushes a commit to, a place no work's
@@ -1775,7 +1787,7 @@ impl<A: Api> GitHub<A> {
             && named.measure.is_empty()
             && named.workflows.is_empty()
             && named.log.is_empty();
-        if eligible && let Some(answer) = self.recorded_answer(branch.work, asking, stop) {
+        if eligible && let Some((answer, _)) = self.recorded_answer(branch.work, asking, stop) {
             return Ok(Some(answer));
         }
         let previous = if eligible {
@@ -1900,7 +1912,7 @@ impl<A: Api> GitHub<A> {
                 answer = direct => answer?,
             };
             match answer {
-                direct::Answer::Done(result) => {
+                direct::Answer::Done(result, _) => {
                     said.push(result);
                     return Ok(Some(tell(said)));
                 }

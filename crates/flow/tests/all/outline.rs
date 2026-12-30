@@ -18,6 +18,7 @@ fn engineer() -> Compiled {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -42,6 +43,7 @@ fn engineer() -> Compiled {
             "start",
             "check",
             "mergeable",
+            "reach",
             "ahead",
             "precheck",
             "landable",
@@ -96,8 +98,8 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(
         ids,
         [
-            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "I3", "T1", "T2", "T3", "T4", "D3",
-            "T5", "M1", "M2", "M3", "M4", "M5", "M6", "M7"
+            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "I3", "I4", "T1", "T2", "T3", "T4",
+            "D3", "T5", "T6", "M1", "M2", "M3", "M4", "M5", "M6", "M7"
         ]
     );
     let cell = |id: &str| outline.cell(&CellId::from(id)).expect("the cell is outlined");

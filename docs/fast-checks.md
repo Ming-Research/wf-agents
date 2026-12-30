@@ -23,19 +23,20 @@ number the whole rebuild.
 
 ## Direct checks
 
-A project on GitHub can answer `run_tests` over ssh. In the installation's `install.toml`, write the two keys together.
+A project on GitHub can answer `run_tests` over ssh. In the installation's `install.toml`, write `ssh` and `slots` together.
 Replace `example` with the installation's project name.
 
 ```toml
 [projects.example.github.direct]
 ssh = "builder"
 slots = 2
+reach_slots = 2 # optional, defaults to two
 ```
 
 Use an ssh host name or alias made of ASCII letters, digits, dots, underscores and hyphens. It cannot start
 with a hyphen or be `.` or `..`. Put the user, port and key in OpenSSH's configuration. The engine uses
 noninteractive authentication and requires a known host key. Give every project sharing a machine the same alias
-and positive slot count. Give the builder a separate account with no credentials or owner's files. Allow enough
+and the same positive counts for both kinds of slot. Give the builder a separate account with no credentials or owner's files. Allow enough
 ssh sessions for the slots. Use a Linux builder with Git, Python 3.9 or later, `pidfd_open`, `memfd_create`
 and `/proc`. For the GitHub repository `owner/name`, prepare a bare repository at `wf-checks/owner/name.git`
 under that account's home. The engine runs from the ssh login directory.
@@ -121,6 +122,36 @@ Remove the work directory, saved replies and refs under `refs/wf/<installation>/
 lock and last attempt number in the bare repository. Succeed if already absent. The engine reads only the exit
 status and allows one minute for all removals, including the wait for slots. It logs a failed removal and
 continues closing the work.
+
+### The reach check
+
+To ask the engine to check everything a change reaches, add this table on main. Leave it out to skip the check.
+
+```toml
+[ci.fast.reach]
+checks = ["build-dependents", "test-dependents"]
+too_long = "30m"
+```
+
+The engine checks the work's own `head` before its first review. It checks again after the reviews if the
+head or the fast declaration has changed. A move of main alone does not count. The engine keeps the declaration
+with the work. After a restart it uses the head and declaration the round began with.
+
+Provide `bin/check reach` beside `bin/check run`. Use the same push, input, lock, saved reply and JUnit format.
+The run of the engine's check takes the place of the tool call in `call`. The lists `tests` and `checks` are
+empty. Start from `base` and `commit` and cover the whole change, including files a previous `run` left out.
+Report all errors together. A pass needs exit status zero, a verified result with no failures or unbuilt units,
+and `wf.deferred` equal to zero. The fast reading names the job `reach`. The command limit and `seconds` come
+from `ci.fast.reach.too_long`. The five-minute limit of `run` does not apply.
+
+Direct requests take priority. If any are waiting, or all `reach_slots` on the ssh alias are taken, the engine
+uses the hosted workflow immediately. It also uses it where either side of the ssh setup is missing, or when the
+connection fails as described above. A command that returns a failure gets no hosted retry.
+
+On GitHub the engine dispatches `ci.fast.workflow` on main for the same commit, with no named tests and
+`ci.fast.reach.checks` as the checks input. Give one or more distinct job names. Every named job must pass.
+The workflow has the same reach time limit. The list grants no names to `run_tests`. Only `ci.fast.checks`
+does that. No tool selects the `reach` command.
 
 ## How time is counted
 

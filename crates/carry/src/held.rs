@@ -80,7 +80,7 @@ pub(crate) struct Stop {
     speaker: usize,
     /// The way to say what the host found of the work; none where nobody listens.
     hosting: Option<Hosting>,
-    workflow_call: Option<(HaltId, Arc<work::Work>)>,
+    workflow_call: Option<(Asking, Arc<work::Work>)>,
     check_round: Option<(RunId, usize)>,
     check_source: Option<Arc<str>>,
     check_records: Option<(decide::CellId, Arc<work::Work>)>,
@@ -1827,19 +1827,27 @@ impl Stop {
 
     /// The call and the records it was given, from which a retried wait recovers a cancellation.
     pub(crate) fn workflow_call(mut self, call: HaltId, kept: Arc<work::Work>) -> Self {
-        self.workflow_call = Some((call, kept));
+        self.workflow_call = Some((Asking::Call(call), kept));
+        self
+    }
+
+    pub(crate) fn reach(mut self, asking: Asking, kept: Arc<work::Work>) -> Self {
+        self.workflow_call = Some((asking, kept));
         self
     }
 
     pub(crate) fn direct_reading(&self, asking: Asking) -> Option<&work::Reading> {
         let (call, kept) = self.workflow_call.as_ref()?;
-        let name = asking.name();
+        let name = asking.call_name();
         kept.timed.as_slice().iter().map(|t| &t.reading).find(|read| {
-            asking == Asking::Call(*call)
-                && read.asking == name
+            asking == *call
+                && (read.asking == name
+                    || read
+                        .asking
+                        .strip_prefix(&name)
+                        .is_some_and(|rest| rest.starts_with("/round/")))
                 && read.source == work::Source::Fast
                 && read.workflow.is_empty()
-                && read.jobs.iter().any(|job| job.name == "direct")
         })
     }
 
@@ -1848,7 +1856,9 @@ impl Stop {
         repository: &str,
         run: u64,
     ) -> Option<(work::WorkflowCancelKey, &work::Work)> {
-        let (call, kept) = self.workflow_call.as_ref()?;
+        let (Asking::Call(call), kept) = self.workflow_call.as_ref()? else {
+            return None;
+        };
         Some((
             work::WorkflowCancelKey {
                 call: *call,
