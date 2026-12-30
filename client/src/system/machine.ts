@@ -63,7 +63,11 @@ const barTop = fastBottom + 12;
 const radius = 3;
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high));
 const elapsed = (check: Check) => check.waited + check.ran;
-const seconds = (ms: number) => (ms / 1000).toString() + words.seconds;
+const seconds = (ms: number) => {
+  if (ms < 60_000) return Math.round(ms / 100) / 10 + words.seconds;
+  const whole = Math.round(ms / 1000);
+  return Math.floor(whole / 60) + words.minutes + (whole % 60) + words.seconds;
+};
 const gb = (bytes: number) => (bytes / 1e9).toFixed(1) + words.gb;
 const rate = (bytes: number) => (bytes / 1e6).toFixed(1) + words.rate;
 const percent = (value: number) => value.toFixed(1) + '%';

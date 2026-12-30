@@ -89,7 +89,7 @@ while not select.select([0], [], [], max(0, due - time.monotonic()))[0]:
     print(json.dumps([
         threads, min(10000, busy * 10000 // ticks),
         memory["MemTotal:"] - memory["MemAvailable:"], memory["MemTotal:"],
-        stalled > 0, min(10000, wait * 10000 // elapsed),
+        stalled * 100 >= elapsed, min(10000, wait * 10000 // elapsed),
         read * 512000000 // elapsed, written * 512000000 // elapsed,
         space.f_bavail * space.f_frsize, warm(), round(load * 100)
     ]), flush=True)
