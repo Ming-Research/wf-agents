@@ -1,7 +1,7 @@
 //! Make each landing with the lot's merge method and commit message. Only a complete
 //! assembly goes to the host. Its first-parent chain is the manifest the host judges.
 use super::*;
-use crate::host::{Landing, Part};
+use crate::host::Landing;
 use driver::mq::{self, Admission, Batch, Member, Mend, Parts, Step, Withdrawn};
 
 fn put(block: &BlockId, content: String, value: Option<&str>) -> Handed {
@@ -21,7 +21,7 @@ fn admission(round: &Round, m: &Member) -> Result<Admission, Failed> {
     let (_, work) = round
         .ahead
         .get(&WorkNumber(m.work))
-        .ok_or_else(|| Failed::passing(format!("Missing W{}", m.work)))?;
+        .ok_or_else(|| Failed::passing(format!("Missing {}", WorkNumber(m.work))))?;
     let a = mq::read::<Admission>(work, &BlockId::from(m.entry.as_str()))?.ok_or("The work has no entry")?;
     if &a.member != m || !git::is_an_id(&m.head) {
         return Err(Failed::passing("The reviewed head changed"));
@@ -179,8 +179,13 @@ impl<H: Host> Inner<H> {
             )
             .await?;
             description.push(format!(
-                "W{} #{} {} at {}\n{}\n{}",
-                m.work, m.item, a.item_title, m.head, a.about, files
+                "{} {} {} at {}\n{}\n{}",
+                WorkNumber(m.work),
+                ItemNumber(m.item),
+                a.item_title,
+                m.head,
+                a.about,
+                files
             ));
             if conflict.is_some() {
                 continue;
@@ -191,7 +196,7 @@ impl<H: Host> Inner<H> {
                     let marker = Landing {
                         message: branch
                             .whose()
-                            .ending(&project.commits, &format!("Resolve W{} on {before}", m.work)),
+                            .ending(&project.commits, &format!("Resolve {} on {before}", WorkNumber(m.work))),
                         merges: false,
                     };
                     let partial = git::commit_tree(project, (&before, &m.head, &found.tree), &marker, date).await?;
@@ -207,9 +212,18 @@ impl<H: Host> Inner<H> {
                         )
                         .await?
                     } else {
+                        let assembled = parts
+                            .steps
+                            .iter()
+                            .map(|s| format!("{} at {}", WorkNumber(s.member.work), s.commit))
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         conflict = Some(format!(
-                            "W{} conflicts with {before}\n{}\n{}",
-                            m.work, found.files, found.kinds
+                            "Main {base}. Assembled [{assembled}].\n{before} conflicts with {} at {}. Markers at {partial}.\n{}\n{}",
+                            WorkNumber(m.work),
+                            m.head,
+                            found.files,
+                            found.kinds
                         ));
                         parts.conflict = Some(m.clone());
                         before = partial;
@@ -299,6 +313,7 @@ impl<H: Host> Inner<H> {
         round: &Round,
         host: &impl Host,
         branch: &Branch<'_>,
+        teller: &Teller,
         stop: &mut Stop,
     ) -> Result<Done, Failed> {
         let batch = mq::open(&round.flow, &round.kept)?.ok_or("No batch to check")?;
@@ -311,19 +326,47 @@ impl<H: Host> Inner<H> {
         let mut manifest = Manifest::new(&batch.base, &entries)?;
         manifest.publication = Some(&publication);
         let asking = Asking::Round(round.run, round.number);
-        let Some(verdict) = host
-            .judge(
-                branch,
-                manifest,
-                &host.check_settings(),
-                &Part::Whole,
-                asking,
-                &self.repository,
-                stop,
+        let block = mq::output(&round.flow, "whole").ok_or("Missing check result")?;
+        let policy = self.protecting.get();
+        let checked = async {
+            let faults = crate::tree::unformed_on(
+                branch.place,
+                &batch.base,
+                &parts.tip,
+                &policy.tree,
+                &self.words.tree,
+                &parts.tip,
             )
-            .await?
-        else {
-            return Ok(Done::Stopped);
+            .await?;
+            if !faults.is_empty() {
+                return Ok(Some(crate::host::Verdict {
+                    failed: Some(faults.join("\n")),
+                    ..Default::default()
+                }));
+            }
+            if let Some(why) = forbidden_mend(branch.place, &parts, &policy).await? {
+                return Ok(Some(crate::host::Verdict {
+                    failed: Some(why),
+                    ..Default::default()
+                }));
+            }
+            // One whole verdict, including any checks the host runs on its machine.
+            host.verdict(branch, manifest, &host.check_settings(), asking, &self.repository, stop)
+                .await
+        }
+        .await;
+        let verdict = match checked {
+            Ok(Some(v)) => v,
+            Ok(None) if stop.was_told() => return Ok(Done::Stopped),
+            Ok(None) => {
+                let why = format!("The check of {} is incomplete.", parts.tip);
+                teller.choice_for_round(block, why.clone(), Some("incomplete".into()));
+                return Err(Failed::passing(why));
+            }
+            Err(fault) => {
+                teller.choice_for_round(block, format!("{}\n{}", parts.tip, fault.why), Some("fault".into()));
+                return Err(fault);
+            }
         };
         let mut lines = vec![parts.tip];
         lines.extend(verdict.by);
@@ -337,7 +380,6 @@ impl<H: Host> Inner<H> {
         };
         lines.extend(verdict.failed);
         lines.extend(verdict.held);
-        let block = mq::output(&round.flow, "whole").ok_or("Missing check result")?;
         Ok(Done::HandsIn(Box::new(Came {
             said: Box::new(Said {
                 observations: verdict.observations.into_iter().map(Into::into).collect(),
@@ -354,6 +396,27 @@ impl<H: Host> Inner<H> {
             ])
         })))
     }
+}
+
+async fn forbidden_mend(place: &git::Place, parts: &Parts, policy: &Protecting) -> Result<Option<String>, Failed> {
+    for fix in parts.mends.iter().filter(|m| m.conflict.is_some()) {
+        if let Some(reason) =
+            crate::agents::forbidden_repair(place, &fix.before, &fix.after, &policy.paths, &policy.expected).await?
+        {
+            return Ok(Some(reason));
+        }
+    }
+    if parts.repair_base() != parts.tip {
+        return Ok(crate::agents::forbidden_repair(
+            place,
+            parts.repair_base(),
+            &parts.tip,
+            &policy.paths,
+            &policy.expected,
+        )
+        .await?);
+    }
+    Ok(None)
 }
 
 async fn files_answered(
@@ -389,7 +452,7 @@ fn close(round: &Round, batch: &Batch, parts: &Parts, main: &str) -> Result<Done
             let step = parts.steps.iter().find(|s| s.member == *m).ok_or("Missing landing")?;
             format!("on main at {}", step.commit)
         };
-        lines.push(format!("W{} {outcome}", m.work));
+        lines.push(format!("{} {outcome}", WorkNumber(m.work)));
     }
     let closed = mq::output(&round.flow, "land").ok_or("Missing close record")?;
     Ok(done(vec![put(&closed, lines.join("\n"), None)]))
@@ -445,6 +508,16 @@ impl<H: Host> Inner<H> {
             }
         }
         let policy = self.protecting.get();
+        // A changed file policy can invalidate a resolution after the check. Give
+        // that finding to the mender before judging any member's own files.
+        if let Some(why) = forbidden_mend(branch.place, &p, &policy).await? {
+            if sent && !record(Released).await {
+                return Err(Failed::passing("Cannot release the batch."));
+            }
+            let block = mq::output(flow, "whole").ok_or("Missing check result")?;
+            teller.outside_choice(block, why, Some("no".into()));
+            return Ok(done(vec![]));
+        }
         let mut ready = Vec::new();
         let mut before = &batch.base;
         for (i, s) in p.steps.iter().enumerate() {
@@ -485,17 +558,8 @@ impl<H: Host> Inner<H> {
                 }
                 Err(NotMerged::Failed(f)) if f.kind != Some(decide::run::Failure::Other) => return Err(f),
                 Err(NotMerged::Failed(f)) => return recall(&f.why).await,
+                // default: a different pull or head is no longer the reviewed change.
                 _ => return recall("The pull request or reviewed head changed.").await,
-            }
-        }
-        for fix in &p.mends {
-            if !files_answered(branch.place, work, &policy, &fix.before, &fix.after).await? {
-                if sent && !record(Released).await {
-                    return Err(Failed::passing("Cannot release the batch."));
-                }
-                return Err(Failed::refused(
-                    "A mend changes an unanswered protected or temporary file.",
-                ));
             }
         }
         let publication = mq::field(flow, "whole", 1).ok_or("Missing check record")?;

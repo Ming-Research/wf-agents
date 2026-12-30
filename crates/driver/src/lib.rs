@@ -1096,6 +1096,9 @@ struct Checks {
     /// Each work of the project that merged, with what its check was made from as it was then ([`check_read`]).
     of: BTreeMap<WorkNumber, (usize, usize)>,
     history: timed::History,
+    // The last work in each landed batch, with the tip and the readings up to the landing.
+    batches: BTreeMap<WorkNumber, (String, usize)>,
+    reservation: Option<decide::Seq>,
     /// What they say ([`timed::History::tested`]).
     tested: Option<timed::Tested>,
     /// The suites of each machine that the check before a merge judges by ([`timed::History::suites`]).
@@ -2768,6 +2771,7 @@ impl Driver {
                 Planned {
                     item: Item::new(adding, now, first.clone(), Vec::new()),
                     merging: false,
+                    reserved: false,
                     merge_may_have_landed: false,
                     merge_under_way: false,
                     ended: None,
@@ -2901,6 +2905,7 @@ impl Driver {
                 let planned = Planned {
                     item: held.item.clone(),
                     merging: gone.merging,
+                    reserved: gone.reserved,
                     merge_under_way: gone.merge_under_way,
                     merge_may_have_landed: gone.merge_may_have_landed,
                     ended: match held.standing {
@@ -3520,11 +3525,46 @@ impl Driver {
                 kept.history.judge_by(samples);
                 anew = true;
             }
+            let batch_root = project
+                .and_then(|p| self.root_for(p, flow::Root::Batch))
+                .and_then(|item| self.of_item.get(&item))
+                .and_then(|n| self.works.whole(n));
+            if let Some(root) = batch_root
+                && let Some(id) = mq::source(&root.flow, "reservation")
+            {
+                let last = kept.reservation;
+                for w in root
+                    .work
+                    .records
+                    .written
+                    .iter()
+                    .rev()
+                    .take_while(|w| Some(w.at) > last)
+                    .filter(|w| w.block == id)
+                {
+                    kept.reservation = kept.reservation.max(Some(w.at));
+                    if w.value.as_deref() != Some("landed") {
+                        continue;
+                    }
+                    if let Some((tail, tip)) = mq::checked_batch(&root.flow, &root.work, w.at) {
+                        let count = root.work.timed.iter().take_while(|r| r.at < w.at).count();
+                        if let Some(check) = timed::Merge::on_tip(tail, &root.work, count, Some(&tip)) {
+                            kept.batches.insert(tail, (tip, count));
+                            kept.history.add(check);
+                            anew = true;
+                        }
+                    }
+                }
+            }
             for number in changed {
                 // A work whose records were let go was taken in as it is.
-                let Some(work) = self.works.whole(&number).map(|held| &held.work) else {
+                let Some(held) = self.works.whole(&number) else {
                     continue;
                 };
+                let work = &held.work;
+                if batch_root.is_some() && mq::batches(&held.flow, work) {
+                    continue;
+                }
                 let was = kept.of.get(&number).copied();
                 let now = merged.contains(&number).then(|| check_read(work));
                 if was == now {
@@ -3546,11 +3586,15 @@ impl Driver {
             }
             for number in kept.history.lacking().to_vec() {
                 anew = true;
-                let merge = match self.works.whole(&number) {
-                    Some(held) => timed::Merge::of(number, &held.work),
-                    None => self
-                        .load_noted(number)
-                        .and_then(|held| timed::Merge::of(number, &held.work)),
+                let merge = if let Some((tip, count)) = kept.batches.get(&number) {
+                    batch_root.and_then(|root| timed::Merge::on_tip(number, &root.work, *count, Some(tip)))
+                } else {
+                    match self.works.whole(&number) {
+                        Some(held) => timed::Merge::of(number, &held.work),
+                        None => self
+                            .load_noted(number)
+                            .and_then(|held| timed::Merge::of(number, &held.work)),
+                    }
                 };
                 if let Some(merge) = merge {
                     kept.history.give(merge);
@@ -6715,7 +6759,7 @@ impl Driver {
             || source == START
             || matches!(
                 source,
-                "queue" | "withdrawn" | "reservation" | "merge_mode" | "batch_return"
+                "queue" | "withdrawn" | "reservation" | "whole" | "departures" | "merge_mode" | "batch_return"
             )
             || source == lot::LOT
             || source == ahead::AHEAD

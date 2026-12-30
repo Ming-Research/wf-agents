@@ -99,16 +99,16 @@ The walk needs an unconditional last cell to recognize an ending. E1 does the ad
 skips the lot cells and waits at the disabled merge. The driver's recorded settlement ends the work there. A change to the item's merge hold runs entry again.
 Entry tries main alone. A queued head need not be merged into a second, speculative branch to decide admission,
 since both outcomes against earlier works put it in the same queue. Gather finds those conflicts in the order
-the batch actually uses. The reach condition is reserved at entry. Until that check exists the entry act still
+the batch actually uses. The reach check will fill `reach_condition` in the entry act. Until that check exists the entry act still
 checks the forms of the design tree.
 
-The existing host judges the whole manifest. On GitHub the declaration must supply a lot manifest input and
+B2 asks `Host::verdict` once for the whole manifest. On GitHub the declaration must supply a lot manifest input and
 the App must be able to write checks. Check keeps the host's proposed record in `publication` and Land publishes
 it on the checked tip after reservation. The local host has only its check command and keeps the result on the
 work. Reruns, reports of missing jobs and the use of a machine are those of the host. The separate machine build,
 its proof records and its promotion to main depend on Part 1. The mender uses the installed `run_tests` tool.
 
-The batch's records also hold the landing commits and repair inputs in `parts`, the list for the agents in
+The engine defines `whole` and `closed` beside the other shared data. The batch's records also hold the landing commits and repair inputs in `parts`, the list for the agents in
 `works`, the last unresolved point in `dispute`, and the tip and outcome in `reservation`. The driver writes
 `batch_return` on the engineer's work. A person settling a dispute sends the ruling to the engineer and lets the
 work on. This uses the existing message and pause controls. The batch's number changes only after `closed`.
@@ -120,6 +120,11 @@ and resets the batch checkout to the assembled tip. A moved base requires a thre
 repair forward without bringing back old main. If this conflicts, the old repair cannot safely be applied.
 The next whole check judges the new assembly. A change of membership drops repairs.
 
+The driver records each exit in `departures` in the same store step as the change of membership. Each version
+lists the works still waiting, those in the batch and the exits since the preceding version. Each exit names
+the work and reviewed head, whether it left the queue or a numbered batch, what happened, why and who acts
+next. Reopening the store repeats no exit. A closing report summarizes these records.
+
 ### From writing to waiting
 
 1. A work branches from main, never from `mq`, which may be red. The reach check and the reviews judge the work's branch
@@ -127,7 +132,8 @@ The next whole check judges the new assembly. A change of membership drops repai
 2. While it is written, main's moves are not told to it. It takes main in as its first round of writing starts, where it
    needs something main has now, or where it is sent back for a conflict or by a batch. The merge of main asked of an
    engineer when the change is done, and the engine's look at each move of main (I2), are taken out; the forms of the
-   design tree that I2 checks are checked with the reach check.
+   design tree that I2 checks are checked with the reach check. In batch mode `run_tests` checks the branch even
+   when it conflicts with main. I1 gives evidence for the change without waiting for a pass on its last commit.
 3. **Entering `mq`** is a cell of the engineer's flow in place of M3 to M7. It asks what the check before a merge asks
    today: the reviews passed on this head, the reach check passed on this commit and declaration, the protected and
    temporary files are answered for, no hold or question is open. Then the engine tries the merge:
@@ -138,15 +144,16 @@ The next whole check judges the new assembly. A change of membership drops repai
 4. A waiting work holds no slot. Works that depend on it wait until it is on main. A work that ends without a change
    goes its own way, as today.
 5. A hold, a cancel, the owner's word or a message that holds the merge takes a work out of the queue or of the open
-   batch, until B5 has recorded that it lands. From then on a cancel is refused until it is known whether it landed. The last
-   work taken out of a batch closes it.
+   batch until reservation. Lifting a hold lets it enter again. A work that needs writing takes a slot again.
+   The last work taken out of a batch closes it.
 
 ### The item
 
 Each project may have one item on the flow `batch`, at a root beside the architect's, at the level the installation
 gives it. It never ends and takes no slot. A flow says what its root is for: `architect` or `batch`, and a project has at
 most one root of each. Only the architect's root gives the project's order, keeps items and speaks as the architect. The
-owner opens, closes and holds the batch item as any item.
+owner opens, closes and holds the batch item as any item. The architect can help with its waits. Messages
+from its lines name those lines. An empty queue leaves the walk waiting at Gather, with no stall or ending.
 
 ### The records
 
@@ -157,8 +164,10 @@ owner opens, closes and holds the batch item as any item.
 | `queue` | the driver, as a work enters or leaves | the waiting works in order, each with its head |
 | `batch` | B1 | the batch's number, main's commit it begins from, its works in order, each with its head |
 | `withdrawn` | the driver, as a work of the open batch is held, cancelled or called back | the works taken out, and why |
-| `assembled` | B1 | the commit that has every work of the batch and every mend, or the first conflict in order |
-| `whole` | B2 | each check the declaration lists, passed, failed or missing, for one `assembled` |
+| `departures` | the driver | each change of membership and the outcome, reason and next actor for each exit |
+| `assembled` | B1 | the tip, or the works assembled so far and their landing commits, both conflicting commits and the commit with markers |
+| `whole` | B2 | the result on one assembly, including an incomplete check or a host or machine fault |
+| `next` | B5 | the number just closed when another work waits |
 | `mend` | B3 | its commits, what each changes and why, the works it leaves out; or that it gives the batch up |
 | `mend_talk` | B3 and B4 | their dialogue on the mends: B4's points, B3's answers |
 | `mend_ok` | B4 | its verdict on every mend `assembled` holds |
@@ -173,7 +182,7 @@ from the queue, so that new arrivals change nothing of it.
 |---|---|---|---|
 | B1 Gather | engine | `queue` holds a work and no batch is open; in an open batch, a new `mend` or `withdrawn`, or main moved by another hand | opens a batch of at most 12 works, or goes on with the open one; assembles its works and mends in order on main |
 | B2 Check | engine | `assembled` holds every work | runs the whole check on it |
-| B3 Mend | agent | `assembled` names a conflict, `whole` is not all passed, or `mend_talk` has a point of B4 | resolves, mends, answers, or leaves a work out |
+| B3 Mend | agent | `assembled` names a conflict, `whole` reports a failure, or `mend_talk` has a point of B4 | resolves, mends, answers, or leaves a work out |
 | B4 Review | agent | a new `assembled` that has every work and holds a mend, or an answer of B3 in `mend_talk` | judges every mend in it |
 | B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where it holds a mend; or the batch has no work left, or is given up | lands or lands nothing, and writes `closed` |
 
@@ -187,7 +196,8 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    conflict B3 resolved is part of that work's landing.
 2. What B3 mends beyond conflicts is one more commit after them, under the batch item's number. A project whose scripts
    read the landings, as Whitefoot's `lot_manifest.py` does, is taught this form before its first batch.
-3. Works put first by hand go first, then the project's order.
+3. Works put first by hand go first, then the project's order. Gather watches `next` as well as `queue`.
+   When twelve of thirteen land, the thirteenth starts a batch even if the queue has no new version.
 4. Where the batch is assembled again, a conflict resolved before is resolved the same way where the same two sides
    meet, and is otherwise given to B3 again. The mends are kept where the works are the same, and dropped where a work
    left, since they may hold a part of it; B3 makes anew what `whole` still needs.
@@ -204,7 +214,11 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    as unsteady and does not stop the batch.
 4. After a mend every check runs again, on the files built before; only what the mend reaches is built.
 5. A failure main has too is mended by B3 as any other, so a red main never waits for a repair that waits behind it. A
-   fault of the machine or of GitHub is no failure: the check waits and is tried again, and the item says so.
+   fault of the machine or of GitHub is recorded as `fault`. A check without a verdict is `incomplete`. Both
+   leave the check to retry. Only a failure (`no`) sends the check to the mender. A pass is `yes`, or
+   `review` if the assembly contains a mend.
+6. On the assembled commit the engine checks the forms of the changed design tree and the uniqueness of names
+   across its files. It reports any faults as failures before asking the host to build.
 
 ### B3 Mend
 
@@ -214,7 +228,9 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    fill its context.
 3. It has direct checks on the batch, in a directory apart from the one B2 judges in.
 4. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. B5 looks at
-   its files as the check before a merge does today, and lands none that needs an answer it does not have.
+   each resolution against its marker commit and the combined repair against the last work’s landing. A change to
+   a protected or temporary file or an expected value goes back to B3. This also applies if the project
+   changes its file rules between checking and landing. No engineer's work is withdrawn for a mend.
 5. **Leaving a work out.** It leaves a work out where the mending would change what the item asks, or where the work
    contradicts main or another work; of two that contradict each other, the later one. The works that depend on it by
    their items go too. Others that used what it brought are found by the check of what is left.
@@ -241,13 +257,16 @@ person decides how that failure is mended.
 1. In one step of the store it looks once more that nothing was withdrawn since `assembled`, and at each work (its head
    the one checked, every file answered for), and records in all of them that the landing is under way. Where one does
    not hold, none is recorded: the driver writes that work into `withdrawn` with the reason, which runs B1, and the work
-   goes to the cell of its engineer that the reason names.
+   goes to the cell of its engineer that the reason names. The reservation covers every member and the batch
+   item together. Until it is settled the driver refuses a message that holds a merge, a hold, reopening a
+   dependency, marking a member merged by hand, or cancelling a member or the batch item.
 2. It publishes the result on the commit, in a form that names, for each check, the machine or the hosted run that
    passed. The workflows of a push to main read it and do not run again; until a project's scripts read this form, they
    run.
 3. It moves main by one push that holds only where main is still the commit the batch began from. The attempt and what
    became of it are recorded, and each outcome has one way on:
-   - It landed: each work ends as merged, once.
+   - It landed. Each work ends as merged once. The timing history counts one whole check on the landed tip,
+     even when a final mend follows the works. A restart reconstructs the same count.
    - Main had moved: the records of 1 are taken back, and B1 assembles the batch again on the new main.
    - It, or the publishing before it, was refused with main unmoved: the records of 1 are taken back, and the item says the refusal and waits. It
      tries again once someone lets it on.

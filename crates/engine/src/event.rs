@@ -39,6 +39,7 @@ pub enum Event {
     /// head a check reads, no version is written and that one is put in, unless the round was told of it already; a
     /// run abandoned while its round is under way consumes nothing, and the version is only written.
     WroteForRound {
+        value: Option<String>,
         run: RunId,
         block: BlockId,
         content: String,

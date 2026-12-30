@@ -673,7 +673,9 @@ state and a historical resend uses the saved message.
     still uses M1 and M2. The batch root runs the five cells in [Direct checks and batches](direct-checks-and-batches.md).
     Its `latest` test compares the value of the most recent version among the named choices. It fails when none has
     been written. This lets each new assembly supersede the previous check and review. Each line starts a new
-    session at closure. Its next context leaves earlier versions in the closed batch.
+    session at closure. Its next context leaves earlier versions in the closed batch. The driver records exits in
+    `departures` with the queue. A close with works waiting writes `next` to run Gather again. The check records
+    an incomplete result or fault in `whole` as part of its round, so its retry can replace that version.
 
     The flow of a project's architect, the work of the project's root item, has five cells, and none of them ends the
     work (design document `the-architect-in-the-flow`). S1 Start, an act of the engine's, watches `start` and writes

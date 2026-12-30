@@ -102,7 +102,7 @@ impl Reach {
 /// What an act of the architect can do to this wait of the work, where `answers` says whether the owner has switched on
 /// that the architect answers.
 fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
-    if kept.item.project.is_none() || kept.on.stands_at_root() {
+    if kept.item.project.is_none() || kept.on.architect() {
         return Reach::Untouched;
     }
     match ends {

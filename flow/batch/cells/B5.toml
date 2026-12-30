@@ -4,4 +4,4 @@ act = "land"
 when = { test = "ready" }
 requires = { test = "accepted", running = "running" }
 watches = ["assembled", "whole", "mend_ok", "batch", "parts", "publication"]
-outputs = ["closed"]
+outputs = ["closed", "next"]

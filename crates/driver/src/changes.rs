@@ -81,6 +81,7 @@ pub struct Planned {
     /// Whether its work has a run open of a cell of its flow that ends the work: neither finished nor abandoned, so
     /// that the work merges as the run finishes.
     pub merging: bool,
+    pub reserved: bool,
     /// Whether a round of that run is under way: the work's merge is being made, and what it comes to is not known.
     pub merge_under_way: bool,
     /// Whether a merge request the engine sent has no answer, or the answer of one is that it landed, whether or not a
@@ -611,6 +612,16 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
         && !matches!(asked, Asked::Item(ItemChange::Main(_)))
     {
         return refused(Unchangeable::Ended(end));
+    }
+    if planned.reserved
+        && matches!(
+            asked,
+            Asked::Cancel
+                | Asked::MergedOutside(_)
+                | Asked::Item(ItemChange::Hold(_) | ItemChange::HoldsBeforeMerge(_))
+        )
+    {
+        return refused(Unchangeable::MergeInDoubt);
     }
     match asked {
         Asked::Cancel if planned.merge_under_way => refused(Unchangeable::MergeUnderWay),

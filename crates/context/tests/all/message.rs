@@ -2532,6 +2532,7 @@ fn a_version_put_into_a_round_from_outside_is_told_by_no_line() {
     let entered = sim.enter(&round, false);
     sim.tries(&round, 1, entered.fills);
     sim.take(Event::WroteForRound {
+        value: None,
         run: round.run,
         block: "branch".into(),
         content: "Keep it short.".to_string(),

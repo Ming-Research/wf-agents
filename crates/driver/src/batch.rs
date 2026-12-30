@@ -1402,7 +1402,7 @@ impl OnCopies<'_> {
                 && let Some(held) = self.driver.works.going(work)
                 && let Some(cell) = &held.limited
                 && held.item.project.as_deref() == Some(self.project.as_str())
-                && !held.on.stands_at_root()
+                && !held.on.architect()
             {
                 limits.entry(*work).or_insert_with(|| LimitChange {
                     cell: cell.clone(),
@@ -1618,7 +1618,7 @@ impl OnCopies<'_> {
                             | ItemChange::Order { .. }
                     )
                 );
-                if !of_dependencies && self.at_root(copies, item) {
+                if !of_dependencies && self.at_architect(copies, item) {
                     return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
                 }
                 match &asked {
@@ -1831,7 +1831,7 @@ impl OnCopies<'_> {
                 let item = self.named(copies, adds, item)?;
                 self.own(copies, item)?;
                 if question.controls_start() {
-                    if self.at_root(copies, item) {
+                    if self.at_architect(copies, item) {
                         return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
                     }
                     if !self.on_hold(copies, item) {
@@ -1882,7 +1882,7 @@ impl OnCopies<'_> {
                 if self.project_of(copies, item).is_none() {
                     return Err(BatchRefused::Failed(Failed::NoSuchItem(item)));
                 }
-                if self.at_root(copies, item) {
+                if self.at_architect(copies, item) {
                     return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
                 }
                 self.untaken(observation, copies)?;
@@ -2156,20 +2156,19 @@ impl OnCopies<'_> {
         }
     }
 
-    /// Whether the item stands at a root on a flow whose items do, as the version its work is on says: an item the
-    /// batch adds never does.
-    fn at_root(&self, copies: &Copies, item: ItemNumber) -> bool {
+    /// Whether the act would change the architect itself.
+    fn at_architect(&self, copies: &Copies, item: ItemNumber) -> bool {
         copies.new_of(item).is_none()
             && (self.driver.of_item.get(&item))
                 .and_then(|work| self.driver.works.get(work))
-                .is_some_and(|held| held.on.stands_at_root())
+                .is_some_and(|held| held.on.architect())
     }
 
     /// The item an act on it names, which the act reaches: of the project's, and not standing at a root.
     fn reached(&self, copies: &Copies, adds: usize, named: Named) -> Result<ItemNumber, BatchRefused> {
         let item = self.named(copies, adds, named)?;
         self.own(copies, item)?;
-        if self.at_root(copies, item) {
+        if self.at_architect(copies, item) {
             return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
         }
         Ok(item)
@@ -2186,17 +2185,20 @@ impl OnCopies<'_> {
     fn check_merge_hold(&self, copies: &Copies, item: ItemNumber, holds: bool) -> Result<(), BatchRefused> {
         let held = self.controls(copies, item)?;
         let records = &held.work.records;
-        if held
-            .flow
-            .cells
-            .iter()
-            .filter(|cell| cell.act.as_deref() == Some("check"))
-            .any(|cell| {
-                records
-                    .started
+        if held.work.merge_may_have_landed()
+            || crate::mq::reserved(held)
+            || (!crate::mq::batches(&held.flow, &held.work)
+                && held
+                    .flow
+                    .cells
                     .iter()
-                    .any(|run| run.cell == cell.id && records.rounds_of(run.run).0 > 0)
-            })
+                    .filter(|cell| cell.act.as_deref() == Some("check"))
+                    .any(|cell| {
+                        records
+                            .started
+                            .iter()
+                            .any(|run| run.cell == cell.id && records.rounds_of(run.run).0 > 0)
+                    }))
         {
             return Err(BatchRefused::OutOfReach(OutOfReach::MergeCheckStarted(item)));
         }
@@ -2233,7 +2235,8 @@ impl OnCopies<'_> {
         for (held, room) in works.chain(added) {
             if let Some(item) = planned.get_mut(&held.item.number) {
                 let begins = room.is_some_and(|room| Self::begins_merge(held, room));
-                item.merging = changes::merging(&held.flow, &held.work) || begins;
+                item.reserved = crate::mq::in_landing(held);
+                item.merging = changes::merging(&held.flow, &held.work) || begins || item.reserved;
                 item.merge_under_way = changes::merge_under_way(&held.flow, &held.work);
                 item.merge_may_have_landed = held.work.merge_may_have_landed() || crate::mq::reserved(held);
             }
@@ -2560,6 +2563,7 @@ impl OnCopies<'_> {
             Planned {
                 item: held.item.clone(),
                 merging: false,
+                reserved: false,
                 merge_under_way: false,
                 merge_may_have_landed: false,
                 ended: None,

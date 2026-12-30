@@ -22,7 +22,7 @@ A project has at most one root of each role, architect and batch, even after a w
 - replaced: A project with several items on flows that say `root = true` was on main; the owner changed it, because every item must hang, directly or indirectly, under the project's architect.
 
 ### decision a-cancel-meeting-a-merge-under-way-is-refused
-A cancel is refused during an ending round or an unanswered merge request, including a batch reservation, and judged as usual once all requests are known not to have landed.
+The engine refuses a cancel during an ending round or unanswered merge request, and a reservation protects the batch and every member together until the push is settled.
 - rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.
 - rejected: an agent proposed taking a cancel while the merge request has no answer and letting the merge round, once it has read GitHub, end the work as merged or as cancelled; the owner rejected it, because the work would hold a cancel pending whose end another cell decides, a new mechanism.
 - rejected: an agent proposed taking a cancel while a merge round only waits for the other works of its lot, by a record of that wait; the owner rejected it, because it adds a record, changes a rule the owner set, needs one more guarantee between cancel and push, and makes the work larger.

@@ -3031,12 +3031,19 @@ async fn a_relisted_check_reports_an_unconfirmed_cancellation_before_handing_in(
     .await;
 }
 
-#[tokio::test]
-async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_a_mend() {
+/// Assemble two successive conflicts. A second resolution must keep the first landing unchanged.
+async fn three_works() -> (Repo, Round, String) {
     use driver::mq::{self, Admission, Member};
     let repo = Repo::new("true");
-    let (numbers, places, base) =
-        super::lots::started(&repo, &[(11, "shared", "first"), (12, "shared", "second")]).await;
+    let (numbers, places, base) = super::lots::started(
+        &repo,
+        &[
+            (11, "shared", "first"),
+            (12, "shared", "second"),
+            (13, "shared", "third"),
+        ],
+    )
+    .await;
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/batch");
     let names = |ns: &[&str]| ns.iter().map(|s| s.to_string()).collect();
     let flow = flow::compile(
@@ -3048,6 +3055,8 @@ async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_
                 "queue",
                 "withdrawn",
                 "reservation",
+                "departures",
+                "whole",
                 "merge_mode",
                 "head",
                 "tree",
@@ -3095,7 +3104,8 @@ async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_
     write_outside(kept, "queue", &mq::encode(&queue));
     let place = repo.place(WORK);
     let mut last = None;
-    for i in 0..3 {
+    let mut first_pair = None;
+    for i in 0..4 {
         let (done, _, _) = act_on(&repo, &round).await;
         let Done::HandsIn(came) = done.unwrap() else {
             panic!("no assembly")
@@ -3105,13 +3115,22 @@ async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_
             write_outside(kept, w.block.as_str(), &w.content);
         }
         let parts = mq::parts(&round.flow, kept).unwrap().unwrap();
-        if i == 0 {
-            assert_eq!(parts.conflict, Some(queue[1].clone()));
-            let fixed = commit(&place.dir, "shared", "both");
-            write_outside(kept, "mend", &format!("fixed {fixed}\nBoth."));
+        if i < 2 {
+            assert_eq!(parts.conflict, Some(queue[i + 1].clone()));
+            let report = &came.writes[1].content;
+            assert!(report.contains(&queue[i + 1].head) && report.contains(&parts.tip));
+            for step in &parts.steps {
+                assert!(report.contains(&step.commit));
+            }
+            if i == 1 {
+                first_pair = Some(parts.steps[1].commit.clone());
+            }
+            let fixed = commit(&place.dir, "shared", if i == 0 { "both" } else { "all three" });
+            write_outside(kept, "mend", &format!("fixed {fixed}\nResolved."));
         } else {
-            assert_eq!(parts.steps.len(), 2);
-            assert_eq!(run(&place.dir, &["show", "HEAD:shared"]), "both");
+            assert_eq!(parts.steps.len(), 3);
+            assert_eq!(Some(&parts.steps[1].commit), first_pair.as_ref());
+            assert_eq!(run(&place.dir, &["show", "HEAD:shared"]), "all three");
             if let Some(prev) = last {
                 assert_eq!(parts.tip, prev);
             }
@@ -3119,7 +3138,23 @@ async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_
         }
     }
 
-    let tip = last.unwrap();
+    (repo, round, last.unwrap())
+}
+
+fn batch_cell(round: &mut Round, act: &str) {
+    round.cell = round
+        .flow
+        .cells
+        .iter()
+        .find(|c| c.act.as_deref() == Some(act))
+        .unwrap()
+        .clone();
+}
+
+#[tokio::test]
+async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_a_mend() {
+    use driver::mq;
+    let (repo, mut round, tip) = three_works().await;
     let acts = Acts::new(
         Arc::new(repo.local()),
         repo.project.clone(),
@@ -3133,13 +3168,7 @@ async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_
     let mut actions = vec![];
     let run_batch = async move {
         for act in ["whole", "land"] {
-            round.cell = round
-                .flow
-                .cells
-                .iter()
-                .find(|c| c.act.as_deref() == Some(act))
-                .unwrap()
-                .clone();
+            batch_cell(&mut round, act);
             let result = acts.inner.act(&round, &teller, &mut Stop::never()).await.unwrap();
             let Done::HandsIn(came) = result else {
                 panic!("no result for {act}")
@@ -3150,7 +3179,7 @@ async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_
                     write_outside(Arc::make_mut(&mut round.kept), w.block.as_str(), &w.content);
                 }
             } else {
-                assert_eq!(came.writes[0].content.matches("on main at").count(), 2);
+                assert_eq!(came.writes[0].content.matches("on main at").count(), 3);
             }
         }
     };
@@ -3172,4 +3201,148 @@ async fn batch_gather_stops_at_the_conflict_and_rebuilds_the_same_landing_after_
     tokio::join!(run_batch, respond);
     assert_eq!(actions, [mq::Landing::Reserve, mq::Landing::Landed]);
     assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), tip);
+}
+
+async fn batch_choice(round: &Round, acts: &Acts<Fake>, expected: &str) -> String {
+    let (to, mut messages) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, round.run, to).teller();
+    let done = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        acts.inner.act(round, &teller, &mut Stop::never()),
+    )
+    .await
+    .expect("no reservation");
+    if matches!(expected, "incomplete" | "fault") {
+        assert!(done.is_err());
+    } else if let Done::HandsIn(came) = done.unwrap()
+        && let Some(w) = came.writes.first()
+    {
+        assert_eq!(w.block.as_str(), "whole");
+        assert_eq!(w.value.as_deref(), Some(expected));
+        return w.content.clone();
+    }
+    while let Ok(message) = messages.try_recv() {
+        if let service::Message::Happened {
+            event:
+                engine::Event::Wrote {
+                    block, content, value, ..
+                }
+                | engine::Event::WroteForRound {
+                    block, content, value, ..
+                },
+            ..
+        } = message
+        {
+            assert_eq!(block.as_str(), "whole");
+            assert_eq!(value.as_deref(), Some(expected));
+            return content;
+        }
+    }
+    panic!("no check result")
+}
+
+#[tokio::test]
+async fn batch_whole_distinguishes_a_missing_verdict_a_fault_and_a_red_main() {
+    let (repo, mut round, tip) = three_works().await;
+    batch_cell(&mut round, "whole");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    for (verdict, choice) in [
+        (Ok(None), "incomplete"),
+        (Err(Failed::passing("Host unavailable.")), "fault"),
+        (
+            Ok(Some(Verdict {
+                held: Some("Fails on main.".into()),
+                ..Default::default()
+            })),
+            "no",
+        ),
+        (Ok(Some(Verdict::default())), "review"),
+    ] {
+        let acts = acts(&repo, Fake::new(&main).judges(verdict));
+        assert!(batch_choice(&round, &acts, choice).await.contains(&tip));
+        assert_eq!(acts.inner.host.whole_verdicts(), 1);
+    }
+}
+
+#[tokio::test]
+async fn batch_whole_and_land_refuse_protected_temporary_and_expected_resolutions() {
+    let (repo, mut round, _) = three_works().await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    for (protected, temporary, expected) in [(true, false, false), (true, true, false), (false, false, true)] {
+        let paths = |on: bool| on.then(|| "shared".to_string()).into_iter().collect();
+        let acts = acts(&repo, Fake::new(&main)).declared_by(service::Swap::new(super::Protecting {
+            tree: "design/".into(),
+            paths: paths(protected),
+            temporary: paths(temporary),
+            expected: paths(expected),
+            ..Default::default()
+        }));
+        for act in ["whole", "land"] {
+            batch_cell(&mut round, act);
+            assert!(batch_choice(&round, &acts, "no").await.contains("shared"));
+        }
+        assert_eq!(acts.inner.host.whole_verdicts(), 0);
+    }
+}
+
+#[tokio::test]
+async fn batch_whole_checks_the_forms_and_duplicate_names_on_the_assembled_commit() {
+    use driver::mq;
+    let (repo, mut round, _) = three_works().await;
+    batch_cell(&mut round, "whole");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    let dir = repo.place(WORK).dir;
+    std::fs::create_dir_all(dir.join("design/decisions")).unwrap();
+    let first = commit(&dir, "design/decisions/a.md", &super::tests::formed("A", "keep-it"));
+    let mut parts = mq::parts(&round.flow, &round.kept).unwrap().unwrap();
+    for (text, fault) in [
+        (
+            "# B\n\nCovers B.\n\n### decision other\nIt holds.\n".to_string(),
+            "a decision has",
+        ),
+        (super::tests::formed("B", "keep-it"), "the name is taken"),
+    ] {
+        run(&dir, &["reset", "--hard", &first]);
+        parts.tip = commit(&dir, "design/decisions/b.md", &text);
+        write_outside(Arc::make_mut(&mut round.kept), "parts", &mq::encode(&parts));
+        // The checked commit is still named even if the disposable branch has moved.
+        run(&dir, &["reset", "--hard", &main]);
+        let report = batch_choice(&round, &acts, "no").await;
+        assert!(report.contains(fault), "{report}");
+    }
+    assert_eq!(acts.inner.host.whole_verdicts(), 0);
+}
+
+#[tokio::test]
+async fn batch_whole_accepts_a_combined_mend_once_the_expected_file_is_restored() {
+    use driver::mq;
+    let (repo, mut round, _) = three_works().await;
+    batch_cell(&mut round, "whole");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default())))).declared_by(listing());
+    let dir = repo.place(WORK).dir;
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    let mut parts = mq::parts(&round.flow, &round.kept).unwrap().unwrap();
+    for restored in [false, true] {
+        let after = if restored {
+            run(&dir, &["rm", "data/result"]);
+            commit(&dir, "code", "fixed")
+        } else {
+            commit(&dir, "data/result", "changed")
+        };
+        parts.mends.push(mq::Mend {
+            before: parts.tip.clone(),
+            after: after.clone(),
+            conflict: None,
+            why: "Test.".into(),
+        });
+        parts.tip = after;
+        write_outside(Arc::make_mut(&mut round.kept), "parts", &mq::encode(&parts));
+        let report = batch_choice(&round, &acts, if restored { "review" } else { "no" }).await;
+        if !restored {
+            assert!(report.contains("data/result"), "{report}");
+        }
+    }
+    assert_eq!(acts.inner.host.whole_verdicts(), 1);
 }

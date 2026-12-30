@@ -1,5 +1,4 @@
-# Why this cell exists: so that the plan is built, and handed on only with what shows it works: the check passing on
-# the last commit, and evidence for each acceptance condition.
+# The engineer builds the plan and gives evidence for each acceptance condition.
 title = "Implement"
 kind = "agent"
 line = "engineer"
@@ -24,8 +23,8 @@ each other.
 
 Send `run_tests` for a finished batch of changes, not after each small one.
 
-For a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes
-for your last commit. Hand in `title` with your first `code` and whenever what the change does changes.
+For a repository change, commit everything in the worktree. Hand in `code` and `evidence` together.
+Only for lots, wait for `run_tests` to pass on the last commit. Hand in `title` with your first `code` and whenever what the change does changes.
 
 If the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence
 meets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any

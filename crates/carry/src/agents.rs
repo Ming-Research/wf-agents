@@ -4043,6 +4043,27 @@ async fn kept_start(
     Ok(on)
 }
 
+/// Check only what the mender added, including a resolution relative to its
+/// marker tree. Temporary paths are among the paths the project protects.
+pub(crate) async fn forbidden_repair(
+    place: &git::Place,
+    before: &str,
+    after: &str,
+    protected: &[String],
+    expected: &[String],
+) -> Result<Option<String>, String> {
+    let mut paths = protected.to_vec();
+    paths.extend_from_slice(expected);
+    let files = crate::file_changes::raw(place, before, after, &paths).await?;
+    let names = files.into_iter().map(|(_, path)| path).collect::<Vec<_>>();
+    Ok((!names.is_empty()).then(|| {
+        format!(
+            "The mend changed protected, temporary or expected files. Restore them or leave the work out.\n{}",
+            names.join("\n")
+        )
+    }))
+}
+
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
 /// the work changes each file (`given`); the names of the design tree's entries the
@@ -4063,27 +4084,31 @@ pub(crate) async fn looks_at_the_end(
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
     // the project's expected values, and the look at the design tree's forms take the work's change from where the
     // branch left main, read once for all.
-    if flow.root == Some(flow::Root::Batch)
+    let declared = of.declared();
+    let paths = &declared.declaration.protected.paths;
+    let expected_paths = declared.declaration.expected();
+    let batch = flow.root == Some(flow::Root::Batch);
+    if batch
         && let Some(mend) = driver::mq::watched(flow, "gather", 1)
         && let Some(write) = came.writes.iter_mut().find(|w| w.block == mend)
         && write.content.lines().next().is_some_and(|s| s.starts_with("fixed"))
     {
         let tip = crate::head::tip(place).await?;
-        if driver::mq::parts(flow, kept)?.is_some_and(|p| p.tip == tip) {
+        let parts = driver::mq::parts(flow, kept)?.ok_or("Missing batch assembly")?;
+        if parts.tip == tip {
             came.found.push(Unmet::Unreadable {
                 why: "Commit the mend first.".into(),
             });
+        } else if let Some(why) = forbidden_repair(place, parts.repair_base(), &tip, paths, expected_paths).await? {
+            came.found.push(Unmet::Unreadable { why });
         }
         // default: an empty reason is returned to the agent by the driver.
         let why = write.content.split_once('\n').map_or("", |(_, why)| why);
         write.content = format!("fixed {tip}\n{why}");
     }
-    let declared = of.declared();
-    let paths = &declared.declaration.protected.paths;
-    let protecting = !cell.reads_only && !paths.is_empty();
-    let expected_paths = declared.declaration.expected();
-    let expecting = !cell.reads_only && !expected_paths.is_empty();
-    let forming = !cell.reads_only && !cell.tests_only;
+    let protecting = !batch && !cell.reads_only && !paths.is_empty();
+    let expecting = !batch && !cell.reads_only && !expected_paths.is_empty();
+    let forming = !batch && !cell.reads_only && !cell.tests_only;
     let unreadable = |why: String| format!("the change under the protected paths could not be looked at: {why}");
     // What the worktree holds uncommitted is read once; a reason is for the content it was given with, committed or not.
     let left = match cell.reads_only {
@@ -4109,7 +4134,7 @@ pub(crate) async fn looks_at_the_end(
         }
         false => None,
     };
-    if !cell.reads_only {
+    if !batch && !cell.reads_only {
         let words = &of.beside.asks.protected;
         let judging = declared.judging.clone();
         // The cell the answer to the question runs is the one the flow names for it, else the round's own. A return

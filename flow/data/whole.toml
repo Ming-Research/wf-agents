@@ -1,4 +1,5 @@
 what = "The checks of this assembly and their results."
-values = ["yes", "no", "review"]
+from = "whole"
+values = ["yes", "no", "review", "incomplete", "fault"]
 shown = true
 holds_test_results = true

@@ -828,6 +828,7 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
     let (run, cell) = w.round();
     assert_eq!(cell, "M5");
     w.on(Event::WroteForRound {
+        value: None,
         run,
         block: "head".into(),
         content: "c3".to_string(),
@@ -882,6 +883,7 @@ fn a_check_taken_again_after_a_question_was_asked_and_answered_is_not_run_once_m
     let (run, cell) = w.round();
     assert_eq!(cell, "M5");
     w.on(Event::WroteForRound {
+        value: None,
         run,
         block: "main".into(),
         content: "The main branch main is at m2.".to_string(),
@@ -937,6 +939,7 @@ fn a_conflict_the_check_leaves_to_the_look_adds_nothing_to_the_checks_count_of_s
     let (run, cell) = w.round();
     assert_eq!(cell, "M5");
     w.on(Event::WroteForRound {
+        value: None,
         run,
         block: "main".into(),
         content: "The main branch main is at m2.".to_string(),

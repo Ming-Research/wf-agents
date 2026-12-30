@@ -143,7 +143,7 @@ When GitHub cannot establish whether an old measurement can still run on an engi
 - rejected: an agent proposed an operation on the system page to check one machine after the fault was handled; the architect rejected it for the owner, because a restart already gives a way to check it again.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-A failure that repeats on main holds a lot, while a batch mends it along with any failure it caused.
+A failure that repeats on main holds a lot, while a batch mends it along with any failure it caused and retries an incomplete check or a host fault.
 - replaced: Waiting for main to pass in every project was on main; the owner changed it, because a repair waiting in the queue could never pass a red main.
 - rejected: an agent proposed requiring every project's fast workflow to run each test the check names without a budget; the architect rejected it for the owner, because a project may keep long tests out of its fast check, and writing one as skipped is a compliant answer.
 - rejected: an agent proposed also running the full workflow on the checked commit again to tell whether a skipped test's failure is flaky; the architect rejected it for the owner, because most real failures would wait for two more full runs to spare a rare flaky one.

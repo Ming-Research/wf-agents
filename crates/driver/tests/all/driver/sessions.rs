@@ -1848,6 +1848,7 @@ fn a_session_begun_while_a_round_takes_main_in_is_the_next_rounds() {
     let handed = s.kept().clone();
     changed.store(true, SeqCst);
     s.on(Event::WroteForRound {
+        value: None,
         run: build,
         block: "tree".into(),
         content: "c1 t1".to_string(),
@@ -1954,6 +1955,7 @@ fn a_guarded_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_ag
     assert_eq!(cell, "build");
     changed.store(true, SeqCst);
     s.on(Event::WroteForRound {
+        value: None,
         run: build,
         block: "tree".into(),
         content: "c1 t1".to_string(),
@@ -2229,6 +2231,7 @@ fn a_version_written_for_the_round_is_put_into_it_and_runs_no_cell() {
     assert_eq!(cell, "build");
     // The branch took main in as the run started: the tree is the merge's, and the round is told of it.
     s.on(Event::WroteForRound {
+        value: None,
         run: build,
         block: "tree".into(),
         content: "c1 t1".to_string(),

@@ -1083,7 +1083,7 @@ impl<H: Host> Inner<H> {
             }
             "land" => Box::pin(self.land(round, &branch, teller, stop)).await,
             "gather" => Box::pin(self.gather(round, &host, &branch, stop)).await,
-            "whole" => Box::pin(self.whole(round, &host, &branch, stop)).await,
+            "whole" => Box::pin(self.whole(round, &host, &branch, teller, stop)).await,
             "ahead" => self.run_ahead(round, &host, &branch, &outputs, stop).await,
             "precheck" => self.run_precheck(round, &host, &branch, &outputs, stop).await,
             "start" => {
@@ -2028,6 +2028,11 @@ async fn start_prefix_completion(
     }
 }
 
+/// The reach check will bind the reviewed head to the declaration at entry.
+fn reach_condition(_head: &str, _gate: &Gate<'_>) -> Option<String> {
+    None
+}
+
 #[derive(Default)]
 struct Entry {
     returned: bool,
@@ -2227,7 +2232,12 @@ async fn check_lot(
             return Ok(Some(checked));
         }
     }
-    // The reach check will bind this reviewed head to the declaration here.
+    if entry.is_some()
+        && let Some(reason) = reach_condition(&checked.commit, gate)
+    {
+        checked.failed = Some(reason);
+        return Ok(Some(checked));
+    }
     let landing = host.landing(branch, &checked.main, &head, stop).await?;
     if let Some(entry) = entry {
         entry.landing = Some(landing);
@@ -4721,7 +4731,7 @@ pub(crate) mod tests {
     }
 
     /// A file of the design tree of one decision, in the forms of the tree's rules, named `name`.
-    fn formed(title: &str, name: &str) -> String {
+    pub(super) fn formed(title: &str, name: &str) -> String {
         format!(
             "# {title}\n\nCovers {title}.\n\n### decision {name}\nIt holds.\n- rejected: an agent proposed dropping it; \
              the owner rejected it, because it is needed.\n"

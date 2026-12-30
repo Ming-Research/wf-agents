@@ -1,4 +1,4 @@
-//! What the agents' tool `run_tests` answers at once, pushing nothing and waiting for no verdict, where a request names
+//! In lot mode, what the agents' tool `run_tests` answers at once, pushing nothing and waiting for no verdict, where a request names
 //! no commit and the last commit of the work's branch does not merge into main's head as the host last gave it: the work
 //! could not merge anyway, and the agent is told what is in conflict before it spends a run on it.
 
@@ -65,6 +65,17 @@ mod tests {
 
     /// The check's answer to this input on the fake host, with what the host was asked.
     async fn checked_with(repo: &Repo, input: &str) -> (String, Vec<Asked>) {
+        checked_in(repo, input, false).await
+    }
+
+    #[tokio::test]
+    async fn a_batch_branch_in_conflict_is_checked() {
+        let (repo, _) = moved("greeting.txt").await;
+        let (_, asked) = checked_in(&repo, "", true).await;
+        assert!(matches!(&asked[..], [Asked::RunTests(_)]));
+    }
+
+    async fn checked_in(repo: &Repo, input: &str, batches: bool) -> (String, Vec<Asked>) {
         let host = Fake::new("unused");
         let place = repo.place(WORK);
         let branch = Branch {
@@ -87,6 +98,7 @@ mod tests {
             input,
             locking: &locking,
             may_change: true,
+            batches,
             kept: &work::Work::default(),
         };
         match answer(

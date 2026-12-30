@@ -309,6 +309,8 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "batch_return",
             "queue",
             "reservation",
+            "departures",
+            "whole",
             "withdrawn",
             "merge_first",
             "fork_runs",

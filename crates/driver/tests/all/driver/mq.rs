@@ -8,8 +8,19 @@ use store::DeclarationReading;
 
 fn trial(definition: &str, blocks: &[(&str, &str)], cells: &[(&str, &str)]) -> Compiled {
     let mut has = has();
-    has.sources
-        .extend(["queue", "withdrawn", "reservation", "merge_mode", "batch_return", "lot"].map(str::to_string));
+    has.sources.extend(
+        [
+            "queue",
+            "withdrawn",
+            "reservation",
+            "departures",
+            "whole",
+            "merge_mode",
+            "batch_return",
+            "lot",
+        ]
+        .map(str::to_string),
+    );
     has.acts
         .extend(["check", "enter", "gather", "land"].map(str::to_string));
     flow::compile(
@@ -29,10 +40,17 @@ const MODE: (&str, &str) = (
 );
 fn engineer() -> Compiled {
     trial(
-        "name='offer'\norder=['offer','check','merge']",
+        "name='offer'\norder=['write','offer','check','merge']",
         &[
             RUNNING_BLOCK,
             MODE,
+            ("lines/main.toml", ""),
+            (
+                "tests/asked.toml",
+                "says='Asked to write'\nkind='any_content'\nreads=['request']",
+            ),
+            ("blocks/request.toml", "from='owner'"),
+            ("blocks/text.toml", ""),
             ("blocks/returned.toml", "from='batch_return'"),
             START_BLOCK,
             (
@@ -45,8 +63,12 @@ fn engineer() -> Compiled {
         ],
         &[
             (
+                "write",
+                "title='Write'\nkind='agent'\nline='main'\nwhen={test='asked'}\ntask='Write the change.'\nwatches=['request']\noutputs=['text']\n[kinds]\nrequest='latest'",
+            ),
+            (
                 "offer",
-                "title='Offer'\nkind='engine'\nact='enter'\nwhen={mode='batches'}\nrequires={running='running'}\nwatches=['start','mode','running','returned']\noutputs=['offered']",
+                "title='Offer'\nkind='engine'\nact='enter'\nwhen={mode='batches'}\nrequires={running='running'}\nwatches=['start','mode','running','returned','text']\noutputs=['offered']",
             ),
             (
                 "check",
@@ -159,6 +181,8 @@ fn batches() -> Compiled {
             "queue",
             "withdrawn",
             "reservation",
+            "departures",
+            "whole",
             "merge_mode",
             "head",
             "tree",
@@ -179,6 +203,10 @@ fn an_empty_queue_runs_nothing() {
     let root = add_root(&mut h, "batch");
     assert!(begun(&h.let_on(root)).is_empty());
     assert!(queue(&h, root).is_empty());
+    assert!(matches!(
+        h.d().work(root).unwrap().decision(),
+        decide::Decision::Wait { .. }
+    ));
 }
 
 fn waiting() -> (H, WorkNumber, Member) {
@@ -228,6 +256,10 @@ fn assemble(h: &mut H, root: WorkNumber, member: &Member, verdict: &str, number:
             handed("works", None),
         ]),
     )
+}
+
+fn close_batch(h: &mut H, root: WorkNumber) {
+    h.returns(root, Came::hands_in(vec![handed("closed", None)]));
 }
 
 fn at(h: &H, w: WorkNumber, cell: &str) {
@@ -303,7 +335,11 @@ fn left_out_twice_waits_for_a_decision() {
         p.omitted.insert(m.work, "Contradicts main.".into());
         assemble(&mut h, root, &m, "yes", n, p);
         at(&h, root, "B5");
-        h.hands_in(root, &[("closed", None)]);
+        let left = movement(&h, root).left;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].outcome, mq::Outcome::SentBack);
+        assert_eq!(left[0].next, if n == 1 { mq::Next::Engineer } else { mq::Next::Owner });
+        close_batch(&mut h, root);
         assert_eq!(decide::paused(&h.d().work(w).unwrap().work.records), n == 2);
         if n == 1 {
             at(&h, w, "offer");
@@ -365,11 +401,15 @@ fn after_four_failed_mends_giving_up_requeues_once_and_holds_the_batch() {
     p.gave_up = Some("Cannot isolate.".into());
     assemble(&mut h, root, &m, "yes", 1, p);
     at(&h, root, "B5");
-    h.hands_in(root, &[("closed", None)]);
+    close_batch(&mut h, root);
     let work = h.d().work(root).unwrap().work;
     assert!(decide::paused(&work.records));
     assert_eq!(work.sessions.iter().filter(|s| s.why == work::Why::Batch).count(), 2);
     assert_eq!(queue(&h, root), [m.work]);
+    let left = movement(&h, root).left;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].outcome, mq::Outcome::Requeued);
+    assert_eq!(left[0].next, mq::Next::Overseer);
     h.let_on(root);
     at(&h, root, "B1");
 }
@@ -412,7 +452,7 @@ fn withdrawal_at_every_cell_closes_the_empty_batch() {
         at(&h, root, "B1");
         gathered(&mut h, root, &m, "yes");
         at(&h, root, "B5");
-        h.hands_in(root, &[("closed", None)]);
+        close_batch(&mut h, root);
         assert!(queue(&h, root).is_empty());
     }
 }
@@ -556,8 +596,12 @@ fn restart_before_and_after_reservation_publication_push_and_settlement() {
             assert_eq!(w.merges.len(), 1);
         }
     }
-    h.hands_in(root, &[("closed", None)]);
+    close_batch(&mut h, root);
     assert!(queue(&h, root).is_empty());
+    assert!(matches!(
+        h.d().work(root).unwrap().decision(),
+        decide::Decision::Wait { .. }
+    ));
 }
 
 #[test]
@@ -608,4 +652,261 @@ fn the_work_and_the_batch_show_the_same_phase() {
     assert_eq!(h.d().mq_position(root), expected);
     h.close(ItemNumber(m.item));
     assert_eq!(h.d().mq_position(w), None);
+}
+
+#[test]
+fn thirteen_works_need_no_fourteenth_arrival() {
+    let mut h = H::with(vec![engineer(), batches()]);
+    enable(&mut h);
+    let root = add_root(&mut h, "batch");
+    for _ in 0..13 {
+        let (_, w) = h.add_let_on(new_item("change", &[], "offer"));
+        admit(&mut h, w);
+    }
+    let all = mq::read::<Vec<Member>>(h.d().work(root).unwrap().work, &"queue".into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(all.len(), 13);
+    h.let_on(root);
+    let steps = all[..12]
+        .iter()
+        .map(|m| mq::Step {
+            member: m.clone(),
+            commit: format!("commit-{}", m.work),
+        })
+        .collect();
+    assemble(
+        &mut h,
+        root,
+        &all[0],
+        "complete",
+        1,
+        mq::Parts {
+            steps,
+            tip: "checked".into(),
+            ..Default::default()
+        },
+    );
+    let version = mq::latest(h.d().work(root).unwrap().work, &"queue".into());
+    h.hands_in(root, &[("whole", Some("yes"))]);
+    assert!(record(&mut h, root, mq::Landing::Reserve));
+    assert!(record(&mut h, root, mq::Landing::Landed));
+    close_batch(&mut h, root);
+    at(&h, root, "B1");
+    assert_eq!(queue(&h, root), [all[12].work]);
+    assert_eq!(mq::latest(h.d().work(root).unwrap().work, &"queue".into()), version);
+}
+
+#[test]
+fn a_batch_counts_one_whole_check_and_each_merge_once() {
+    let (mut h, root, members) = landing_trial();
+    let mut reading = super::test_times::reading("run/2/round/1");
+    reading.commit = "checked".into();
+    reading.source = work::Source::Full;
+    h.on(root, engine::Event::Timed { reading });
+    assert!(record(&mut h, root, mq::Landing::Reserve));
+    assert!(h.d().tested().is_empty());
+    assert!(record(&mut h, root, mq::Landing::Landed));
+    for _ in 0..2 {
+        assert_eq!(h.d().tested()[0].checks, 1);
+        for m in &members {
+            assert_eq!(h.d().work(WorkNumber(m.work)).unwrap().work.merges.len(), 1);
+        }
+        restart(&mut h);
+    }
+}
+
+#[test]
+fn a_reservation_refuses_messages_holds_manual_merges_and_cancelling_the_root() {
+    let (mut h, root, members) = landing_trial();
+    assert!(record(&mut h, root, mq::Landing::Reserve));
+    for m in members {
+        let kept = h.d().work(WorkNumber(m.work)).unwrap();
+        assert!(matches!(
+            engine::spoken::receiving(kept.flow, kept.work),
+            Err(engine::spoken::NoOne::MergeInDoubt)
+        ));
+        for action in [
+            driver::Asked::Item(store::ItemChange::Hold(Some("stop".into()))),
+            driver::Asked::Item(store::ItemChange::HoldsBeforeMerge(true)),
+            driver::Asked::MergedOutside(1),
+        ] {
+            assert!(h.changes(vec![(ItemNumber(m.item), action)]).is_err());
+        }
+    }
+    let item = h.d().work(root).unwrap().item.number;
+    assert!(h.changes(vec![(item, driver::Asked::Cancel)]).is_err());
+    assert!(record(&mut h, root, mq::Landing::Landed));
+}
+
+fn movement(h: &H, root: WorkNumber) -> mq::Movement {
+    mq::read(h.d().work(root).unwrap().work, &"departures".into())
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn a_hold_records_one_exit_and_a_rewrite_takes_a_slot_again() {
+    let (mut h, root, m) = waiting();
+    let w = WorkNumber(m.work);
+    let i = ItemNumber(m.item);
+    gathered(&mut h, root, &m, "complete");
+    let gathered = movement(&h, root);
+    assert_eq!(gathered.left.len(), 1);
+    assert_eq!(gathered.left[0].next, mq::Next::Batch);
+    h.change(i, store::ItemChange::Hold(Some("Wait for me.".into())));
+    let held = movement(&h, root);
+    assert_eq!(held.left.len(), 1);
+    assert_eq!(held.left[0].batch, Some(1));
+    assert!(held.left[0].reason.contains("Wait for me."));
+    assert_eq!(held.left[0].next, mq::Next::Owner);
+    h.change(i, store::ItemChange::Hold(None));
+    at(&h, w, "offer");
+    admit(&mut h, w);
+    assert_eq!(queue(&h, root), [m.work]);
+    let has_slot = |h: &H| {
+        h.d()
+            .work(w)
+            .unwrap()
+            .work
+            .records
+            .slot_holds
+            .last()
+            .is_some_and(|s| s.holds)
+    };
+    assert!(!has_slot(&h));
+    h.on(w, support::wrote("request", decide::Outsider::Person, None));
+    at(&h, w, "write");
+    assert!(has_slot(&h));
+    let rewriting = movement(&h, root);
+    assert_eq!(rewriting.left.len(), 1);
+    assert_eq!(rewriting.left[0].batch, None);
+    assert_eq!(rewriting.left[0].next, mq::Next::Engineer);
+    h.hands_in(w, &[("text", None)]);
+    admit(&mut h, w);
+    assert!(!has_slot(&h));
+}
+
+#[test]
+fn a_reserved_dependant_prevents_reopening() {
+    let (mut h, root, members) = landing_trial();
+    let (dep, _) = h.add(new_item("earlier", &[], "offer"));
+    let (_, todos) = h.changes(vec![(dep, driver::Asked::Cancel)]).unwrap();
+    h.released(todos);
+    h.change(ItemNumber(members[0].item), store::ItemChange::DependsOn(dep));
+    assert!(record(&mut h, root, mq::Landing::Reserve));
+    let refusal = h.changes(vec![(dep, driver::Asked::Reopen)]).unwrap_err();
+    assert!(format!("{refusal:?}").contains("MergingDependants"), "{refusal:?}");
+}
+
+#[test]
+fn only_the_architect_speaks_for_the_project_and_can_help_the_batch() {
+    use driver::batch::{BatchAct, Changing, Named};
+    let mut h = H::with(vec![engineer(), batches(), super::acting::keeper()]);
+    enable(&mut h);
+    h.set_architect_answers(true);
+    let (_, keeper) = super::acting::root(&mut h);
+    let root = add_root(&mut h, "batch");
+    let item = h.d().work(root).unwrap().item.number;
+    let help = |n| {
+        h.d()
+            .architect_for_wait(h.d().work(n).unwrap(), &driver::owner::Ends::Resume)
+    };
+    assert_eq!(help(root), Some(PROJECT));
+    assert_eq!(help(keeper), None);
+    let call = super::acting::asks_many(&mut h, keeper, 1)[0];
+    let result = h.act_batch(
+        keeper,
+        call,
+        "Hold the batch.",
+        vec![BatchAct::Change {
+            item: Named::Item(item),
+            change: Changing::HoldsBeforeMerge(true),
+        }],
+    );
+    assert!(result.made(), "{result:?}");
+    assert!(h.d().work(root).unwrap().item.holds_before_merge);
+    let (mut h, root, m) = waiting();
+    gathered(&mut h, root, &m, "no");
+    h.returns(
+        root,
+        Came::asks(vec![engine::Ask::Tool {
+            name: driver::entries::CONVERSATION.into(),
+            input: "{}".into(),
+        }]),
+    );
+    let call = h.d().work(root).unwrap().work.records.halted.last().unwrap().halt;
+    assert!(matches!(h.d().message_sender(root,call),Some(work::Actor::Line{line,..}) if line=="mender"));
+}
+
+#[test]
+fn only_a_failure_calls_the_mender() {
+    let (mut h, root, m) = waiting();
+    gathered(&mut h, root, &m, "complete");
+    for status in ["incomplete", "fault"] {
+        let run = h.round(root).0;
+        h.on(
+            root,
+            engine::Event::WroteForRound {
+                run,
+                block: "whole".into(),
+                content: status.into(),
+                value: Some(status.into()),
+            },
+        );
+        assert_eq!(
+            mq::value(h.d().work(root).unwrap().work, &"whole".into()).as_deref(),
+            Some(status)
+        );
+        at(&h, root, "B2");
+        let todos = super::outage::fails(&mut h, root, decide::run::Failure::Passing, None);
+        let halt = todos
+            .iter()
+            .find_map(|t| match t.effect {
+                Effect::Halt { halt, .. } if t.work == root => Some(halt),
+                _ => None,
+            })
+            .expect("wait to retry");
+        h.answer(root, halt);
+        at(&h, root, "B2");
+    }
+    h.hands_in(root, &[("whole", Some("no"))]);
+    at(&h, root, "B3");
+}
+
+#[test]
+fn a_forbidden_mend_found_at_landing_goes_back_without_withdrawing_any_work() {
+    let (mut h, root, members) = landing_trial();
+    h.on(root, support::wrote("whole", decide::Outsider::Outside, Some("no")));
+    h.hands_in(root, &[]);
+    at(&h, root, "B3");
+    assert_eq!(movement(&h, root).inside, members);
+}
+
+#[test]
+fn an_arrival_during_a_push_waits_and_the_landing_records_each_departure_once() {
+    let (mut h, root, members) = landing_trial();
+    assert!(record(&mut h, root, mq::Landing::Reserve));
+    let (_, next) = h.add_let_on(new_item("later", &[], "offer"));
+    admit(&mut h, next);
+    assert_eq!(queue(&h, root), [next.0]);
+    assert!(record(&mut h, root, mq::Landing::Landed));
+    let landed = movement(&h, root);
+    assert!(landed.inside.is_empty());
+    assert_eq!(landed.left.len(), members.len());
+    for (exit, m) in landed.left.iter().zip(members) {
+        assert_eq!(exit.member, m);
+        assert_eq!(exit.outcome, mq::Outcome::Landed);
+        assert_eq!(exit.next, mq::Next::Nobody);
+        assert!(exit.reason.contains("checked"));
+    }
+    let at_landing = mq::latest(h.d().work(root).unwrap().work, &"departures".into());
+    restart(&mut h);
+    assert!(record(&mut h, root, mq::Landing::Landed));
+    assert_eq!(
+        mq::latest(h.d().work(root).unwrap().work, &"departures".into()),
+        at_landing
+    );
+    close_batch(&mut h, root);
+    at(&h, root, "B1");
 }

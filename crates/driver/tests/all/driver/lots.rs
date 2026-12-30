@@ -319,6 +319,7 @@ fn only_a_check_that_adopted_old_main_is_stopped() {
     h.on(
         a,
         Event::WroteForRound {
+            value: None,
             run,
             block: "main".into(),
             content: "Main is at 2.".to_string(),

@@ -133,6 +133,12 @@ impl Merge {
         #[cfg(test)]
         MERGES_MADE.with(|made| made.set(made.get() + 1));
         let checked = (work.merges.iter().take(merges).next_back()).map(|merged| merged.checked.as_str());
+        Self::on_tip(number, work, readings, checked)
+    }
+
+    /// A batch keeps its runs on the batch root. Its last work stands for the
+    /// single check, including where a final repair follows that work.
+    pub(crate) fn on_tip(number: WorkNumber, work: &Work, readings: usize, checked: Option<&str>) -> Option<Merge> {
         let timed = || work.timed.iter().take(readings);
         let latest = timed()
             .filter(|t| t.reading.source == Source::Full)
