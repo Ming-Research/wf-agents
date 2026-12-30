@@ -579,10 +579,8 @@ mod tests {
             spent: Spent::default(),
         });
         let merged = Merged::of(&part, &Work::default(), 100, Some(10)).expect("an empty work is read");
-        let taken = Taken {
-            merged: Some(merged),
-            ..Taken::default()
-        };
+        let mut taken = Taken::default();
+        taken.merged = Some(merged);
         let pull = |part: &Part| {
             series(part, &taken, 0, 200)
                 .merged
