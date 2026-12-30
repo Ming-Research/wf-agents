@@ -69,7 +69,8 @@ So the time goes into waiting, and into merging again after other works merged f
 
 1. It is a cell of the engineer's flow between writing and the reviews. It runs before the first review, and again
    before the work enters `mq` where the change moved since. Between two rounds of a review only direct checks run.
-2. A failure goes to the engineer with every error at once. No agent can ask for the check.
+2. A failure goes to the engineer with every error at once. No agent can ask for the check. An engineer hands the change
+   in once the direct checks of it passed, or stopped at their limit with no error: the reach check then builds the rest.
 3. It took 108 seconds at the median, and up to 20 minutes where a low definition changed, with other builds beside it.
 4. Where both its places on the machine are taken, it goes to the hosted workflow at once. Hosted machines are many and
    slower, and a slow reach check holds back one work alone.
@@ -106,7 +107,8 @@ lines in one crate, was built again after a change of one function in 13.4 to 14
 4. A waiting work holds no slot. Works that depend on it wait until it is on main. A work that ends without a change
    goes its own way, as today.
 5. A hold, a cancel, the owner's word or a message that holds the merge takes a work out of the queue or of the open
-   batch, until B5 has recorded that it lands. From then on a cancel is refused until it is known whether it landed.
+   batch, until B5 has recorded that it lands. From then on a cancel is refused until it is known whether it landed. The last
+   work taken out of a batch closes it.
 
 ### The item
 
@@ -123,27 +125,30 @@ owner opens, closes and holds the batch item as any item.
 |---|---|---|
 | `queue` | the driver, as a work enters or leaves | the waiting works in order, each with its head |
 | `batch` | B1 | the batch's number, main's commit it begins from, its works in order, each with its head |
-| `assembled` | B1 | the commit that has every work, or the first conflict in order |
+| `withdrawn` | the driver, as a work of the open batch is held, cancelled or called back | the works taken out, and why |
+| `assembled` | B1 | the commit that has every work of the batch and every mend, or the first conflict in order |
 | `whole` | B2 | each check the declaration lists, passed, failed or missing, for one `assembled` |
 | `mend` | B3 | its commits, what each changes and why, and the works it leaves out |
-| `mend_ok` | B4 | its verdict on one `mend` |
-| `landed` | B5 | the works on main and main's new head, or that nothing landed; it closes the batch |
+| `mend_talk` | B3 and B4 | their dialogue on the mends: B4's points, B3's answers |
+| `mend_ok` | B4 | its verdict on every mend `assembled` holds |
+| `closed` | B5 | what became of each work: on main, or back in the queue; and main's new head. It ends the batch |
 
-A new version of `batch` makes everything after it void.
+A new version of `batch` or `assembled` makes void what was judged before it. The works of an open batch are kept apart
+from the queue, so that new arrivals change nothing of it.
 
 ### The flow
 
 | Cell | Who | Runs when | Does |
 |---|---|---|---|
-| B1 Gather | engine | `queue` holds a work and no batch is open; or a work left the open batch; or main moved by another hand | writes `batch`, at most 12 works, and assembles them in order on main |
+| B1 Gather | engine | `queue` holds a work and no batch is open; in an open batch, a new `mend` or `withdrawn`, or main moved by another hand | opens a batch of at most 12 works, or goes on with the open one; assembles its works and mends in order on main |
 | B2 Check | engine | `assembled` holds every work | runs the whole check on it |
-| B3 Mend | agent | `assembled` names a conflict, `whole` is not all passed, or `mend_ok` has points | resolves, mends, or leaves a work out |
-| B4 Review | agent | a new `mend` | judges it |
-| B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where there is a `mend` | lands, and writes `landed` |
+| B3 Mend | agent | `assembled` names a conflict, `whole` is not all passed, or `mend_talk` has a point of B4 | resolves, mends, answers, or leaves a work out |
+| B4 Review | agent | a new `mend`, or an answer of B3 in `mend_talk` | judges it |
+| B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where it holds a mend; or the batch has no work left, or is given up | lands or lands nothing, and writes `closed` |
 
-A batch with no conflict and no failure goes B1, B2, B5, and no agent is paid for. After B3 resolved a conflict B1 goes on
-assembling from there, so B2 never judges a part. After `landed` the walk is at B1 again: it begins the next batch or,
-the queue empty, waits for the driver's next `queue`. No timer holds a batch back for more works.
+A batch with no conflict and no failure goes B1, B2, B5, and no agent is paid for. After each `mend` B1 assembles again and goes
+on to the next conflict or to the end, so B2 never judges a part. After `closed` the walk is at B1 again: it begins the
+next batch or, the queue empty, waits for the driver's next `queue`. No timer holds a batch back for more works.
 
 ### B1 Gather
 
@@ -182,26 +187,33 @@ the queue empty, waits for the driver's next `queue`. No timer holds a batch bac
    contradicts main or another work; of two that contradict each other, the later one. The works that depend on it by
    their items go too. Others that used what it brought are found by the check of what is left.
 6. A work left out goes back to its engineer with the reason, as a send-back that runs I1. The architect is told. At the
-   second time in the work's life it waits for the architect, who lets it on, changes the item or cancels it.
+   second time in the work's life it waits for the architect, or the owner where the architect's answers are off, to let
+   it on, change the item or cancel it.
 7. One count holds a batch: after four mends without a pass B3 must leave out the works that still fail. Where it cannot
-   name them, the batch is given up, its works go back to the queue in order, and the item waits for the overseer.
+   name them, the batch is given up: B5 closes it without a push, puts each of its works back in the queue once and in
+   order, and the item waits for the overseer before it opens another.
 
 ### B4 Review
 
 It is another session, new for each batch, at least at B3's level, given what B3 was given. It reads what B3 wrote and
 the works it touches: was a statement, a definition, a test or a rule weakened; does each work still do what its item
-asks; is each conflict resolved for both sides. B3 may answer a point instead of mending it. Where they still disagree
-after two exchanges the architect decides; until then the work in question is left out and the rest goes on.
+asks; is each conflict resolved for both sides. B3 may answer a point instead of mending it, in the dialogue the two share.
+Where they still disagree after two exchanges, the work in question leaves the batch and waits for the architect, or the
+owner where the architect's answers are off. It does not go to its engineer and is not counted as left out. The one who
+decides lets it enter `mq` again with B3's mend, or sends it to I1.
 
 ### B5 Land
 
-1. It looks once more at each work: not held, not cancelled, its head the one checked, every file answered for.
-2. It records in each work that the landing is under way, then moves main by one push that holds only where main is still
-   the commit the batch began from. Where main moved, B1 assembles the batch again.
-3. Where it cannot tell whether the push went through, as after a restart, it reads main's history for the landings, and
+1. In one step of the store it looks once more at each work (not held, not cancelled, its head the one checked, every
+   file answered for) and records in all of them that the landing is under way. Where one does not hold, none is
+   recorded and B1 goes on without it.
+2. It publishes the result on the commit, in a form that names, for each check, the machine or the hosted run that
+   passed. The workflows of a push to main read it and do not run again; until a project's scripts read this form, they
+   run.
+3. It moves main by one push that holds only where main is still the commit the batch began from. Where the push is
+   refused, it takes the records of 1 back, and B1 assembles the batch again on the new main.
+4. Where it cannot tell whether the push went through, as after a restart, it reads main's history for the landings, and
    ends each work once.
-4. The result is recorded on the commit in a form that names, for each check, the machine or the hosted run that passed.
-   The workflows of a push to main read it and do not run again; until a project's scripts read this form, they run.
 5. The machine's build of the batch becomes main's build. Where the batch was checked hosted there is none, and main's
    build is brought up to date after the landing.
 
