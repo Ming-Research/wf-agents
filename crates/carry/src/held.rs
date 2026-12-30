@@ -1839,6 +1839,33 @@ impl Stop {
         self
     }
 
+    /// A retry completed before the owner let this run on needs a new call. A restart alone
+    /// keeps the same call, even if the retry's reading reached the store before the stop.
+    pub(crate) fn reach_retry(&self) -> u32 {
+        let Some((asking @ Asking::Round(run, _), kept)) = &self.workflow_call else {
+            return 1;
+        };
+        let Some(resumed) = decide::latest_letting_on(&kept.records) else {
+            return 1;
+        };
+        let Some(held) = kept
+            .records
+            .returns_of_run(*run)
+            .into_iter()
+            .rfind(|r| r.at < resumed.at && r.failed.is_some_and(|f| f.failure == decide::run::Failure::Other))
+        else {
+            return 1;
+        };
+        let prefix = format!("{}/round/", asking.call_name());
+        kept.timed
+            .as_slice()
+            .iter()
+            .rev()
+            .find(|t| t.at < held.at && t.reading.again > 0 && t.reading.asking.starts_with(&prefix))
+            // default: the first retry is numbered one when no earlier retry completed before the hold.
+            .map_or(1, |t| t.reading.again + 1)
+    }
+
     pub(crate) fn direct_reading(&self, asking: Asking) -> Option<&work::Reading> {
         let (call, kept) = self.workflow_call.as_ref()?;
         let name = asking.call_name();

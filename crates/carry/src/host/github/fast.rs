@@ -487,9 +487,14 @@ pub(super) struct FastRuns {
 }
 
 impl FastRuns {
-    /// An empty listing cannot confirm that GitHub acted on a cancellation.
-    pub(super) fn all_cancelled(&self) -> bool {
-        !self.listed.is_empty() && self.listed.iter().all(Run::cancelled)
+    /// A cancellation can belong to a run whose replacement GitHub has yet to list.
+    pub(super) fn all_cancelled(&self, workflow: &str, stop: &Stop) -> bool {
+        !self.listed.is_empty()
+            && self.listed.iter().all(Run::cancelled)
+            && !stop.awaits_listing(&EarlyRun {
+                workflow: workflow.into(),
+                call: self.call.clone(),
+            })
     }
 }
 

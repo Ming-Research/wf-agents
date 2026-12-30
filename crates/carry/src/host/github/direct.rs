@@ -345,7 +345,9 @@ impl<A: Api> GitHub<A> {
         let mut try_direct = true;
         if let Some(call) = previous {
             first = call.unjudged;
-            request.again = u32::from(first.is_some());
+            if first.is_some() {
+                request.again = stop.reach_retry();
+            }
             if let Some(workflow) = call.hosted {
                 hosted.workflow = workflow;
                 try_direct = false;
@@ -354,7 +356,7 @@ impl<A: Api> GitHub<A> {
                     let Some(runs) = self.fast_runs(&hosted, request, &checks, stop).await? else {
                         return Ok(None);
                     };
-                    try_direct = runs.all_cancelled();
+                    try_direct = runs.all_cancelled(&hosted.workflow, stop);
                     listed = Some(runs);
                 }
             }

@@ -940,6 +940,78 @@ async fn a_reach_interrupted_on_the_machine_uses_the_same_call_on_restart() {
 }
 
 #[tokio::test]
+async fn a_hosted_job_timeout_retries_reach_on_the_same_head() {
+    let (hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    builder.unavailable.store(true, Ordering::Relaxed);
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &head,
+        vec![
+            (vec![check("everything", Outcome::Failed("timed_out".into()))], None),
+            (vec![passed("everything")], None),
+        ],
+    );
+    let verdict = reach(&hub, &head, hub.round(), Stop::never()).await;
+    assert!(verdict.failed.is_none(), "{verdict:?}");
+    assert_eq!(hub.dispatched().len(), 2);
+}
+
+#[tokio::test]
+async fn owner_resume_after_two_unknown_verdicts_gets_a_fresh_hosted_run_once() {
+    let (mut hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    builder.reply(124, GREEN);
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &head,
+        vec![(vec![passed("other")], None), (vec![passed("everything")], None)],
+    );
+    let asking = hub.round();
+    let Asking::Round(run, _) = asking else { unreachable!() };
+    let (stop, mut heard) = hosted(hub.call(), &[]);
+    let fault = try_reach(&hub, &head, asking, stop).await.unwrap_err();
+    let mut kept = work::Work::default();
+    for reading in ends::timed(&mut heard) {
+        kept.timed.push(work::Timed {
+            at: kept.tick(),
+            reading,
+        });
+    }
+    kept.records.push_returned(decide::Returned {
+        at: kept.tick(),
+        run,
+        ended: decide::Ending::Failed,
+        calls_line: None,
+        failed: Some(decide::FailedAs {
+            failure: fault.kind.unwrap(),
+            obstacle: None,
+            stopped_after_ms: None,
+        }),
+    });
+    for paused in [true, false] {
+        kept.records.push_pauses(decide::Pause {
+            at: kept.tick(),
+            paused,
+            by: decide::Pauser::Engine,
+            why: paused.then(|| fault.why.clone()),
+            batch: None,
+            waits_for: vec![],
+            waits_on_owner: false,
+        });
+    }
+    let kept = Arc::new(kept);
+    let again = Asking::Round(run, 2);
+    for _ in 0..2 {
+        let stop = Stop::never().reach(again, kept.clone());
+        assert!(reach(&hub, &head, again, stop).await.failed.is_none());
+        restart(&mut hub);
+    }
+    assert_eq!(builder.calls.lock().unwrap().len(), 1);
+    assert_eq!(hub.dispatched().len(), 2);
+}
+
+#[tokio::test]
 async fn reach_holds_only_after_two_unknown_verdicts_and_keeps_both_reasons() {
     let (hub, builder) = enabled(Hub::new());
     let head = hub.committed().await;
@@ -1016,14 +1088,28 @@ async fn reach_can_retry_on_the_builder_after_a_full_machine_and_no_runner() {
 
 #[tokio::test]
 async fn reach_does_not_repeat_an_accepted_dispatch_that_is_not_listed_on_restart() {
+    unlisted_on_restart(false).await;
+}
+
+#[tokio::test]
+async fn an_old_cancellation_does_not_send_reach_back_to_the_builder_during_a_replacement() {
+    unlisted_on_restart(true).await;
+}
+
+async fn unlisted_on_restart(replacing: bool) {
     let (mut hub, builder) = enabled(Hub::new());
     let head = hub.committed().await;
     hub.github().fast(&head, vec![passed("everything")], None);
     builder.unavailable.store(true, Ordering::Relaxed);
-    hub.github().hide_later_runs();
     hub.github().runs_go_on();
     let asking = hub.round();
     let Asking::Round(run, _) = asking else { unreachable!() };
+    if replacing {
+        super::again::cut_off(&hub, reach(&hub, &head, asking, Stop::never())).await;
+        hub.github().cancel_runs();
+    }
+    hub.github().hide_later_runs();
+    let expected = hub.dispatched().len() + 1;
     let mut kept = work::Work::default();
     {
         let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
@@ -1035,7 +1121,7 @@ async fn reach_does_not_repeat_an_accepted_dispatch_that_is_not_listed_on_restar
         loop {
             tokio::select! {
                 _ = &mut first => panic!("the run is still going"),
-                _ = super::again::asked_for(&hub, 1) => break,
+                _ = super::again::asked_for(&hub, expected) => break,
                 Some(message) = events.recv() => {
                     if let service::Message::HappenedAndKept { event: engine::Event::CheckCi {run, round, operation}, kept: reply, .. } = message {
                         // Stop after GitHub accepts the dispatch, before any receipt reaches the store.
@@ -1052,6 +1138,8 @@ async fn reach_does_not_repeat_an_accepted_dispatch_that_is_not_listed_on_restar
     }
     restart(&mut hub);
     hub.github().finish_runs();
+    builder.unavailable.store(false, Ordering::Relaxed);
+    builder.reply(0, GREEN);
     let again = Asking::Round(run, 2);
     let stop = Stop::never().reach(again, Arc::new(kept));
     let checking = try_reach(&hub, &head, again, stop);
@@ -1064,7 +1152,8 @@ async fn reach_does_not_repeat_an_accepted_dispatch_that_is_not_listed_on_restar
         hub.github().lists_runs();
     };
     let (answer, ()) = tokio::join!(checking, reveal);
-    assert_eq!(hub.dispatched().len(), 1);
+    assert_eq!(hub.dispatched().len(), expected);
+    assert!(builder.calls.lock().unwrap().is_empty());
     assert!(answer.unwrap().failed.is_none());
 }
 

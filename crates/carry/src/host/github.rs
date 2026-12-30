@@ -1913,7 +1913,7 @@ impl<A: Api> GitHub<A> {
                 let Some(runs) = self.fast_runs(fast, request, named, stop).await? else {
                     return Ok(None);
                 };
-                let cancelled = runs.all_cancelled();
+                let cancelled = runs.all_cancelled(&fast.workflow, stop);
                 listed = Some(runs);
                 cancelled
             }

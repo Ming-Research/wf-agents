@@ -34,10 +34,11 @@ impl<A: Api> GitHub<A> {
         let mut complete = ran.iter().all(|one| {
             one.cut == Cut::Never
                 && matches!(one.run.conclusion.as_deref(), None | Some("success" | "failure"))
-                && one
-                    .jobs
-                    .iter()
-                    .all(|job| matches!(job.outcome, Outcome::Passed | Outcome::Skipped | Outcome::Failed(_)))
+                && one.jobs.iter().all(|job| match &job.outcome {
+                    Outcome::Passed | Outcome::Skipped => true,
+                    Outcome::Failed(reason) => reason != "timed_out",
+                    _ => false,
+                })
                 && one.results.as_ref().is_ok_and(complete_reach)
         });
         let passed = ran.iter().all(|one| {

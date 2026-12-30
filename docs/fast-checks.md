@@ -156,7 +156,8 @@ run across restarts, even while GitHub has yet to list it. A command that return
 An unreadable result, a lost exit status, a timeout, a missing hosted job or a check that never started
 gives no verdict. The engine asks the hosted workflow once more on the same head, even if the first attempt
 was hosted. A restart follows that retry. If neither attempt gives a verdict, the engine holds the work for
-the owner and gives both reasons. Only a failure goes to I1.
+the owner and gives both reasons. When the owner lets the work go on, the engine asks for a fresh hosted
+run. Only a failure goes to I1.
 
 On GitHub the engine dispatches `ci.fast.workflow` on main for the same commit, with no named tests and
 `ci.fast.reach.checks` as the checks input. Give one or more distinct job names. Every named job must pass.
