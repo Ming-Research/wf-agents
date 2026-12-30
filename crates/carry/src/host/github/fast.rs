@@ -879,6 +879,14 @@ impl Waiting {
         self.waited(now) >= window && self.next.is_none_or(|next| now >= next)
     }
 
+    /// When, as it was last looked at, it comes to a time that is judged: that it may run (`limit`), where its time is
+    /// counted, or that the runners are to be asked after ([`Waiting::due`]), where it waits for one.
+    pub(super) fn judged_at(&self, window: Duration, limit: Duration) -> Option<tokio::time::Instant> {
+        let ends = (!self.waiting || !self.excused).then(|| self.last + limit.saturating_sub(self.ran_for));
+        let asks = self.since.map(|since| self.next.unwrap_or(since + window));
+        ends.into_iter().chain(asks).min()
+    }
+
     /// The runners were asked after now, and one of its kind was online or not: they are asked after again a window
     /// from now, and until then the time it waits is not counted where one was, and is where none was.
     pub(super) fn asked(&mut self, now: tokio::time::Instant, window: Duration, online: bool) {
@@ -7857,10 +7865,14 @@ impl<A: Api> GitHub<A> {
         // From when the run is near the time it is expected to end; none until it is found, or where its workflow has
         // no usual time.
         let mut near: Option<tokio::time::Instant> = None;
+        // When the time it ran or waited is next judged: a look comes then, however seldom it is looked at.
+        let mut judged_at: Option<tokio::time::Instant> = None;
         let run = loop {
+            let now = tokio::time::Instant::now();
             let poll = match near {
-                Some(near) if tokio::time::Instant::now() < near => slow,
-                _ => waited_poll(began.elapsed(), fast, slow),
+                Some(near) if now < near => slow,
+                _ if judged_at.is_some_and(|at| now >= at) => fast,
+                _ => waited_poll(now - began, fast, slow),
             };
             // default: no run of the call found yet means the wait asked for it just now, as the wait that found none
             // dispatches one, so it is looked for as the run just asked for; a run found before is followed by its
@@ -8178,7 +8190,12 @@ impl<A: Api> GitHub<A> {
             let next = match near {
                 Some(near) if now < near && !first_sample_due => (at + slow).min(near),
                 _ if first_sample_due => at + fast,
-                _ => at + waited_poll(now - began, fast, slow),
+                _ => {
+                    judged_at = waiting.judged_at(start, plan.limit);
+                    let next = at + waited_poll(now - began, fast, slow);
+                    // default: with nothing to judge the next look comes as the wait's length says.
+                    judged_at.map_or(next, |judged| next.min(judged.max(at + fast)))
+                }
             };
             let next = if dispatch.is_some() && found.is_none() {
                 next.min(discovery_deadline)
