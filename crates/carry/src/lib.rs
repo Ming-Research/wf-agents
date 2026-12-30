@@ -517,6 +517,7 @@ mod tests {
         project.github = Some(settings::GitHub {
             repository: "owner/name".to_string(),
             remote: "origin".to_string(),
+            direct: None,
             start_minutes: 5,
             gh: "gh".to_string(),
             runners: vec!["github".to_string()],

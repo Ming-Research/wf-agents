@@ -9,6 +9,8 @@
 //!   run; any other passed. Its `time` is in seconds. What a test that failed said is the text of its failure element
 //!   (or its message) and, after it, its `system-err`; the element's `type` is the kind of its failure. A testcase in a
 //!   testsuite inside another is of the innermost one.
+//! - A direct command prints one such document. The suite `checks` gives one case per named check.
+//!   The root property `wf.deferred` gives the count of files left for the full build.
 //! - A test a fast workflow will not run is written as skipped, the reason as the `skipped` element's message, which is
 //!   said to the one who asked; never as a failure, which says the code was judged.
 //!   The check before a merge gives its fast runs no budget, so that a workflow can run for it what it refuses an agent
@@ -171,6 +173,8 @@ pub struct Unbuilt {
 /// reported a file of its own, as the paths of its files give them ([`job_of`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Run {
+    /// Files above the change left for the full build, when the command gives a count.
+    pub deferred: Option<u64>,
     pub cases: Vec<Case>,
     pub unbuilt: Vec<Unbuilt>,
     pub reported: Vec<String>,
@@ -227,6 +231,14 @@ pub fn read_unnamed(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
 /// which file and why, when one is not JUnit XML the engine reads, or a list is not text, or when there is no JUnit
 /// file: a test of a file that cannot be read may be any of those named, so none is read as passed.
 pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
+    read_files(files, false)
+}
+
+pub(super) fn direct(document: Vec<u8>) -> Result<Run, String> {
+    read_files(&[("direct.xml".into(), document)], true)
+}
+
+fn read_files(files: &[(String, Vec<u8>)], direct: bool) -> Result<Run, String> {
     let mut run = Run::default();
     let any = holds_xml(files);
     add_nightly_lists(files, &mut run)?;
@@ -258,13 +270,23 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
             .flat_map(|p| p.children())
             .filter(|c| c.has_tag_name("property"))
         {
-            let Some(kind @ ("unfound" | "near")) = property.attribute("name") else {
+            let Some(kind @ ("unfound" | "near" | "wf.deferred")) = property.attribute("name") else {
                 continue;
             };
+            if !direct && kind == "wf.deferred" {
+                continue;
+            }
             let Some(value) = property.attribute("value").map(str::trim).filter(|v| !v.is_empty()) else {
                 return Err(format!("{path}: a property `{kind}` has no value"));
             };
             match kind {
+                "wf.deferred" => {
+                    run.deferred = Some(
+                        value
+                            .parse()
+                            .map_err(|_| format!("{path}: wf.deferred must be a file count"))?,
+                    );
+                }
                 "unfound" => {
                     run.unfound.entry(value.to_string()).or_default();
                     asked = Some(value);

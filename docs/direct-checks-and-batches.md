@@ -1,8 +1,8 @@
 # Direct checks and batches
 
 How an agent's small checks are answered in seconds by a machine the engine reaches over ssh, and how finished works
-are merged many at a time by an item that mends what they break together. None of it is built yet; each part says when
-it is.
+are merged many at a time by an item that mends what they break together. The engine can send direct checks.
+The reach check, the shared limits for all three kinds and batches are still to come.
 
 ## Why
 
@@ -24,6 +24,18 @@ So the time goes into waiting, and into merging again after other works merged f
 
 ## Part 1. Direct checks and the reach check
 
+### What the engine does today
+
+`run_tests` sends a request for named tests and checks directly when the installation gives an ssh name and a
+slot count for the project, and main declares the executable. Projects sharing an ssh name share the slots.
+Requests wait in arrival order. The engine records that wait apart from the run. A measurement, a workflow
+named by hand or a request for a job log keeps the whole call hosted. Checks before a merge stay hosted too.
+
+[Direct checks](fast-checks.md#direct-checks) gives the settings and the command's input and output. The engine
+sends a small supervisor in the same ssh command. The project's installed program sets up the sandbox and the work
+directory. It builds what changed since the last passing check or the base, the names asked for and what they need.
+When the work ends the engine asks the same program to remove the directory.
+
 ### The machine
 
 1. The installation names the machine, not a project: its ssh name, the requests it answers at once, and which projects
@@ -43,16 +55,16 @@ So the time goes into waiting, and into merging again after other works merged f
 
 1. The engine pushes the commit to a bare repository on the machine and starts the command there, over one connection
    kept open: 0.05 seconds a call where a new connection takes 0.5.
-2. The engine records an attempt, with a number of its own, its commit and what it asks, before it sends it. The command
-   runs apart from the connection and keeps its result under the attempt's number. Where the connection breaks or the
-   engine restarts, the engine asks for that attempt and gets the run still going or its result. A test asked for again
-   on purpose is a new attempt. Where an attempt is given up for a hosted run, the record says so and its late result is
-   not read. Writes to one directory take turns.
+2. A direct request uses the recorded tool call and commit to name the attempt. A new call has a new name.
+   The engine keeps the input pipe open so closing it stops the command and all its children, even across process
+   groups. A broken connection looks like a stop to the machine. The engine goes hosted if it lost the connection
+   before a result. After a restart it asks again with the same name. Writes to the work directory take turns
+   under a lock. The command can reuse a finished result and must be safe to repeat after a stop.
 3. The command writes one JUnit document in the form of the hosted workflow (`crates/carry/src/host/github/results.rs`),
    so the engine reads both alike.
-4. A direct request stops at 5 minutes, a limit chosen and not measured. The result names the file that was being built
-   and says that the reach check builds it to its end. Of 417 such builds of
-   proofs, half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less.
+4. A direct request stops at 5 minutes or the fast workflow's limit if shorter. The command must report the file
+   it was building before that stop if it can. A hard stop gives the time limit alone. Of 417 builds of proofs,
+   half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less.
 5. The result says how many files above the change were not built.
 
 ### Directories
@@ -78,7 +90,8 @@ So the time goes into waiting, and into merging again after other works merged f
 ### When the machine is away
 
 A request that cannot reach it goes to the hosted workflow, which the engine says once, and the machine is tried again
-after a minute. A whole check goes hosted too. The hosted workflows and their kept builds therefore stay.
+after a minute. A command that ran and failed gives a result and stays direct. A whole check goes hosted too.
+The hosted workflows and their kept builds therefore stay.
 
 ### Rust
 

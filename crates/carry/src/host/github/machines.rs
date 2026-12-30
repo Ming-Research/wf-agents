@@ -84,7 +84,9 @@ struct Accounts {
 /// What the engine placed on one machine.
 #[derive(Default)]
 struct Account {
-    /// Unsubmitted measurements, in the order they entered the queue.
+    /// When a direct request may try this ssh destination again. Cleared by a reply.
+    retry: Option<tokio::time::Instant>,
+    /// Waiting requests in order. A direct destination has its own label and takes the first unconditionally.
     queued: BTreeMap<u64, WaitingSlice>,
     next: u64,
     /// Slices authorized to dispatch or found running, until their results have been read: by their work and the
@@ -270,6 +272,21 @@ pub(crate) struct Placed {
 }
 
 impl Placed {
+    /// Say a lost connection once, even when several calls found it together.
+    pub(super) fn answered(&self, reached: bool) -> bool {
+        let mut first = false;
+        self.accounts.edit(&self.machine, |account| {
+            // A late reply from another slot must neither shorten nor extend the minute.
+            let now = tokio::time::Instant::now();
+            if account.retry.is_some_and(|at| at > now) {
+                return;
+            }
+            first = account.retry.is_none();
+            account.retry = (!reached).then(|| now + Duration::from_secs(60));
+        });
+        first
+    }
+
     /// The machine the run is on.
     pub(crate) fn machine(&self) -> &str {
         &self.machine
@@ -810,6 +827,69 @@ impl Machines {
             why,
             started: AtomicBool::new(false),
         })
+    }
+
+    /// Share the queue, placement count and wakeups across projects. A direct request needs a slot,
+    /// not a measurement's exclusive turn. Dropping the wait or the placement gives it up.
+    pub(super) async fn direct(
+        &self,
+        machine: &crate::settings::Direct,
+        stop: &Stop,
+    ) -> Result<Option<(Placed, Time)>, Failed> {
+        self.direct_slot(machine, stop, true).await
+    }
+
+    /// Removal also takes a slot. It has no hosted alternative, so try it even during a backoff.
+    pub(super) async fn removal(&self, machine: &crate::settings::Direct) -> Result<Placed, Failed> {
+        let place = self.direct_slot(machine, &Stop::never(), false).await?;
+        Ok(place.expect("only a check can go hosted").0)
+    }
+
+    async fn direct_slot(
+        &self,
+        machine: &crate::settings::Direct,
+        stop: &Stop,
+        can_go_hosted: bool,
+    ) -> Result<Option<(Placed, Time)>, Failed> {
+        let label = format!("ssh/{}", machine.ssh);
+        let queue = self.enqueue(&label, stop)?;
+        let mut changed = self.changes();
+        let mut waiting = false;
+        let place = loop {
+            changed.borrow_and_update();
+            {
+                let mut accounts = self.accounts.lock();
+                let account = accounts.get_mut(&label).expect("the request is queued");
+                if can_go_hosted && account.retry.is_some_and(|at| at > tokio::time::Instant::now()) {
+                    break None;
+                }
+                if account.placed < machine.slots && account.queued.keys().next() == Some(&queue.id) {
+                    account.placed += 1;
+                    break Some((
+                        Placed {
+                            accounts: self.accounts.clone(),
+                            machine: label,
+                            why: Why::Only,
+                            started: AtomicBool::new(true),
+                        },
+                        queue.asked,
+                    ));
+                }
+            }
+            if !waiting {
+                waiting = true;
+                stop.say(Some(Along::WaitsForMachine {
+                    machine: label.clone(),
+                    since: queue.asked.0,
+                    behind: None,
+                }));
+            }
+            changed_again(&mut changed).await?;
+        };
+        if waiting {
+            stop.say(None);
+        }
+        Ok(place)
     }
 
     /// Places a run that is on a machine already, as a run asked for before the engine started again, which its title

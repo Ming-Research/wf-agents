@@ -455,6 +455,15 @@ pub struct GitHub {
     /// runs on another is not run.
     #[serde(default = "runners")]
     pub runners: Vec<String>,
+    /// Where this installation can run the project's named tests and checks directly.
+    pub direct: Option<Direct>,
+}
+
+/// Projects that use the same ssh name share its slots.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Direct {
+    pub ssh: String,
+    pub slots: usize,
 }
 
 fn runners() -> Vec<String> {
@@ -1113,6 +1122,28 @@ impl GitHub {
                 self.repository
             ));
         }
+        if let Some(direct) = &self.direct {
+            let key = format!("projects.{project}.github.direct");
+            // Git reads the destination as host:path. Neither part may name an option or leave its directory.
+            let safe = |s: &str| {
+                !matches!(s, "" | "." | "..")
+                    && !s.starts_with('-')
+                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            };
+            if !safe(&direct.ssh) {
+                wrong.push(format!(
+                    "{key}.ssh: give an ssh host name or alias made of letters, digits, dots, _ and -"
+                ));
+            }
+            if !parts.iter().all(|part| safe(part)) {
+                wrong.push(format!(
+                    "projects.{project}.github.repository: direct checks need a plain owner/name"
+                ));
+            }
+            if direct.slots == 0 {
+                wrong.push(format!("{key}.slots: the machine must answer at least one request"));
+            }
+        }
         if self.start_minutes == 0 {
             wrong.push(format!(
                 "projects.{project}.github.start_minutes: the CI is given at least a minute to start"
@@ -1208,6 +1239,7 @@ impl Settings {
                 "projects: the installation names at least one project, as a table [projects.<name>]".to_string(),
             );
         }
+        let mut slots = BTreeMap::new();
         for (name, project) in &self.projects {
             if name.trim() != name || name.is_empty() || name.chars().any(char::is_control) {
                 wrong.push(format!(
@@ -1233,6 +1265,14 @@ impl Settings {
             }
             if let Some(github) = &project.github {
                 wrong.extend(github.wrong(name));
+                if let Some(direct) = &github.direct
+                    && let Some(other) = slots.insert(&direct.ssh, direct.slots)
+                    && other != direct.slots
+                {
+                    wrong.push(format!(
+                        "projects.{name}.github.direct.slots: projects sharing an ssh name must give the same count"
+                    ));
+                }
                 if self.github_app.is_none() {
                     wrong.push(NO_APP.replace("{key}", &format!("projects.{name}.github")));
                 }

@@ -102,9 +102,9 @@ committed state. An opening that refuses the store leaves no new files beside it
 
 The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the
 engine takes, each with the value written, the value the engine runs with where it differs, and, for a key the file
-leaves out, what the engine takes for it. Four keys of a project's tables (the configuration its agents may use, the
-git remote, how long to wait for GitHub to start a run, the gh program) and the signing identity of an install
-(`install.signing_identity`) are the file's alone: the listing gives them as written, and a change of one is refused,
+leaves out, what the engine takes for it. Six keys of a project's tables (the configuration its agents may use, the
+git remote, how long to wait for GitHub to start a run, the gh program and the two direct check settings) and the signing
+identity of an install (`install.signing_identity`) are the file's alone: the listing gives them as written, and a change of one is refused,
 saying it is changed only in the file. A key is changed through it as the file is: its comments and layout kept,
 written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
 committed there. A key can be left out of the file again; one
@@ -571,6 +571,11 @@ to main, never forced, only while main's head is still its parent, and, for a sq
 the same push, so that GitHub shows the pull request merged. A pull request still open once the merge landed is
 closed, saying the commit. A project merges by `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is
 refused.
+
+A GitHub project can run named tests and checks on a machine the installation reaches over ssh.
+Set `ssh` and `slots` in `[projects.<name>.github.direct]` and declare `ci.fast.direct` on main.
+[Direct checks](fast-checks.md#direct-checks) gives the setup, the command and its result.
+Keep the fast workflow available for mixed requests, connection failures and the checks before a merge.
 
 A `run_tests` call that names a push-started workflow keeps its `wf-try/…` branch until the work ends. A retry
 reads the commit already at that branch, even if the local reference now points to a different commit. If the push

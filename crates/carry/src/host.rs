@@ -9,12 +9,11 @@
 //!   names, or else of the last commit of its work's branch.
 //! - [`GitHub`]: the repository on GitHub is the host: its main branch, the full workflows the engine runs by hand on
 //!   the commit the work's merge lands, which it pushes to a branch of its own for the check, and the push of that
-//!   commit to main; an agent's `run_tests` runs the tests it names by the fast workflow, on the commit it names or else
-//!   the last commit of its work's branch, which the engine pushes to a branch of its own.
+//!   commit to main. An agent's `run_tests` runs named tests and checks on the commit it names or the last commit
+//!   of its branch. The engine pushes it to the direct machine where set up, otherwise to GitHub for the fast workflow.
 //! - `fake`: a host for the tests, which gives what it is told to.
 //!
-//! Each operation can be asked again after the engine started again, and finds what it did already rather than doing
-//! it a second time.
+//! Each operation can be asked again after the engine starts again. A direct command may get the same call twice.
 
 mod continuing;
 pub mod github;

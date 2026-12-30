@@ -64,6 +64,10 @@ pub enum Purpose<'a> {
     /// call goes over the network to GitHub, which takes far longer than the start; a client of GitHub's API in the
     /// engine would save the start, and would be a second client of the API to keep beside `gh`.
     GitHub(&'a str),
+    /// One ssh command after a direct push, or one to remove a work's directory. Git's receive process
+    /// cannot run the check. OpenSSH shares the connection it made for Git, including the owner's host
+    /// settings and key handling. A second ssh client in the engine would have to implement both.
+    Direct,
     /// `curl`, by the name the host's settings give it: GitHub's answer to the request for a token of the App's
     /// installation, made before the token in use expires (decision the-engine-acts-on-github-as-its-app), about once
     /// an hour for each project. The request goes over the network, which takes far longer than the start.
@@ -283,6 +287,7 @@ impl<'a> Purpose<'a> {
             | Purpose::ProcessTable(name)
             | Purpose::ProcessLook(name)
             | Purpose::WorkingDirectory(name) => Program::Named(name),
+            Purpose::Direct => Program::Named("ssh"),
             Purpose::AppSigning => Program::Named("openssl"),
             Purpose::Declared | Purpose::GroupStopper => Program::Named("sh"),
             Purpose::Keychain(at) | Purpose::Installed(at) | Purpose::Signing(at) => Program::At(at),

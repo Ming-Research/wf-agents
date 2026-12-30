@@ -146,6 +146,8 @@ pub fn keys() -> Vec<Key> {
         required("projects._.slots", Count),
         file_only(by_default("projects._.allowed_config", Names, json!([]))),
         required("projects._.github.repository", Name),
+        file_only(required("projects._.github.direct.ssh", Name)),
+        file_only(at_least(required("projects._.github.direct.slots", Count), 1)),
         file_only(by_default("projects._.github.remote", Name, json!(origin()))),
         file_only(by_default(
             "projects._.github.start_minutes",

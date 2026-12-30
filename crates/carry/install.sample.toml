@@ -57,7 +57,7 @@ slots = 2
 
 # The repository on GitHub, where GitHub is the host: with this table, the check before a work's merge pushes the work's
 # branch to GitHub, opens its pull request into the main branch where it has none, and runs the project's full
-# workflows on the pushed commit, once; the agents' tool `run_tests` pushes the commit it runs to a branch of its own,
+# workflows on the pushed commit once. By default `run_tests` pushes the commit it runs to a branch of its own,
 # deleted when the run's result is read, and has only the tests and checks a request names run, by the project's fast
 # workflow, on the commit the request names or else the work's last commit; nothing is run on this machine. Both
 # workflows are declared in the project's wf-agents.toml, with how the pull request is merged. Without this table, the
@@ -90,6 +90,12 @@ slots = 2
 # # lacks one of them. A self-hosted runner's label names one machine for every project that has it: the engine runs one
 # # measurement at a time there, of whatever project, and a request waits for its turn, as the owner's page says.
 # runners = ["github"]
+
+# Optional. When main also declares ci.fast.direct, send named tests and checks to this ssh alias.
+# All projects using the alias share this many slots. See docs/fast-checks.md for the command and repository.
+# [projects.example.github.direct]
+# ssh = "builder"
+# slots = 2
 
 # The GitHub App the engine acts as on GitHub, needed where a project's repository or the copies of the database are
 # there: every call the engine makes of GitHub, through gh and through git over HTTPS, is given a token of the App's

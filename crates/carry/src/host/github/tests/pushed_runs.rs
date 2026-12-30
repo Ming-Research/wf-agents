@@ -756,7 +756,7 @@ async fn a_request_of_workflows_is_refused_where_the_project_declares_none() {
 // absence. Milliseconds alone.
 #[tokio::test]
 async fn a_workflow_named_is_followed_with_no_reading_of_how_long_it_took_beside_the_tests_that_have_one() {
-    let hub = Hub::new();
+    let hub = super::direct::hosted_only(Hub::new());
     let head = hub.committed().await;
     hub.github().fast(
         &head,

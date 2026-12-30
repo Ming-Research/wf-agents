@@ -1134,6 +1134,30 @@ fn a_declaration_of_ci_that_lacks_one_of_its_two_workflows_or_a_time_limit_is_re
     );
 }
 
+#[test]
+fn the_direct_command_is_optional_and_only_the_installation_can_name_a_machine() {
+    let text = declaration_text();
+    let ci = |key: &str| {
+        format!(
+            "{text}\n[ci.fast]\nworkflow = 'fast.yml'\nrunners = ['github']\ntoo_long = '25m'\n{key}\n[ci.full]\nworkflows = ['ci.yml']\nrunners = ['github']\ntoo_long = '2h'"
+        )
+    };
+    assert_eq!(declared(&ci("")).unwrap().ci.unwrap().fast.direct, None);
+    assert_eq!(
+        declared(&ci("direct = 'bin/check'"))
+            .unwrap()
+            .ci
+            .unwrap()
+            .fast
+            .direct
+            .as_deref(),
+        Some("bin/check")
+    );
+    for key in ["direct = ' '", "ssh = 'host'", "slots = 2"] {
+        assert!(declared(&ci(key)).is_err(), "{key}");
+    }
+}
+
 // A workflow's inputs for the budget and the work's number are none where a declaration names none, so that the engine
 // gives a workflow only what it takes; a budget of the project's own is a time of a second or more, and one that is
 // none is refused with its key. The budget every project has is in run_tests.toml, read with the flows.

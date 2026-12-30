@@ -673,6 +673,7 @@ mod tests {
         project.github = on_github.then(|| GitHub {
             repository: "owner/name".to_string(),
             remote: "origin".to_string(),
+            direct: None,
             start_minutes: 10,
             gh: "gh".to_string(),
             runners: vec!["github".to_string(), "nuc".to_string(), "14900k".to_string()],
