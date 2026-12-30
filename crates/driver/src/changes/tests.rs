@@ -45,6 +45,7 @@ fn planned(number: u64, on: &[u64], gone: Gone) -> Planned {
     Planned {
         item: Item::new(ItemNumber(number), Time(0), first, Vec::new()),
         merging: gone.merging(),
+        reserved: false,
         merge_under_way: gone == Gone::MergeUnderWay,
         merge_may_have_landed: gone.may_have_landed(),
         ended: match gone {

@@ -147,6 +147,7 @@ pub mod load;
 
 pub mod lot;
 mod merge_first;
+pub mod mq;
 
 pub mod machine_fault;
 
@@ -968,6 +969,10 @@ pub struct Driver {
     /// outside says, kept in memory: a driver opened on the store is told it again by the reading of each project's
     /// declaration the engine makes as it starts, and a lot that holds the turn stands meanwhile whatever its size.
     lot_most: BTreeMap<String, usize>,
+    /// Projects whose last usable declaration asks for batches.
+    batches_declared: BTreeSet<String>,
+    /// Projects whose works have recorded the switch to batches.
+    batches_started: BTreeSet<String>,
     /// The last usable reach declaration of each project. Empty where it was withdrawn.
     reach: BTreeMap<String, String>,
     /// The lots, by their lists, that the driver found as it opened with a round of their check under way and a listed
@@ -1114,6 +1119,9 @@ struct Checks {
     /// Each work of the project that merged, with what its check was made from as it was then ([`check_read`]).
     of: BTreeMap<WorkNumber, (usize, usize)>,
     history: timed::History,
+    // The last work in each landed batch, with the tip and the readings up to the landing.
+    batches: BTreeMap<WorkNumber, (String, usize)>,
+    reservation: Option<decide::Seq>,
     /// What they say ([`timed::History::tested`]).
     tested: Option<timed::Tested>,
     /// The suites of each machine that the check before a merge judges by ([`timed::History::suites`]).
@@ -1767,8 +1775,7 @@ pub struct NewItem {
     /// The items it stands under: each comes to depend on it as it is added, in the same step. An item is added under
     /// at least one of its own project, or as a root.
     pub under: Vec<ItemNumber>,
-    /// Whether it is added as the root of the tree of its project, which only an item whose flow says its items stand
-    /// at a root (`root = true` in its `flow.toml`) may be, and only where the project has none.
+    /// Whether it is added as a root. The project must have no root of the role the flow names.
     pub root: bool,
 }
 
@@ -1779,12 +1786,9 @@ pub enum Placing {
     Nowhere,
     /// It was said to stand under items and to be a root.
     UnderAndRoot,
-    /// It was to be a root, and the flow of this name does not say that its items stand at a root (`root = true` in its
-    /// `flow.toml`).
+    /// It was to be a root, and the flow of this name has no root role.
     NotARoot(String),
-    /// Its flow says that its items stand at a root (`root = true` in its `flow.toml`), and its project has its root
-    /// already: the lowest-numbered item of the project on such a flow, whatever has become of its work. A project has
-    /// one.
+    /// The project already has a root of that role, whatever has become of its work.
     HasRoot { project: String, root: ItemNumber },
 }
 
@@ -2235,6 +2239,8 @@ impl Driver {
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
+            batches_declared: BTreeSet::new(),
+            batches_started: BTreeSet::new(),
             reach: launch.reach,
             merging_apart: BTreeSet::new(),
             runs_ahead: BTreeSet::new(),
@@ -2674,19 +2680,19 @@ impl Driver {
         match (new.root, new.under.is_empty()) {
             (true, false) => return Err(Failed::NoPlace(Placing::UnderAndRoot)),
             (false, true) => return Err(Failed::NoPlace(Placing::Nowhere)),
-            (true, true) if !flow.root => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
+            (true, true) if flow.root.is_none() => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
             _ => {}
         }
-        // A project has one item on a flow whose items stand at a root, its architect's: every other item of it
-        // stands under that one, whether this item is added as a root or under an item (decision
-        // `a-project-has-one-root`).
-        if flow.root
-            && let Some(root) = self.root_of(&new.project)
+        if let Some(role) = flow.root
+            && let Some(root) = self.root_for(&new.project, role)
         {
             return Err(Failed::NoPlace(Placing::HasRoot {
                 project: new.project,
                 root,
             }));
+        }
+        if flow.root.is_some() && !new.root {
+            return Err(Failed::NoPlace(Placing::UnderAndRoot));
         }
         let level = changes::added_at(&flow, self.root_level.as_deref(), new.level, new.default_level).map_err(
             |(asked, root_level)| Failed::WrongLevel {
@@ -2792,6 +2798,7 @@ impl Driver {
                 Planned {
                     item: Item::new(adding, now, first.clone(), Vec::new()),
                     merging: false,
+                    reserved: false,
                     merge_may_have_landed: false,
                     merge_under_way: false,
                     ended: None,
@@ -2810,7 +2817,7 @@ impl Driver {
                 refused,
             })?;
         }
-        let crowded = self.held_to_what_it_leaves((Some(adding), flow.root), |items, ended, _| {
+        let crowded = self.held_to_what_it_leaves((Some(adding), flow.root.is_some()), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
             ended.insert(adding, None);
             for item in items.iter_mut().filter(|item| under.contains(&item.number)) {
@@ -2928,6 +2935,7 @@ impl Driver {
                 let planned = Planned {
                     item: held.item.clone(),
                     merging: gone.merging,
+                    reserved: gone.reserved,
                     merge_under_way: gone.merge_under_way,
                     merge_may_have_landed: gone.merge_may_have_landed,
                     ended: match held.standing {
@@ -3102,12 +3110,15 @@ impl Driver {
             .collect()
     }
 
-    /// The root of the project: its lowest-numbered item on a flow whose items stand at a root ([`Driver::rooted`]),
-    /// whatever has become of the item's work; none where the project has none.
+    /// The project's architect, whatever has become of its work.
     pub fn root_of(&self, project: &str) -> Option<ItemNumber> {
+        self.root_for(project, flow::Root::Architect)
+    }
+
+    pub fn root_for(&self, project: &str, role: flow::Root) -> Option<ItemNumber> {
         (self.works.every())
             .filter(|held| held.item.project.as_deref() == Some(project))
-            .filter(|held| held.on.stands_at_root())
+            .filter(|held| held.on.root_role() == Some(role))
             .map(|held| held.item.number)
             .min()
     }
@@ -3547,11 +3558,46 @@ impl Driver {
                 kept.history.judge_by(samples);
                 anew = true;
             }
+            let batch_root = project
+                .and_then(|p| self.root_for(p, flow::Root::Batch))
+                .and_then(|item| self.of_item.get(&item))
+                .and_then(|n| self.works.whole(n));
+            if let Some(root) = batch_root
+                && let Some(id) = mq::source(&root.flow, "reservation")
+            {
+                let last = kept.reservation;
+                for w in root
+                    .work
+                    .records
+                    .written
+                    .iter()
+                    .rev()
+                    .take_while(|w| Some(w.at) > last)
+                    .filter(|w| w.block == id)
+                {
+                    kept.reservation = kept.reservation.max(Some(w.at));
+                    if w.value.as_deref() != Some("landed") {
+                        continue;
+                    }
+                    if let Some((tail, tip)) = mq::checked_batch(&root.flow, &root.work, w.at) {
+                        let count = root.work.timed.iter().take_while(|r| r.at < w.at).count();
+                        if let Some(check) = timed::Merge::on_tip(tail, &root.work, count, Some(&tip)) {
+                            kept.batches.insert(tail, (tip, count));
+                            kept.history.add(check);
+                            anew = true;
+                        }
+                    }
+                }
+            }
             for number in changed {
                 // A work whose records were let go was taken in as it is.
-                let Some(work) = self.works.whole(&number).map(|held| &held.work) else {
+                let Some(held) = self.works.whole(&number) else {
                     continue;
                 };
+                let work = &held.work;
+                if batch_root.is_some() && mq::batches(&held.flow, work) {
+                    continue;
+                }
                 let was = kept.of.get(&number).copied();
                 let now = merged.contains(&number).then(|| check_read(work));
                 if was == now {
@@ -3573,11 +3619,15 @@ impl Driver {
             }
             for number in kept.history.lacking().to_vec() {
                 anew = true;
-                let merge = match self.works.whole(&number) {
-                    Some(held) => timed::Merge::of(number, &held.work),
-                    None => self
-                        .load_noted(number)
-                        .and_then(|held| timed::Merge::of(number, &held.work)),
+                let merge = if let Some((tip, count)) = kept.batches.get(&number) {
+                    batch_root.and_then(|root| timed::Merge::on_tip(number, &root.work, *count, Some(tip)))
+                } else {
+                    match self.works.whole(&number) {
+                        Some(held) => timed::Merge::of(number, &held.work),
+                        None => self
+                            .load_noted(number)
+                            .and_then(|held| timed::Merge::of(number, &held.work)),
+                    }
                 };
                 if let Some(merge) = merge {
                     kept.history.give(merge);
@@ -3919,6 +3969,13 @@ impl Driver {
         self.make_whole(work)?;
         if matches!(event, Event::ReleaseExchange { .. }) && !acted.is_some_and(|a| a.by.is_owner_or_overseer()) {
             return Err(Failed::refused(&self.works[&work].flow, Refused::CannotReleaseExchange));
+        }
+        let mut event = event;
+        if let Event::Returned { run, came, .. } = &mut event
+            && let Some(held) = self.works.going(&work)
+            && held.on.root_role() == Some(flow::Root::Batch)
+        {
+            mq::judge_return(held, *run, came);
         }
         let event = self.with_calls_line(work, event);
         let event = self.with_standing_waits(now, work, event);
@@ -6734,6 +6791,10 @@ impl Driver {
             || source == "reach_declaration"
             || source == RUNNING
             || source == START
+            || matches!(
+                source,
+                "queue" | "withdrawn" | "reservation" | "whole" | "departures" | "merge_mode" | "batch_return"
+            )
             || source == lot::LOT
             || source == ahead::AHEAD
             || source == precheck::PRECHECK
@@ -6817,6 +6878,9 @@ impl Driver {
             if held.item.project.as_deref() != Some(project)
                 || (held.standing != Standing::Going && writing != Writing::RequiredEntry)
             {
+                continue;
+            }
+            if source == "main" && self.works.going(number).is_some_and(mq::quiet_main) {
                 continue;
             }
             let ours = (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(source));
@@ -7983,6 +8047,15 @@ impl Driver {
         }
         // A reading that can be used says how many works the project's lot may hold.
         if let (None, Some(text)) = (&read.unusable, &read.text) {
+            if flow::strict::text::<flow::agents::Declaration>(text)
+                .value
+                .and_then(|d| d.pull_request)
+                .is_some_and(|p| p.batches)
+            {
+                self.batches_declared.insert(read.project.clone());
+            } else {
+                self.batches_declared.remove(&read.project);
+            }
             self.reach.insert(read.project.clone(), reach_rule(text));
             (self.lot_most).insert(read.project.clone(), flow::agents::Declaration::lot_most_of(text));
             match flow::agents::Declaration::runs_ahead(text) {
@@ -9046,6 +9119,23 @@ impl Driver {
             .map(|held| held.stands(held.work.merge_may_have_landed()))
             .chain(landed)
             .collect();
+        if project.is_some_and(|p| {
+            self.batches_started.contains(p)
+                || (self.batches_declared.contains(p) && self.root_for(p, flow::Root::Batch).is_some())
+        }) {
+            let draining: Vec<_> = works
+                .into_iter()
+                .filter(|w| {
+                    matches!(w.stood, Some(turn::Stood::Holds { .. }))
+                        || w.landed
+                        || self
+                            .works
+                            .going(&w.number)
+                            .is_some_and(|h| h.work.merge_may_have_landed() && !mq::batches(&h.flow, &h.work))
+                })
+                .collect();
+            return lot::choose(&draining, most);
+        }
         lot::choose(&works, most)
     }
 
@@ -9140,6 +9230,31 @@ impl Driver {
         let Some(held) = self.works.get(&work) else {
             return BTreeMap::new();
         };
+        if held.on.root_role() == Some(flow::Root::Batch) {
+            let Some(root) = self.whole(work) else {
+                return BTreeMap::new();
+            };
+            let members = mq::open(&root.flow, &root.work)
+                // default: Gather itself refuses a broken snapshot.
+                .ok()
+                .flatten()
+                .map(|b| b.works)
+                .or_else(|| {
+                    // default: an unreadable queue is refused by Gather itself.
+                    mq::source(&root.flow, "queue").and_then(|block| mq::read(&root.work, &block).ok().flatten())
+                })
+                // default: there is nothing to lend before a queue or batch exists.
+                .unwrap_or_default();
+            return members
+                .into_iter()
+                .take(12)
+                .filter_map(|m| {
+                    let n = WorkNumber(m.work);
+                    let held = self.whole(n)?;
+                    Some((n, (held.item.number, Arc::new(held.work.clone()))))
+                })
+                .collect();
+        }
         let early = (held.ahead.iter()).flat_map(|asked| asked.turn.iter().chain(&asked.next));
         // The check before the turn reads the works beneath and its own.
         let before = (held.precheck.open.iter())
@@ -9437,6 +9552,36 @@ impl Driver {
     /// Add the scheduler's and architects' todos before giving the batch.
     fn finish_todos(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
         todos.extend(self.give_away(now)?);
+        // A withdrawal during Gather can cancel the very round its return just
+        // requested. Nobody received it, so acknowledge the stop here.
+        let starts: BTreeSet<_> = todos
+            .iter()
+            .filter_map(|t| match t.effect {
+                Effect::Round { run, .. } => Some((t.work, run)),
+                _ => None,
+            })
+            .collect();
+        let cancelled: BTreeSet<_> = todos
+            .iter()
+            .filter_map(|t| match t.effect {
+                Effect::Stop { run } if starts.contains(&(t.work, run)) => Some((t.work, run)),
+                _ => None,
+            })
+            .collect();
+        if !cancelled.is_empty() {
+            todos.retain(|t| match t.effect {
+                Effect::Round { run, .. } | Effect::Stop { run } => !cancelled.contains(&(t.work, run)),
+                _ => true,
+            });
+            for (number, run) in cancelled {
+                let returned = Event::Returned {
+                    run,
+                    came: engine::Came::default(),
+                    spent: engine::Spent::NOTHING,
+                };
+                self.step_one(now, number, (Source::Carrier, returned), false, &mut todos)?;
+            }
+        }
         self.notice(now, &mut todos)?;
         Ok(self.coalesce_reissued_calls(todos))
     }
@@ -9504,7 +9649,9 @@ impl Driver {
     /// not hold it yet, and then the free slots ([`Driver::fill`]), and gives what is to be done. The turn is given first,
     /// for a work that is given it may begin a round that takes a slot.
     fn give_away(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
-        let mut todos = self.merge_first(now)?;
+        let mut todos = Vec::new();
+        self.sync_queues(now, &mut todos)?;
+        todos.extend(self.merge_first(now)?);
         todos.extend(self.give_turns(now)?);
         todos.extend(self.fill(now)?);
         Ok(todos)
@@ -9802,7 +9949,8 @@ fn goes_on(held: &Held) -> bool {
 /// ([`running::goes_on_as_running`]), waits for no items and the engine's pause does not hold it: a work that goes on
 /// with what it began, which a free slot goes to whatever it does next ([`Driver::fill`]).
 fn goes_on_begun(held: &Held) -> bool {
-    begun(&held.flow.flow, &held.work.records)
+    !mq::waits(held)
+        && begun(&held.flow.flow, &held.work.records)
         && !decide::paused(&held.work.records)
         && running::goes_on_as_running(held)
         && !running::waits_for_items(&held.flow, &held.work)

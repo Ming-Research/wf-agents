@@ -1055,7 +1055,7 @@ fn a_line_every_commit_ends_with_that_runs_over_two_lines_is_refused_with_the_pa
         ),
         ("work_line", "Work: {work}", "Work: {work}\\nSee {work}"),
     ] {
-        let dir = copy(key);
+        let dir = copy(&format!("multiline-{key}"));
         let file = dir.join("agents/commits.toml");
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.contains(line), "{key}");
@@ -1153,6 +1153,21 @@ fn the_direct_command_is_optional_and_only_the_installation_can_name_a_machine()
             .as_deref(),
         Some("bin/check")
     );
+    let whole = |names: &str, limit: &str| {
+        format!(
+            "{}\n[ci.full.whole]\nworkflows = [{names}]\ntoo_long = '{limit}'",
+            ci("direct = 'bin/check'")
+        )
+    };
+    assert!(declared(&whole("'ci.yml'", "40m")).is_ok());
+    for (names, limit) in [
+        ("'ci.yml'", "oops"),
+        ("'other.yml'", "1m"),
+        ("'ci.yml','ci.yml'", "1m"),
+        ("", "1m"),
+    ] {
+        assert!(declared(&whole(names, limit)).is_err());
+    }
     let reach = ci("direct = 'bin/check'\n[ci.fast.reach]\nchecks = ['all']\ntoo_long = '25m'");
     let fast = declared(&reach).unwrap().ci.unwrap().fast;
     assert!(fast.checks.is_empty(), "the tool cannot ask for the reach job");

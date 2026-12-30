@@ -58,8 +58,8 @@ pub struct Outline {
     pub from: BTreeMap<BlockId, String>,
     /// An item of the flow stands at a root of its project's tree, as `flow.toml` says. A version kept before flows
     /// said so has none: no flow then said it.
-    #[serde(default)]
-    pub root: bool,
+    #[serde(default, deserialize_with = "crate::source::root_role")]
+    pub root: Option<crate::Root>,
     /// What the owner's page says of each block whose file says something there (`[page]`), in place of the words it
     /// says of every block, so that a work is drawn in the words of the version it is on. A version kept before block
     /// files could say so has none, and its blocks are said in the words the page says of every block.

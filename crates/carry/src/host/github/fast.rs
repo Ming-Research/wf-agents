@@ -3474,8 +3474,29 @@ impl<A: Api> GitHub<A> {
         if call != ordinary && !self.prefix_sent(&asking, stop).await {
             call = ordinary;
         }
+        self.earlier_runs(&fast.workflow, call, stop).await
+    }
+
+    pub(super) async fn fallback_cancelled(
+        &self,
+        request: Request<'_>,
+        workflows: &[String],
+        stop: &Stop,
+    ) -> Result<bool, Failed> {
+        let full = &request.given.ci.as_ref().expect("whole workflows").full;
+        for workflow in workflows {
+            let call = self.full_call(full, request, workflow, stop);
+            let runs = self.earlier_runs(workflow, call, stop).await?;
+            if !runs.is_some_and(|runs| runs.all_cancelled(workflow, stop)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    async fn earlier_runs(&self, workflow: &str, call: String, stop: &Stop) -> Result<Option<FastRuns>, Failed> {
         let found = self
-            .runs_for(&fast.workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
+            .runs_for(workflow, &call, Duration::ZERO, Seeking::Earlier, stop)
             .await?;
         Ok(found.map(|(listed, _, _)| FastRuns { call, listed }))
     }
@@ -3656,7 +3677,17 @@ impl<A: Api> GitHub<A> {
         let main = super::kept_main(&self.tuned().remote, &self.project.main);
         let repo = &self.project.repo;
         let base = git::git(Git::Read, repo, &["merge-base", commit, &main]).await?;
-        let shown = git::git(Git::Read, repo, &["show", "-s", "--format=%ct%n%B", &base]).await?;
+        self.base_at(base).await
+    }
+
+    /// A batch already knows its exact base. Only Git has its time and work line.
+    pub(super) async fn base_at(&self, base: String) -> Result<Base, String> {
+        let shown = git::git(
+            Git::Read,
+            &self.project.repo,
+            &["show", "-s", "--format=%ct%n%B", &base],
+        )
+        .await?;
         let (time, message) = (shown.split_once('\n')).ok_or_else(|| format!("git show of {base} gave no time"))?;
         let time: u64 = (time.trim().parse()).map_err(|_| format!("git show of {base} gave no time: {time}"))?;
         Ok(Base {

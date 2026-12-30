@@ -2,7 +2,7 @@
 //! command. A named check gives its own verdict as a testcase in the suite "checks".
 
 use super::*;
-use crate::host::github::direct::Finished;
+use crate::host::github::direct::{Finished, Kind};
 
 // Read this before separating named checks from test cases. A budget can stop either.
 fn complete_reach(run: &results::Run) -> bool {
@@ -71,6 +71,7 @@ impl<A: Api> GitHub<A> {
         finished: Finished,
     ) -> Result<(String, Reading), Failed> {
         let Finished {
+            kind,
             machine,
             created,
             queued,
@@ -85,7 +86,7 @@ impl<A: Api> GitHub<A> {
             .ok_or("the words of run_tests have no [result]")?;
         words.job_untimed = " (no time given)".into();
         words.no_junit = "The direct command gave no readable JUnit results. {why}".into();
-        let incomplete = matches!(request.asking, Asking::Round(..))
+        let incomplete = kind != Kind::Run
             && !results
                 .as_ref()
                 .is_ok_and(|run| complete_reach(run) && run.deferred == Some(0));
@@ -123,7 +124,7 @@ impl<A: Api> GitHub<A> {
                     steps: Vec::new(),
                 });
             }
-            if matches!(request.asking, Asking::Call(_)) {
+            if kind == Kind::Run {
                 stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
             }
         }
@@ -146,7 +147,11 @@ impl<A: Api> GitHub<A> {
             });
         let read = Reading {
             asking: request.asking.name(),
-            source: Source::Fast,
+            source: if kind == Kind::Whole {
+                Source::Full
+            } else {
+                Source::Fast
+            },
             commit: request.commit.into(),
             workflow: String::new(),
             again: 0,
@@ -155,7 +160,7 @@ impl<A: Api> GitHub<A> {
             base: Some(base),
             steps: Vec::new(),
             jobs: vec![Job {
-                name: request.asking.direct_job().into(),
+                name: kind.job().into(),
                 millis: Some(millis),
                 queued_millis: Some(queued),
                 passed: (!cut_off && !incomplete).then_some(passed),

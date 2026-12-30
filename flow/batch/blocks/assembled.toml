@@ -1,0 +1,3 @@
+what = "The commit to check, the first conflict, or why nothing can land."
+values = ["complete", "no", "yes"]
+shown = true

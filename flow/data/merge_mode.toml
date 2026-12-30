@@ -1,0 +1,4 @@
+what = "How the project lands changes. Once its open lot ends, the batch item takes over."
+from = "merge_mode"
+values = ["lots", "batches"]
+default = "lots"

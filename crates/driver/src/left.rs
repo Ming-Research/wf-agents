@@ -30,6 +30,7 @@ pub type PageOf = Box<dyn Fn(&Driver, WorkNumber) -> Page + Send>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Gone {
     pub(crate) merging: bool,
+    pub(crate) reserved: bool,
     pub(crate) merge_under_way: bool,
     pub(crate) merge_may_have_landed: bool,
     pub(crate) letting_go: bool,
@@ -39,9 +40,10 @@ pub(crate) struct Gone {
 impl Gone {
     pub(crate) fn of(held: &Held) -> Gone {
         Gone {
-            merging: changes::merging(&held.flow, &held.work),
+            merging: changes::merging(&held.flow, &held.work) || crate::mq::in_landing(held),
+            reserved: crate::mq::in_landing(held),
             merge_under_way: changes::merge_under_way(&held.flow, &held.work),
-            merge_may_have_landed: held.work.merge_may_have_landed(),
+            merge_may_have_landed: held.work.merge_may_have_landed() || crate::mq::reserved(held),
             letting_go: held.letting_go(),
             placed: changes::placed(&held.flow, &held.work),
         }

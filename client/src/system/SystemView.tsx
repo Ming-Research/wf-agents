@@ -722,7 +722,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
         />
       </Tiles>
       {open === 'merged' && (
-        <ViewTable heads={PRODUCED_WORDS.mergedHeads} numbers={[3, 4, 5]}>
+        <ViewTable heads={PRODUCED_WORDS.mergedHeads} numbers={[3, 4, 5, 6]}>
           {s.merged.map((m) => (
             <tr key={m.work}>
               <td className="view-cell-wide">
@@ -733,6 +733,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
               </td>
               <td title={fullTime(m.at)}>{clock(m.at)}</td>
               <td className="num">{m.from === null ? NONE_WORD : duration(m.at - m.from)}</td>
+              <td className="num">{m.reviewed === undefined ? NONE_WORD : duration(m.at - m.reviewed)}</td>
               <td className="num">{duration(m.spent.workingMs)}</td>
               <td className="num">{dollars(m.spent.usdMicros)}</td>
             </tr>

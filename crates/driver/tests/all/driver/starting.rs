@@ -333,6 +333,7 @@ fn say_in_round(h: &mut H, work: WorkNumber, text: &str, heard: bool) {
     let content = format!("The owner:\n\n{text}");
     let event = match heard {
         true => Event::WroteForRound {
+            value: None,
             run: h.round(work).0,
             block,
             content,

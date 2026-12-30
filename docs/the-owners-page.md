@@ -281,6 +281,14 @@ and those of its look.
     repository, the bar says in red what it still needs and neither save can be pressed. A save writes the project's five
     keys in one change, and the engine runs the project once it has started again.
 
+## The merge queue
+
+A waiting work shows how many works are ahead of it in mq. Once gathered it shows the batch number and
+what the batch is doing. Only the settled landing counts as merged. The batch item lists the active works
+and shows the assembly, failures, mends, review and outcome. Earlier versions of the closure give the
+history by work. In System, the list of merged works gives the time from the last review to main where
+the work has a recorded verdict.
+
 ## The lots of a work
 
 31. A work's time bar says the lots the work was checked and merged in: a block that lay in a lot says on pointing at it

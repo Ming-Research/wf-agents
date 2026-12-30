@@ -1,7 +1,7 @@
 title = "Check a waiting work before its turn"
 kind = "engine"
 act = "precheck"
-when = { work_result = "merge" }
+when = { work_result = "merge", merge_mode = "lots" }
 # The driver writes `precheck` into a work that waits for the turn, to have the workflows the project declares for it run
 # on the works checked now with this work on them, or to send it back on what such a run found; and an empty version
 # where neither holds any longer, at which the cell cancels its run. Where a work takes the turn while its run still goes

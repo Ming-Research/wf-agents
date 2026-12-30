@@ -54,7 +54,7 @@ direct = "bin/check"
 
 The value is one executable name or path on the builder. Install it outside the checkout under test.
 If either side is absent the engine uses the fast workflow as before. A request naming a measurement, a workflow
-or a job log stays hosted in full. So do the checks before a merge, including their fast runs.
+or a job log stays hosted in full. Lot checks stay hosted. A batch can use [whole checks](direct-checks-and-batches.md#the-machine-command-and-the-published-record).
 
 The engine checks the commit and budget as for a hosted request. Calls for one work take turns before
 joining the machine queue. Once the engine accepts new settings, a change to the slot count wakes waiters

@@ -1,7 +1,7 @@
 title = "Merge"
 kind = "engine"
 act = "merge"
-requires = { checked = "yes", work_result = "merge" }
+requires = { merge_mode = "lots", checked = "yes", work_result = "merge" }
 watches = ["checked"]
 outputs = ["merged"]
 named_by = "title"

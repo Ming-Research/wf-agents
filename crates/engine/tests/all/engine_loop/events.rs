@@ -229,6 +229,7 @@ fn a_write_from_outside_said_not_to_matter_runs_nothing() {
 /// What the outside says of main for the writer's round, as a carrier does for what it read of main itself.
 fn main_for(run: RunId, content: &str) -> Event {
     Event::WroteForRound {
+        value: None,
         run,
         block: "main".into(),
         content: content.to_string(),

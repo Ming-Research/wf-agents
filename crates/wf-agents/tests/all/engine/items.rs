@@ -278,7 +278,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     // The first item, #3, stands under #2, its home, and the second, #5, under #4, which waits for it, and depends on the
     // first. The root of the project, #1, stands over the homes.
     engine.add(&item("Stable"));
-    // A project has one root: a second item on the flow that stands at a root is refused, with the root the project
+    // A project has one root per role. A second architect is refused, with the root the project
     // has and how to put the item under it, and nothing is added.
     let second_root = engine.refuses(&[
         "add",
@@ -292,7 +292,8 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     ]);
     assert!(
         second_root.contains("Project script has its root already, #1")
-            && second_root.contains("add the item under #1")
+            && second_root.contains("for this role")
+            && second_root.contains("under the architect")
             && second_root.contains("(--under)"),
         "{second_root}"
     );

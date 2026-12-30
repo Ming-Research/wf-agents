@@ -803,7 +803,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// other projects said to it; and `answering`, whether the architects answer the owner's questions, written as the
 /// owner turns the switch of it. `overseer` is written by the overseer, the session outside the engine, with
 /// `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
-const SOURCES: [&str; 28] = [
+const SOURCES: [&str; 35] = [
     "ahead",
     "precheck",
     "answer",
@@ -817,6 +817,13 @@ const SOURCES: [&str; 28] = [
     "head",
     "reach_declaration",
     "lot",
+    "queue",
+    "withdrawn",
+    "reservation",
+    "departures",
+    "whole",
+    "merge_mode",
+    "batch_return",
     "main",
     flow::MERGE_FIRST,
     "overseer",
@@ -842,12 +849,16 @@ const SOURCES: [&str; 28] = [
 /// concluded, `complete` says that a step outside the engine is done, `adopt` writes a version the owner answered that
 /// the work is to follow as the cell's output, and `place` makes the directory of a work that follows main, at main's
 /// head on no branch.
-const ACTS: [&str; 16] = [
+const ACTS: [&str; 20] = [
+    "gather",
+    "whole",
+    "land",
     "start",
     "ahead",
     "precheck",
     "check",
     "mergeable",
+    "enter",
     "reach",
     "landable",
     "merge",

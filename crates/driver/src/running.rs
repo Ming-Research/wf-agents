@@ -48,7 +48,7 @@ impl Driver {
     /// project with no root, or of no project, comes after them all.
     pub(crate) fn places(&self, items: &Items<'_>) -> BTreeMap<WorkNumber, usize> {
         let mut places = BTreeMap::new();
-        let roots = (self.works.unsettled()).filter(|held| held.flow.root && held.standing == Standing::Going);
+        let roots = (self.works.unsettled()).filter(|held| held.on.architect() && held.standing == Standing::Going);
         for root in roots {
             for (item, place) in items.positions(root.item.number) {
                 if let Some(work) = self.of_item.get(&item) {
@@ -120,7 +120,7 @@ impl Driver {
     pub fn project_order(&self, project: &str) -> Vec<Ordered> {
         let items = self.standings();
         let root = (self.works.unsettled()).find(|held| {
-            held.flow.root && held.standing == Standing::Going && held.item.project.as_deref() == Some(project)
+            held.on.architect() && held.standing == Standing::Going && held.item.project.as_deref() == Some(project)
         });
         let Some(root) = root.map(|held| held.item.number) else {
             return Vec::new();
@@ -134,7 +134,7 @@ impl Driver {
             .filter_map(|(_, item)| {
                 let work = *self.of_item.get(&item)?;
                 let held = self.works.going(&work)?;
-                (!matches!(held.standing, Standing::Ended(_))).then(|| Ordered {
+                (!held.on.stands_at_root() && !matches!(held.standing, Standing::Ended(_))).then(|| Ordered {
                     work,
                     standing: items.standing(item),
                     slot: holds_slot(held),
@@ -184,7 +184,7 @@ impl Driver {
     /// opening everything opens.
     pub fn roots(&self) -> BTreeSet<ItemNumber> {
         (self.works.unsettled())
-            .filter(|held| held.flow.root && held.standing == Standing::Going)
+            .filter(|held| held.on.stands_at_root() && held.standing == Standing::Going)
             .map(|held| held.item.number)
             .collect()
     }
@@ -375,7 +375,8 @@ impl Driver {
                 if under_way {
                     return (!given).then_some((*number, true));
                 }
-                let goes_on = goes_on_as_running(held) && !waits_for_items(&held.flow, &held.work);
+                let goes_on =
+                    !crate::mq::waits(held) && goes_on_as_running(held) && !waits_for_items(&held.flow, &held.work);
                 (given && !goes_on).then_some((*number, false))
             })
             .collect();

@@ -94,10 +94,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, parent: u6
 
 /// The root of the asking work's project, none where the work is of none or the project has none.
 fn root(driver: &Driver, said: &Said<'_>) -> Option<ItemNumber> {
-    said.project?;
-    (driver.roots().into_iter()).find(|root| {
-        driver
-            .layer(*root)
-            .is_some_and(|layer| layer.project.as_deref() == said.project)
-    })
+    driver
+        .root_of(said.project?)
+        .filter(|root| driver.roots().contains(root))
 }

@@ -187,6 +187,7 @@ pub(super) fn why(reason: &work::Why) -> Option<&'static str> {
         Why::Changed { .. } => "Changed",
         Why::Account { .. } => "Account",
         Why::Owner => "Owner",
+        Why::Batch => "New batch",
         Why::Architect => "Architect",
         Why::Flagged => "Flagged",
         Why::Guarded => "Guarded",
@@ -576,6 +577,7 @@ mod tests {
         part.ending = Some(Ended::Merged {
             at: 100,
             from: Some(10),
+            reviewed: None,
             spent: Spent::default(),
         });
         let merged = Merged::of(&part, &Work::default(), 100, Some(10)).expect("an empty work is read");

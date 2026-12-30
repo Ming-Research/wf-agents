@@ -1,0 +1,4 @@
+what = "The checked tip the driver reserved, released or found on main."
+from = "reservation"
+shown = true
+values = ["reserved", "released", "landed"]

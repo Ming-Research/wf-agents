@@ -302,6 +302,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
                         input: &call.input,
                         locking: &locking,
                         may_change: may_change(&call),
+                        batches: driver::mq::batches(&call.flow, &call.kept),
                         kept: &call.kept,
                     };
                     Ok::<_, String>(
@@ -661,6 +662,7 @@ struct Call<'a> {
     input: &'a str,
     locking: &'a Locking,
     may_change: bool,
+    batches: bool,
     kept: &'a work::Work,
 }
 
@@ -741,7 +743,7 @@ async fn answer(
                     }
                 }
             }
-            match run_tests(host, project, branch, &named, asking, repository, stop).await {
+            match run_tests(host, project, branch, &named, (asking, call.batches), repository, stop).await {
                 Err(Failed {
                     hindrance: Some(hindrance),
                     ..
@@ -767,12 +769,13 @@ pub(crate) async fn run_tests(
     project: &Project,
     branch: &Branch<'_>,
     named: &Named,
-    asking: Asking,
+    (asking, batches): (Asking, bool),
     repository: &Mutex<()>,
     stop: &mut Stop,
 ) -> Result<Option<String>, Failed> {
     // `commit`, not `revision()`: the commit a request for the lock files selects is the branch's head.
-    if named.commit.is_none()
+    if !batches
+        && named.commit.is_none()
         && stop.direct_reading(asking).is_none()
         && let Some(said) = conflict::found(project, branch.place, &host.kept_main()).await?
     {
@@ -976,6 +979,7 @@ pub(crate) mod tests {
             input,
             locking,
             may_change,
+            batches: false,
             kept: &work::Work::default(),
         };
         let said = said();
@@ -1923,6 +1927,7 @@ pub(crate) mod tests {
             input: "",
             locking: &locking,
             may_change: true,
+            batches: false,
             kept: &work::Work::default(),
         };
         let said = said();

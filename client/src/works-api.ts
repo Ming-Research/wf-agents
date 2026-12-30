@@ -406,6 +406,9 @@ export interface Summary {
   pausedBy?: Actor | null;
   /** Whether the work leads the next lot it waits for, after works put first by hand. */
   leads?: boolean;
+  mq?:
+    | { kind: 'queue'; before: number }
+    | { kind: 'batch'; number: number; phase: 'gathering' | 'checking' | 'mending' | 'reviewing' | 'landing' | 'waiting'; works: number[] };
   now: Now;
   /// Which state the work is in, worked out once by the engine from `now`, `waits` and `cells`: the page and the
   /// engine's command line both read it and say it in their own words.
@@ -1292,6 +1295,7 @@ export type SessionWhy =
   | { kind: 'architect' }
   | { kind: 'flagged' }
   | { kind: 'guarded' }
+  | { kind: 'batch' }
   | { kind: 'tooLong' }
   | { kind: 'lost' }
   | { kind: 'compacted' };

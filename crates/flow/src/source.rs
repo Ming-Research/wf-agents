@@ -249,6 +249,14 @@ pub struct DoneFile {
     pub value: String,
 }
 
+/// The agent outputs the batch acts consume, independent of watch order.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct BatchRoles {
+    pub action: decide::BlockId,
+    pub referral: decide::BlockId,
+    pub approval: decide::BlockId,
+}
+
 /// `flow.toml`: what is the flow's as a whole. Its lines, blocks and named tests are each in a file of its own.
 #[derive(Clone, Debug, Deserialize)]
 pub struct FlowFile {
@@ -288,11 +296,10 @@ pub struct FlowFile {
     /// added to.
     #[serde(default)]
     pub earlier_ids: Vec<RenumberingFile>,
-    /// Whether an item of the flow stands at a root of its project's tree: it is added with `--root`, where its project
-    /// has no root (a project has one), and needs no item of its project over it. A flow that does not say so has no
-    /// item at a root.
-    #[serde(default)]
-    pub root: bool,
+    /// The role the flow gives its root. The project can have one of each.
+    #[serde(default, deserialize_with = "crate::source::root_role")]
+    pub root: Option<crate::Root>,
+    pub batch: Option<BatchRoles>,
     /// A return of the flow may name, in `waits_for_questions`, questions its cell waits for. A flow that does not say
     /// so has no such field in its returns.
     #[serde(default)]
@@ -1168,4 +1175,26 @@ impl<'de> Deserialize<'de> for Texts {
         }
         deserializer.deserialize_map(InOrder)
     }
+}
+
+/// What a project keeps this root for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Root {
+    Architect,
+    Batch,
+}
+
+/// Earlier flows and outlines had only the architect's root.
+pub(crate) fn root_role<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Root>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Said {
+        Role(Root),
+        Earlier(bool),
+    }
+    Ok(Option::<Said>::deserialize(d)?.and_then(|said| match said {
+        Said::Role(role) => Some(role),
+        Said::Earlier(root) => root.then_some(Root::Architect),
+    }))
 }

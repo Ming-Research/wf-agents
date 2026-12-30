@@ -192,6 +192,7 @@ export interface WorkSpent {
 }
 
 export interface Merged {
+  reviewed?: number;
   work: number;
   item: number;
   at: number;

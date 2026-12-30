@@ -1780,3 +1780,24 @@ fn a_merge_round_holds_nothing_of_what_the_rounds_of_its_lots_check_share() {
     landed();
     assert!(again.gather.read(|shared| shared.merged.contains(&0)));
 }
+
+#[tokio::test]
+async fn batch_lands_the_extra_mend_once_and_recognizes_it_on_main() {
+    let repo = Repo::new("true");
+    let (list, places, base) = started(&repo, &[(1, "one", "one"), (2, "repair", "repair")]).await;
+    let host = repo.local();
+    let b = branch_of(&places[0], list[0]);
+    let work = local_commit_to_land(&repo, &host, &b, &base).await;
+    let tip = local_commit_to_land(&repo, &host, &branch_of(&places[1], list[1]), &work).await;
+    let Readied::Ready(ready) = host.ready(&b, &work, 0, &mut Stop::never()).await.unwrap() else {
+        panic!("not ready")
+    };
+    assert_eq!(host.land_batch(&[ready], &base, &tip).await.unwrap(), Pushed::Landed);
+    let now = run(&repo.project.repo, &["rev-parse", "main"]);
+    assert_eq!(now, tip);
+    assert_eq!(
+        git::standing_on(&repo.project.repo, &now, &tip, 1).await.unwrap(),
+        git::Standing::Landed
+    );
+    assert_eq!(first_parent(&repo, &tip), work);
+}

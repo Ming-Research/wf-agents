@@ -366,11 +366,11 @@ fn no_place(placing: &Placing) -> String {
         }
         Placing::UnderAndRoot => "an item added under an item (--under) is no root (--root): say only one".to_string(),
         Placing::NotARoot(flow) => format!(
-            "a root is an item on a flow whose items stand at a root (root = true in its flow.toml), and flow {flow} \
+            "a root is an item on a flow whose items stand at a root (root = architect or batch in its flow.toml), and flow {flow} \
              says no such thing: add the item under the item of its own project that waits for it (--under)"
         ),
         Placing::HasRoot { project, root } => format!(
-            "project {project} has its root already, {root}, and a project has one: add the item under {root} or under an \
+            "project {project} has its root already, {root}, for this role. Add ordinary work under the architect or under an \
              item below it (--under), on a flow whose items do not stand at a root"
         ),
     }
@@ -970,7 +970,7 @@ mod tests {
         assert!(both.contains("say only one"), "{both}");
         let works = failed_words(&Failed::NoPlace(Placing::NotARoot("engineer".to_string())));
         assert!(
-            works.contains("root = true") && works.contains("flow engineer says no such thing"),
+            works.contains("root = architect or batch") && works.contains("flow engineer says no such thing"),
             "{works}"
         );
         let has = failed_words(&Failed::NoPlace(Placing::HasRoot {
@@ -979,7 +979,7 @@ mod tests {
         }));
         assert!(
             has.contains("project wf has its root already, #953")
-                && has.contains("under #953")
+                && has.contains("under the architect")
                 && has.contains("--under"),
             "{has}"
         );

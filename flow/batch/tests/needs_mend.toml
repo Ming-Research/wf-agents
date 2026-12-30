@@ -1,0 +1,4 @@
+says = "The latest assembly, check or review needs a mend"
+kind = "latest"
+reads = ["assembled", "whole", "mend_ok"]
+is = "no"

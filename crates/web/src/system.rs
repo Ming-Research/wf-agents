@@ -1050,6 +1050,8 @@ pub struct WorkSpent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Merged {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<u64>,
     pub work: u64,
     pub item: u64,
     pub at: u64,
@@ -1611,6 +1613,7 @@ mod tests {
         let merged = (0..300u64)
             .rev()
             .map(|n| Merged {
+                reviewed: None,
                 work: n,
                 item: n,
                 at: 1_000 * n + 500,

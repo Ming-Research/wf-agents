@@ -1,0 +1,3 @@
+says = "A work waits or a batch is open"
+kind = "any_content"
+reads = ["queue"]

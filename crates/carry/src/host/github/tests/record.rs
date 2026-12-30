@@ -294,3 +294,44 @@ async fn a_passing_tail_to_be_recorded_with_no_manifest_input_fails_the_round_an
     );
     assert!(left.contains("refs/heads/wf-check/"), "the branch stays: {left:?}");
 }
+
+#[tokio::test]
+async fn batch_publication_waits_for_the_landing_and_replay_finds_the_same_record() {
+    let hub = Hub::new().with(publishing);
+    let head = hub.committed().await;
+    let base = hub.main_on_github();
+    let place = hub.place();
+    let b = branch(&place);
+    let entries = [LotEntry::new(&b, head.clone(), head.clone())];
+    let record = std::sync::OnceLock::new();
+    let mut manifest = Manifest::new(&base, &entries).unwrap();
+    manifest.publication = Some(&record);
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", fast::junit_green())),
+    );
+    let verdict = hub
+        .host
+        .judge(
+            &b,
+            manifest,
+            &hub.host.check_settings(),
+            &crate::host::Part::Whole,
+            hub.round(),
+            &Mutex::new(()),
+            &mut Stop::never(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((verdict.failed, verdict.held), (None, None));
+    nothing_recorded(&hub);
+    let payload = record.get().unwrap();
+    assert!(hub.host.publish_batch(&base, payload).await.is_err());
+    for _ in 0..2 {
+        hub.host.publish_batch(&head, payload).await.unwrap();
+    }
+    assert_eq!(hub.github().check_runs_made().len(), 1);
+}

@@ -225,6 +225,7 @@ fn ci() -> flow::agents::Ci {
             work_input: String::new(),
             kind_input: String::new(),
             results: "test-results".to_string(),
+            whole: None,
             first_checks: Vec::new(),
             publish_runs: false,
             ahead: Vec::new(),
@@ -246,6 +247,7 @@ fn merging() -> flow::agents::Merging {
         merge_method: "merge".to_string(),
         delete_branch: true,
         lot_most: 1,
+        batches: false,
     }
 }
 

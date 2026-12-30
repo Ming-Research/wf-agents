@@ -6,7 +6,7 @@
 name = "architect"
 
 # An item of this flow stands at a root of its project's tree: the project's root, under which its deliver items stand.
-root = true
+root = "architect"
 
 # While an item of the project is on hold, the engine tells the architect which, in an entry of what happened, every
 # four hours from the latest policy the work adopted and as it adopts one, so that a hold is looked at again against

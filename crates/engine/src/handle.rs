@@ -565,14 +565,19 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
         }
         event @ (Event::WroteForRound { .. } | Event::AdoptedMain { .. }) => {
-            let (adopted, run, block, content) = match event {
-                Event::WroteForRound { run, block, content } => (None, run, block, content),
+            let (adopted, run, block, content, value) = match event {
+                Event::WroteForRound {
+                    run,
+                    block,
+                    content,
+                    value,
+                } => (None, run, block, content, value),
                 Event::AdoptedMain {
                     run,
                     round,
                     block,
                     content,
-                } => (Some(round), run, block, content),
+                } => (Some(round), run, block, content, None),
                 _ => unreachable!(),
             };
             if !work.records.run_unended(run) {
@@ -598,7 +603,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         by: Outsider::Outside,
                         content,
                         matters: true,
-                        value: None,
+                        value,
                     };
                     take(flow, work, now, wrote, effects)?;
                     (work.records.written.last())

@@ -69,7 +69,8 @@ A work main has kept from merging the flow's number of times, its content done, 
 - rejected: an agent proposed telling engineers ahead which works collide in which file; the owner rejected it, because they change what they must anyway, so only tokens would be spent.
 
 ### decision a-project-checks-and-merges-a-lot-at-a-time
-A project checks and merges up to `lot_most` works, those put first by hand, then those that lead, then by waiting; one held or closed in the queue goes on, one the engine paused gives up.
+A project merges lots of up to `lot_most` until it enables batches and has a batch root, then finishes the current lot and checks up to twelve waiting works at once.
+- replaced: Merging only in lots was on main; the owner changed it, because the wait and repeated merges cost hours, and a mender can repair the works together.
 - rejected: an agent proposed that a work put on hold leave the check and merge queue at once, while one out of the running scope merges; the owner rejected it, because the two rules would differ, and the other works of its lot would be listed and checked again, one more check of 8 to 9 minutes.
 - replaced: One work of a project at a time at the cells that take the turn was on main; the owner changed it, because each check and merge takes 8 to 9 minutes, so a project merged at most about 7 works an hour however many slots ran.
 - rejected: an agent proposed naming the works checked together a train, as GitLab's merge train; the owner rejected it, because a merge train usually means a queue run ahead of time, which was decided against, and it would be taken for one.
@@ -81,12 +82,12 @@ A project checks and merges up to `lot_most` works, those put first by hand, the
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.
 
 ### decision a-message-that-holds-a-merge-stops-the-works-lot-check
-A new message holding a work's merge stops its lot's check, and the others are checked anew; once the check has its verdict, an agent's message waits for it to end and the owner's does not.
+A message that holds a merge stops the lot check or recalls the work from its batch until reservation, when the engine must settle the push first.
 - replaced: An agent's message waiting for the work's check to end, the work staying in its lot, was on main; the architect changed it for the owner, because the lot's other works waited for a check that could no longer merge it.
 - rejected: an agent proposed the owner's words waiting for a judged check round to end; the architect rejected it for the owner, because the owner usually wants the work under way to turn at once, and the records show no merge held by it.
 
 ### decision a-work-put-first-by-hand-leads-the-next-lot
-The owner or the overseer may put an item's work first in the queue by command: the next lot lists it first, ahead of a work that leads, and a lot being checked goes on.
+Works put first by hand lead the next lot or batch, followed in a batch by project order and in a lot by those that lead and then by waiting time.
 - rejected: an agent proposed that the work put first be checked alone, as a work merging first then was; the architect rejected it for the owner, because the other waiting works would then wait one whole check more.
 
 ### decision whose-turn-it-is-is-read-once
@@ -100,11 +101,11 @@ The driver writes each lot work the list as the datum `lot`; a new list stops th
 - rejected: an agent proposed keeping the lot in a table of the engine's own, a rule of the engine running the check again when its list changes; the owner rejected it, because the rule would be found only by reading the code, a replay would need the table, and the page a path of its own.
 
 ### decision a-failed-lot-lands-the-works-before-its-first-failing-one
-The works before a lot's first red one land if the check passes their last commit; on GitHub it runs only what the search did not, never again for test time, and only where that is shorter.
+A red lot lands the prefix whose last commit passed, while a red batch lands nothing until mended or checked again without the works left out.
 - replaced: Checking every other work of a failed lot again was on main; the architect changed it for the owner, because works already passing the slowest part waited for another whole check (data: `research/lot-prefix-landing.md`).
 - replaced: Checking the works before again wherever another full workflow was cancelled with no result was on main; the architect changed it for the owner, because a check likely shorter was then never run.
 
 ### decision a-work-that-does-not-merge-onto-its-lot-waits-for-a-list-of-its-own
-A work whose branch merges into main but not onto the works before it in its lot leaves the lot and waits for a new list, given once no work of the list it left holds the turn.
+A conflict with earlier works takes a work out of a lot but stays for the batch mender, and a conflict with main goes back to its engineer once in batch mode.
 - rejected: an agent proposed keeping it in its lot, its check's round open doing nothing until the list changes or the lot lands; the owner rejected it, because the lot would check one work fewer, a restart would have to read from git whether the lot landed, and the page would show it checking.
 - rejected: an agent proposed sending it back to its agent, as a conflict with main is; the owner rejected it, because the agent cannot mend a conflict with changes not yet on main, would most likely spend a round for nothing, and would be sent back again once they land.

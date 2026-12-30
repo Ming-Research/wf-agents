@@ -1490,6 +1490,7 @@ pub(crate) async fn on_branch(place: &Place) -> Result<Option<OffBranch>, String
 /// A conflict between a commit and main's head.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Conflict {
+    pub(crate) tree: String,
     /// The files in conflict, one on each line.
     pub(crate) files: String,
     /// What git says of each conflict's kind, a line each.
@@ -1535,10 +1536,12 @@ async fn merge_tree(
         },
         // The tree it wrote, the files in conflict, then a blank line before what it says of each.
         Some(1) => {
-            let mut lines = merged.out.lines().skip(1);
+            let mut lines = merged.out.lines();
+            let tree = lines.next().ok_or("No conflict tree")?.to_owned();
             let files: Vec<&str> = lines.by_ref().take_while(|line| !line.is_empty()).collect();
             let kinds: Vec<&str> = lines.filter(|line| line.starts_with("CONFLICT")).collect();
             Ok(Merged::Conflict(Conflict {
+                tree,
                 files: files.join("\n"),
                 kinds: kinds.join("\n"),
             }))
@@ -1607,11 +1610,16 @@ pub(crate) async fn standing_on(repo: &Path, now: &str, checked: &str, beneath: 
         return Ok(Standing::Next);
     }
     let parent = git(Git::Read, repo, &["rev-parse", "--verify", &format!("{checked}^1")]).await?;
-    if !said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, now])
-        .await?
-        .ok
-    {
-        return Ok(Standing::Apart);
+    let ancestry = said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, now]).await?;
+    match ancestry.code {
+        Some(0) => {}
+        Some(1) => return Ok(Standing::Apart),
+        code => {
+            return Err(format!(
+                "Cannot read ancestry of {checked} and {now} ({code:?}): {}",
+                ancestry.err
+            ));
+        }
     }
     // The line of first parents from main's head down to the commit's own first parent, which main's history holds.
     let range = format!("{parent}..{now}");

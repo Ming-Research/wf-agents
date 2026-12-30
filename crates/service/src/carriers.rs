@@ -2236,6 +2236,19 @@ impl Saying {
 }
 
 impl Teller {
+    pub async fn batch_landing(&self, tip: &str, action: driver::mq::Landing) -> bool {
+        let (kept, reply) = oneshot::channel();
+        let message = Message::BatchLanding {
+            work: self.work,
+            run: self.run,
+            tip: tip.to_owned(),
+            action,
+            kept,
+        };
+        // default: no acknowledgment means no permission to push.
+        self.to.send(message).is_ok() && reply.await.unwrap_or(false)
+    }
+
     /// What the calls to the model of the round of this number, the first being one, have come to so far, against the
     /// lines of their history: no record holds it, and the engine keeps the latest while the round is under way. Said
     /// again for each call of the round.
@@ -2385,12 +2398,17 @@ impl Teller {
     /// leaves, as the design tree on the work's branch after a round that committed to it. It is written as a new
     /// version of the block, while the round is under way.
     pub fn outside_wrote(&self, block: BlockId, content: String) {
+        self.outside_choice(block, content, None);
+    }
+
+    /// Report the state of a check that could not finish, before the round waits for a retry.
+    pub fn outside_choice(&self, block: BlockId, content: String, value: Option<String>) {
         self.tell(Event::Wrote {
             block,
             by: Outsider::Outside,
             content,
             matters: true,
-            value: None,
+            value,
         });
     }
 
@@ -2398,7 +2416,13 @@ impl Teller {
     /// run consumes it; where the block says it already, the version that says it is put in, and none is written. The
     /// carrier does it for what it did or read itself for the round, as taking main in.
     pub fn outside_wrote_for_round(&self, block: BlockId, content: String) {
+        self.choice_for_round(block, content, None);
+    }
+
+    /// A retry may replace the verdict that its own round recorded.
+    pub fn choice_for_round(&self, block: BlockId, content: String, value: Option<String>) {
         self.tell(Event::WroteForRound {
+            value,
             run: self.run,
             block,
             content,

@@ -13,6 +13,8 @@ use crate::host::Asking;
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Record {
     calls: BTreeMap<String, Call>,
+    #[serde(default)]
+    pub whole: Option<super::whole::Saved>,
     pub targets: BTreeMap<String, Target>,
 }
 
@@ -60,6 +62,7 @@ impl Record {
 
     pub fn ending(&mut self, dir: &Path) -> Result<(), String> {
         self.calls.clear();
+        self.whole = None;
         if !self.targets.is_empty() {
             return self.save(dir);
         }

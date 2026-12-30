@@ -34,7 +34,7 @@ export interface Line {
 /// `noneStanding`, when none has it as written by a person, the outside or a cell that is not skipped now; or,
 /// `anyContent`, when at least one holds anything; or `allContent`, when every one does; or `answered`, when the owner
 /// answered the question it names, asked about the latest version of each, with the option it names.
-export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent' | 'answered';
+export type TestKind = 'latest' | 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent' | 'answered';
 
 /// The question a test of an answer reads, as its file writes it: its name, the cell in whose questions it is asked,
 /// the option the owner's answer takes, counted from one, and the words the engine asks it in: what it asks, and its

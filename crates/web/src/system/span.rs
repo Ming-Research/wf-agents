@@ -314,12 +314,18 @@ impl System {
                 *project = project.with(of_work);
             }
             match &part.ending {
-                Some(Ended::Merged { at, from, spent }) if within(*at) => {
+                Some(Ended::Merged {
+                    at,
+                    from,
+                    reviewed,
+                    spent,
+                }) if within(*at) => {
                     system.merged.push(Merged {
                         work,
                         item,
                         at: *at,
                         from: *from,
+                        reviewed: *reviewed,
                         spent: *spent,
                     });
                     if let Some(week) = week_of(&mut counted, *at) {

@@ -319,6 +319,7 @@ fn only_a_check_that_adopted_old_main_is_stopped() {
     h.on(
         a,
         Event::WroteForRound {
+            value: None,
             run,
             block: "main".into(),
             content: "Main is at 2.".to_string(),
@@ -1962,4 +1963,42 @@ fn the_owners_message_to_the_failing_work_stops_its_judged_check() {
     let then = stopped(&h.stops(b));
     assert!(then.contains(&a), "{then:?}");
     assert_eq!(lists(&h, a).last(), Some(&listed(&[a, c])));
+}
+
+#[test]
+fn turnover_during_a_pause_drains_the_unanswered_push() {
+    let mut h = H::with_slots(vec![lots_flow(), super::mq::batches()], 8);
+    declare(&mut h, 1);
+    let (_, w) = h.add_let_on(new_item("change", &[], "lots"));
+    h.outside("main", "Main is at 1.");
+    checked(&mut h, w, "yes", None);
+    h.on(w, sent());
+    let wait = fails(&mut h, w);
+    pauses(&mut h, w);
+    let root = super::mq::add_root(&mut h, "batch");
+    super::mq::enable(&mut h);
+    h.outside("main", "Main is at 2.");
+    assert!(!driver::mq::batches(
+        h.d().work(root).unwrap().flow,
+        h.d().work(root).unwrap().work
+    ));
+    h.let_on(w);
+    checked(&mut h, w, "yes", None);
+    assert_eq!(begun(&h.answer(w, wait)), [(w, "land")]);
+    h.on(
+        w,
+        Event::MergeSettled {
+            pull: 7,
+            checked: "c0ffee".into(),
+            landed: true,
+        },
+    );
+    if h.decision(w) != Decision::Ended(End::Merged) {
+        h.hands_in(w, &[("merged", None)]);
+    }
+    assert_eq!(h.decision(w), Decision::Ended(End::Merged));
+    assert!(driver::mq::batches(
+        h.d().work(root).unwrap().flow,
+        h.d().work(root).unwrap().work
+    ));
 }

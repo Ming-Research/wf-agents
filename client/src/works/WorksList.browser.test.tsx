@@ -208,3 +208,20 @@ describe("a work's state line in a narrow column", () => {
     }
   });
 });
+
+it('shows the queue position and then the open batch on the same work', () => {
+  const { work } = fixtureItems().items.find((item) => item.work.number === 46)!;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    flushSync(() => root.render(<NowLine work={{ ...work, mq: { kind: 'queue', before: 5 } }} />));
+    expect(host.querySelector('.now-words')?.textContent).toBe('waits in mq, 5 before it');
+    const mq = { kind: 'batch', phase: 'mending', number: 12 } as const;
+    flushSync(() => root.render(<NowLine work={{ ...work, root: false, mq: { ...mq, works: [46] } }} />));
+    expect(host.querySelector('.now-words')?.textContent).toBe('in batch 12, being mended');
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+});

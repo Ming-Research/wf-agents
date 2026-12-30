@@ -49,6 +49,7 @@ mod ahead;
 #[path = "acts/tests/ahead.rs"]
 mod ahead_tests;
 pub(crate) mod answering;
+mod batches;
 mod completion;
 #[cfg(test)]
 #[path = "acts/tests/ends.rs"]
@@ -546,7 +547,10 @@ fn limit_of(line_ms: f64, before: u32) -> Duration {
 /// which wait for the project's CI: the tests of a run have a line of their own, and stopping the check would have the
 /// run dispatched again.
 fn act_limit(round: &Round) -> Option<(Duration, u32)> {
-    if matches!(round.cell.act.as_deref(), Some("check" | "precheck" | "reach")) {
+    if matches!(
+        round.cell.act.as_deref(),
+        Some("check" | "precheck" | "whole" | "reach")
+    ) {
         return None;
     }
     let line = round.lines.act_time.filter(|ms| ms.is_finite() && *ms > 0.0)?;
@@ -719,7 +723,7 @@ impl<H: Host> Rounds for Acts<H> {
         if round.cell.act.as_deref() == Some("reach") {
             stop = stop.reach(Asking::Round(round.run, round.number), round.kept.clone());
         }
-        if round.cell.act.as_deref() == Some("check") {
+        if matches!(round.cell.act.as_deref(), Some("check" | "whole")) {
             stop = if self.inner.host.recovers_check_dispatches() {
                 stop.indexed_check_ci(round.run, round.number, round.cell.id.clone(), round.kept.clone())
             } else {
@@ -738,9 +742,12 @@ impl<H: Host> Rounds for Acts<H> {
         let limit = act_limit(&round).zip(round.cell.act.clone());
         let clock = stop.clock();
         tokio::spawn(async move {
+            // The host's checks can hold many requests. Keep their future off the
+            // worker stack, including while setting up a time limit.
+            let task = Box::pin(inner.act(&round, &teller, &mut stop));
             let done = match limit {
-                Some((limit, act)) => within(inner.act(&round, &teller, &mut stop), &clock, limit, &act).await,
-                None => inner.act(&round, &teller, &mut stop).await,
+                Some((limit, act)) => within(task, &clock, limit, &act).await,
+                None => task.await,
             };
             match done {
                 Ok(Done::HandsIn(mut came)) => {
@@ -1065,6 +1072,22 @@ impl<H: Host> Inner<H> {
         }
         // The round is told once the host has answered a request of the act.
         let host = Answering::new(self.host.clone(), teller.clone());
+        if matches!(act, "whole" | "check" | "enter") {
+            let unavailable =
+                restore_dispatch_limits(&self.data, round.item.project.as_deref(), round.run, &round.kept, stop)
+                    .await?;
+            if unavailable > 0 {
+                teller.work_observation(
+                        format!("Original merge dispatch settings unavailable for {}", round.work),
+                        format!(
+                            "Merge check run {}, round {} could not recover the original settings of {unavailable} \
+                             unresolved dispatches. If the regular listing misses one, the current limit gives the deadline \
+                             for its dated lookup.",
+                            round.run.0, round.number,
+                        ),
+                    );
+            }
+        }
         match act {
             "prepare_completion" | "check_completion" | "complete_unchanged" => {
                 let words = words.completion.as_ref().ok_or("the completion words are missing")?;
@@ -1080,6 +1103,9 @@ impl<H: Host> Inner<H> {
                     }
                 }
             }
+            "land" => Box::pin(self.land(round, &branch, teller, stop)).await,
+            "gather" => Box::pin(self.gather(round, &host, &branch, stop)).await,
+            "whole" => Box::pin(self.whole(round, &host, &branch, teller, stop)).await,
             "ahead" => self.run_ahead(round, &host, &branch, &outputs, stop).await,
             "precheck" => self.run_precheck(round, &host, &branch, &outputs, stop).await,
             "start" => {
@@ -1110,21 +1136,7 @@ impl<H: Host> Inner<H> {
                 let content = placed_in(&placed, &project.main, &words.place);
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
-            "check" => {
-                let unavailable =
-                    restore_dispatch_limits(&self.data, round.item.project.as_deref(), round.run, &round.kept, stop)
-                        .await?;
-                if unavailable > 0 {
-                    teller.work_observation(
-                        format!("Original merge dispatch settings unavailable for {}", round.work),
-                        format!(
-                            "Merge check run {}, round {} could not recover the original settings of {unavailable} \
-                             unresolved dispatches. If the regular listing misses one, the current limit gives the deadline \
-                             for its dated lookup.",
-                            round.run.0, round.number,
-                        ),
-                    );
-                }
+            "check" | "enter" => {
                 // The check reads the branch for its round, and holds the work's head to what the judges that take it
                 // dealt with, as the flow's graph finds them.
                 let mut looking = looking();
@@ -1172,34 +1184,59 @@ impl<H: Host> Inner<H> {
                 };
                 stop.set_early(ahead::kept(round, words.ahead.as_ref())?);
                 // A work listed in a lot of more than one takes its step in it; one alone is checked by itself.
-                let listed = lot::list_of(&round.flow, &round.kept)?;
+                let listed = if act == "enter" {
+                    None
+                } else {
+                    lot::list_of(&round.flow, &round.kept)?
+                };
                 let list = listed.as_ref().map(|(_, list)| list.as_slice());
                 let in_lot = self.lots.place(lot::Act::Check, list, round.work);
                 let failed_whole = lot::failed_whole(in_lot.as_ref(), stop);
-                let checked = match precheck::followed(round)? {
-                    None => {
-                        check(
-                            project,
-                            &host,
-                            &branch,
-                            &self.repository,
-                            (asking, at, stop, &reads),
-                            &words.check,
-                            &mut gate,
-                            in_lot.as_ref(),
-                        )
-                        .await
-                    }
-                    Some(followed) => {
-                        self.check_following(
-                            (round, &followed, &failed_whole),
-                            &host,
-                            &branch,
-                            (asking, at, stop, &reads),
-                            &mut gate,
-                            in_lot.as_ref(),
-                        )
-                        .await
+                let mut entry = Entry::default();
+                let checked = if act == "enter" {
+                    entry.returned = driver::mq::output(&round.flow, act).is_some_and(|b| {
+                        decide::versions_of_blocks(&round.kept.records, std::slice::from_ref(&b))
+                            .get(&b)
+                            .is_some_and(|vs| vs.iter().any(|v| v.value.as_deref() == Some("conflict")))
+                    });
+                    Box::pin(check_lot(
+                        project,
+                        &host,
+                        &branch,
+                        &self.repository,
+                        (asking, at, stop, &reads),
+                        &words.check,
+                        &mut gate,
+                        None,
+                        Some(&mut entry),
+                    ))
+                    .await
+                } else {
+                    match precheck::followed(round)? {
+                        None => {
+                            check(
+                                project,
+                                &host,
+                                &branch,
+                                &self.repository,
+                                (asking, at, stop, &reads),
+                                &words.check,
+                                &mut gate,
+                                in_lot.as_ref(),
+                            )
+                            .await
+                        }
+                        Some(followed) => {
+                            self.check_following(
+                                (round, &followed, &failed_whole),
+                                &host,
+                                &branch,
+                                (asking, at, stop, &reads),
+                                &mut gate,
+                                in_lot.as_ref(),
+                            )
+                            .await
+                        }
                     }
                 };
                 match checked {
@@ -1216,7 +1253,30 @@ impl<H: Host> Inner<H> {
                                 ..Came::hands_in(Vec::new())
                             })));
                         }
-                        let handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
+                        let mut handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
+                        if act == "enter" {
+                            if entry.conflict {
+                                handed[0].value = Some("conflict".into());
+                            } else if checked.failed.is_none() {
+                                let landing = entry
+                                    .landing
+                                    .ok_or_else(|| Failed::refused("The entry has no landing"))?;
+                                handed[0].content = driver::mq::encode(&driver::mq::Admission {
+                                    member: driver::mq::Member {
+                                        work: round.work.0,
+                                        item: branch.item.0,
+                                        head: checked.commit.clone(),
+                                        entry: handed[0].block.to_string(),
+                                    },
+                                    title: branch.title.into(),
+                                    item_title: round.item.title.clone(),
+                                    dependencies: round.item.depends_on.iter().map(|i| i.0).collect(),
+                                    about: branch.about.into(),
+                                    message: landing.message,
+                                    merges: landing.merges,
+                                });
+                            }
+                        }
                         // A check that holds the work waits for main to move: the work waits for main, not the owner. One
                         // that left its lot waits for a list of its own.
                         let left = (checked.lot.as_ref()).is_some_and(|lot| lot.left.is_some());
@@ -1914,6 +1974,7 @@ pub(crate) async fn check(
             words,
             gate,
             lot,
+            None,
         ))
         .await;
     };
@@ -1931,6 +1992,7 @@ pub(crate) async fn check(
             words,
             gate,
             lot,
+            None,
         ))
         .await;
     }
@@ -1948,6 +2010,7 @@ pub(crate) async fn check(
                 words,
                 gate,
                 lot,
+                None,
             ))
             .await;
             finished.send_replace(true);
@@ -2016,6 +2079,13 @@ async fn start_prefix_completion(
     }
 }
 
+#[derive(Default)]
+struct Entry {
+    returned: bool,
+    conflict: bool,
+    landing: Option<crate::host::Landing>,
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn check_lot(
     project: &Project,
@@ -2026,11 +2096,12 @@ async fn check_lot(
     words: &CheckWords,
     gate: &mut Gate<'_>,
     lot: Option<&lot::InLot>,
+    mut entry: Option<&mut Entry>,
 ) -> Result<Option<Checked>, Failed> {
     let place = branch.place;
     // The branch is read in the worktree, where the reads of the design tree and of the protected paths run too.
     git::worktree(place)?;
-    let (head, main, tree) = {
+    let (head, main, tree, base) = {
         let _held = repository.lock().await;
         git::configuration(project, place).await?;
         // A work of a lot is checked against the head of main its lot's rounds share, which the first of them to come
@@ -2087,11 +2158,20 @@ async fn check_lot(
             hold: None,
             landed: false,
         };
-        let tree = match merged_tree(project, &main, &head, words).await? {
-            Ok(tree) => tree,
+        let (tree, base) = match merged_tree(project, &main, &head, words).await? {
+            Ok(tree) => (tree, main.clone()),
+            // default: on a second conflict the batch mender will resolve the two sides.
+            Err(_) if entry.as_ref().is_some_and(|e| e.returned) => {
+                // No merged tree exists. Compare only the work's own files with its fork point.
+                let base = git::git(Git::Read, &project.repo, &["merge-base", &main, &head]).await?;
+                (head.clone(), base)
+            }
             Err(conflict) => {
+                if let Some(entry) = entry.as_mut() {
+                    entry.conflict = true;
+                }
                 let new = tell_branch(gate, place).await?;
-                if main_new || gate.branch.head_in(&new).is_some() {
+                if (entry.is_none() && main_new) || gate.branch.head_in(&new).is_some() {
                     return Err(Failed::passing(conflict));
                 }
                 return Ok(Some(found(conflict)));
@@ -2114,7 +2194,7 @@ async fn check_lot(
         if let Some(faults) = tree_faults(project, place, (&main, &head, &tree), design, words).await? {
             return Ok(Some(found(faults)));
         }
-        (head, main, tree)
+        (head, main, tree, base)
     };
     let mut checked = Checked {
         commit: head.clone(),
@@ -2143,7 +2223,7 @@ async fn check_lot(
         let paths = &gate.protecting.paths;
         let change = {
             let _held = repository.lock().await;
-            match file_changes::change(place, &checked.main, &tree, paths).await {
+            match file_changes::change(place, &base, &tree, paths).await {
                 Ok(mut change) => protected::carry(place, gate.work, ask, &mut change)
                     .await
                     .map(|()| change),
@@ -2199,6 +2279,10 @@ async fn check_lot(
         }
     }
     let landing = host.landing(branch, &checked.main, &head, stop).await?;
+    if let Some(entry) = entry {
+        entry.landing = Some(landing);
+        return Ok(Some(checked));
+    }
     let (main, live_head, live_tree, landing_inputs) = (checked.main.as_str(), head.as_str(), &tree, &landing);
     let design = (gate.tree, gate.protecting.tree.as_str());
     let rebuilt = recovery::rebuild(lot, stop, branch.work, main, live_head, |before, date| async move {
@@ -2743,7 +2827,7 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
             .collect();
         let at = format!("the flow {}, cell {} (act {act})", flow.name, cell.id);
         match act {
-            "check" | "check_completion" => match choices.as_slice() {
+            "check" | "enter" | "check_completion" => match choices.as_slice() {
                 [(block, values)] if !(values.iter().any(|v| v == passed) && values.iter().any(|v| v == failed)) => {
                     faults.push(format!("{at}: its choice {block} must offer {passed} and {failed}"));
                 }
@@ -2760,6 +2844,7 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
                     precheck::VALUES.join(", ")
                 )),
             },
+            "gather" | "whole" | "land" => {}
             _ if !choices.is_empty() => {
                 let names: Vec<String> = choices.iter().map(|(b, _)| b.to_string()).collect();
                 faults.push(format!(
@@ -3491,6 +3576,54 @@ pub(crate) mod tests {
             None,
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn queue_entry_returns_a_main_conflict_once_and_runs_no_whole_check() {
+        let repo = Repo::new("false");
+        let host = repo.local();
+        let started = start_with(&repo, &host).await.unwrap();
+        let place = &started.place;
+        let head = commit(&place.dir, "shared", "ours");
+        commit(&repo.project.repo, "shared", "theirs");
+        let protecting = unprotected();
+        let work = Work::default();
+        let tree = words().tree;
+        let mut looking = Looking::nothing();
+        let mut gate = Gate {
+            branch: &mut looking,
+            wrote: &|_, _| {},
+            reviewed: None,
+            judged: None,
+            protecting: &protecting,
+            work: &work,
+            holds: false,
+            tree: &tree,
+        };
+        for returned in [false, true] {
+            let mut entry = Entry {
+                returned,
+                ..Default::default()
+            };
+            let result = check_lot(
+                &repo.project,
+                &host,
+                &branch(place),
+                &Mutex::new(()),
+                (ROUND, AT, &mut Stop::never(), &|_, _| false),
+                &words().check,
+                &mut gate,
+                None,
+                Some(&mut entry),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(result.commit, head);
+            assert_eq!(entry.conflict, !returned);
+            assert_eq!(result.failed.is_some(), !returned);
+            assert_eq!(entry.landing.is_some(), returned);
+        }
     }
 
     /// Checks the work in the repository with the host, holding its head, whose latest version says `last`, to what the
@@ -4638,7 +4771,7 @@ pub(crate) mod tests {
     }
 
     /// A file of the design tree of one decision, in the forms of the tree's rules, named `name`.
-    fn formed(title: &str, name: &str) -> String {
+    pub(super) fn formed(title: &str, name: &str) -> String {
         format!(
             "# {title}\n\nCovers {title}.\n\n### decision {name}\nIt holds.\n- rejected: an agent proposed dropping it; \
              the owner rejected it, because it is needed.\n"

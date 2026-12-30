@@ -2023,8 +2023,23 @@ impl Inner {
         };
         // A run entered for the results of calls takes nothing in, but it goes on from an earlier run of its cell.
         let earlier = |s: &decide::Started| s.cell == round.cell.id && s.run.0 < round.run.0;
-        let first = !round.kept.records.started.iter().any(earlier);
-        let caught = catch_up::take_in(&of.project(), place, &of.main(), (round.run, first), whose).await;
+        let last = round.kept.records.started.iter().rev().find(|s| earlier(s));
+        let first = last.is_none();
+        let batches = driver::mq::batches(&round.flow, &round.kept);
+        if batches {
+            if round.flow.engine_asks_in.as_ref() != Some(&round.cell.id) {
+                return Ok(None);
+            }
+            let back =
+                driver::mq::source(&round.flow, "batch_return").and_then(|b| driver::mq::latest(&round.kept, &b));
+            let conflict = driver::mq::output(&round.flow, "enter")
+                .filter(|b| driver::mq::value(&round.kept, b).as_deref() == Some("conflict"))
+                .and_then(|b| driver::mq::latest(&round.kept, &b));
+            if !first && back.max(conflict) <= last.map(|s| s.at) {
+                return Ok(None);
+            }
+        }
+        let caught = catch_up::take_in(&of.project(), place, &of.main(), (round.run, first || batches), whose).await;
         // The round is told only that main was not taken in; why is for whoever runs the engine.
         let refused_now = match &caught.outcome {
             catch_up::Outcome::Failed { why } => {
@@ -4028,6 +4043,27 @@ async fn kept_start(
     Ok(on)
 }
 
+/// Check only what the mender added, including a resolution relative to its
+/// marker tree. Temporary paths are among the paths the project protects.
+pub(crate) async fn forbidden_repair(
+    place: &git::Place,
+    before: &str,
+    after: &str,
+    protected: &[String],
+    expected: &[String],
+) -> Result<Option<String>, String> {
+    let mut paths = protected.to_vec();
+    paths.extend_from_slice(expected);
+    let files = crate::file_changes::raw(place, before, after, &paths).await?;
+    let names = files.into_iter().map(|(_, path)| path).collect::<Vec<_>>();
+    Ok((!names.is_empty()).then(|| {
+        format!(
+            "The mend changed protected, temporary or expected files. Restore them or leave the work out.\n{}",
+            names.join("\n")
+        )
+    }))
+}
+
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
 /// the work changes each file (`given`); the names of the design tree's entries the
@@ -4050,10 +4086,43 @@ pub(crate) async fn looks_at_the_end(
     // branch left main, read once for all.
     let declared = of.declared();
     let paths = &declared.declaration.protected.paths;
-    let protecting = !cell.reads_only && !paths.is_empty();
     let expected_paths = declared.declaration.expected();
-    let expecting = !cell.reads_only && !expected_paths.is_empty();
-    let forming = !cell.reads_only && !cell.tests_only;
+    let batch = flow.root == Some(flow::Root::Batch);
+    if let Some(roles) = &flow.batch
+        && came.asks.is_empty()
+        && !came.stopped
+        && !cell.reads_only
+    {
+        // Dialogue is a judgment of the checked assembly. Only Git knows whether
+        // the mender committed something while answering the point.
+        let tip = crate::head::tip(place).await?;
+        let parts = driver::mq::parts(flow, kept)?.ok_or("Missing batch assembly")?;
+        if let Some(write) = came.writes.iter_mut().find(|w| w.block == roles.action)
+            && write
+                .content
+                .lines()
+                .next()
+                .is_some_and(|s| s.split_whitespace().next() == Some("fixed"))
+        {
+            if parts.tip == tip {
+                came.found.push(Unmet::Unreadable {
+                    why: "Commit the mend first.".into(),
+                });
+            } else if let Some(why) = forbidden_repair(place, parts.repair_base(), &tip, paths, expected_paths).await? {
+                came.found.push(Unmet::Unreadable { why });
+            }
+            // default: an empty reason is returned to the agent by the driver.
+            let why = write.content.split_once('\n').map_or("", |(_, why)| why);
+            write.content = format!("fixed {tip}\n{why}");
+        } else if parts.tip != tip {
+            came.found.push(Unmet::Unreadable {
+                why: format!("The branch changed. Hand in a fixed mend or restore {}.", parts.tip),
+            });
+        }
+    }
+    let protecting = !batch && !cell.reads_only && !paths.is_empty();
+    let expecting = !batch && !cell.reads_only && !expected_paths.is_empty();
+    let forming = !batch && !cell.reads_only && !cell.tests_only;
     let unreadable = |why: String| format!("the change under the protected paths could not be looked at: {why}");
     // What the worktree holds uncommitted is read once; a reason is for the content it was given with, committed or not.
     let left = match cell.reads_only {
@@ -4079,7 +4148,7 @@ pub(crate) async fn looks_at_the_end(
         }
         false => None,
     };
-    if !cell.reads_only {
+    if !batch && !cell.reads_only {
         let words = &of.beside.asks.protected;
         let judging = declared.judging.clone();
         // The cell the answer to the question runs is the one the flow names for it, else the round's own. A return
@@ -5285,6 +5354,8 @@ mod tests {
                 "ahead",
                 "precheck",
                 "lot",
+                "merge_mode",
+                "batch_return",
                 "merge_first",
                 "fork_runs",
                 "test_runs",
@@ -5296,6 +5367,7 @@ mod tests {
                 "start",
                 "check",
                 "mergeable",
+                "enter",
                 "reach",
                 "ahead",
                 "precheck",
@@ -5997,6 +6069,76 @@ mod tests {
         ended.unwrap();
         crate::git::tests::starts::made(&starts, &[("git read", 3)]);
         assert!(came.read.is_empty(), "the list says what it said");
+    }
+
+    async fn batch_answer(repo: &crate::git::tests::Repo, round: &service::Round, block: &str, content: &str) -> Came {
+        let (of, _) = of_repo(repo);
+        let cell = round
+            .flow
+            .cells
+            .iter()
+            .find(|c| c.line.as_deref() == Some("mender"))
+            .unwrap();
+        let mut came = Came::hands_in(vec![work::Handed {
+            block: block.into(),
+            content: content.into(),
+            matters: true,
+            value: None,
+        }]);
+        looks_at_the_end(
+            &of.frozen(),
+            &repo.place(WorkNumber(1)),
+            (&round.flow, cell, &round.kept),
+            &mut came,
+            (&BTreeMap::new(), &BTreeMap::new()),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        came
+    }
+
+    #[tokio::test]
+    async fn batch_dialogue_alone_must_leave_the_checked_tip_unchanged() {
+        let (repo, round, _) = crate::acts::ends::three_works().await;
+        let answer = batch_answer(&repo, &round, "mend_talk", "It holds.").await;
+        assert!(answer.found.is_empty(), "{answer:?}");
+        let tip = crate::git::tests::commit(&repo.place(WorkNumber(1)).dir, "more", "fix");
+        let changed = batch_answer(&repo, &round, "mend_talk", "Fixed.").await;
+        assert!(
+            changed
+                .found
+                .iter()
+                .any(|f| matches!(f,Unmet::Unreadable{why} if why.contains("branch changed")))
+        );
+        let fixed = batch_answer(&repo, &round, "mend", "fixed\nFixed.").await;
+        assert!(fixed.found.is_empty(), "{fixed:?}");
+        assert_eq!(fixed.writes[0].content, format!("fixed {tip}\nFixed."));
+    }
+
+    #[tokio::test]
+    async fn batch_mender_answers_only_for_changes_since_assembly() {
+        use crate::git::tests::commit;
+        use driver::mq;
+        let (repo, mut round, _) = crate::acts::ends::three_works().await;
+        let dir = repo.place(WorkNumber(1)).dir;
+        let mut parts = mq::parts(&round.flow, &round.kept).unwrap().unwrap();
+        parts.tip = commit(&dir, "AGENTS.md", "Approved on a member.");
+        parts.steps.last_mut().unwrap().commit = parts.tip.clone();
+        crate::acts::ends::write_outside(Arc::make_mut(&mut round.kept), "parts", &mq::encode(&parts));
+        let leave = batch_answer(&repo, &round, "mend", "leave W11\nDifferent item.").await;
+        assert!(leave.engine.is_empty() && leave.found.is_empty(), "{leave:?}");
+        commit(&dir, "other", "Fix.");
+        let fixed = batch_answer(&repo, &round, "mend", "fixed\nFixed.").await;
+        assert!(fixed.engine.is_empty() && fixed.found.is_empty(), "{fixed:?}");
+        commit(&dir, "AGENTS.md", "Changed by the mender.");
+        let refused = batch_answer(&repo, &round, "mend", "fixed\nFixed.").await;
+        assert!(
+            refused
+                .found
+                .iter()
+                .any(|f| matches!(f,Unmet::Unreadable{why} if why.contains("AGENTS.md")))
+        );
     }
 
     // How often a writing round's end starts git, in the order it asks: the configuration, then the branch read for the

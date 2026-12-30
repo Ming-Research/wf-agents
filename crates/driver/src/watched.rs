@@ -810,7 +810,7 @@ impl Driver {
     /// cannot be read, by block and place, which may each be one of them.
     fn messages_of_run(&self, work: WorkNumber, run: RunId) -> (Vec<OwnerMessage>, Vec<(BlockId, Seq)>) {
         let none = || (Vec::new(), Vec::new());
-        let Some(held) = self.whole(work).filter(|held| held.on.stands_at_root()) else {
+        let Some(held) = self.whole(work).filter(|held| held.on.architect()) else {
             return none();
         };
         let records = &held.work.records;
@@ -871,7 +871,7 @@ impl Driver {
         names: &[BlockId],
         asks: bool,
     ) -> Option<Vec<Unmet>> {
-        let held = self.whole(work).filter(|held| !held.on.stands_at_root())?;
+        let held = self.whole(work).filter(|held| !held.on.architect())?;
         let records = &held.work.records;
         let started = records.started_of(run)?;
         let block = held.flow.flow.line_input(&started.cell, true)?;
@@ -965,7 +965,7 @@ impl Driver {
             return Err(fault.clone());
         }
         self.acting = by.cloned();
-        if self.watched.is_empty() {
+        if self.watched.is_empty() && self.batches_declared.is_empty() && self.batches_started.is_empty() {
             return Ok(false);
         }
         match self.store.open_scope() {
@@ -1198,7 +1198,7 @@ impl Driver {
     }
 
     fn wait_slice(&self, work: WorkNumber, run: RunId) -> Option<(&Held, BlockId, Seq, Seq)> {
-        let held = self.whole(work).filter(|held| held.on.stands_at_root())?;
+        let held = self.whole(work).filter(|held| held.on.architect())?;
         let records = &held.work.records;
         let decide::records::CallEvidence::Track {
             block, from, through, ..

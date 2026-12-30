@@ -11,17 +11,18 @@ An item's flow defines its kind, and the single cell of `deliver` waits until al
 - rejected: an agent proposed keeping the engine without kinds and telling a deliverable item apart on the page alone, by a rule that guesses it from the open items under it; the owner rejected it, because each kind of item has its own flow, with its state like any other item's.
 
 ### decision an-item-needs-a-parent
-An act that newly leaves an item with no parent of its own project, or an unended one with none unended, is refused unless the item's flow says `root = true`; only such an item is added with `--root`.
+An act that newly leaves an item with no parent of its own project, or an unended one with none unended, is refused unless its flow names a root role, as `--root` requires.
 - replaced: Adding a new root with `--root` on any flow with no agent's cell, as `deliver`, was on main; the owner changed it, because each project's architect is the work of the project's root item, and the deliver items that were its roots stand under that root.
 - rejected: the owner proposed leaving the items on the flow that only delivers out of the check of a change; the owner rejected it, because a new root is named only with the owner, and a nested deliver item left at a root by a change would be one no one named.
 - replaced: An item of any project counted as a parent, in the line of `wait` that names the items at a root, was on main; the owner changed it, because a project's own page draws an item that only items of other projects depend on at a root, and nothing stopped such roots or named them.
 
 ### decision a-project-has-one-root
-A project has at most one item on a flow that says `root = true`, its root, and adding another, as a root or under an item, is refused whatever has become of the first one's work.
+A project has at most one root of each role, architect and batch, even after a work ends, and only its architect orders and keeps the items.
+- replaced: One root for every purpose was on main; the owner changed it, because checking and mending batches needs a permanent work of its own without the architect's authority.
 - replaced: A project with several items on flows that say `root = true` was on main; the owner changed it, because every item must hang, directly or indirectly, under the project's architect.
 
 ### decision a-cancel-meeting-a-merge-under-way-is-refused
-A cancel is refused while a round of a cell that ends the work is under way or a merge request the engine sent has no answer; once all are answered as not landed it is judged as any other.
+The engine refuses a cancel during an ending round or unanswered merge request, and a reservation protects the batch and every member together until the push is settled.
 - rejected: an agent proposed taking the cancel and keeping the last cell's round until it ends; the owner rejected it, because the walk would need an exception for the last cell, a failed round would pause the work, and whoever cancelled learns the result only when the round ends.
 - rejected: an agent proposed taking a cancel while the merge request has no answer and letting the merge round, once it has read GitHub, end the work as merged or as cancelled; the owner rejected it, because the work would hold a cancel pending whose end another cell decides, a new mechanism.
 - rejected: an agent proposed taking a cancel while a merge round only waits for the other works of its lot, by a record of that wait; the owner rejected it, because it adds a record, changes a rule the owner set, needs one more guarantee between cancel and push, and makes the work larger.

@@ -202,6 +202,7 @@ pub struct TestQuestion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TestKind {
+    Latest,
     All,
     Any,
     None,
@@ -1269,6 +1270,7 @@ impl Test {
             // default: each test a cell uses is declared with its file.
             file: compiled.test_files.get(name).cloned().unwrap_or_default(),
             kind: match test.kind {
+                KindOfTest::Latest => TestKind::Latest,
                 KindOfTest::All => TestKind::All,
                 KindOfTest::Any => TestKind::Any,
                 KindOfTest::None => TestKind::None,
@@ -1594,7 +1596,7 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
-            root: false,
+            root: None,
             page,
         };
         let view = OutlineView::of(Some(&outline), &[], &Records::default(), &|_| None);
@@ -1663,7 +1665,7 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
-            root: false,
+            root: None,
             page: BTreeMap::new(),
         };
         let records = Records::from(Lists {
@@ -1735,7 +1737,7 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
-            root: false,
+            root: None,
             page: BTreeMap::new(),
         };
         let installed = [CardEntry::Datum("installed".into())];

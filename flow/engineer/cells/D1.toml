@@ -3,6 +3,7 @@
 title = "Deep research"
 kind = "agent"
 line = "deep_researcher"
+# Applies to lots. In batch mode only the writing run takes main in.
 takes_main = true
 task = '''
 Research what `found` left open, and work out how to do what `background` asks. Read the design tree as its rules say,

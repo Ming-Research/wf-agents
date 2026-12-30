@@ -445,6 +445,8 @@ fn flow_before_the_reasons_ran_cells() -> Compiled {
         "  \"needs_testing\",\n]",
         "  \"expected_files\",\n  \"needs_testing\",\n]",
     );
+    let entry = source.cells.get_mut("E1").unwrap();
+    replace(entry, ", \"protected_reasons\"", "");
     let check = source.cells.get_mut("M5").expect("the check");
     replace(check, ", \"expected_files\", \"protected_reasons\"]", "]");
     super::compiled(&source)
@@ -826,6 +828,7 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
     let (run, cell) = w.round();
     assert_eq!(cell, "M5");
     w.on(Event::WroteForRound {
+        value: None,
         run,
         block: "head".into(),
         content: "c3".to_string(),
@@ -880,6 +883,7 @@ fn a_check_taken_again_after_a_question_was_asked_and_answered_is_not_run_once_m
     let (run, cell) = w.round();
     assert_eq!(cell, "M5");
     w.on(Event::WroteForRound {
+        value: None,
         run,
         block: "main".into(),
         content: "The main branch main is at m2.".to_string(),
@@ -935,6 +939,7 @@ fn a_conflict_the_check_leaves_to_the_look_adds_nothing_to_the_checks_count_of_s
     let (run, cell) = w.round();
     assert_eq!(cell, "M5");
     w.on(Event::WroteForRound {
+        value: None,
         run,
         block: "main".into(),
         content: "The main branch main is at m2.".to_string(),
@@ -1579,4 +1584,56 @@ fn a_head_changed_after_reviews_needs_a_new_reach_pass_before_merge() {
     replay(&w, "T6");
     w.hands_in("T6", &[], Vec::new());
     assert_eq!(w.round().1, "M5");
+}
+
+#[test]
+fn a_batch_work_is_reviewed_before_entry_and_recalled_to_its_writer() {
+    let mut w = W::planned();
+    w.on(wrote("merge_mode", Outsider::Outside, Some("batches")));
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
+    w.reviews_pass();
+    w.hands_in("E1", &[("admission", Some("conflict")), ("check", None)], vec![]);
+    w.commits("I1", &[], &[("head", "c2")]);
+    w.reviews_pass();
+    w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
+    assert!(matches!(w.decision(),Decision::Wait{at,..}if at.as_str()=="M7"));
+    w.on(wrote("completion_hold", Outsider::Outside, None));
+    assert_eq!(w.round().1, "E1");
+    w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
+    w.on(wrote("batch_return", Outsider::Outside, None));
+    assert_eq!(w.round().1, "I1");
+}
+
+#[test]
+fn entry_follows_the_reach_pass_on_the_reviewed_head_and_current_declaration() {
+    let mut w = before_reach();
+    w.on(wrote("merge_mode", Outsider::Outside, Some("batches")));
+    w.hands_in("I4", &[], vec![]);
+    w.hands_in("T1", &[("review", None), ("review_ok", Some("no"))], vec![]);
+    w.commits("I1", &[("review", None)], &[("head", "c2")]);
+    w.reviews_pass();
+    replay(&w, "T6");
+    w.hands_in("T6", &[("reach_failed", None)], vec![]);
+    w.commits("I1", &[], &[("head", "c3")]);
+    w.reviews_pass();
+    replay(&w, "T6");
+    w.hands_in("T6", &[], vec![]);
+    w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
+    w.on(wrote("reach_declaration", Outsider::Outside, None));
+    replay(&w, "T6");
+    w.hands_in("T6", &[], vec![]);
+    assert_eq!(w.round().1, "E1");
+}
+
+#[test]
+fn entry_reuses_the_pass_before_review_when_the_head_and_declaration_stand() {
+    let mut w = before_reach();
+    w.on(wrote("merge_mode", Outsider::Outside, Some("batches")));
+    w.hands_in("I4", &[], vec![]);
+    w.reviews_pass();
+    assert_eq!(w.round().1, "E1");
 }

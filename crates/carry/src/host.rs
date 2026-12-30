@@ -524,6 +524,8 @@ pub struct Manifest<'a> {
     base: &'a str,
     works: &'a [LotEntry],
     tail: &'a str,
+    // Batch checks keep the host's record for publication after reservation.
+    pub(crate) publication: Option<&'a std::sync::OnceLock<String>>,
 }
 
 impl<'a> Manifest<'a> {
@@ -535,6 +537,7 @@ impl<'a> Manifest<'a> {
             base,
             works,
             tail: &last.commit,
+            publication: None,
         })
     }
 
@@ -1173,6 +1176,38 @@ pub trait Host: Send + Sync + 'static {
     /// none: gives what the push answered, and a failure where it did not say.
     fn land(&self, lot: &[Ready]) -> impl Future<Output = Result<Pushed, Failed>> + Send;
 
+    fn promote_batch(
+        &self,
+        _work: store::WorkNumber,
+        _tip: &str,
+        _publication: &str,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        async { Ok(()) }
+    }
+
+    fn publish_batch(&self, _tip: &str, record: &str) -> impl Future<Output = Result<(), Failed>> + Send {
+        std::future::ready(if record.is_empty() {
+            Ok(())
+        } else {
+            Err(Failed::refused("The host cannot publish this check record."))
+        })
+    }
+
+    fn land_batch(&self, lot: &[Ready], _base: &str, tip: &str) -> impl Future<Output = Result<Pushed, Failed>> + Send {
+        async move {
+            let mut landings = lot.to_vec();
+            if let Some(last) = lot.last()
+                && last.checked != tip
+            {
+                landings.push(Ready {
+                    checked: tip.to_owned(),
+                    ..last.clone()
+                });
+            }
+            self.land(&landings).await
+        }
+    }
+
     /// Settles the merge of a work of a lot once the push of the lot answered ([`Host::land`]), telling the `stop` what
     /// came of the request as [`Host::merge`] does: gives the commit landed, or why not.
     fn settle(
@@ -1617,6 +1652,16 @@ impl<H: Host> Host for Arc<H> {
         (**self).ready(branch, checked, beneath, stop).await
     }
 
+    async fn promote_batch(&self, work: store::WorkNumber, tip: &str, publication: &str) -> Result<(), String> {
+        (**self).promote_batch(work, tip, publication).await
+    }
+
+    async fn publish_batch(&self, tip: &str, record: &str) -> Result<(), Failed> {
+        (**self).publish_batch(tip, record).await
+    }
+    async fn land_batch(&self, lot: &[Ready], base: &str, tip: &str) -> Result<Pushed, Failed> {
+        (**self).land_batch(lot, base, tip).await
+    }
     async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
         (**self).land(lot).await
     }

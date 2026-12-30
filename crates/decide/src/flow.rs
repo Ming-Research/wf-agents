@@ -151,6 +151,8 @@ pub struct Answer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TestKind {
+    /// The most recently written choice has the value. A later assembly supersedes earlier judgments.
+    Latest,
     /// Every block read has the value.
     All,
     /// At least one block read has the value.

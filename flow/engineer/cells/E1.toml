@@ -1,0 +1,8 @@
+title = "Enter mq"
+kind = "engine"
+act = "enter"
+when = { merge_mode = "batches", work_result = "merge" }
+# The walk checks reach before entry. A changed declaration also invalidates a waiting offer.
+requires = { test = "settled", running = "running", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
+watches = ["merge_mode", "running", "head", "reach_declaration", "asked", "work_result", "expected_files", "protected_reasons", "review_ok", "test_ok", "design_ok", "testing_ok", "completion_hold"]
+outputs = ["admission", "check"]

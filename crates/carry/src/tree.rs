@@ -280,8 +280,7 @@ pub(crate) async fn unknown(
 /// file of the design tree in this directory of the checkout. Git is run as the look at the protected paths runs it: a
 /// diff of two commits, by name alone, with no external diff and no conversion, so that no program the repository's
 /// configuration names can run, and no look at the configuration is needed first.
-async fn changed_by_the_work(place: &Place, base: &str, tree: &str) -> Result<bool, String> {
-    let head = place.reference();
+async fn changed_between(place: &Place, base: &str, head: &str, tree: &str) -> Result<bool, String> {
     let names = git::git(
         Git::Read,
         &place.dir,
@@ -293,7 +292,7 @@ async fn changed_by_the_work(place: &Place, base: &str, tree: &str) -> Result<bo
             "--name-only",
             "-z",
             base,
-            head.as_str(),
+            head,
             "--",
             tree.trim_end_matches('/'),
         ],
@@ -314,7 +313,20 @@ pub(crate) async fn unformed(
     rules: &Tree,
     commit: &str,
 ) -> Result<Vec<String>, String> {
-    if !changed_by_the_work(place, base, tree).await? {
+    unformed_on(place, base, &place.reference(), tree, rules, commit).await
+}
+
+/// Check the forms on the exact tree to land. The branch of a batch is disposable
+/// and may already have moved when the engine resumes a check.
+pub(crate) async fn unformed_on(
+    place: &Place,
+    base: &str,
+    head: &str,
+    tree: &str,
+    rules: &Tree,
+    commit: &str,
+) -> Result<Vec<String>, String> {
+    if !changed_between(place, base, head, tree).await? {
         return Ok(Vec::new());
     }
     formed(&place.dir, tree, rules, commit).await

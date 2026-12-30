@@ -403,6 +403,8 @@ dependencies = [
  "flow",
  "repo_flows",
  "rusqlite",
+ "serde",
+ "serde_json",
  "store",
  "tempfile",
  "test_support",

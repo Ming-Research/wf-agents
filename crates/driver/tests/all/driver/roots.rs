@@ -887,3 +887,33 @@ fn an_item_at_fault_whose_only_parent_has_ended_is_at_a_root() {
     let parentless: Vec<ItemNumber> = (h.d().parentless_items().into_iter()).map(|(item, _)| item).collect();
     assert_eq!(parentless, [item]);
 }
+
+#[test]
+fn each_role_has_one_root_and_only_the_architect_orders_the_project() {
+    let mut batch = repo_flows::home();
+    batch.name = "gather".into();
+    batch.root = Some(flow::Root::Batch);
+    for (_, text) in &mut batch.files {
+        *text = text
+            .replace("root = true", "root = 'batch'")
+            .replace("name = \"home\"", "name = 'gather'");
+    }
+    let mut h = H::with(vec![batch]);
+    let make = || NewItem {
+        root: true,
+        ..new_item("batches", &[], "gather")
+    };
+    let (gather, work) = h.add(make());
+    assert_eq!(h.d().root_of(PROJECT), None);
+    assert!(!h.d().work(work).unwrap().on.architect());
+    let architect = the_root(&mut h, "keep");
+    assert_eq!(h.d().root_of(PROJECT), Some(architect));
+    assert_eq!(h.d().root_for(PROJECT, flow::Root::Batch), Some(gather));
+    assert_eq!(refused_add(&mut h, make()), has_root(gather));
+    let (child, _) = h.add(NewItem {
+        under: vec![architect],
+        ..new_item("child", &[], "deliver")
+    });
+    assert_eq!(h.d().project_order(PROJECT).len(), 1);
+    assert_eq!(depends_on(&h, architect), [child]);
+}

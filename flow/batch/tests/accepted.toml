@@ -1,0 +1,4 @@
+says = "No review point stands"
+kind = "none_standing"
+reads = ["mend_ok"]
+is = "no"

@@ -182,7 +182,7 @@ impl<A: Api> GitHub<A> {
         let Some(last) = lot.last() else {
             return Err(Failed::refused("a lot of no merge has nothing to land"));
         };
-        self.push_landing(method, lot, &last.checked).await
+        self.push_landing(method, lot, &last.checked, None).await
     }
 
     /// The method of the project's declaration, as the merge lands it; another is refused, as the declaration is.
@@ -201,7 +201,13 @@ impl<A: Api> GitHub<A> {
     /// its pull request's branch in the same atomic push, with the lease that the branch is at the work's head: all or
     /// none. The answer is GitHub's refusal where it refused a reference, and a failure where the push did not say, or
     /// GitHub failed of its own.
-    async fn push_landing(&self, method: Method, lot: &[Ready], landing: &str) -> Result<Pushed, Failed> {
+    pub(super) async fn push_landing(
+        &self,
+        method: Method,
+        lot: &[Ready],
+        landing: &str,
+        base: Option<&str>,
+    ) -> Result<Pushed, Failed> {
         let leases: Vec<String> = (lot.iter())
             .map(|ready| format!("--force-with-lease={}:{}", ready.reference, ready.head))
             .collect();
@@ -218,6 +224,15 @@ impl<A: Api> GitHub<A> {
         ];
         if method == Method::Squash {
             args.extend(leases.iter().map(String::as_str));
+        }
+        let expected;
+        if let Some(base) = base {
+            let beneath = lot.len() - usize::from(lot.last().is_some_and(|r| r.checked == landing));
+            if git::standing_on(&self.project.repo, base, landing, beneath).await? != Standing::Next {
+                return Err(Failed::refused("The batch does not start on its recorded base."));
+            }
+            expected = format!("--force-with-lease=refs/heads/{}:{base}", self.project.main);
+            args.push(&expected);
         }
         args.push(&self.config.url);
         args.push(&to_main);

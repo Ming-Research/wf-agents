@@ -86,6 +86,8 @@ struct Accounts {
 #[derive(Default)]
 struct Account {
     slots: Option<usize>,
+    /// One whole build per ssh destination, shared by the projects using it.
+    whole: Arc<tokio::sync::Mutex<()>>,
     reach_slots: Option<usize>,
     reaching: usize,
     /// When a direct request may try this ssh destination again. Cleared by a reply.
@@ -276,11 +278,10 @@ pub(crate) struct Placed {
     reach: bool,
 }
 
-impl Placed {
-    /// Say a lost connection once, even when several calls found it together.
-    pub(super) fn answered(&self, reached: bool) -> bool {
+impl Accounts {
+    fn answered(&self, machine: &str, reached: bool) -> bool {
         let mut first = false;
-        self.accounts.edit(&self.machine, |account| {
+        self.edit(machine, |account| {
             // A late reply from another slot must neither shorten nor extend the minute.
             let now = tokio::time::Instant::now();
             if account.retry.is_some_and(|at| at > now) {
@@ -290,6 +291,13 @@ impl Placed {
             account.retry = (!reached).then(|| now + Duration::from_secs(60));
         });
         first
+    }
+}
+
+impl Placed {
+    /// Say a lost connection once, even when several calls found it together.
+    pub(super) fn answered(&self, reached: bool) -> bool {
+        self.accounts.answered(&self.machine, reached)
     }
 
     /// The machine the run is on.
@@ -896,6 +904,23 @@ impl Machines {
         stop: &Stop,
     ) -> Result<Option<(Placed, Time)>, Failed> {
         self.direct_slot(machine, stop, true).await
+    }
+
+    pub(super) async fn whole(&self, label: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let slot = self.accounts.lock().entry(label.into()).or_default().whole.clone();
+        slot.lock_owned().await
+    }
+
+    pub(super) fn away(&self, label: &str) -> bool {
+        self.accounts
+            .lock()
+            .get(label)
+            .and_then(|a| a.retry)
+            .is_some_and(|at| at > tokio::time::Instant::now())
+    }
+
+    pub(super) fn answered(&self, label: &str, reached: bool) -> bool {
+        self.accounts.answered(label, reached)
     }
 
     /// Removal also takes a slot. It has no hosted alternative, so try it even during a backoff.

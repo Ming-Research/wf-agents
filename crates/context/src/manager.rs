@@ -1068,6 +1068,17 @@ fn seen_at(flow: &Compiled, records: &Records, cell: &CellSpec, over: &[(BlockId
         let latest = decide::latest_version(records, block, Some(began));
         blocks.push((block, over.chain(latest).min()));
     }
+    // A batch has its own sessions. Earlier discussions and fixes belong to the
+    // closed batch, even where no new version has been written yet.
+    if flow.root == Some(flow::Root::Batch)
+        && let Some(i) = flow.cells.iter().position(|cell| cell.act.as_deref() == Some("land"))
+        && let Some(closed) = flow.flow.cells()[i].outputs.first()
+        && let Some(at) = decide::latest_version(records, closed, Some(began))
+    {
+        for (_, from) in &mut blocks {
+            *from = (*from).max(Some(at));
+        }
+    }
     decide::Seen {
         blocks: decide::versions_from(&flow.flow, records, &blocks, Some(began)),
         runs_on,

@@ -59,16 +59,15 @@ out what went wrong:
 
 ### One architect for each project
 
-Each project has one root item, on the flow `architect`: the project's architect is that item's work. The deliver items
-that are the project's roots today go under it, so that the root depends on them. A project has one root, and the engine
-refuses a second item on a flow whose items stand at a root, as a root or under an item, whatever has become of the
-first one's work (decision `a-project-has-one-root`). The owner adds the root as the project's first item, with `add
+Each project has one architect root. Its work keeps and orders the items beneath it. The project may also have
+one batch root, which has no authority over those items. The engine refuses a second root in either role even after
+the first work ends (decision `a-project-has-one-root`). The owner adds the root as the project's first item, with `add
 --root --flow architect`, and its work starts as any work does: when its item is in the running scope the owner opens
 and is not on hold (decision `a-work-starts-by-order-within-the-running-scope`). The root is at the level the
 installation's settings give for it, `items.root_level`, so that the architect's rounds always run on the model of that
 level: an add that names no level is given it, an add that names another is refused, and so is a change of the root to
 another level (decision `a-project-roots-level-is-an-installation-setting`). The root and its work stay for good. The
-owner may put the root on hold as any item, which holds every item of the project, the architect's work too; the
+owner may put the root on hold as any item, which holds the items under it and the architect's work; the
 architect changes nothing of its root but what it depends on and their order. After the engine starts again, the
 architect's work waits for the owner to open the running scope, as every work does. An item that only items of other
 projects depend on, which today stands at a root of its own, stands under its project's root.

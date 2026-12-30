@@ -1,0 +1,3 @@
+what = "The works recalled from this batch and why. Assemble again without them."
+from = "withdrawn"
+stops_acts = true

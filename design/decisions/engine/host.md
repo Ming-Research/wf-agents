@@ -38,7 +38,7 @@ The engine merges a work's pull request itself once the check before the merge p
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
 ### decision the-check-judges-the-commit-that-lands
-The check makes, outside the work's branch, the commit a merge lands: first parent main's head or, in a lot, the work's before it; tree, the work's head merged with that, the work's side first.
+Each landing follows main or the previous work, and the whole check judges the exact tip that lands, including any final commit for the batch's mends.
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
 - replaced: Judging the engine's merge of main into the work's branch, and making the commit that lands at the merge, was on main; the owner changed it, because in a batch a later work's commit is built on the one before, which cannot be in its branch, and a review reads main to the branch's head.
 - rejected: an agent proposed code that knows a commit an earlier engine's check passed and checks the work again at once; the owner rejected it, because it serves one install alone and needs an item to take it out, and installing while no work waits between its check and merge avoids the case.
@@ -67,7 +67,7 @@ While the tail waits, its listings may start one prefix per lot. All named workf
 - replaced: Waiting for the tail and search to finish before starting the remaining checks was on main; the architect changed it for the owner, because starting one evidenced prefix saved an estimated 445 s in 12 replayed lots (data: `research/lot-prefix-completion.md`).
 
 ### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit
-Where a project declares it, a passing lot, or passing works before its red one, gets on the last commit a check run of the engine's App naming each full workflow run and attempt that judged it.
+GitHub records each hosted run and attempt or passing machine call on the checked tip, after reservation for batches and on a pass for lots that declare publication.
 - rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
@@ -143,7 +143,8 @@ When GitHub cannot establish whether an old measurement can still run on an engi
 - rejected: an agent proposed an operation on the system page to check one machine after the fault was handled; the architect rejected it for the owner, because a restart already gives a way to check it again.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Failed tests, checks, slow new tests rerun, then run on main (recurring first checks, twice-unexplained workflows: main only; a skipped test: main's full workflows); red on main holds, else fails.
+A failure that repeats on main holds a lot, while a batch mends it along with any failure it caused and retries an incomplete check or a host fault.
+- replaced: Waiting for main to pass in every project was on main; the overseer changed it for the owner, because a repair waiting in the queue could never pass a red main.
 - rejected: an agent proposed requiring every project's fast workflow to run each test the check names without a budget; the architect rejected it for the owner, because a project may keep long tests out of its fast check, and writing one as skipped is a compliant answer.
 - rejected: an agent proposed also running the full workflow on the checked commit again to tell whether a skipped test's failure is flaky; the architect rejected it for the owner, because most real failures would wait for two more full runs to spare a rare flaky one.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.

@@ -2,6 +2,7 @@
 //! and engine constants go into the remote shell command. The request travels on stdin as one line.
 
 mod record;
+pub(super) mod whole;
 
 use record::{Record, Target};
 use std::future::Future;
@@ -116,7 +117,29 @@ pub(super) fn remote(program: &str, action: &str, limit: Duration) -> String {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Run,
+    Reach,
+    Whole,
+}
+
+impl Kind {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Reach => "reach",
+            Self::Whole => "whole",
+        }
+    }
+
+    pub(super) fn job(self) -> &'static str {
+        if self == Self::Run { "direct" } else { self.word() }
+    }
+}
+
 pub(super) struct Finished {
+    pub kind: Kind,
     pub machine: String,
     pub created: u64,
     pub queued: u64,
@@ -126,10 +149,10 @@ pub(super) struct Finished {
 }
 
 impl super::Asking {
-    pub(crate) fn direct_job(self) -> &'static str {
+    fn fast_kind(self) -> Kind {
         match self {
-            Self::Call(_) => "direct",
-            Self::Round(..) => "reach",
+            Self::Call(_) => Kind::Run,
+            Self::Round(..) => Kind::Reach,
         }
     }
 }
@@ -151,7 +174,11 @@ impl<A: Api> GitHub<A> {
         stop: &Stop,
     ) -> Option<(String, Option<bool>)> {
         let read = stop.direct_reading(asking)?;
-        let passed = read.jobs.iter().find(|job| job.name == asking.direct_job())?.passed;
+        let passed = read
+            .jobs
+            .iter()
+            .find(|job| job.name == asking.fast_kind().job())?
+            .passed;
         let call = self.direct_call(work, asking, &read.commit);
         let path = self.direct_dir(work).join("answers").join(call);
         // default: without the saved words the recorded verdict is given with the reason they cannot be read.
@@ -183,6 +210,35 @@ impl<A: Api> GitHub<A> {
         })
     }
 
+    /// Save the destination before pushing so cleanup survives a lost reply.
+    async fn send_build(
+        &self,
+        machine: &Direct,
+        command: &str,
+        request: Request<'_>,
+        record: &mut Record,
+        input: &Value,
+        with: With,
+    ) -> Result<bool, Failed> {
+        let repository = input["repository"].as_str().expect("repository path");
+        let destination = format!("{}:{repository}", machine.ssh);
+        record.targets.insert(
+            destination.clone(),
+            Target {
+                machine: machine.clone(),
+                command: command.into(),
+                repository: repository.into(),
+            },
+        );
+        record.save(&self.direct_dir(request.work))?;
+        let commit = request.commit;
+        let target = format!(
+            "+{commit}:refs/wf/{}/{}/{}",
+            self.config.installation, request.work.0, commit
+        );
+        Ok(self.ssh.push(&self.project.repo, &destination, &target, with).await)
+    }
+
     pub(super) async fn direct(
         &self,
         destination: (Option<&Direct>, &CiFast),
@@ -193,17 +249,18 @@ impl<A: Api> GitHub<A> {
         tell: impl FnOnce(Vec<String>) -> String,
     ) -> Result<Answer, Failed> {
         let (machine, fast) = destination;
-        let (action, limit, budget) = match self.budget(request.given, request.asking)? {
+        let (limit, budget) = match self.budget(request.given, request.asking)? {
             Some(budget) => {
                 let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
-                ("run", limit, budget.min(limit.as_secs()))
+                (limit, budget.min(limit.as_secs()))
             }
             None => {
                 let reach = fast.reach.as_ref().ok_or("no reach check declared")?;
                 let limit = flow::agents::span(&reach.too_long)?;
-                ("reach", limit, limit.as_secs())
+                (limit, limit.as_secs())
             }
         };
+        let kind = request.asking.fast_kind();
         let waiting = Instant::now();
         let created = self.config.machines.now()?.0;
         let _writer = self.config.machines.writer(request.work).await;
@@ -239,24 +296,12 @@ impl<A: Api> GitHub<A> {
             self.base_read(commit).await.map_err(Failed::from)
         })?;
         let mut input = self.work_input(request.work);
-        let repository = input["repository"].as_str().expect("repository path");
-        let destination = format!("{}:{repository}", machine.ssh);
         record.call(request.asking, commit).hosted = None;
-        record.targets.insert(
-            destination.clone(),
-            Target {
-                machine: machine.clone(),
-                command: command.into(),
-                repository: repository.into(),
-            },
-        );
-        record.save(&dir)?;
         let call = self.direct_call(request.work, request.asking, commit);
-        let target = format!(
-            "+{commit}:refs/wf/{}/{}/{}",
-            self.config.installation, request.work.0, commit
-        );
-        if !self.ssh.push(&self.project.repo, &destination, &target, with).await {
+        if !self
+            .send_build(machine, command, request, &mut record, &input, with)
+            .await?
+        {
             return hosted(record, placed.answered(false));
         }
         input["commit"] = json!(commit);
@@ -270,7 +315,7 @@ impl<A: Api> GitHub<A> {
             .ssh
             .command(
                 &machine.ssh,
-                &remote(command, action, limit),
+                &remote(command, kind.word(), limit),
                 format!("{input}\n").as_bytes(),
                 limit,
             )
@@ -282,6 +327,7 @@ impl<A: Api> GitHub<A> {
         }
         placed.answered(true);
         let finished = Finished {
+            kind,
             machine: placed.machine().into(),
             created,
             queued,
