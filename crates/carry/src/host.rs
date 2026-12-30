@@ -1233,6 +1233,11 @@ pub trait Host: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// Remote builds do not need the repository lock.
+    fn remove_builds(&self, _work: WorkNumber) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+
     /// Lets go of what the host holds for the work, which has ended with nothing of it under way. Of a work that did
     /// not merge, its pull request is closed with a word that its work ended, and its branch stays. Of a work that
     /// merged, a pull request that still reads open is closed saying the commit that landed, and then the work's branch
@@ -1639,6 +1644,10 @@ impl<H: Host> Host for Arc<H> {
 
     fn refuse_tests(&self, named: &Named) -> Result<Option<String>, String> {
         (**self).refuse_tests(named)
+    }
+
+    async fn remove_builds(&self, work: WorkNumber) {
+        (**self).remove_builds(work).await;
     }
 
     async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {

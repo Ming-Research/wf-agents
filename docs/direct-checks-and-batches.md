@@ -28,13 +28,15 @@ So the time goes into waiting, and into merging again after other works merged f
 
 `run_tests` sends a request for named tests and checks directly when the installation gives an ssh name and a
 slot count for the project, and main declares the executable. Projects sharing an ssh name share the slots.
-Requests wait in arrival order. The engine records that wait apart from the run. A measurement, a workflow
+Only one call per work can ask for a machine slot at a time. The machine takes waiting calls in arrival order.
+Changing its slot count wakes waiters. The engine records both waits apart from the run. A measurement, a workflow
 named by hand or a request for a job log keeps the whole call hosted. Checks before a merge stay hosted too.
 
 [Direct checks](fast-checks.md#direct-checks) gives the settings and the command's input and output. The engine
 sends a small supervisor in the same ssh command. The project's installed program sets up the sandbox and the work
 directory. It builds what changed since the last passing check or the base, the names asked for and what they need.
-When the work ends the engine asks the same program to remove the directory.
+The engine keeps the destinations used by each work in its data directory. At the end it asks every one to
+remove the directory, even if disabled since. It releases the repository lock first and allows a minute in all.
 
 ### The machine
 
@@ -55,11 +57,14 @@ When the work ends the engine asks the same program to remove the directory.
 
 1. The engine pushes the commit to a bare repository on the machine and starts the command there, over one connection
    kept open: 0.05 seconds a call where a new connection takes 0.5.
-2. A direct request uses the recorded tool call and commit to name the attempt. A new call has a new name.
-   The engine keeps the input pipe open so closing it stops the command and all its children, even across process
-   groups. A broken connection looks like a stop to the machine. The engine goes hosted if it lost the connection
-   before a result. After a restart it asks again with the same name. Writes to the work directory take turns
-   under a lock. The command can reuse a finished result and must be safe to repeat after a stop.
+2. The installation, work, tool call and commit identify a direct request. Before pushing, the engine saves
+   the commit, destination and next attempt number for the work. A restart uses the same number. A lock alone
+   lets a late older request write after a newer one. Under the remote work lock the supervisor records the
+   highest number and its call in the bare repository. It refuses any lower number or a different call at the
+   same number. Removal advances the number too. Both sides keep the number if the work reopens.
+   Closing the input pipe stops the command and its children. The command must keep and replay a finished
+   call's result if the engine stopped before recording it. The engine saves the answer before publishing the
+   reading. Once that reading is recorded it returns the saved answer without asking again.
 3. The command writes one JUnit document in the form of the hosted workflow (`crates/carry/src/host/github/results.rs`),
    so the engine reads both alike.
 4. A direct request stops at 5 minutes or the fast workflow's limit if shorter. The command must report the file
@@ -89,8 +94,9 @@ When the work ends the engine asks the same program to remove the directory.
 
 ### When the machine is away
 
-A request that cannot reach it goes to the hosted workflow, which the engine says once, and the machine is tried again
-after a minute. A command that ran and failed gives a result and stays direct. A whole check goes hosted too.
+If the machine cannot be reached or the connection breaks before a result, the engine records the choice of
+hosted workflow before dispatch. After a restart it follows that same run. It says so once and tries the machine
+again after a minute. A command that ran and failed gives a result and stays direct. A whole check goes hosted too.
 The hosted workflows and their kept builds therefore stay.
 
 ### Rust

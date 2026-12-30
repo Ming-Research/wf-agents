@@ -23,6 +23,24 @@ def stop_children():
             os.waitpid(pid, 0)
 
 
+def admit(request, action):
+    # Only the lock holder may read or advance this number. Keep it outside the
+    # directory that remove deletes, so a late writer cannot recreate the work.
+    path = "{repository}/wf-last-{installation}-{work}".format(**request)
+    identity = [request["attempt"], action, request.get("call")]
+    try:
+        with open(path, encoding="ascii") as previous:
+            last = json.load(previous)
+        if identity[0] <= last[0]:
+            return identity == last
+    except FileNotFoundError:
+        pass
+    with open(path + ".new", "w", encoding="ascii") as out:
+        json.dump(identity, out)
+    os.replace(path + ".new", path)
+    return True
+
+
 def run():
     program, action, limit = sys.argv[1:]
     line = sys.stdin.buffer.readline()
@@ -35,6 +53,8 @@ def run():
         fcntl.lockf(lock, fcntl.LOCK_EX, 1, request["work"])
         if select.select([0], [], [], 0)[0]:
             return 1
+        if not admit(request, action):
+            return 125
         with os.fdopen(os.memfd_create("request"), "wb+") as data:
             data.write(line)
             data.seek(0)

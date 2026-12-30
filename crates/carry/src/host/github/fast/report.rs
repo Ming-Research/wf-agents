@@ -13,7 +13,7 @@ impl<A: Api> GitHub<A> {
         base: Base,
         budget: u64,
         finished: Finished,
-    ) -> Result<String, Failed> {
+    ) -> Result<(String, Reading), Failed> {
         let Finished {
             machine,
             created,
@@ -63,6 +63,7 @@ impl<A: Api> GitHub<A> {
             }
             stop.short_of_time(request.asking, budget, short_record(&named.tests, run));
         }
+        let cut_off = matches!(status, None | Some(124 | 255));
         let passed = status == Some(0)
             && results.as_ref().is_ok_and(|run| {
                 run.unbuilt.is_empty()
@@ -93,13 +94,13 @@ impl<A: Api> GitHub<A> {
                 name: "direct".into(),
                 millis: Some(millis),
                 queued_millis: Some(queued),
-                passed: (status != Some(124)).then_some(passed),
+                passed: (!cut_off).then_some(passed),
                 named_check: false,
                 machine: Some(machine.clone()),
                 runner: None,
                 created_at: Some(created),
                 failed_step: None,
-                cut_off: status == Some(124),
+                cut_off,
                 stopped_step: None,
             }],
             tests: tests_read(&results, None, |_| Some(MachineName::of(&machine))),
@@ -115,7 +116,6 @@ impl<A: Api> GitHub<A> {
             ends: ends.iter().collect(),
         };
         let mut lines = self.fast_lines(&words, request, named, stop, &reports, Some(&read));
-        stop.timed(read);
         match status {
             Some(0) => {}
             Some(124) => lines.insert(1, "The direct command reached its time limit and was stopped.".into()),
@@ -130,6 +130,6 @@ impl<A: Api> GitHub<A> {
         {
             lines.push(format!("Files left for the full build: {files}."));
         }
-        Ok(lines.join("\n\n"))
+        Ok((lines.join("\n\n"), read))
     }
 }

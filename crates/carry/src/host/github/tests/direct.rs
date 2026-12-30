@@ -12,6 +12,7 @@ use std::sync::Mutex as Lock;
 struct Builder {
     pushes: Lock<Vec<(String, String)>>,
     calls: Lock<Vec<(String, Value)>>,
+    hosts: Lock<Vec<String>>,
     replies: Lock<VecDeque<Reply>>,
     unavailable: std::sync::atomic::AtomicBool,
     began: tokio::sync::Notify,
@@ -37,13 +38,13 @@ impl Ssh for Builder {
 
     fn command<'a>(&'a self, host: &'a str, command: &'a str, input: &'a [u8], _: Duration) -> Pending<'a, Reply> {
         Box::pin(async move {
-            assert_eq!(host, "builder");
+            self.hosts.lock().unwrap().push(host.into());
             assert!(input.ends_with(b"\n"));
             self.calls
                 .lock()
                 .unwrap()
                 .push((command.into(), serde_json::from_slice(input).unwrap()));
-            let reply = self
+            let mut reply = self
                 .replies
                 .lock()
                 .unwrap()
@@ -53,6 +54,12 @@ impl Ssh for Builder {
             if reply.status.is_none() {
                 return std::future::pending().await;
             }
+            let request: Value = serde_json::from_slice(input).unwrap();
+            let xml = String::from_utf8(reply.stdout).unwrap();
+            reply.stdout = xml
+                .replace("$call", request["call"].as_str().unwrap_or_default())
+                .replace("$commit", request["commit"].as_str().unwrap_or_default())
+                .into_bytes();
             reply
         })
     }
@@ -91,14 +98,17 @@ async fn ask(hub: &Hub, named: &Named, call: Asking, mut stop: Stop) -> Option<S
         .unwrap()
 }
 
-const GREEN: &str = r#"<testsuite name="unit"><testcase name="a" time="0.25"/></testsuite>"#;
+const GREEN: &str = r#"<testsuites><properties>
+<property name="wf.call" value="$call"/><property name="wf.commit" value="$commit"/>
+<property name="wf.deferred" value="0"/></properties>
+<testsuite name="unit"><testcase name="a" time="0.25"/></testsuite></testsuites>"#;
 
 #[tokio::test]
 async fn direct_pushes_once_keeps_names_out_of_the_shell_and_reads_the_fast_result() {
     let (hub, builder) = enabled(Hub::new());
     let head = hub.committed().await;
     let base = hub.main_on_github();
-    let xml = r#"<testsuites><properties><property name="wf.deferred" value="7"/></properties>
+    let xml = r#"<testsuites><properties><property name="wf.call" value="$call"/><property name="wf.commit" value="$commit"/><property name="wf.deferred" value="7"/></properties>
         <testsuite name="checks"><testcase name="lint"><failure>bad lint</failure></testcase></testsuite>
         <testsuite name="unit"><testcase name="a" time="0.25"/><testcase name="b"><failure>bad test</failure></testcase></testsuite>
         </testsuites>"#;
@@ -209,7 +219,21 @@ async fn a_lost_connection_goes_hosted_once_per_call_and_is_said_once_until_reco
     builder.reply(124, "");
     assert!(ask().await.contains("time limit"));
     builder.reply(255, GREEN);
-    assert!(ask().await.contains("a: passed"));
+    let call = hub.call();
+    let (stop, mut heard) = hosted(call, &[]);
+    let said = self::ask(&hub, &named(&["a"], &[]), call, stop).await.unwrap();
+    assert!(
+        said.contains("a: passed") && said.contains("exit status is unknown"),
+        "{said}"
+    );
+    let readings = ends::timed(&mut heard);
+    let job = &readings[0].jobs[0];
+    assert_eq!(job.passed, None);
+    assert!(job.cut_off);
+    assert_eq!(
+        driver::requests::Request::of(WORK, &readings[0], None).unwrap().ran,
+        None
+    );
     builder.reply(255, "");
     assert!(ask().await.contains("could not be reached"));
     assert_eq!(hub.dispatched().len(), 4);
@@ -258,7 +282,10 @@ async fn stopping_then_asking_again_uses_the_same_ref_and_call_and_removal_needs
     let (answer, ()) = tokio::join!(ask(&hub, &request, call, Stop::told_by(told)), cancel);
     assert_eq!(answer, None);
     assert_eq!(hub.host.config.machines.placed("ssh/builder"), 0);
-    hub.config_mut().machines = machines();
+    restart(&mut hub);
+    let mut given = (*hub.host.given()).clone();
+    given.ci.as_mut().unwrap().fast.workflow = "renamed.yml".into();
+    hub.host.given.set(given);
     builder.reply(0, GREEN);
     assert!(
         ask(&hub, &request, call, Stop::never())
@@ -266,16 +293,23 @@ async fn stopping_then_asking_again_uses_the_same_ref_and_call_and_removal_needs
             .unwrap()
             .contains("a: passed")
     );
+    restart(&mut hub);
+    builder.reply(0, GREEN);
+    ask(&hub, &request, hub.call(), Stop::never()).await.unwrap();
     builder.reply(0, "");
-    hub.host.end(&branch(&hub.place()), Ended::NoPull).await.unwrap();
+    hub.host.remove_builds(WORK).await;
     let pushes = builder.pushes.lock().unwrap();
-    assert_eq!(pushes.len(), 2);
+    assert_eq!(pushes.len(), 3);
     assert_eq!(pushes[0], pushes[1]);
     let calls = builder.calls.lock().unwrap();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
     assert_eq!(calls[0], calls[1]);
-    assert!(calls[2].0.contains("'bin/check' remove"));
-    assert_eq!(calls[2].1["work"], 1);
+    assert_ne!(calls[1].1["call"], calls[2].1["call"]);
+    assert_eq!(calls[1].1["attempt"], 1);
+    assert_eq!(calls[2].1["attempt"], 2);
+    assert!(calls[3].0.contains("'bin/check' remove"));
+    assert_eq!(calls[3].1["work"], 1);
+    assert_eq!(calls[3].1["attempt"], 3);
     assert!(hub.dispatched().is_empty());
 }
 
@@ -334,7 +368,7 @@ signal.pause()
         crate::process::shell(&cmd, dir.path(), &[])
     };
     let bound = Duration::from_secs(10);
-    let line = "{\"repository\":\".\",\"work\":1}\n";
+    let line = "{\"repository\":\".\",\"installation\":\"id\",\"work\":1,\"attempt\":1,\"call\":\"a\"}\n";
     let mut channel = crate::process::Dialogue::begin(command("run", bound), bound).unwrap();
     channel.say(line).await.unwrap();
     let ids = channel.hear().await.unwrap();
@@ -344,9 +378,13 @@ signal.pause()
     for pid in ids.split_whitespace() {
         assert!(!Path::new("/proc").join(pid).exists(), "{pid} was left running");
     }
-    let output = crate::process::output_open(command("remove", bound), line.as_bytes(), bound)
-        .await
-        .unwrap();
+    let output = crate::process::output_open(
+        command("remove", bound),
+        line.replace("\"attempt\":1", "\"attempt\":2").as_bytes(),
+        bound,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         output.status.code(),
         Some(1),
@@ -376,16 +414,232 @@ async fn checks_alone_run_direct_and_missing_cases_cannot_turn_a_reading_green()
     let (hub, builder) = enabled(Hub::new());
     hub.committed().await;
     let request = named(&[], &["lint"]);
-    let call = hub.call();
-    for (xml, passed) in [
-        (r#"<testsuite name="checks"><testcase name="lint"/></testsuite>"#, true),
-        ("<testsuites/>", false),
-    ] {
-        builder.reply(0, xml);
+    for passed in [true, false] {
+        let call = hub.call();
+        let xml = GREEN
+            .replace("unit", "checks")
+            .replace("name=\"a\"", if passed { "name=\"lint\"" } else { "name=\"other\"" });
+        builder.reply(0, &xml);
         let (stop, mut heard) = hosted(call, &[]);
         let said = ask(&hub, &request, call, stop).await.unwrap();
         assert_eq!(said.contains("1 of the 1 checks passed"), passed, "{said}");
         assert_eq!(ends::timed(&mut heard)[0].jobs[0].passed, Some(passed));
     }
     assert!(hub.dispatched().is_empty());
+}
+
+// Keep only disk and the two outside systems. In particular, forget flights, slots and cooldowns.
+fn restart(hub: &mut Hub) {
+    let mut config = hub.config_with_given();
+    config.machines = machines();
+    let mut project = hub.host.project.clone();
+    project.github.as_mut().unwrap().direct = hub.host.tuned().direct.clone();
+    let host = Arc::get_mut(&mut hub.host).unwrap();
+    let api = std::mem::replace(&mut host.api, Fake::new(Path::new("unused").into()));
+    let ssh = host.ssh.clone();
+    *host = GitHub::new(api, project, config);
+    host.ssh = ssh;
+}
+
+#[tokio::test]
+async fn a_second_call_for_the_work_waits_before_taking_a_slot() {
+    use futures_util::FutureExt;
+    let (hub, _) = enabled(Hub::new());
+    let machines = &hub.host.config.machines;
+    let dest = machine(2);
+    machines.set_direct(&dest);
+    let _first = machines.writer(WORK).await;
+    let _slot = machines.direct(&dest, &Stop::never()).await.unwrap().unwrap();
+    let given = hub.host.given();
+    let request = super::super::fast::Request {
+        work: WORK,
+        asking: hub.call(),
+        commit: "head",
+        given: &given,
+        again: 0,
+        runs: super::super::fast::Runs::Own,
+        lot_input: None,
+        reads: None,
+    };
+    let stop = Stop::never();
+    let names = named(&["a"], &[]);
+    let mut next = std::pin::pin!(hub.host.direct(
+        &dest,
+        "bin/check",
+        &given.ci.as_ref().unwrap().fast,
+        request,
+        &names,
+        &stop,
+    ));
+    assert!(next.as_mut().now_or_never().is_none());
+    assert_eq!(machines.placed("ssh/builder"), 1);
+    let _other = machines.writer(WorkNumber(2)).await;
+    assert!(machines.direct(&dest, &stop).now_or_never().unwrap().unwrap().is_some());
+}
+
+#[tokio::test]
+async fn restart_after_fallback_reads_the_existing_workflow_without_another_push_to_the_builder() {
+    let (mut hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+    builder.unavailable.store(true, Ordering::Relaxed);
+    let call = hub.call();
+    let names = named(&["tools::tests::a"], &[]);
+    hub.github().runs_go_on();
+    super::again::cut_off(&hub, ask(&hub, &names, call, Stop::never())).await;
+    restart(&mut hub);
+    hub.github().finish_runs();
+    builder.unavailable.store(false, Ordering::Relaxed);
+    let mut given = (*hub.host.given()).clone();
+    given.ci.as_mut().unwrap().fast.workflow = "renamed.yml".into();
+    hub.host.given.set(given);
+    let again = ask(&hub, &names, call, Stop::never()).await.unwrap();
+    assert!(again.contains("The fast workflow ran"), "{again}");
+    assert_eq!(hub.dispatched().len(), 1);
+    assert_eq!(builder.pushes.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_recorded_direct_reading_keeps_its_answer_across_a_restart() {
+    let (mut hub, builder) = enabled(Hub::new());
+    hub.committed().await;
+    let call = hub.call();
+    let Asking::Call(id) = call else { unreachable!() };
+    let (stop, mut heard) = hosted(call, &[]);
+    let request = named(&["a"], &[]);
+    builder.reply(0, GREEN);
+    let first = ask(&hub, &request, call, stop).await.unwrap();
+    let reading = ends::timed(&mut heard).pop().unwrap();
+    assert_eq!(reading.jobs[0].passed, Some(true));
+    let mut kept = work::Work::default();
+    kept.timed.push(work::Timed {
+        at: decide::Seq(1),
+        reading,
+    });
+    restart(&mut hub);
+    builder.reply(1, "broken");
+    let stop = Stop::never().workflow_call(id, Arc::new(kept));
+    assert_eq!(ask(&hub, &request, call, stop).await.unwrap(), first);
+    assert_eq!(builder.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn removal_times_out_while_waiting_for_a_slot() {
+    let (hub, builder) = enabled(Hub::new());
+    hub.committed().await;
+    builder.reply(0, GREEN);
+    hub.named_check(&named(&["a"], &[])).await.unwrap();
+    tokio::time::pause();
+    let machines = &hub.host.config.machines;
+    let _hold = machines.direct(&machine(1), &Stop::never()).await.unwrap().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(61), hub.host.remove_direct(WORK))
+        .await
+        .unwrap();
+    assert!(result.unwrap_err().contains("minute"));
+    assert_eq!(machines.queued("ssh/builder"), 0);
+    assert_eq!(builder.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_calls_observe_a_lower_limit_and_wake_on_a_raise() {
+    use futures_util::FutureExt;
+    let (hub, _) = enabled(Hub::new());
+    let machines = &hub.host.config.machines;
+    let set = |slots| {
+        hub.host.take(Tuned {
+            direct: Some(machine(slots)),
+            ..(*hub.host.tuned()).clone()
+        })
+    };
+    set(2);
+    let (dest, stop) = (machine(2), Stop::never());
+    let take = || machines.direct(&dest, &stop);
+    let _first = take().await.unwrap().unwrap();
+    let second = take().await.unwrap().unwrap();
+    let mut third = std::pin::pin!(take());
+    assert!(third.as_mut().now_or_never().is_none());
+    set(1);
+    drop(second);
+    assert!(third.as_mut().now_or_never().is_none());
+    let mut changes = machines.changes();
+    set(2);
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    assert!(third.as_mut().now_or_never().unwrap().unwrap().is_some());
+}
+
+#[tokio::test]
+async fn removal_after_a_restart_remembers_every_destination_even_when_disabled() {
+    let (mut hub, builder) = enabled(Hub::new());
+    hub.committed().await;
+    for host in ["builder", "second"] {
+        let mut dest = machine(1);
+        dest.ssh = host.into();
+        hub.host.take(Tuned {
+            direct: Some(dest),
+            ..(*hub.host.tuned()).clone()
+        });
+        builder.reply(0, GREEN);
+        hub.named_check(&named(&["a"], &[])).await.unwrap();
+    }
+    hub.host.take(Tuned {
+        direct: None,
+        ..(*hub.host.tuned()).clone()
+    });
+    let mut given = (*hub.host.given()).clone();
+    given.ci.as_mut().unwrap().fast.direct = None;
+    hub.host.given.set(given);
+    restart(&mut hub);
+    builder.reply(0, "");
+    builder.reply(0, "");
+    hub.host.remove_builds(WORK).await;
+    assert_eq!(
+        *builder.hosts.lock().unwrap(),
+        ["builder", "second", "builder", "second"]
+    );
+    assert!(
+        builder.calls.lock().unwrap()[2..]
+            .iter()
+            .all(|(cmd, _)| cmd.contains("'bin/check' remove"))
+    );
+}
+
+#[tokio::test]
+async fn a_passing_document_needs_the_right_call_commit_and_deferred_count() {
+    let (hub, builder) = enabled(Hub::new());
+    hub.committed().await;
+    for (key, value) in [("wf.call", "$call"), ("wf.commit", "$commit"), ("wf.deferred", "0")] {
+        let property = format!(r#"<property name="{key}" value="{value}"/>"#);
+        for replacement in [String::new(), property.replace(value, "invalid"), property.repeat(2)] {
+            builder.reply(0, &GREEN.replace(&property, &replacement));
+            let call = hub.call();
+            let (stop, mut heard) = hosted(call, &[]);
+            let said = ask(&hub, &named(&["a"], &[]), call, stop).await.unwrap();
+            assert!(said.contains(key) && !said.contains("a: passed"), "{said}");
+            let readings = ends::timed(&mut heard);
+            assert_eq!(readings[0].jobs[0].passed, Some(false));
+            assert!(readings[0].tests.is_empty());
+        }
+    }
+    assert!(hub.dispatched().is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_late_older_attempt_cannot_write_after_a_newer_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let bound = Duration::from_secs(10);
+    for (attempt, call, expected) in [(2, "b", 0), (1, "a", 125), (2, "c", 125), (2, "b", 0)] {
+        let line = serde_json::json!({"repository":".","installation":"id","work":1,"attempt":attempt,"call":call});
+        let cmd = super::super::direct::remote("/bin/true", "run", bound);
+        let output = crate::process::output_open(
+            crate::process::shell(&cmd, dir.path(), &[]),
+            format!("{line}\n").as_bytes(),
+            bound,
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.status.code(), Some(expected));
+    }
 }

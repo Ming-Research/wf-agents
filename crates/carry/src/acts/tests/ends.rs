@@ -3030,3 +3030,22 @@ async fn a_relisted_check_reports_an_unconfirmed_cancellation_before_handing_in(
     )
     .await;
 }
+
+#[tokio::test]
+async fn removing_direct_builds_leaves_the_repository_free() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let mut host = Fake::new(&run(&repo.project.repo, &["rev-parse", "main"]));
+    let repository = Arc::new(tokio::sync::Mutex::new(()));
+    let lock = repository.clone();
+    let checked = Arc::new(std::sync::OnceLock::new());
+    let called = checked.clone();
+    host.removing = Some(Box::new(move || {
+        let _held = lock.try_lock().expect("the repository is free while ssh waits");
+        called.set(()).unwrap();
+    }));
+    let mut acts = acts(&repo, host);
+    Arc::get_mut(&mut acts.inner).unwrap().repository = repository;
+    acts.inner.release(&release(End::Cancelled)).await.unwrap();
+    assert!(checked.get().is_some());
+}

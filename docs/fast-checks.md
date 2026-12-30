@@ -55,16 +55,21 @@ The value is one executable name or path on the builder. Install it outside the 
 If either side is absent the engine uses the fast workflow as before. A request naming a measurement, a workflow
 or a job log stays hosted in full. So do the checks before a merge, including their fast runs.
 
-The engine checks the commit and budget as for a hosted request. It takes a slot in arrival order, pushes the
+The engine checks the commit and budget as for a hosted request. Calls for one work take turns before
+joining the machine queue. A change to the slot count wakes waiters and applies to them too.
+The engine takes a slot in arrival order, pushes the
 commit to `refs/wf/<installation>/<work>/<commit>` in the bare repository and runs `bin/check run`. Git and the
 command share an OpenSSH control socket. The connection stays open for ten idle minutes. The executable reads
 one line of UTF-8 JSON on standard input. This example shortens the commit IDs.
 
 ```json
-{"repository":"wf-checks/owner/name.git","installation":"00000000-0000-0000-0000-000000000001","work":7,"call":"40c082383c485ac1948bc6dc56ed8356","commit":"abc…","base":"def…","tests":["unit::reads"],"checks":["lint"],"seconds":300,"test_seconds":13}
+{"repository":"wf-checks/owner/name.git","installation":"00000000-0000-0000-0000-000000000001","work":7,"attempt":4,"call":"40c082383c485ac1948bc6dc56ed8356","commit":"abc…","base":"def…","tests":["unit::reads"],"checks":["lint"],"seconds":300,"test_seconds":13}
 ```
 
-`work` is a number. `installation` is a UUID. The 32 hex digits of `call` identify the request across restarts.
+`work` is a number. `installation` is a UUID. The 32 hex digits of `call` identify the installation, work,
+tool call and commit. A workflow rename does not change it. `attempt` is a positive integer that increases
+for each new request for the work. The engine saves it before the push and reuses it on a restart.
+The supervisor holds the work lock and rejects older attempts before the command can write.
 `base` is the merge base of the requested commit and the engine's copy of the remote main.
 `seconds` is the total test budget from `ci.fast.budget` or the tool, capped at the command limit in whole seconds.
 `test_seconds` is the stop for one test from history, or `null` when there is none. Either list may be empty.
@@ -76,18 +81,26 @@ Keep a directory for each installation and work. Start it from a copy of main's 
 and build at the same path each time (principle 2). Use the last passing commit or initially the base to find
 changes. Build the changed files, the names asked for and what they depend on. Keep the last passing commit only
 after success. A repeated call must be safe, even after a stop partway through. The wrapper locks the work while
-the program runs. The engine may push the same ref and ask again after a restart. You can return the saved
-JUnit and exit status for a completed `call`. A new request has a new call even for the same commit and names.
+the program runs. The engine may push the same ref and ask again after a restart. Save the finished JUnit
+document and exit status together under `call` before replying. For a completed call return that same document
+and status without building again. A new request has a new call even for the same commit and names.
 
 Print one JUnit XML document on stdout, including on failure. Exit zero for success and nonzero for failure.
 Use the [fast result conventions](../crates/carry/src/host/github/results.rs). Name each test by its exact
 `testcase` name and its unit by its `testsuite` name. Reserve the suite `checks` for one case per named check.
 Times are seconds. Report a unit that did not build with a suite error and no testcases. Use `skipped` with a
-reason for a test that did not run. Give the count of files left for the full build in the root properties.
+reason for a test that did not run. Three properties directly under the root's `properties` are required exactly
+once. Copy `call` to `wf.call` and the full commit ID actually checked to `wf.commit`. Give the nonnegative
+count of files left for the full build as `wf.deferred`, including zero. The engine rejects the whole document
+if any of these are missing, repeated or wrong. The example shortens the commit ID as above.
 
 ```xml
 <testsuites>
-  <properties><property name="wf.deferred" value="3"/></properties>
+  <properties>
+    <property name="wf.call" value="40c082383c485ac1948bc6dc56ed8356"/>
+    <property name="wf.commit" value="abc…"/>
+    <property name="wf.deferred" value="3"/>
+  </properties>
   <testsuite name="unit"><testcase name="unit::reads" time="0.21"/></testsuite>
   <testsuite name="checks"><testcase name="lint" time="1"><failure>missing import</failure></testcase></testsuite>
 </testsuites>
@@ -98,12 +111,16 @@ There is no GitHub run number or step archive. The wrapper stops the command and
 five minutes, at `ci.fast.too_long` if shorter, or when the engine closes the request pipe. Allow time within
 that limit to report where the build stopped. A command failure, timeout or unreadable result is
 reported to the caller. If the push cannot reach the machine or ssh disconnects before a result, the engine uses
-the hosted workflow. It says so once and tries the machine again on the next request after a minute.
+the hosted workflow. It records that choice before dispatch so a restart follows the same workflow. It says so
+once and tries the machine again on the next request after a minute. If the connection breaks after a verified
+document arrives, the test results stand but the command's verdict and completed run time are unknown.
 
-When the work ends the engine runs `bin/check remove` with only `repository`, `installation` and `work` in the
-same form. Remove the work directory and its refs under `refs/wf/<installation>/<work>/`. Succeed if already
-absent. The engine reads only the exit status and allows a minute. It logs a failed removal and continues
-closing the work.
+When the work ends the engine runs `bin/check remove` at every destination used by the work, even after a
+settings change. Input has only `repository`, `installation`, `work` and a new `attempt` in the same form.
+Remove the work directory, saved replies and refs under `refs/wf/<installation>/<work>/`. Leave the supervisor's
+lock and last attempt number in the bare repository. Succeed if already absent. The engine reads only the exit
+status and allows one minute for all removals, including the wait for slots. It logs a failed removal and
+continues closing the work.
 
 ## How time is counted
 

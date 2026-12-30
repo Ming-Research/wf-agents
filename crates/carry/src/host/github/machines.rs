@@ -65,6 +65,7 @@ pub trait Busy: Send + Sync {
 
 /// The machines the projects' runs go to, each by its runner's label as the declarations name it.
 pub struct Machines {
+    writers: Mutex<BTreeMap<WorkNumber, Weak<tokio::sync::Mutex<()>>>>,
     clock: Arc<dyn Clock>,
     of: Mutex<BTreeMap<String, Arc<Machine>>>,
     /// The labels of the machines on which every job is dispatched by the engine, as the installation says now: a change
@@ -84,6 +85,7 @@ struct Accounts {
 /// What the engine placed on one machine.
 #[derive(Default)]
 struct Account {
+    slots: Option<usize>,
     /// When a direct request may try this ssh destination again. Cleared by a reply.
     retry: Option<tokio::time::Instant>,
     /// Waiting requests in order. A direct destination has its own label and takes the first unconditionally.
@@ -670,6 +672,7 @@ impl Machines {
     /// No machine yet, the time a wait begins read from the clock given, and no machine engine-only.
     pub fn new(clock: Arc<dyn Clock>) -> Machines {
         Machines {
+            writers: Mutex::default(),
             clock,
             of: Mutex::new(BTreeMap::new()),
             engine_only: service::Swap::new(BTreeSet::new()),
@@ -829,6 +832,29 @@ impl Machines {
         })
     }
 
+    /// Only one writer of a work may ask for a slot. The remote lock also covers a previous engine.
+    pub(super) async fn writer(&self, work: WorkNumber) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut writers = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
+            writers.retain(|_, lock| lock.strong_count() > 0);
+            match writers.get(&work).and_then(Weak::upgrade) {
+                Some(lock) => lock,
+                None => {
+                    let lock = Arc::new(tokio::sync::Mutex::new(()));
+                    writers.insert(work, Arc::downgrade(&lock));
+                    lock
+                }
+            }
+        };
+        lock.lock_owned().await
+    }
+
+    pub(super) fn set_direct(&self, machine: &crate::settings::Direct) {
+        self.accounts.edit(&format!("ssh/{}", machine.ssh), |account| {
+            account.slots = Some(machine.slots)
+        });
+    }
+
     /// Share the queue, placement count and wakeups across projects. A direct request needs a slot,
     /// not a measurement's exclusive turn. Dropping the wait or the placement gives it up.
     pub(super) async fn direct(
@@ -863,7 +889,9 @@ impl Machines {
                 if can_go_hosted && account.retry.is_some_and(|at| at > tokio::time::Instant::now()) {
                     break None;
                 }
-                if account.placed < machine.slots && account.queued.keys().next() == Some(&queue.id) {
+                if account.placed < account.slots.unwrap_or(machine.slots)
+                    && account.queued.keys().next() == Some(&queue.id)
+                {
                     account.placed += 1;
                     break Some((
                         Placed {

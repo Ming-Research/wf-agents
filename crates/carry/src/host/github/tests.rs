@@ -265,6 +265,7 @@ fn words() -> flow::agents::PullRequest {
 /// other test is not cut by a machine that is slow for a moment.
 fn config(bare: &std::path::Path) -> Config {
     Config {
+        direct_dir: bare.with_extension("direct"),
         url: bare.display().to_string(),
         remote: "origin".to_string(),
         start: Duration::from_secs(60),

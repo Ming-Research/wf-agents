@@ -140,6 +140,8 @@ pub const LOOK: &str = "github.com:443";
 /// How the GitHub host reaches the repository and judges its CI.
 #[derive(Clone)]
 pub struct Config {
+    /// Records kept across restarts for unfinished works, outside all checkouts.
+    pub direct_dir: std::path::PathBuf,
     /// Where git pushes the works' branches and fetches main from: the repository's address on GitHub. It is given
     /// here, never read from the local repository's configuration, which an agent can write.
     pub url: String,
@@ -413,6 +415,7 @@ impl GitHub<Gh> {
         std::fs::create_dir_all(gh_dir).map_err(|e| format!("{}: {e}", gh_dir.display()))?;
         let credential = tuned.credential.clone().ok_or(NO_APP)?;
         let config = Config {
+            direct_dir: data.join("direct").join(installation.to_string()),
             url: github.url(),
             remote: github.remote.clone(),
             start: tuned.start,
@@ -449,6 +452,9 @@ impl<A: Api> GitHub<A> {
     /// Puts what the settings now give the host, besides the `gh` command line, in force in this host, which is the
     /// same host after as before, with its repository lock and its runs under way.
     pub(crate) fn take(&self, tuned: Tuned) {
+        if let Some(machine) = &tuned.direct {
+            self.config.machines.set_direct(machine);
+        }
         self.tuned.set(tuned);
     }
 
@@ -467,6 +473,9 @@ impl<A: Api> GitHub<A> {
             credential: config.credential.take(),
             app_id: std::mem::take(&mut config.app_id),
         });
+        if let Some(machine) = &tuned.get().direct {
+            config.machines.set_direct(machine);
+        }
         GitHub {
             ssh: Arc::new(direct::OpenSsh),
             api,
@@ -1402,6 +1411,12 @@ impl<A: Api> Host for GitHub<A> {
         (self.tests(branch, named, asking, stop).await).map_err(crate::acts::failing::told)
     }
 
+    async fn remove_builds(&self, work: store::WorkNumber) {
+        if let Err(why) = self.remove_direct(work).await {
+            engine_log::say!("{why}");
+        }
+    }
+
     async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {
         // The pull request is closed first, and the branches the calls left are swept whether or not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
         let closed = match ended {
@@ -1409,11 +1424,7 @@ impl<A: Api> Host for GitHub<A> {
             Ended::Unmerged => self.close_pulls(branch).await,
             Ended::NoPull => Ok(()),
         };
-        let (swept, removed) = tokio::join!(self.sweep_trials(branch), self.remove_direct(branch.work));
-        // An unreachable builder must not keep a finished work's local checkout alive.
-        if let Err(why) = removed {
-            engine_log::say!("{why}");
-        }
+        let swept = self.sweep_trials(branch).await;
         match (closed, swept) {
             (Err(closing), Err(sweeping)) => Err(format!("{closing}; {sweeping}")),
             (Err(why), Ok(())) | (Ok(()), Err(why)) => Err(why),
@@ -1760,6 +1771,18 @@ impl<A: Api> GitHub<A> {
                 .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [places.measure]")?;
             return Ok(Some(fill(&words.none_named, &[("measure", &measure)])));
         }
+        let eligible = matches!(asking, Asking::Call(_))
+            && named.measure.is_empty()
+            && named.workflows.is_empty()
+            && named.log.is_empty();
+        if eligible && let Some(answer) = self.recorded_answer(branch.work, asking, stop) {
+            return Ok(Some(answer));
+        }
+        let previous = if eligible {
+            self.earlier_direct(branch.work, asking)?
+        } else {
+            None
+        };
         // Each workflow the request needs is asked for before anything is pushed, so that one the project cannot run
         // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
         // workflow for the measurements.
@@ -1814,7 +1837,7 @@ impl<A: Api> GitHub<A> {
         let kept = if pushed_by.is_some() {
             self.trial_head(&reference).await?
         } else {
-            None
+            previous.as_ref().map(|attempt| attempt.commit.clone())
         };
         if let (Some(kept), Some(selected)) = (&kept, &named.lock_commit)
             && kept != selected
@@ -1860,11 +1883,14 @@ impl<A: Api> GitHub<A> {
         };
         let mut said = Vec::new();
 
-        if let Some(ci) = ci
-            && matches!(asking, Asking::Call(_))
-            && named.measure.is_empty()
-            && pushed_by.is_none()
-            && named.log.is_empty()
+        let resumed = previous.and_then(|attempt| attempt.hosted);
+        let mut fast = fast.cloned();
+        if let Some(workflow) = resumed {
+            if let Some(fast) = &mut fast {
+                fast.workflow = workflow;
+            }
+        } else if eligible
+            && let Some(ci) = ci
             && let (Some(command), Some(machine)) = (&ci.fast.direct, &self.tuned().direct)
         {
             let direct = self.direct(machine, command, &ci.fast, request, named, stop);
@@ -1889,6 +1915,7 @@ impl<A: Api> GitHub<A> {
             let why = self.says_which_reading(missing.join("\n"), &given)?;
             return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
         }
+        let fast = fast.as_ref();
         if fast.is_some() || !measure.is_empty() || pushed_by.is_some() {
             // The commit is pushed to a branch of its own for this call, never to the work's branch, which the check
             // before the merge pushes: a commit named only to be run, such as one that shows a new test red on the code

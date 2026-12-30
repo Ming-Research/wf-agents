@@ -1,6 +1,9 @@
 //! One git push and one command through the same OpenSSH control socket. Only the program from main
 //! and engine constants go into the remote shell command. The request travels on stdin as one line.
 
+mod record;
+
+use record::{Record, Target};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -122,6 +125,37 @@ pub(super) struct Finished {
 }
 
 impl<A: Api> GitHub<A> {
+    fn direct_call(&self, work: WorkNumber, asking: super::Asking, commit: &str) -> String {
+        let name = format!("direct/{}/{}/{commit}", work.0, asking.name());
+        uuid::Uuid::new_v5(&self.config.installation, name.as_bytes())
+            .simple()
+            .to_string()
+    }
+
+    /// The tool answer can be lost after the reading was saved. Use the answer saved before that
+    /// reading. Even an old reading without its answer takes precedence over a second run.
+    pub(super) fn recorded_answer(&self, work: WorkNumber, asking: super::Asking, stop: &Stop) -> Option<String> {
+        let read = stop.direct_reading(asking)?;
+        let call = self.direct_call(work, asking, &read.commit);
+        let path = self.direct_dir(work).join("answers").join(call);
+        Some(std::fs::read_to_string(path).unwrap_or_else(|why| {
+            let verdict = match read
+                .jobs
+                .iter()
+                .find(|job| job.name == "direct")
+                .and_then(|job| job.passed)
+            {
+                Some(true) => "passed",
+                Some(false) => "failed",
+                None => "had no verdict",
+            };
+            format!(
+                "The recorded direct check of {} {verdict}. Its full answer is unavailable: {why}",
+                read.commit
+            )
+        }))
+    }
+
     fn work_input(&self, work: WorkNumber) -> Value {
         let repository = &self
             .project
@@ -151,36 +185,51 @@ impl<A: Api> GitHub<A> {
             .expect("only calls go direct")
             .min(limit.as_secs());
         let waiting = Instant::now();
-        let Some((placed, asked)) = self.config.machines.direct(machine, stop).await? else {
-            return Ok(Answer::Hosted(None));
+        let created = self.config.machines.now()?.0;
+        let _writer = self.config.machines.writer(request.work).await;
+        let dir = self.direct_dir(request.work);
+        let mut record = Record::read(&dir)?;
+        let attempt = record.attempt(request.asking, request.commit).number;
+        let hosted = |mut record: Record, say: bool| -> Result<Answer, Failed> {
+            record.attempt(request.asking, request.commit).hosted = Some(fast.workflow.clone());
+            record.save(&dir)?;
+            Ok(Answer::Hosted(say.then(|| {
+                "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
+            })))
+        };
+        let Some((placed, _)) = self.config.machines.direct(machine, stop).await? else {
+            return hosted(record, false);
         };
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
-        let away = || {
-            Answer::Hosted(placed.answered(false).then(|| {
-                "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
-            }))
-        };
         let commit = request.commit;
         self.refuses_not_by(commit).await?;
         let (with, base) = tokio::try_join!(Self::network_of(&self.project.repo, None), async {
             self.base_read(commit).await.map_err(Failed::from)
         })?;
         let mut input = self.work_input(request.work);
-        let destination = format!(
-            "{}:{}",
-            machine.ssh,
-            input["repository"].as_str().expect("repository path")
+        let repository = input["repository"].as_str().expect("repository path");
+        let destination = format!("{}:{repository}", machine.ssh);
+        record.targets.insert(
+            destination.clone(),
+            Target {
+                machine: machine.clone(),
+                command: command.into(),
+                repository: repository.into(),
+            },
         );
+        record.save(&dir)?;
+        let call = self.direct_call(request.work, request.asking, commit);
         let target = format!(
             "+{commit}:refs/wf/{}/{}/{}",
             self.config.installation, request.work.0, commit
         );
         if !self.ssh.push(&self.project.repo, &destination, &target, with).await {
-            return Ok(away());
+            return hosted(record, placed.answered(false));
         }
         input["commit"] = json!(commit);
-        input["call"] = json!(self.call(request, &fast.workflow));
+        input["call"] = json!(call);
+        input["attempt"] = json!(attempt);
         input["base"] = json!(base.commit);
         input["tests"] = json!(named.tests.iter().map(|s| s.trim()).collect::<Vec<_>>());
         input["checks"] = json!(named.checks);
@@ -196,55 +245,88 @@ impl<A: Api> GitHub<A> {
             )
             .await;
         let millis = started.elapsed().as_millis() as u64;
-        let results = results::direct(reply.stdout);
+        let results = results::direct(reply.stdout, &call, commit);
         if matches!(reply.status, None | Some(255)) && results.is_err() {
-            return Ok(away());
+            return hosted(record, placed.answered(false));
         }
         placed.answered(true);
         let finished = Finished {
             machine: placed.machine().into(),
-            created: asked.0,
+            created,
             queued,
             millis,
             status: reply.status,
             results,
         };
         drop(placed);
-        self.direct_report(request, named, stop, base, budget, finished)
-            .map(Answer::Done)
+        let (answer, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
+        record::replace(&dir.join("answers"), &call, answer.as_bytes())?;
+        stop.timed(reading);
+        Ok(Answer::Done(answer))
     }
 
     pub(super) async fn remove_direct(&self, work: WorkNumber) -> Result<(), String> {
-        let given = self.given();
-        let tuned = self.tuned();
-        let (Some(command), Some(machine)) = (given.ci.as_ref().and_then(|ci| ci.fast.direct.as_ref()), &tuned.direct)
-        else {
-            return Ok(());
-        };
-        let _slot = self
-            .config
-            .machines
-            .removal(machine)
-            .await
-            .map_err(|why| why.to_string())?;
         let limit = Duration::from_secs(60);
-        let input = self.work_input(work);
-        let reply = self
-            .ssh
-            .command(
-                &machine.ssh,
-                &remote(command, "remove", limit),
-                format!("{input}\n").as_bytes(),
-                limit,
-            )
-            .await;
-        if reply.status != Some(0) {
-            return Err(format!(
-                "the direct machine did not confirm removal of W{}'s directory",
-                work.0
-            ));
+        tokio::time::timeout(limit, self.remove_targets(work, limit))
+            .await
+            .map_err(|_| format!("removing W{}'s direct builds took over a minute", work.0))?
+    }
+
+    async fn remove_targets(&self, work: WorkNumber, limit: Duration) -> Result<(), String> {
+        let _writer = self.config.machines.writer(work).await;
+        let dir = self.direct_dir(work);
+        let mut record = Record::read(&dir)?;
+        if record.targets.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let attempt = record.ending();
+        record.save(&dir)?;
+        let answers = dir.join("answers");
+        if let Err(why) = std::fs::remove_dir_all(&answers)
+            && why.kind() != std::io::ErrorKind::NotFound
+        {
+            engine_log::say!("could not remove {}: {why}", answers.display());
+        }
+        let removals = record.targets.iter().map(|(key, target)| async move {
+            let _slot = self
+                .config
+                .machines
+                .removal(&target.machine)
+                .await
+                .map_err(|why| why.to_string())?;
+            let input = json!({
+                "repository": target.repository,
+                "installation": self.config.installation.to_string(),
+                "work": work.0,
+                "attempt": attempt,
+            });
+            let reply = self
+                .ssh
+                .command(
+                    &target.machine.ssh,
+                    &remote(&target.command, "remove", limit),
+                    format!("{input}\n").as_bytes(),
+                    limit,
+                )
+                .await;
+            Ok::<_, String>((key.clone(), reply.status == Some(0)))
+        });
+        for reply in futures_util::future::join_all(removals).await {
+            let (key, removed) = reply?;
+            if removed {
+                record.targets.remove(&key);
+            }
+        }
+        record.save(&dir)?;
+        if record.targets.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "removal of W{} was not confirmed by {:?}",
+                work.0,
+                record.targets.keys()
+            ))
+        }
     }
 }
 

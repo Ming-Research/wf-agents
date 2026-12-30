@@ -1831,6 +1831,18 @@ impl Stop {
         self
     }
 
+    pub(crate) fn direct_reading(&self, asking: Asking) -> Option<&work::Reading> {
+        let (call, kept) = self.workflow_call.as_ref()?;
+        let name = asking.name();
+        kept.timed.as_slice().iter().map(|t| &t.reading).find(|read| {
+            asking == Asking::Call(*call)
+                && read.asking == name
+                && read.source == work::Source::Fast
+                && read.workflow.is_empty()
+                && read.jobs.iter().any(|job| job.name == "direct")
+        })
+    }
+
     pub(crate) fn workflow_cancellations(
         &self,
         repository: &str,
