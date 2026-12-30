@@ -22,7 +22,7 @@ If the plan holds but the work turns out far more than it expects, commit what i
 in a question named `split` that waits: say what makes it more, how much is done and left, and which parts do not need
 each other.
 
-Each `run_tests` waits for machines all works share: send it for a finished batch of changes, not after each small one.
+Send `run_tests` for a finished batch of changes, not after each small one.
 
 For a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes
 for your last commit. Hand in `title` with your first `code` and whenever what the change does changes.
