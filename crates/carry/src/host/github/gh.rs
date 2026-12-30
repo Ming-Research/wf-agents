@@ -447,11 +447,21 @@ impl Gh {
                     return (seen, Some(reason));
                 }
             };
-            let (Some(total), Some(rows)) = (answer["total_count"].as_u64(), answer[key].as_array()) else {
-                return (seen, Some("GitHub did not give a usable list and total".to_string()));
+            let Some(rows) = answer[key].as_array() else {
+                return (seen, Some("GitHub did not give a usable list".to_string()));
             };
-            if *expected.get_or_insert(total) != total {
-                gap = Some("GitHub changed the list total during the read".to_string());
+            let total = answer["total_count"].as_u64();
+            match total {
+                Some(total) if *expected.get_or_insert(total) != total => {
+                    gap.get_or_insert_with(|| "GitHub changed the list total during the read".to_string());
+                }
+                None => {
+                    gap.get_or_insert_with(|| "GitHub did not give a usable list total".to_string());
+                }
+                Some(_) => {}
+            }
+            if rows.len() > PAGE {
+                gap.get_or_insert_with(|| "GitHub exceeded the requested page size".to_string());
             }
             for row in rows {
                 let (Some(id), Some(value)) = (row["id"].as_u64(), read(row)) else {
@@ -468,11 +478,11 @@ impl Gh {
                     std::collections::btree_map::Entry::Occupied(_) => {}
                 }
             }
-            if rows.len() < PAGE || (page * PAGE) as u64 >= total {
+            if rows.len() != PAGE || expected.is_none_or(|total| (page * PAGE) as u64 >= total) {
                 if page == PAGES && rows.len() == PAGE {
                     gap.get_or_insert_with(|| "the list reached the page limit".to_string());
                 }
-                if seen.len() as u64 != total {
+                if expected.is_some_and(|total| seen.len() as u64 != total) {
                     gap.get_or_insert_with(|| "the distinct entries do not match GitHub's list total".to_string());
                 }
                 return (seen, gap);
@@ -499,6 +509,7 @@ impl Api for Gh {
             }
         }
         let mut jobs = BTreeMap::new();
+        let mut observed = false;
         for run in runs {
             if *remaining == 0 {
                 gaps.insert("The request limit left some job lists unread".to_string());
@@ -506,6 +517,7 @@ impl Api for Gh {
             }
             let path = format!("repos/{}/actions/runs/{run}/jobs?filter=latest", self.repository);
             let (listed, gap) = self.queue_list(&path, "jobs", remaining, QueueJob::read).await;
+            observed |= gap.is_none() || !listed.is_empty();
             if let Some(gap) = gap {
                 gaps.insert(format!("Reading latest jobs: {gap}"));
             }
@@ -521,7 +533,10 @@ impl Api for Gh {
                 }
             }
         }
-        let mut counts = service::QueueCounts::default();
+        let mut counts = service::QueueCounts {
+            observed: observed || gaps.is_empty(),
+            ..service::QueueCounts::default()
+        };
         for job in jobs.into_values() {
             match job {
                 QueueJob::SelfHosted => counts.self_hosted += 1,

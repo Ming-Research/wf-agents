@@ -5368,10 +5368,34 @@ impl Driver {
     /// The version of the flow the round began on.
     fn round_version(&self, work: WorkNumber, run: decide::RunId, round: usize) -> Option<&str> {
         let (kept, tally) = (self.work(work)).zip(self.tally(work))?;
-        let began = tally.began_at(run, round)?;
-        let flows = &kept.work.flows;
+        Self::version_at(kept.work, tally.began_at(run, round)?)
+    }
+
+    fn version_at(work: &Work, began: decide::Seq) -> Option<&str> {
+        let flows = &work.flows;
         let index = flows.partition_point(|on| on.at < began);
         flows.get(index.checked_sub(1)?)?.version.as_deref()
+    }
+
+    /// The tool file kept by the flow the asking round began on.
+    pub fn call_tool_file(
+        &self,
+        work: WorkNumber,
+        call: decide::HaltId,
+        name: &str,
+    ) -> Result<Option<String>, store::Fault> {
+        let version = (|| {
+            let kept = self.work(work)?;
+            let halt = kept.work.records.halted_of(call)?;
+            let began = self.tally(work)?.began_before(halt.run, halt.at)?;
+            Self::version_at(kept.work, began)
+        })();
+        match version {
+            Some(version) => self
+                .store
+                .flow_file(version, &format!("../{}/tools/{name}.toml", flow::agents::AGENTS_DIR)),
+            None => Ok(None),
+        }
     }
 
     /// The recorded attempts and entry directories for a historical design-tree trial.

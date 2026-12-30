@@ -146,7 +146,13 @@ fn shown((work, project, now, item, said): &Asked) -> String {
 }
 
 impl Views for Shown {
-    fn prepare(self: Arc<Self>, _: &driver::Driver, _: Option<&str>, _: &str) -> service::PreparedViews {
+    fn prepare_call(
+        self: Arc<Self>,
+        _: &driver::Driver,
+        _: (WorkNumber, Option<&str>),
+        _: decide::HaltId,
+        _: &str,
+    ) -> service::PreparedViews {
         panic!("this flow calls no tool")
     }
 

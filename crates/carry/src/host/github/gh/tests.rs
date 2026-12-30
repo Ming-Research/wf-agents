@@ -3,6 +3,32 @@
 use super::*;
 
 #[tokio::test]
+async fn malformed_queue_page_metadata_keeps_the_entries_and_marks_a_gap() {
+    for key in ["workflow_runs", "jobs"] {
+        let dir = tempfile::tempdir().unwrap();
+        let first: Vec<_> = (1..=PAGE).map(|id| json!({"id": id, "status": "queued"})).collect();
+        let mut oversized = first.clone();
+        oversized.push(first[0].clone());
+        for (body, count, reason) in [
+            (json!({"total_count": PAGE, (key): oversized}), PAGE, "page size"),
+            (json!({(key): [first[0].clone()]}), 1, "list total"),
+            (
+                json!({"total_count": "unknown", (key): [first[0].clone()]}),
+                1,
+                "list total",
+            ),
+        ] {
+            let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+            let (entries, gap) = gh
+                .queue_list("repos/o/r/actions/runs?status=queued", key, &mut 1, QueueJob::read)
+                .await;
+            assert_eq!(entries.len(), count, "{key}: {body}");
+            assert!(gap.as_deref().is_some_and(|gap| gap.contains(reason)), "{key}: {gap:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn queue_lists_report_a_gap_when_a_duplicate_replaces_a_missing_entry() {
     for key in ["workflow_runs", "jobs"] {
         let dir = tempfile::tempdir().unwrap();
@@ -81,6 +107,7 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
     assert_eq!(
         gh.queue(&mut remaining).await,
         service::QueueCounts {
+            observed: true,
             self_hosted: 1,
             other: 1,
             no_labels: 1,
@@ -98,8 +125,15 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
 async fn the_queue_distinguishes_an_empty_read_from_refusal_and_an_exhausted_budget() {
     let dir = tempfile::tempdir().unwrap();
     let empty = gh_with_body(dir.path(), &json!({"total_count": 0, "workflow_runs": []}));
-    assert_eq!(empty.queue(&mut 5).await, service::QueueCounts::default());
+    assert_eq!(
+        empty.queue(&mut 5).await,
+        service::QueueCounts {
+            observed: true,
+            ..service::QueueCounts::default()
+        }
+    );
     let limited = empty.queue(&mut 4).await;
+    assert!(!limited.observed);
     assert!(
         limited.gap.as_deref().is_some_and(|gap| gap.contains("request limit")),
         "{limited:?}"
@@ -110,6 +144,7 @@ async fn the_queue_distinguishes_an_empty_read_from_refusal_and_an_exhausted_bud
         &json!({"message": "Resource not accessible by integration"}),
     );
     let refused = refused.queue(&mut 5).await;
+    assert!(!refused.observed);
     assert!(
         refused.gap.as_deref().is_some_and(|gap| gap.contains("refused access")),
         "{refused:?}"

@@ -428,6 +428,7 @@ impl Rounds for Hosted {
         Box::pin(async move {
             *remaining -= 1;
             service::QueueCounts {
+                observed: true,
                 self_hosted: 1,
                 ..service::QueueCounts::default()
             }

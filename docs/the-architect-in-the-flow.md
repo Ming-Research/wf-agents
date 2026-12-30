@@ -428,9 +428,10 @@ numbered block text. The earlier `look` text view uses the same block reader.
   reads the host again.
 - `look queue` reads GitHub only when asked. It lists configured repositories under the asking project's GitHub owner
   and counts distinct jobs GitHub marks `queued` in their active workflow runs. It gives the UTC read interval,
-  separates self-hosted, other and missing labels, and names gaps. A partial read gives only the observed subtotal.
-  Labels do not establish that jobs share capacity. The reading exposes no individual jobs or runs and uses the
-  installation's existing GitHub App access.
+  separates self-hosted, other and missing labels, and names gaps. A partial read gives an observed subtotal when
+  job data was available. Labels do not establish that jobs share capacity. The reading exposes no individual jobs
+  or runs and uses the installation's existing GitHub App access. The asking round's flow version decides which
+  `look` views are available and supplies their bounds and words.
 - Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
 - Talks and remarks are given of the project's own items only; a search of another project reads titles and
   backgrounds.

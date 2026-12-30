@@ -4286,15 +4286,13 @@ impl Service {
     }
 
     /// The result of a call of the tool [`LOOK`] the work `asking` made, whose item is of the project it names: the
-    /// views it asks for, worked out from the driver as it stands at `now` ([`Views::look`]). Views that read the host
-    /// of that project are worked out once the host was read, in a task of its own that reads it once for the call,
-    /// its open pull requests and its branches side by side, and says what it read to the loop
-    /// ([`Message::HostRead`]); the call has its result then, which is kept, as it brought in what the records do not
-    /// hold, where a result worked out from the records alone is not.
+    /// views it asks for, worked out from the driver as it stands at `now` ([`Views::prepare_call`]). Each requested
+    /// host read runs off the loop once for the call. The loop receives them together ([`Message::HostRead`]) and
+    /// keeps the rendered result because the records do not hold what the host said.
     fn views(&self, now: Time, asking: (WorkNumber, Option<&str>), call: HaltId, input: &str) -> Option<Event> {
         // default: the caller names the tool only where the carriers have what works out its views.
         let views = self.carriers.views.clone()?;
-        let carriers::PreparedViews { reads, render } = views.prepare(&self.driver, asking.1, input);
+        let carriers::PreparedViews { reads, render } = views.prepare_call(&self.driver, asking, call, input);
         let carriers::ViewReads {
             pulls: list,
             items,
@@ -4304,16 +4302,36 @@ impl Service {
             let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
             let (work, project) = (asking.0, project.to_string());
             tokio::spawn(async move {
+                let (pull_acts, branch_acts) = (acts.clone(), acts.clone());
+                let (pull_project, branch_project, queue_project) = (project.clone(), project.clone(), project.clone());
                 let (pulls, branches, queue) = tokio::join!(
                     async {
-                        match (list, items.as_slice()) {
-                            (true, _) | (_, [_, _, ..]) => acts.open_pulls(&project).await,
-                            (_, [work]) => acts.work_pulls(&project, *work).await,
-                            (_, []) => Ok(None),
+                        if list || !items.is_empty() {
+                            read_look_host(async move {
+                                match items.as_slice() {
+                                    [work] if !list => pull_acts.work_pulls(&pull_project, *work).await,
+                                    _ => pull_acts.open_pulls(&pull_project).await,
+                                }
+                            })
+                            .await
+                        } else {
+                            Ok(None)
                         }
                     },
-                    async { if list { acts.branches(&project).await } else { Ok(None) } },
-                    async { if queue { Some(acts.queue(&project).await) } else { None } },
+                    async {
+                        if list {
+                            read_look_host(async move { branch_acts.branches(&branch_project).await }).await
+                        } else {
+                            Ok(None)
+                        }
+                    },
+                    async {
+                        if queue {
+                            Some(read_look_host(async move { acts.queue(&queue_project).await }).await)
+                        } else {
+                            None
+                        }
+                    },
                 );
                 let read = HostRead {
                     project,
@@ -6233,6 +6251,15 @@ fn stopped(refusal: &Refusal) -> Option<Fault> {
         Refusal::Failed(Failed::Stopped { fault, .. }) => Some(Fault::Driver(fault.clone())),
         _ => None,
     }
+}
+
+/// Keep a failed host task from discarding the other reads in the same look.
+async fn read_look_host<T: Send + 'static>(
+    read: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(read)
+        .await
+        .unwrap_or_else(|_| Err("the host read task did not finish".to_string()))
 }
 
 /// What a look at the acts' host found, run in a task of its own: whether it reached the host. A look that panicked

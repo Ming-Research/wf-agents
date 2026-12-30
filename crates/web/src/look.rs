@@ -173,17 +173,29 @@ struct ParsedViews {
 }
 
 impl service::Views for Looking {
-    fn prepare(self: Arc<Self>, driver: &Driver, project: Option<&str>, input: &str) -> service::PreparedViews {
-        let parsed = self.parse(project, input);
-        let reads = match (&parsed, project) {
-            (Ok(parsed), Some(project)) => self.host_reads(driver, project, parsed),
-            // default: unreadable requests and requests with no project have no host to read.
-            _ => service::ViewReads::default(),
-        };
-        let render: service::RenderViews = Box::new(move |driver, now, (work, project), halt, host| {
-            self.look_views(driver, now, (work, project, Some(halt)), &parsed, host, false)
-        });
-        service::PreparedViews { reads, render }
+    fn prepare_call(
+        self: Arc<Self>,
+        driver: &Driver,
+        asking: (WorkNumber, Option<&str>),
+        call: decide::HaltId,
+        input: &str,
+    ) -> service::PreparedViews {
+        let tool = driver
+            .call_tool_file(asking.0, call, service::LOOK)
+            .map_err(|_| "The asking round's `look` definition could not be read.")
+            .and_then(|text| text.ok_or("The asking round's `look` definition was not kept."))
+            .and_then(|text| toml::from_str(&text).map_err(|_| "The asking round's `look` definition is invalid."))
+            .and_then(|tool| {
+                Self::live(tool, self.standing.clone(), self.account_programs.clone())
+                    .map_err(|_| "The asking round's `look` definition has no bounds.")
+            });
+        match tool {
+            Ok(looking) => Arc::new(looking).prepare(driver, asking.1, input),
+            Err(why) => service::PreparedViews {
+                reads: service::ViewReads::default(),
+                render: Box::new(move |_, _, _, _, _| (why.to_string(), Vec::new())),
+            },
+        }
     }
 
     // Keep the view's bounds and cut notices. Leave conversation out of the automatic
@@ -203,6 +215,20 @@ impl service::Views for Looking {
 }
 
 impl Looking {
+    /// Prepare views using this tool definition.
+    pub fn prepare(self: Arc<Self>, driver: &Driver, project: Option<&str>, input: &str) -> service::PreparedViews {
+        let parsed = self.parse(project, input);
+        let reads = match (&parsed, project) {
+            (Ok(parsed), Some(project)) => self.host_reads(driver, project, parsed),
+            // default: unreadable requests and requests with no project have no host to read.
+            _ => service::ViewReads::default(),
+        };
+        let render: service::RenderViews = Box::new(move |driver, now, (work, project), halt, host| {
+            self.look_views(driver, now, (work, project, Some(halt)), &parsed, host, false)
+        });
+        service::PreparedViews { reads, render }
+    }
+
     pub fn look(
         &self,
         driver: &Driver,
@@ -492,10 +518,17 @@ fn queue_view(said: &Said<'_>, room: usize) -> String {
     let mut incomplete = false;
     for (repository, counts) in &reading.repositories {
         lines.push(said.text("queue_repository", &[("repository", repository)]));
-        lines.push(queue_counts(said, counts));
-        total.self_hosted += counts.self_hosted;
-        total.other += counts.other;
-        total.no_labels += counts.no_labels;
+        if counts.observed {
+            total.observed = true;
+            let line = queue_counts(said, counts);
+            if counts.gap.is_some() {
+                lines.push(said.text("queue_partial", &[]));
+            }
+            lines.push(line);
+            total.self_hosted += counts.self_hosted;
+            total.other += counts.other;
+            total.no_labels += counts.no_labels;
+        }
         if let Some(why) = &counts.gap {
             incomplete = true;
             lines.push(said.text("queue_gap", &[("why", why)]));
@@ -504,8 +537,10 @@ fn queue_view(said: &Said<'_>, room: usize) -> String {
             return said.text("queue_cut", &[]);
         }
     }
-    lines.push(said.text(if incomplete { "queue_partial" } else { "queue_total" }, &[]));
-    lines.push(queue_counts(said, &total));
+    if total.observed {
+        lines.push(said.text(if incomplete { "queue_partial" } else { "queue_total" }, &[]));
+        lines.push(queue_counts(said, &total));
+    }
     let output = lines.join("\n");
     if output.len() > room {
         return said.text("queue_cut", &[]);

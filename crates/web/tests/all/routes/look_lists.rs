@@ -87,6 +87,94 @@ fn a_look_definition_without_queue_cannot_read_it() {
 }
 
 #[test]
+fn an_outstanding_look_uses_its_rounds_definition_after_a_flow_move() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let current = architect_flow(&path, false, None);
+    let mut old = current.clone();
+    let (_, text) = old
+        .files
+        .iter_mut()
+        .find(|(path, _)| path == "../agents/tools/look.toml")
+        .expect("the flow keeps the tool file");
+    let mut tool: toml::Value = toml::from_str(text).unwrap();
+    tool["request"]["items"]["properties"]
+        .as_table_mut()
+        .unwrap()
+        .remove("queue");
+    tool["bounds"].as_table_mut().unwrap().remove("queue");
+    tool["texts"]
+        .as_table_mut()
+        .unwrap()
+        .retain(|key, _| !key.starts_with("queue_"));
+    tool["texts"]["no_view"] = toml::Value::String("Use a view from this list: {views}".to_string());
+    *text = toml::to_string(&tool).unwrap();
+    let input = r#"[{"queue":0},{"pulls":0}]"#;
+    for (first, allows_queue) in [(old, false), (current.clone(), true)] {
+        let dir = in_memory_dir();
+        let open = |flow, now| {
+            driver::Driver::open(
+                Box::new(Store::open(dir.path().join("store.sqlite")).unwrap()),
+                vec![asking_trial(&[]), flow],
+                project_slots(10),
+                None,
+                Time(now),
+                driver::Launch::new("test", &["claude"]),
+            )
+            .unwrap()
+            .0
+        };
+        let mut driver = open(first, START);
+        let (_, architect, _, _) = driver
+            .add(
+                Time(START),
+                driver::NewItem {
+                    title: "The architect".to_string(),
+                    project: "trial".to_string(),
+                    default_level: "2".to_string(),
+                    flow: "architect".to_string(),
+                    root: true,
+                    ..Default::default()
+                },
+                &Actor::Owner,
+            )
+            .unwrap();
+        let_on(&mut driver, START, architect, "Start the architect.");
+        finish_round(&mut driver, START, architect, hand_in("place"));
+        finish_round(
+            &mut driver,
+            START,
+            architect,
+            engine::Came::asks(vec![engine::Ask::Tool {
+                name: "look".to_string(),
+                input: input.to_string(),
+            }]),
+        );
+        let call = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
+        drop(driver);
+
+        let driver = open(current.clone(), START + 1);
+        let asking = (architect, Some("trial"));
+        let prepared = Arc::new(looking(|_| {})).prepare_call(&driver, asking, call, input);
+        assert!(prepared.reads.pulls);
+        assert_eq!(prepared.reads.queue, allows_queue);
+        let host = service::HostRead {
+            project: "trial".to_string(),
+            pulls: Ok(Some(Vec::new())),
+            branches: Ok(None),
+            queue: None,
+        };
+        let (result, _) = (prepared.render)(&driver, Time(START + 1), asking, call, Some(&host));
+        assert!(result.contains("Open pull requests of trial"), "{result}");
+        if allows_queue {
+            assert!(first_view(&result).contains("GitHub queue unavailable"), "{result}");
+        } else {
+            assert!(first_view(&result).contains("Use a view from this list"), "{result}");
+            assert!(!first_view(&result).contains("`queue`"), "{result}");
+        }
+    }
+}
+
+#[test]
 fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
     let (_dir, driver) = opened();
     let input = r#"[{"queue":0}]"#;
@@ -98,13 +186,20 @@ fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
             (
                 "owner/one".to_string(),
                 service::QueueCounts {
+                    observed: true,
                     self_hosted: 1,
                     other: 2,
                     no_labels: 3,
                     gap: None,
                 },
             ),
-            ("owner/two".to_string(), service::QueueCounts::default()),
+            (
+                "owner/two".to_string(),
+                service::QueueCounts {
+                    observed: true,
+                    ..service::QueueCounts::default()
+                },
+            ),
         ],
     };
     let render = |reading: &service::QueueReading, bound| {
@@ -129,7 +224,10 @@ fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
         complete.contains("6 queued jobs (1 with self-hosted, 2 with other labels, 3 with no labels)"),
         "{complete}"
     );
-    reading.repositories[1].1.gap = Some("GitHub refused access".to_string());
+    reading.repositories[1].1 = service::QueueCounts {
+        gap: Some("GitHub refused access".to_string()),
+        ..service::QueueCounts::default()
+    };
     let partial = render(&reading, 16_384);
     assert!(
         partial.contains("owner/two") && partial.contains("GitHub refused access"),
@@ -140,12 +238,24 @@ fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
         "{partial}"
     );
     assert!(!partial.contains("Total observed across the listed scope"), "{partial}");
+    assert!(!partial.contains("0 queued jobs"), "{partial}");
     let cut = render(&reading, 400);
     assert!(
         cut.contains("incomplete because its repository scope and gaps do not fit"),
         "{cut}"
     );
     assert!(!cut.contains("6 queued jobs"), "{cut}");
+
+    reading.repositories.remove(0);
+    let unread = render(&reading, 16_384);
+    assert!(
+        unread.contains("owner/two") && unread.contains("GitHub refused access"),
+        "{unread}"
+    );
+    assert!(
+        !unread.contains("queued jobs (") && !unread.contains("subtotal"),
+        "{unread}"
+    );
 }
 
 /// An item of the trial flow, added by the owner at this time under these items, depending on those.

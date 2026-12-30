@@ -1169,6 +1169,8 @@ pub type BranchesSaid = Result<Option<Vec<HostBranch>>, String>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QueueCounts {
+    /// Some job data was read, or the complete read established an empty queue.
+    pub observed: bool,
     pub self_hosted: usize,
     pub other: usize,
     pub no_labels: usize,
@@ -1183,7 +1185,7 @@ pub struct QueueReading {
 }
 
 /// What the host of a project's repository said for the views of one call of [`LOOK`], read once off the loop before
-/// they are worked out: its open pull requests and its branches. It is given to the views of that call alone.
+/// they are worked out. It is given to the views of that call alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostRead {
     pub project: String,
@@ -1360,7 +1362,13 @@ pub struct PreparedViews {
 }
 
 pub trait Views: Send + Sync + 'static {
-    fn prepare(self: Arc<Self>, driver: &driver::Driver, project: Option<&str>, input: &str) -> PreparedViews;
+    fn prepare_call(
+        self: Arc<Self>,
+        driver: &driver::Driver,
+        asking: (WorkNumber, Option<&str>),
+        call: HaltId,
+        input: &str,
+    ) -> PreparedViews;
 
     /// The bounded view given with an entry about an item, without the talk.
     /// The loop supplies addressed messages separately by their exact numbers.

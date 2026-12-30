@@ -2341,6 +2341,13 @@ impl Tally {
         Some(began.1)
     }
 
+    /// Where the run's last round before this entry began.
+    pub(crate) fn began_before(&self, run: RunId, at: decide::Seq) -> Option<decide::Seq> {
+        let began = self.began.get(&run)?;
+        let count = began.partition_point(|&(_, began)| began < at);
+        Some(began.get(count.checked_sub(1)?)?.1)
+    }
+
     /// The number in its run of the run's round that began at this place, where one began there.
     pub fn number_began_at(&self, run: RunId, at: decide::Seq) -> Option<usize> {
         let began = self.began.get(&run)?;

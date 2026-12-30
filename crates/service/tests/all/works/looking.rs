@@ -43,7 +43,13 @@ struct Asked {
 }
 
 impl service::Views for Asked {
-    fn prepare(self: Arc<Self>, _: &driver::Driver, _: Option<&str>, input: &str) -> service::PreparedViews {
+    fn prepare_call(
+        self: Arc<Self>,
+        _: &driver::Driver,
+        _: (WorkNumber, Option<&str>),
+        _: HaltId,
+        input: &str,
+    ) -> service::PreparedViews {
         let pulls = input.contains("pulls");
         let items = if input == ITEM_PULL {
             vec![WorkNumber(2)]
@@ -85,6 +91,7 @@ impl service::Views for Asked {
 pub(super) struct HostAsked {
     pulls: PullsSaid,
     branches: BranchesSaid,
+    panic_in_branches: bool,
     asked: Mutex<Vec<(&'static str, String)>>,
     /// What it says of closing a pull request; with none, that it keeps no pull requests, as the local repository.
     closing: Option<PullClosedSaid>,
@@ -99,6 +106,7 @@ impl HostAsked {
         HostAsked {
             pulls,
             branches,
+            panic_in_branches: false,
             asked: Mutex::new(Vec::new()),
             closing: None,
             closed: Mutex::new(Vec::new()),
@@ -198,7 +206,11 @@ impl Rounds for Hosting {
             .expect("the reads")
             .push(("branches", project.to_string()));
         let said = self.host.branches.clone();
-        Box::pin(async move { said })
+        let panic_in_branches = self.host.panic_in_branches;
+        Box::pin(async move {
+            assert!(!panic_in_branches, "the branch read failed");
+            said
+        })
     }
 
     fn close_pull(
@@ -320,6 +332,38 @@ async fn a_queue_only_look_reads_the_queue_once_and_keeps_the_result() {
     assert_eq!(host.asked(), [("queue", read.project.clone())]);
     assert_eq!(read.queue.as_ref().unwrap().as_ref().unwrap().began, Time(1));
     assert!(look_call(&trial.work(work)).1.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_host_read_leaves_the_other_look_results_available() {
+    let request = r#"[{"pulls":0},{"queue":0}]"#;
+    let views = Arc::new(Asked::default());
+    let host = Arc::new(HostAsked {
+        panic_in_branches: true,
+        ..HostAsked::new(Ok(Some(Vec::new())), Ok(None))
+    });
+    let forks = Forks {
+        views: Some(views.clone()),
+        host: Some(host),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !matches!(look_made(&trial.work(work)), Some((_, Some(_)))) {
+            trial.step().await.expect("the host read is delivered");
+        }
+    })
+    .await
+    .expect("a failed branch read must still deliver the look result");
+    let calls = views.calls.lock().expect("the calls");
+    let read = calls[0].4.as_ref().expect("host was read");
+    assert_eq!(read.pulls, Ok(Some(Vec::new())));
+    assert!(read.branches.is_err(), "{read:?}");
+    assert!(matches!(read.queue, Some(Ok(_))), "{read:?}");
 }
 
 // Reads: a call of `look` whose views read the host of the asking work's project is answered once the host was read,

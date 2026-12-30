@@ -60,7 +60,13 @@ struct Counting {
 }
 
 impl service::Views for Counting {
-    fn prepare(self: Arc<Self>, _: &driver::Driver, _: Option<&str>, _: &str) -> service::PreparedViews {
+    fn prepare_call(
+        self: Arc<Self>,
+        _: &driver::Driver,
+        _: (WorkNumber, Option<&str>),
+        _: decide::HaltId,
+        _: &str,
+    ) -> service::PreparedViews {
         service::PreparedViews {
             reads: service::ViewReads::default(),
             render: Box::new(move |driver, _, _, _, _| {
