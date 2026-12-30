@@ -109,12 +109,14 @@ fn an_outstanding_look_uses_its_rounds_definition_after_a_flow_move() {
     tool["texts"]["no_view"] = toml::Value::String("Use a view from this list: {views}".to_string());
     *text = toml::to_string(&tool).unwrap();
     let input = r#"[{"queue":0},{"pulls":0}]"#;
+    let trial = asking_trial(&[]);
+    let looking = Arc::new(looking(|_| {}));
     for (first, allows_queue) in [(old, false), (current.clone(), true)] {
         let dir = in_memory_dir();
         let open = |flow, now| {
             driver::Driver::open(
                 Box::new(Store::open(dir.path().join("store.sqlite")).unwrap()),
-                vec![asking_trial(&[]), flow],
+                vec![trial.clone(), flow],
                 project_slots(10),
                 None,
                 Time(now),
@@ -150,11 +152,12 @@ fn an_outstanding_look_uses_its_rounds_definition_after_a_flow_move() {
             }]),
         );
         let call = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
-        drop(driver);
-
-        let driver = open(current.clone(), START + 1);
+        if !allows_queue {
+            drop(driver);
+            driver = open(current.clone(), START + 1);
+        }
         let asking = (architect, Some("trial"));
-        let prepared = Arc::new(looking(|_| {})).prepare_call(&driver, asking, call, input);
+        let prepared = looking.clone().prepare_call(&driver, asking, call, input);
         assert!(prepared.reads.pulls);
         assert_eq!(prepared.reads.queue, allows_queue);
         let host = service::HostRead {
