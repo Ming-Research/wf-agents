@@ -734,6 +734,13 @@ pub struct Launch {
     /// The agents' programs the engine can run, by the names the settings give them: those the settings give a table of
     /// that its binary registers. The engine moves among the accounts added for them.
     pub agents_programs: Vec<String>,
+    /// The reach rules read on main before the first walk of this launch.
+    reach: BTreeMap<String, String>,
+}
+
+fn reach_rule(text: &str) -> String {
+    // default: an empty rule clears any earlier reach check when the project stops asking for it.
+    flow::agents::Declaration::reach_of(text).unwrap_or_default()
 }
 
 impl Launch {
@@ -743,8 +750,19 @@ impl Launch {
         Launch {
             program: program.to_string(),
             settings: None,
+            reach: BTreeMap::new(),
             agents_programs: agents_programs.iter().map(|name| name.to_string()).collect(),
         }
+    }
+
+    /// Only a usable declaration can replace a rule kept by a work.
+    pub fn with_declarations(mut self, readings: &[store::DeclarationReading]) -> Self {
+        for read in readings {
+            if let (None, Some(text)) = (&read.unusable, &read.text) {
+                self.reach.insert(read.project.clone(), reach_rule(text));
+            }
+        }
+        self
     }
 
     /// The same launch, having read these settings.
@@ -2217,7 +2235,7 @@ impl Driver {
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
-            reach: BTreeMap::new(),
+            reach: launch.reach,
             merging_apart: BTreeSet::new(),
             runs_ahead: BTreeSet::new(),
             precheck_most: BTreeMap::new(),
@@ -2408,6 +2426,9 @@ impl Driver {
             // What each project's architect watches is worked out of the works as the store kept them, before the
             // opening's own steps, so that what those cause is told once they are done.
             driver.watch_as_opened(now, &anew);
+            // Install the rules before a lot or the opening look can give a work its first review.
+            let mut stopped = Vec::new();
+            driver.bring_reach(now, &mut stopped)?;
             // A round of a lot's check given again while another work of the lot is past its check would wait for what
             // no round under way gives again: the list is written anew into each work of such a lot first, which stops
             // the lot's rounds under way instead of giving them again (decision a-lot-is-a-datum-the-engine-writes).
@@ -2420,7 +2441,6 @@ impl Driver {
             let apart: Vec<Vec<WorkNumber>> = (driver.turns().into_values())
                 .filter(|lot| !driver.merging_apart.contains(lot) && driver.checked_apart(lot))
                 .collect();
-            let mut stopped = Vec::new();
             for lot in apart {
                 stopped.extend(driver.check_again(now, &lot, false)?);
             }
@@ -7963,10 +7983,7 @@ impl Driver {
         }
         // A reading that can be used says how many works the project's lot may hold.
         if let (None, Some(text)) = (&read.unusable, &read.text) {
-            self.reach.insert(
-                read.project.clone(),
-                flow::agents::Declaration::reach_of(text).unwrap_or_default(),
-            );
+            self.reach.insert(read.project.clone(), reach_rule(text));
             (self.lot_most).insert(read.project.clone(), flow::agents::Declaration::lot_most_of(text));
             match flow::agents::Declaration::runs_ahead(text) {
                 true => self.runs_ahead.insert(read.project.clone()),

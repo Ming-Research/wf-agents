@@ -29,14 +29,16 @@ So the time goes into waiting, and into merging again after other works merged f
 `run_tests` sends a request for named tests and checks directly when the installation gives an ssh name and a
 slot count for the project, and main declares the executable. Projects sharing an ssh name share the slots.
 Only one call per work can ask for a machine slot at a time. The machine takes waiting calls in arrival order.
-Changing its slot count wakes waiters. The engine records both waits apart from the run. A measurement, a workflow
-named by hand or a request for a job log keeps the whole call hosted. Checks before a merge stay hosted too.
+The engine applies a new slot count and wakes waiters only when it accepts the settings. It records both waits
+apart from the run. A measurement, a workflow named by hand or a request for a job log keeps the whole call
+hosted. Checks before a merge stay hosted too.
 
 [Direct checks](fast-checks.md#direct-checks) gives the settings and the command's input and output. The engine
 sends a small supervisor in the same ssh command. The project's installed program sets up the sandbox and the work
 directory. It builds what changed since the last passing check or the base, the names asked for and what they need.
 The engine keeps the destinations used by each work in its data directory. At the end it asks every one to
 remove the directory, even if disabled since. It releases the repository lock first and allows a minute in all.
+It clears the work's saved calls even if the machine was down and every call went hosted.
 
 ### The machine
 
@@ -58,13 +60,14 @@ remove the directory, even if disabled since. It releases the repository lock fi
 1. The engine pushes the commit to a bare repository on the machine and starts the command there, over one connection
    kept open: 0.05 seconds a call where a new connection takes 0.5.
 2. The installation, work, tool call and commit identify a direct request. Before pushing, the engine saves
-   the commit, destination and next attempt number for the work. A restart uses the same number. A lock alone
-   lets a late older request write after a newer one. Under the remote work lock the supervisor records the
-   highest number and its call in the bare repository. It refuses any lower number or a different call at the
-   same number. Removal advances the number too. Both sides keep the number if the work reopens.
+   the commit and destination. The supervisor takes the work lock and checks that the input pipe is still open.
+   It advances the installation's counter for this work in the bare repository before starting the command.
+   It holds the lock until the command and its children are gone, so an older attempt cannot write after a
+   newer one. Removal advances the same counter and leaves it in place. The engine keeps no copy. A restart
+   can retry an unfinished call even if another ran first. It gets a fresh number and keeps its call ID.
    Closing the input pipe stops the command and its children. The command must keep and replay a finished
    call's result if the engine stopped before recording it. The engine saves the answer before publishing the
-   reading. Once that reading is recorded it returns the saved answer without asking again.
+   reading. Once that reading is recorded it returns the saved answer before checking the branch against main.
 3. The command writes one JUnit document in the form of the hosted workflow (`crates/carry/src/host/github/results.rs`),
    so the engine reads both alike.
 4. A direct request stops at 5 minutes or the fast workflow's limit if shorter. The command must report the file
@@ -97,16 +100,19 @@ code review. T6 is the second place, after the reviews and before the present me
 of `head` and `reach_declaration` dealt with by a finished run. The walk can tell from the records alone whether
 it needs another run. The declaration is the fast table from main, including the hosted jobs and timeout. A change
 to another table does not cost a run. A failure writes `reach_failed` for I1, which must commit a fix to run the
-check again. A project without `ci.fast.reach` and a submission without a change skip both places.
+check again. Since main moves only after the whole check passes, the engine treats a failure as the work's
+until shown otherwise, and three consecutive returns from the same cell bring a mistaken verdict to the owner.
+A project without `ci.fast.reach` and a submission without a change skip both places.
 
 The engine keeps separate counts for direct and reach checks on each ssh alias. It sends a reach check hosted
 also when a direct request is waiting. The builder controls how much processor time and memory each command uses.
 
 ### When the machine is away
 
-If the machine cannot be reached or the connection breaks before a result, the engine records the choice of
-hosted workflow before dispatch. After a restart it follows that same run. It says so once and tries the machine
-again after a minute. A command that ran and failed gives a result and stays direct. A whole check goes hosted too.
+If the machine cannot be reached or the connection breaks before a result, the engine tries it again after
+a minute. If a hosted runner is available the engine announces the switch once and saves the choice before dispatch.
+After a restart it follows that same run. With no runner it holds the call and leaves it free to try the machine
+again. A command that ran and failed gives a result and stays direct. A whole check goes hosted too.
 The hosted workflows and their kept builds therefore stay.
 
 ### Rust

@@ -23,7 +23,7 @@ use crate::programs::{self, Git, Purpose};
 use crate::settings::Direct;
 
 pub(super) enum Answer {
-    Done(String, bool),
+    Done(String, Option<bool>),
     Hosted(Option<String>),
 }
 
@@ -96,6 +96,7 @@ impl Ssh for OpenSsh {
                     status: output.status.code(),
                     stdout: output.stdout,
                 },
+                // default: a result that never arrived is said by a status of none, which is read as unknown.
                 Err(_) => Reply {
                     status: None,
                     stdout: Vec::new(),
@@ -143,11 +144,17 @@ impl<A: Api> GitHub<A> {
 
     /// The tool answer can be lost after the reading was saved. Use the answer saved before that
     /// reading. Even an old reading without its answer takes precedence over a second run.
-    pub(super) fn recorded_answer(&self, work: WorkNumber, asking: Asking, stop: &Stop) -> Option<(String, bool)> {
+    pub(super) fn recorded_answer(
+        &self,
+        work: WorkNumber,
+        asking: Asking,
+        stop: &Stop,
+    ) -> Option<(String, Option<bool>)> {
         let read = stop.direct_reading(asking)?;
         let passed = read.jobs.iter().find(|job| job.name == asking.direct_job())?.passed;
         let call = self.direct_call(work, asking, &read.commit);
         let path = self.direct_dir(work).join("answers").join(call);
+        // default: without the saved words the recorded verdict is given with the reason they cannot be read.
         let answer = std::fs::read_to_string(path).unwrap_or_else(|why| {
             let verdict = match passed {
                 Some(true) => "passed",
@@ -159,7 +166,7 @@ impl<A: Api> GitHub<A> {
                 read.commit
             )
         });
-        Some((answer, passed == Some(true)))
+        Some((answer, passed))
     }
 
     fn work_input(&self, work: WorkNumber) -> Value {
@@ -178,9 +185,9 @@ impl<A: Api> GitHub<A> {
 
     pub(super) async fn direct(
         &self,
-        machine: &Direct,
-        command: &str,
+        machine: Option<&Direct>,
         fast: &CiFast,
+        can_host: bool,
         request: Request<'_>,
         named: &Named,
         stop: &Stop,
@@ -201,13 +208,19 @@ impl<A: Api> GitHub<A> {
         let _writer = self.config.machines.writer(request.work).await;
         let dir = self.direct_dir(request.work);
         let mut record = Record::read(&dir)?;
-        let attempt = record.attempt(request.asking, request.commit).number;
         let hosted = |mut record: Record, say: bool| -> Result<Answer, Failed> {
-            record.attempt(request.asking, request.commit).hosted = Some(fast.workflow.clone());
+            // A hold for a missing runner dispatches nothing. The next try may use the builder.
+            if !can_host {
+                return Ok(Answer::Hosted(None));
+            }
+            record.call(request.asking, request.commit).hosted = Some(fast.workflow.clone());
             record.save(&dir)?;
             Ok(Answer::Hosted(say.then(|| {
                 "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
             })))
+        };
+        let (Some(command), Some(machine)) = (fast.direct.as_deref(), machine) else {
+            return hosted(record, false);
         };
         let machines = &self.config.machines;
         let placed = match request.asking {
@@ -227,6 +240,7 @@ impl<A: Api> GitHub<A> {
         let mut input = self.work_input(request.work);
         let repository = input["repository"].as_str().expect("repository path");
         let destination = format!("{}:{repository}", machine.ssh);
+        record.call(request.asking, commit);
         record.targets.insert(
             destination.clone(),
             Target {
@@ -246,7 +260,6 @@ impl<A: Api> GitHub<A> {
         }
         input["commit"] = json!(commit);
         input["call"] = json!(call);
-        input["attempt"] = json!(attempt);
         input["base"] = json!(base.commit);
         input["tests"] = json!(named.tests.iter().map(|s| s.trim()).collect::<Vec<_>>());
         input["checks"] = json!(named.checks);
@@ -278,7 +291,7 @@ impl<A: Api> GitHub<A> {
         drop(placed);
         let (answer, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
         record::replace(&dir.join("answers"), &call, answer.as_bytes())?;
-        let passed = reading.jobs[0].passed == Some(true);
+        let passed = reading.jobs[0].passed;
         stop.timed(reading);
         Ok(Answer::Done(answer, passed))
     }
@@ -294,14 +307,15 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<Verdict>, Failed> {
         let work = branch.work;
         let reach = fast.reach.as_ref().ok_or("no reach check declared")?;
-        let verdict = |said, passed: bool| {
-            Some(Verdict {
+        let verdict = |said: String, passed: Option<bool>| match passed {
+            Some(passed) => Ok(Some(Verdict {
                 failed: (!passed).then_some(said),
                 ..Verdict::default()
-            })
+            })),
+            None => Err(Failed::refused(format!("The reach check gave no verdict. {said}"))),
         };
         if let Some((answer, passed)) = self.recorded_answer(work, asking, stop) {
-            return Ok(verdict(answer, passed));
+            return verdict(answer, passed);
         }
         git::configuration(&self.project, branch.place).await?;
         let given = self.given();
@@ -315,33 +329,29 @@ impl<A: Api> GitHub<A> {
             lot_input: None,
             reads: None,
         };
-        let previous = self.earlier_direct(work, asking)?;
-        if previous.as_ref().is_none_or(|attempt| attempt.hosted.is_none()) {
-            if let (Some(command), Some(machine)) = (&fast.direct, &self.tuned().direct) {
-                let named = Named::default();
-                let direct = self.direct(machine, command, fast, request, &named, stop);
-                let answer = tokio::select! {
-                    biased;
-                    () = stop.told() => return Ok(None),
-                    answer = direct => answer?,
-                };
-                match answer {
-                    Answer::Done(said, passed) => return Ok(verdict(said, passed)),
-                    Answer::Hosted(Some(note)) => engine_log::say!("{work}: {note}"),
-                    Answer::Hosted(None) => {}
-                }
-            } else {
-                // A machine may be added while the workflow is running.
-                let _writer = self.config.machines.writer(work).await;
-                let dir = self.direct_dir(work);
-                let mut record = Record::read(&dir)?;
-                record.attempt(asking, commit).hosted = Some(fast.workflow.clone());
-                record.save(&dir)?;
+        let missing = self.runner_missing(&fast.runners)?;
+        let resumed = self.earlier_direct(work, asking)?.and_then(|call| call.hosted);
+        if resumed.is_none() {
+            let tuned = self.tuned();
+            let named = Named::default();
+            let direct = self.direct(tuned.direct.as_ref(), fast, missing.is_none(), request, &named, stop);
+            let answer = tokio::select! {
+                biased;
+                () = stop.told() => return Ok(None),
+                answer = direct => answer?,
+            };
+            match answer {
+                Answer::Done(said, passed) => return verdict(said, passed),
+                Answer::Hosted(Some(note)) => engine_log::say!("{work}: {note}"),
+                Answer::Hosted(None) => {}
             }
+        }
+        if let Some(why) = missing {
+            return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
         }
         let mut hosted = fast.clone();
         hosted.too_long.clone_from(&reach.too_long);
-        if let Some(workflow) = previous.and_then(|a| a.hosted) {
+        if let Some(workflow) = resumed {
             hosted.workflow = workflow;
         }
         let trying = trial_branch(branch, asking);
@@ -350,26 +360,26 @@ impl<A: Api> GitHub<A> {
         let Some((said, passed)) = self.hosted_reach(&hosted, request, &reach.checks, stop).await? else {
             return Ok(None);
         };
+        // default: the work sweeps any trial branch left behind when it ends.
         let _ = self.api.delete(&trying).await;
-        Ok(verdict(said, passed))
+        verdict(said, passed)
     }
 
     pub(super) async fn remove_direct(&self, work: WorkNumber) -> Result<(), String> {
         let limit = Duration::from_secs(60);
         tokio::time::timeout(limit, self.remove_targets(work, limit))
             .await
-            .map_err(|_| format!("removing W{}'s direct builds took over a minute", work.0))?
+            .map_err(|_| format!("removing {work}'s direct builds took over a minute"))?
     }
 
     async fn remove_targets(&self, work: WorkNumber, limit: Duration) -> Result<(), String> {
         let _writer = self.config.machines.writer(work).await;
         let dir = self.direct_dir(work);
         let mut record = Record::read(&dir)?;
+        record.ending(&dir)?;
         if record.targets.is_empty() {
             return Ok(());
         }
-        let attempt = record.ending();
-        record.save(&dir)?;
         let answers = dir.join("answers");
         if let Err(why) = std::fs::remove_dir_all(&answers)
             && why.kind() != std::io::ErrorKind::NotFound
@@ -387,7 +397,6 @@ impl<A: Api> GitHub<A> {
                 "repository": target.repository,
                 "installation": self.config.installation.to_string(),
                 "work": work.0,
-                "attempt": attempt,
             });
             let reply = self
                 .ssh
@@ -406,13 +415,12 @@ impl<A: Api> GitHub<A> {
                 record.targets.remove(&key);
             }
         }
-        record.save(&dir)?;
+        record.ending(&dir)?;
         if record.targets.is_empty() {
             Ok(())
         } else {
             Err(format!(
-                "removal of W{} was not confirmed by {:?}",
-                work.0,
+                "removal of {work} was not confirmed by {:?}",
                 record.targets.keys()
             ))
         }

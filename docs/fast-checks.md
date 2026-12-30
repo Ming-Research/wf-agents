@@ -57,7 +57,8 @@ If either side is absent the engine uses the fast workflow as before. A request 
 or a job log stays hosted in full. So do the checks before a merge, including their fast runs.
 
 The engine checks the commit and budget as for a hosted request. Calls for one work take turns before
-joining the machine queue. A change to the slot count wakes waiters and applies to them too.
+joining the machine queue. Once the engine accepts new settings, a change to the slot count wakes waiters
+and applies to them too.
 The engine takes a slot in arrival order, pushes the
 commit to `refs/wf/<installation>/<work>/<commit>` in the bare repository and runs `bin/check run`. Git and the
 command share an OpenSSH control socket. The connection stays open for ten idle minutes. The executable reads
@@ -68,9 +69,9 @@ one line of UTF-8 JSON on standard input. This example shortens the commit IDs.
 ```
 
 `work` is a number. `installation` is a UUID. The 32 hex digits of `call` identify the installation, work,
-tool call and commit. A workflow rename does not change it. `attempt` is a positive integer that increases
-for each new request for the work. The engine saves it before the push and reuses it on a restart.
-The supervisor holds the work lock and rejects older attempts before the command can write.
+tool call and commit. A workflow rename does not change it. The supervisor takes the work lock and assigns
+`attempt` from a counter in the bare repository for this installation and work. It starts at one and advances
+on every run and removal. A retry gets a fresh number even after a restart. Use `call` to find a saved result.
 `base` is the merge base of the requested commit and the engine's copy of the remote main.
 `seconds` is the total test budget from `ci.fast.budget` or the tool, capped at the command limit in whole seconds.
 `test_seconds` is the stop for one test from history, or `null` when there is none. Either list may be empty.
@@ -85,6 +86,7 @@ after success. A repeated call must be safe, even after a stop partway through. 
 the program runs. The engine may push the same ref and ask again after a restart. Save the finished JUnit
 document and exit status together under `call` before replying. For a completed call return that same document
 and status without building again. A new request has a new call even for the same commit and names.
+Once the engine records the reading it replays its saved answer even if the branch now conflicts with main.
 
 Print one JUnit XML document on stdout, including on failure. Exit zero for success and nonzero for failure.
 Use the [fast result conventions](../crates/carry/src/host/github/results.rs). Name each test by its exact
@@ -112,7 +114,8 @@ There is no GitHub run number or step archive. The wrapper stops the command and
 five minutes, at `ci.fast.too_long` if shorter, or when the engine closes the request pipe. Allow time within
 that limit to report where the build stopped. A command failure, timeout or unreadable result is
 reported to the caller. If the push cannot reach the machine or ssh disconnects before a result, the engine uses
-the hosted workflow. It records that choice before dispatch so a restart follows the same workflow. It says so
+the hosted workflow if a runner is available. It records that choice before dispatch so a restart follows the
+same workflow. With no runner it holds the request and can retry it directly. It announces the switch to hosted
 once and tries the machine again on the next request after a minute. If the connection breaks after a verified
 document arrives, the test results stand but the command's verdict and completed run time are unknown.
 
@@ -145,8 +148,12 @@ and `wf.deferred` equal to zero. The fast reading names the job `reach`. The com
 from `ci.fast.reach.too_long`. The five-minute limit of `run` does not apply.
 
 Direct requests take priority. If any are waiting, or all `reach_slots` on the ssh alias are taken, the engine
-uses the hosted workflow immediately. It also uses it where either side of the ssh setup is missing, or when the
-connection fails as described above. A command that returns a failure gets no hosted retry.
+tries the hosted workflow immediately. It also tries it where either side of the ssh setup is missing or the
+connection fails. With no runner the engine can try the builder again. Once it dispatches, it follows the same
+run across restarts, even while GitHub has yet to list it. A command that returns a failure gets no hosted retry.
+
+The engine holds the work if it has no verdict. This includes an unreadable result, a lost exit status, a
+timeout, a missing hosted job or a check that ran out of time before it started. Only a failure goes to I1.
 
 On GitHub the engine dispatches `ci.fast.workflow` on main for the same commit, with no named tests and
 `ci.fast.reach.checks` as the checks input. Give one or more distinct job names. Every named job must pass.

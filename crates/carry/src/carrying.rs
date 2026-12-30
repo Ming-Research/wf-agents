@@ -768,7 +768,7 @@ fn build(
                     clock.clone(),
                 );
                 let shared = host.clone();
-                let activate: Box<dyn FnOnce() + Send> = Box::new(move || GitHub::share_machines(&shared));
+                let activate: Box<dyn FnOnce() + Send> = Box::new(move || GitHub::activate(&shared));
                 (
                     rounds,
                     answers,

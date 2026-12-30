@@ -1832,6 +1832,9 @@ impl Stop {
     }
 
     pub(crate) fn reach(mut self, asking: Asking, kept: Arc<work::Work>) -> Self {
+        if let Asking::Round(run, round) = asking {
+            self = self.check_ci(run, round, &kept);
+        }
         self.workflow_call = Some((asking, kept));
         self
     }

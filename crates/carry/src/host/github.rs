@@ -473,9 +473,6 @@ impl<A: Api> GitHub<A> {
             credential: config.credential.take(),
             app_id: std::mem::take(&mut config.app_id),
         });
-        if let Some(machine) = &tuned.get().direct {
-            config.machines.set_direct(machine);
-        }
         GitHub {
             ssh: Arc::new(direct::OpenSsh),
             api,
@@ -503,6 +500,14 @@ impl<A: Api> GitHub<A> {
     /// What the settings give the host now, which a use of the host takes once and keeps to its end.
     pub(crate) fn tuned(&self) -> Arc<Tuned> {
         self.tuned.get()
+    }
+
+    /// Only startup and the commit of prepared settings may publish this host's limits.
+    pub(crate) fn activate(host: &Arc<Self>) {
+        if let Some(machine) = &host.tuned().direct {
+            host.config.machines.set_direct(machine);
+        }
+        Self::share_machines(host);
     }
 
     /// Tells the machines this project's workflows may run on that it runs there, so that the measurement whose turn it
@@ -1763,6 +1768,9 @@ impl<A: Api> GitHub<A> {
         asking: Asking,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
+        if let Some((answer, _)) = self.recorded_answer(branch.work, asking, stop) {
+            return Ok(Some(answer));
+        }
         // What the check before the merge refuses, this refuses the same way: the repository's configuration and a
         // worktree off the work's branch.
         let place = branch.place;
@@ -1787,9 +1795,6 @@ impl<A: Api> GitHub<A> {
             && named.measure.is_empty()
             && named.workflows.is_empty()
             && named.log.is_empty();
-        if eligible && let Some((answer, _)) = self.recorded_answer(branch.work, asking, stop) {
-            return Ok(Some(answer));
-        }
         let previous = if eligible {
             self.earlier_direct(branch.work, asking)?
         } else {
@@ -1849,7 +1854,7 @@ impl<A: Api> GitHub<A> {
         let kept = if pushed_by.is_some() {
             self.trial_head(&reference).await?
         } else {
-            previous.as_ref().map(|attempt| attempt.commit.clone())
+            previous.as_ref().map(|call| call.commit.clone())
         };
         if let (Some(kept), Some(selected)) = (&kept, &named.lock_commit)
             && kept != selected
@@ -1895,7 +1900,7 @@ impl<A: Api> GitHub<A> {
         };
         let mut said = Vec::new();
 
-        let resumed = previous.and_then(|attempt| attempt.hosted);
+        let resumed = previous.and_then(|call| call.hosted);
         let mut fast = fast.cloned();
         if let Some(workflow) = resumed {
             if let Some(fast) = &mut fast {
@@ -1903,9 +1908,10 @@ impl<A: Api> GitHub<A> {
             }
         } else if eligible
             && let Some(ci) = ci
-            && let (Some(command), Some(machine)) = (&ci.fast.direct, &self.tuned().direct)
+            && ci.fast.direct.is_some()
+            && let Some(machine) = &self.tuned().direct
         {
-            let direct = self.direct(machine, command, &ci.fast, request, named, stop);
+            let direct = self.direct(Some(machine), &ci.fast, fast.is_some(), request, named, stop);
             let answer = tokio::select! {
                 biased;
                 () = stop.told() => return Ok(None),

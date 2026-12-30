@@ -843,6 +843,7 @@ impl Machines {
     /// Only one writer of a work may ask for a slot. The remote lock also covers a previous engine.
     pub(super) async fn writer(&self, work: WorkNumber) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = {
+            // default: a poisoned lock over the map of writers is taken over, as its entries are only locks.
             let mut writers = self.writers.lock().unwrap_or_else(PoisonError::into_inner);
             writers.retain(|_, lock| lock.strong_count() > 0);
             match writers.get(&work).and_then(Weak::upgrade) {
@@ -872,6 +873,7 @@ impl Machines {
         let account = accounts.entry(label.clone()).or_default();
         if !account.queued.is_empty()
             || account.retry.is_some_and(|at| at > tokio::time::Instant::now())
+            // default: before the first settings update use the limit of the machine we were given.
             || account.reaching >= account.reach_slots.unwrap_or(machine.reach_slots)
         {
             return None;
@@ -920,6 +922,7 @@ impl Machines {
                 if can_go_hosted && account.retry.is_some_and(|at| at > tokio::time::Instant::now()) {
                     break None;
                 }
+                // default: a machine whose shared limit was never set takes the limit of the settings the request came with.
                 if account.placed < account.slots.unwrap_or(machine.slots)
                     && account.queued.keys().next() == Some(&queue.id)
                 {

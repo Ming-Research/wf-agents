@@ -23,22 +23,22 @@ def stop_children():
             os.waitpid(pid, 0)
 
 
-def admit(request, action):
-    # Only the lock holder may read or advance this number. Keep it outside the
-    # directory that remove deletes, so a late writer cannot recreate the work.
+def next_attempt(request):
+    # The lock orders writes. Give each new holder a fresh number, even when
+    # replaying an earlier call. Keep the counter outside the work directory.
     path = "{repository}/wf-last-{installation}-{work}".format(**request)
-    identity = [request["attempt"], action, request.get("call")]
     try:
         with open(path, encoding="ascii") as previous:
             last = json.load(previous)
-        if identity[0] <= last[0]:
-            return identity == last
     except FileNotFoundError:
-        pass
+        last = 0
+    if isinstance(last, list):  # Earlier supervisors wrote [number, action, call].
+        last = last[0]
+    number = last + 1
     with open(path + ".new", "w", encoding="ascii") as out:
-        json.dump(identity, out)
+        json.dump(number, out)
     os.replace(path + ".new", path)
-    return True
+    return number
 
 
 def run():
@@ -53,8 +53,8 @@ def run():
         fcntl.lockf(lock, fcntl.LOCK_EX, 1, request["work"])
         if select.select([0], [], [], 0)[0]:
             return 1
-        if not admit(request, action):
-            return 125
+        request["attempt"] = next_attempt(request)
+        line = (json.dumps(request) + "\n").encode("ascii")
         with os.fdopen(os.memfd_create("request"), "wb+") as data:
             data.write(line)
             data.seek(0)

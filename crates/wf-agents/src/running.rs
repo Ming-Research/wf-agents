@@ -350,7 +350,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             flows,
             carriers,
             Arc::new(SystemClock),
-            launch,
+            launch.with_declarations(&readings),
             Some(web::pages()),
         ) {
             Ok(opened) => opened,

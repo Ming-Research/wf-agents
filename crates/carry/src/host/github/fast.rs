@@ -2622,7 +2622,7 @@ impl<A: Api> GitHub<A> {
 
     /// Why a workflow's runners are not all ones this installation has, in the words of the tool's file, for the first
     /// that is not; none where each is.
-    fn runner_missing(&self, runners: &[String]) -> Result<Option<String>, String> {
+    pub(super) fn runner_missing(&self, runners: &[String]) -> Result<Option<String>, String> {
         let words = self
             .tool()?
             .github
