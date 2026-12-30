@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use decide::HaltId;
 use service::{
-    BranchesSaid, HostBranch, HostRead, OpenPull, PullClosed, PullClosedSaid, PullsSaid, Release, ReleaseReply, Round,
-    RoundReply, Rounds, Script, Scripted,
+    BranchesSaid, HostBranch, HostRead, Message, OpenPull, PullClosed, PullClosedSaid, PullsSaid, Release,
+    ReleaseReply, Round, RoundReply, Rounds, Script, Scripted,
 };
 use store::{Storage, Store, WorkNumber};
 use tokio::sync::Notify;
