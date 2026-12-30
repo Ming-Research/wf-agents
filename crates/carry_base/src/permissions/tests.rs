@@ -98,12 +98,12 @@ fn protecting(paths: &[&str]) -> Protected {
 const BRANCH: &str = "It is the worktree of the work's own branch: never switch to another branch.";
 
 // An agent is told what its line may do in the worktree that no rule says by itself: that it changes no file, or that
-// it commits there.
+// it commits there. A read-only line gets the local branch command before it tries to list branches.
 #[test]
 fn an_agent_is_told_what_its_line_may_do() {
     assert_eq!(
         of(true).told(&words(), false, &protecting(&[]), None, &[]),
-        format!("{BRANCH} You only read it, and change no file.")
+        format!("{BRANCH} Read only. List branches with `git for-each-ref refs/heads`.")
     );
     assert_eq!(
         of(false).told(&words(), false, &protecting(&[]), None, &[]),
@@ -127,13 +127,14 @@ fn an_agent_is_told_first_what_the_current_directory_is() {
     );
     assert_eq!(
         of(true).told(&words(), false, &protected, None, &[]),
-        "It is the worktree of the work's own branch: never switch to another branch. You only read it, and change no \
-         file. The project protects `AGENTS.md`: the work may change what is there only where it needs to."
+        "It is the worktree of the work's own branch: never switch to another branch. Read only. List branches with \
+         `git for-each-ref refs/heads`. The project protects `AGENTS.md`: the work may change what is there only where \
+         it needs to."
     );
     assert_eq!(
         of(true).told(&words(), true, &protected, None, &[]),
         "It holds the head of main as the engine knew it when it sent the message that began what you are working on \
-         now, and is on no branch. You only read it, and change no file."
+         now, and is on no branch. Read only. List branches with `git for-each-ref refs/heads`."
     );
 }
 
@@ -158,7 +159,7 @@ fn a_line_that_writes_is_told_the_paths_the_project_protects() {
     assert_eq!(
         of(true).told(&words(), false, &protected, None, &[]),
         format!(
-            "{BRANCH} You only read it, and change no file. The project protects `AGENTS.md`, `flow/` and \
+            "{BRANCH} Read only. List branches with `git for-each-ref refs/heads`. The project protects `AGENTS.md`, `flow/` and \
              `.github/workflows/`: the work may change what is there only where it needs to."
         )
     );
@@ -227,8 +228,8 @@ fn a_line_that_changes_only_the_tests_is_told_their_paths() {
     assert_eq!(
         of(true).told(&words(), false, &protected, Some(&tests[..]), &[]),
         format!(
-            "{BRANCH} You only read it, and change no file. The project protects `AGENTS.md`: the work may change what \
-             is there only where it needs to."
+            "{BRANCH} Read only. List branches with `git for-each-ref refs/heads`. The project protects `AGENTS.md`: \
+             the work may change what is there only where it needs to."
         )
     );
 }

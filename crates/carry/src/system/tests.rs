@@ -238,7 +238,7 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     assert!(
         reviewer.contains(
             "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
-             branch. You only read it, and change no file. The project protects `AGENTS.md`, "
+             branch. Read only. List branches with `git for-each-ref refs/heads`. The project protects `AGENTS.md`, "
         ),
         "{reviewer}"
     );
@@ -533,7 +533,7 @@ fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_no
     assert!(
         branch.starts_with(
             "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
-             branch. You only read it, and change no file. The project protects `AGENTS.md`, "
+             branch. Read only. List branches with `git for-each-ref refs/heads`. The project protects `AGENTS.md`, "
         ),
         "{branch}"
     );
@@ -551,7 +551,8 @@ fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_no
     assert_eq!(
         directory(&following, &follows),
         "You work in the current directory. It holds the head of main as the engine knew it when it sent the message \
-         that began what you are working on now, and is on no branch. You only read it, and change no file."
+         that began what you are working on now, and is on no branch. Read only. List branches with \
+         `git for-each-ref refs/heads`."
     );
 }
 

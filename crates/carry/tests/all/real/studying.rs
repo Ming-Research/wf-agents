@@ -71,6 +71,11 @@ async fn a_study_ends_with_its_conclusion_leaving_main_as_it_was_and_its_worktre
     let calls = real.calls();
     assert_eq!(calls.len(), 2, "one call for each agent cell");
     let study = calls.iter().find(|call| call.of("Study")).expect("the study ran");
-    assert!(study.args.iter().any(|arg| arg.contains("You only read it")));
+    assert!(
+        study
+            .args
+            .iter()
+            .any(|arg| arg.contains("Read only. List branches with `git for-each-ref refs/heads`."))
+    );
     assert!(study.args.iter().any(|arg| arg == "Edit"));
 }
