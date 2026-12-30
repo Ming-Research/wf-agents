@@ -43,12 +43,15 @@ So the time goes into waiting, and into merging again after other works merged f
 
 1. The engine pushes the commit to a bare repository on the machine and starts the command there, over one connection
    kept open: 0.05 seconds a call where a new connection takes 0.5.
-2. A request has a name made of the work, the commit and what is asked. The command runs apart from the connection and
-   keeps its result under that name. Where the connection breaks or the engine restarts, the engine asks by the name and
-   gets the run still going or its result; it starts nothing twice. A build of 20 minutes thus outlives a restart.
+2. The engine records an attempt, with a number of its own, its commit and what it asks, before it sends it. The command
+   runs apart from the connection and keeps its result under the attempt's number. Where the connection breaks or the
+   engine restarts, the engine asks for that attempt and gets the run still going or its result. A test asked for again
+   on purpose is a new attempt. Where an attempt is given up for a hosted run, the record says so and its late result is
+   not read. Writes to one directory take turns.
 3. The command writes one JUnit document in the form of the hosted workflow (`crates/carry/src/host/github/results.rs`),
    so the engine reads both alike.
-4. A direct request stops at 5 minutes, and the result names the file that was being built. Of 417 such builds of
+4. A direct request stops at 5 minutes, a limit chosen and not measured. The result names the file that was being built
+   and says that the reach check builds it to its end. Of 417 such builds of
    proofs, half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less.
 5. The result says how many files above the change were not built.
 
@@ -59,7 +62,8 @@ So the time goes into waiting, and into merging again after other works merged f
 2. A build sees its directory at the same path whichever work it is; the caches of rustc are void at another path
    (`docs/fast-checks.md`, principle 2). The sandbox gives it that path.
 3. Main's build is the build of the last batch that landed, put in its place by one rename. Nothing builds main again.
-4. Every night main is built from nothing and compared: a cache that says green for a red file is found there.
+4. A build is taken as main's only from the batch's own directory, which no program of a work can write while it is
+   judged. Every night main is built from nothing all the same, to find a fault of the caches themselves.
 
 ### The reach check
 
@@ -78,8 +82,9 @@ after a minute. A whole check goes hosted too. The hosted workflows and their ke
 ### Rust
 
 `docs/fast-checks.md` holds. A direct request builds the crate of the named test and nothing above it; lint and the
-crates above are the reach check's. A crate too large to be compiled again in 10 seconds is split; a setting is changed
-only where a measurement shows that it is enough.
+crates above are the reach check's. A setting is changed before a crate is split. Whitefoot's compiler, 490,000
+lines in one crate, was built again after a change of one function in 13.4 to 14.1 seconds, and in 9.6 to 10.0 with
+`lto = "off"`; the parallel front end took 12.3 to 13.7, and optimisation level 1 with `lto = "off"` 11.5 to 12.9.
 
 ## Part 2. The queue `mq` and its batches
 
@@ -87,41 +92,68 @@ only where a measurement shows that it is enough.
 
 1. A work branches from main, never from `mq`, which may be red. The reach check and the reviews judge the work's branch
    alone.
-2. While it is written, main's moves are not told to it. It takes main in where it needs something main has now, or
-   where it is sent back for a conflict or by a batch. The engine's look at whether the work merges, made today at each
-   move of main, is made only on entering `mq`.
-3. Once the reviews pass, the engine tries the merge:
+2. While it is written, main's moves are not told to it. It takes main in as its first round of writing starts, where it
+   needs something main has now, or where it is sent back for a conflict or by a batch. The merge of main asked of an
+   engineer when the change is done, and the engine's look at each move of main (I2), are taken out; the forms of the
+   design tree that I2 checks are checked with the reach check.
+3. **Entering `mq`** is a cell of the engineer's flow in place of M3 to M7. It asks what the check before a merge asks
+   today: the reviews passed on this head, the reach check passed on this commit and declaration, the protected and
+   temporary files are answered for, no hold or question is open. Then the engine tries the merge:
    - It merges: the work waits in `mq`.
    - It conflicts with main: it goes back to its engineer, once. The reviewers look only at what the resolving changed.
      The next time the work enters as in the next case.
    - It conflicts with works in `mq` alone: it stands in the queue unmerged, and the batch's mender resolves it.
-4. A waiting work holds no slot of its project. Works that depend on it wait until it is on main.
-5. What reaches a waiting work: a hold, a cancel or the owner's word takes it out of `mq` at once. In a frozen batch it
-   is taken out at the next step of the batch, unless main has already moved. An agent's message waits for the landing.
+4. A waiting work holds no slot. Works that depend on it wait until it is on main. A work that ends without a change
+   goes its own way, as today.
+5. A hold, a cancel, the owner's word or a message that holds the merge takes a work out of the queue or of the open
+   batch, until B5 has recorded that it lands. From then on a cancel is refused until it is known whether it landed.
 
-### The item and its flow
+### The item
 
-Each project may have one item on the flow `batch`, a root beside the architect's, at the level the installation gives
-such roots. It takes no slot, never ends and is kept by no architect. A project has at most one item of each flow that
-says `root = true`; today it has at most one such item (decision a-project-has-one-root), which this changes. Its order
-is B1 to B5, and a batch is one passage.
+Each project may have one item on the flow `batch`, at a root beside the architect's, at the level the installation
+gives it. It never ends and takes no slot. A flow says what its root is for: `architect` or `batch`, and a project has at
+most one root of each. Only the architect's root gives the project's order, keeps items and speaks as the architect. The
+owner opens, closes and holds the batch item as any item.
 
-| Cell | Who | Runs when | Does | Writes |
-|---|---|---|---|---|
-| B1 Gather | engine | a work waits and no batch is open | freezes `mq` as the batch's branch, at most 12 works by the project's order, and begins a new `mq` from main | the works, their commits, the conflicts |
-| B2 Check | engine | the batch's branch is new | runs the whole check on its head | passed, or every failure |
-| B3 Mend | agent | conflicts, failures, or a point of B4 | resolves and mends; may leave a work out | commits, what it changed and why, works left out |
-| B4 Review | agent | B3 wrote | judges B3's commits alone | yes, or its points |
-| B5 Land | engine | B2 and B4 passed on one commit | moves main there and ends the works as merged | main's new head |
+### The records
 
-Where nothing conflicts and nothing fails, B3 and B4 do not run and no agent is paid for.
+`mq` and a batch's branch are made from records and are never the record themselves.
+
+| Datum | Written by | Holds |
+|---|---|---|
+| `queue` | the driver, as a work enters or leaves | the waiting works in order, each with its head |
+| `batch` | B1 | the batch's number, main's commit it begins from, its works in order, each with its head |
+| `assembled` | B1 | the commit that has every work, or the first conflict in order |
+| `whole` | B2 | each check the declaration lists, passed, failed or missing, for one `assembled` |
+| `mend` | B3 | its commits, what each changes and why, and the works it leaves out |
+| `mend_ok` | B4 | its verdict on one `mend` |
+| `landed` | B5 | the works on main and main's new head, or that nothing landed; it closes the batch |
+
+A new version of `batch` makes everything after it void.
+
+### The flow
+
+| Cell | Who | Runs when | Does |
+|---|---|---|---|
+| B1 Gather | engine | `queue` holds a work and no batch is open; or a work left the open batch; or main moved by another hand | writes `batch`, at most 12 works, and assembles them in order on main |
+| B2 Check | engine | `assembled` holds every work | runs the whole check on it |
+| B3 Mend | agent | `assembled` names a conflict, `whole` is not all passed, or `mend_ok` has points | resolves, mends, or leaves a work out |
+| B4 Review | agent | a new `mend` | judges it |
+| B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where there is a `mend` | lands, and writes `landed` |
+
+A batch with no conflict and no failure goes B1, B2, B5, and no agent is paid for. After B3 resolved a conflict B1 goes on
+assembling from there, so B2 never judges a part. After `landed` the walk is at B1 again: it begins the next batch or,
+the queue empty, waits for the driver's next `queue`. No timer holds a batch back for more works.
 
 ### B1 Gather
 
-1. Each work becomes one commit on main's side, as in a lot today: its title, its item and its pull request. History
-   shows each work apart from the others.
-2. Works put first by hand go first, then the project's order. The rest wait for the next batch.
-3. No timer holds a batch back for more works: works gather by themselves while a batch is mended.
+1. Each work is one landing as in a lot today, by the project's way of merging, with its title, item and pull request. A
+   conflict B3 resolved is part of that work's landing.
+2. What B3 mends beyond conflicts is one more commit after them, under the batch item's number. A project whose scripts
+   read the landings, as Whitefoot's `lot_manifest.py` does, is taught this form before its first batch.
+3. Works put first by hand go first, then the project's order.
+4. Where the batch is assembled again, a conflict resolved before is resolved the same way where the same two sides
+   meet, and is otherwise given to B3 again.
 
 ### B2 Check
 
@@ -129,51 +161,49 @@ Where nothing conflicts and nothing fails, B3 and B4 do not run and no agent is 
    time, and only where the batch touches their paths, as now. For Whitefoot the proofs run on the machine, since every
    waiting work waits for them and a batch builds them several times: hosted they took 57 minutes at the median, there 2
    to 20. The compiler's checks, Windows, macOS and the sanitizers run hosted.
-2. It reports everything that failed. A failed test runs once more on the same commit, and once on main where it fails
-   again; a red main holds is not the batch's.
-3. After a mend, only what the mend reaches is built again. The files that passed are kept.
+2. It has passed when each check the declaration lists for these paths reported and passed. A check that is missing, was
+   skipped without the declaration's leave, or ran on another commit has not passed.
+3. It reports everything that failed. A failed test runs once more on the same commit; one that then passes is recorded
+   as unsteady and does not stop the batch.
+4. After a mend every check runs again, on the files built before; only what the mend reaches is built.
+5. A failure main has too is mended by B3 as any other, so a red main never waits for a repair that waits behind it. A
+   fault of the machine or of GitHub is no failure: the check waits and is tried again, and the item says so.
 
 ### B3 Mend
 
-1. A new session for each batch, which goes on until the batch lands. It knows nothing of earlier batches.
+1. A new session for each batch, and none of an earlier one. It goes on until the batch lands.
 2. It is given a list: for each work its item's title, its description of the change and the files it changed. It reads
    the background, the plan and the diff of those in a conflict or a failure through the tools; twelve plans whole would
    fill its context.
-3. It has direct checks, on the batch's branch.
-4. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass.
-5. **Leaving a work out.** It leaves a work out where the mending would change what the item asks, where the work
-   contradicts main or another work, or where two rounds did not mend it. The works that use what it brought go too; the
-   engine works them out by trying the merges without it. Where two works contradict each other, it leaves out the later
-   one in the project's order. B1 then makes the branch again from the rest.
-6. A work left out goes back to its engineer with the reason, takes main in and comes again. The architect is told, and
-   decides whether the item changes. One left out twice waits for the architect.
-7. After four rounds with no green the engine lands none of it: it splits the batch in two and begins with the first
-   half. A batch of one that fails so goes back to its engineer.
+3. It has direct checks on the batch, in a directory apart from the one B2 judges in.
+4. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. B5 looks at
+   its files as the check before a merge does today, and lands none that needs an answer it does not have.
+5. **Leaving a work out.** It leaves a work out where the mending would change what the item asks, or where the work
+   contradicts main or another work; of two that contradict each other, the later one. The works that depend on it by
+   their items go too. Others that used what it brought are found by the check of what is left.
+6. A work left out goes back to its engineer with the reason, as a send-back that runs I1. The architect is told. At the
+   second time in the work's life it waits for the architect, who lets it on, changes the item or cancels it.
+7. One count holds a batch: after four mends without a pass B3 must leave out the works that still fail. Where it cannot
+   name them, the batch is given up, its works go back to the queue in order, and the item waits for the overseer.
 
 ### B4 Review
 
-It is another session than B3's, at least at its level. It reads B3's commits and the works they touch: was a statement,
-a definition, a test or a rule weakened; does each work still do what its item asks; is each conflict resolved for both
-sides. Its points go to B3. After two exchanges without agreement the work in question is left out.
+It is another session, new for each batch, at least at B3's level, given what B3 was given. It reads what B3 wrote and
+the works it touches: was a statement, a definition, a test or a rule weakened; does each work still do what its item
+asks; is each conflict resolved for both sides. B3 may answer a point instead of mending it. Where they still disagree
+after two exchanges the architect decides; until then the work in question is left out and the rest goes on.
 
 ### B5 Land
 
-1. Main moves only from the head the batch began from. Where main moved by another hand, the batch takes the new main in
-   and B2 runs again.
-2. One push lands every commit of the batch, and the works end as merged together. The check is recorded on the commit, so
-   that no workflow of a push to main repeats it.
-3. The engine makes the new `mq` again from the new main and merges the works that came meanwhile. This builds nothing.
-4. The machine's build of the batch becomes main's build.
-
-### When something stops
-
-| What | Then |
-|---|---|
-| The engine restarts | it goes on from the records: the frozen branch, the works, the results by name |
-| The machine is away | the whole check runs hosted; a running one is asked for again by its name |
-| B3's round fails or its account is spent | as any agent's round: tried again, or moved to another account |
-| The batch cannot go on | the item waits and says why; `mq` goes on taking works |
-| The item is on hold or closed | works gather in `mq` and none lands |
+1. It looks once more at each work: not held, not cancelled, its head the one checked, every file answered for.
+2. It records in each work that the landing is under way, then moves main by one push that holds only where main is still
+   the commit the batch began from. Where main moved, B1 assembles the batch again.
+3. Where it cannot tell whether the push went through, as after a restart, it reads main's history for the landings, and
+   ends each work once.
+4. The result is recorded on the commit in a form that names, for each check, the machine or the hosted run that passed.
+   The workflows of a push to main read it and do not run again; until a project's scripts read this form, they run.
+5. The machine's build of the batch becomes main's build. Where the batch was checked hosted there is none, and main's
+   build is brought up to date after the landing.
 
 ## What the page shows
 
@@ -183,21 +213,25 @@ System view counts each work landed, as now, and the time from the last review t
 
 ## What it can carry
 
-One work asked for 89 direct builds in two hours, 17 seconds each at the mean and mostly on a few threads, so direct
-checks alone should carry 20 to 30 works being written (worked out, not measured). What fills the machine is the reach
-and whole checks: five works being written, with whole builds and other measurements beside them, kept 15 to 19 of the 32
-threads busy. Those checks give way to the direct ones by weight, and a reach check that waits goes hosted. A project's
-slots are raised by the wait of direct requests as measured: while nine in ten begin within 2 seconds there is room. A
-second machine is one more line of the settings.
+This is not known yet. What is known: one work asked for 89 direct builds in two hours, 17 seconds each at the mean; five
+works being written, with whole builds and other measurements beside them, kept 15 to 19 of the 32 threads busy; and in an
+earlier measurement of eight loops the disk, not the processor, was the limit (`docs/fast-checks.md`). Before the slots of
+a project are raised, direct, reach and whole checks are run together and their waits, processor time and writes read.
+Slots go up while nine in ten direct requests begin within 2 seconds.
 
 ## Moving over
 
 1. Direct checks for Whitefoot's proofs, then the reach check, then Rust in both projects. Works under way go on: a cell
    already passed is not run again.
-2. The flow `batch`, beside the present merging. A project with a batch item merges by it alone; one without, as before.
-   Works already in the present queue finish there first.
+2. The flow `batch`, with the engineer's flow that enters `mq`. A project turns from lots to batches at one moment: no new
+   lot begins, the one open lands or fails, and the works still waiting enter `mq`. The two never merge at once.
 3. Once ten batches have landed in both projects: the lot's search, the early runs, the checks before a work's turn, the
    rule that a work leads after ten conflicts and the checks a pull request starts are removed from the engine.
+
+The decisions this changes: a-project-has-one-root, an-engineer-merges-main-only-where-it-must,
+a-run-that-changes-the-code-takes-main-in, a-project-checks-and-merges-a-lot-at-a-time and those of the lot after it,
+the-check-judges-the-commit-that-lands, a-red-the-change-did-not-make-is-not-sent-back,
+a-cancel-meeting-a-merge-under-way-is-refused, tests-run-where-the-host-checks.
 
 ## How it is judged
 
