@@ -23,6 +23,7 @@ const CLOCK_STEP_MS: u64 = 60 * 60 * 1000;
 
 /// What the grouped usage and the charts read of a work ([the module](self)).
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Taken {
     /// Each round that ended with what it took kept, in the order of the part's runs and of their rounds.
     rounds: Vec<RoundTaken>,

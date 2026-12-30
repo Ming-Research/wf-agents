@@ -326,7 +326,8 @@ fn series(part: &Part, taken: &Taken, from: u64, until: u64) -> Series {
     if let Some((at, spent, merged)) = merged {
         data.merged = Some(Merge {
             at,
-            pull: part.pull,
+            // The pull request that brought it to main, which is not its own where it was merged outside the engine.
+            pull: part.merged_outside.as_ref().map(|(pull, ..)| *pull).or(part.pull),
             queue: merged.queue,
             fast: times.fast,
             full: times.full.and_then(|(_, d)| d),
@@ -564,6 +565,31 @@ mod tests {
             33
         );
         assert_eq!(covered(Vec::new()), 0);
+    }
+
+    // A work with a pull request of its own, merged outside the engine by another one that joined several works, is a merge
+    // in the chart by the one that brought it to main. Fails where the chart names the work's own, which never merged.
+    #[test]
+    fn a_merge_outside_the_engine_is_charted_by_the_pull_request_that_merged_it() {
+        let mut part = crate::system::fixtures::part(None, None, None);
+        part.pull = Some(5);
+        part.ending = Some(Ended::Merged {
+            at: 100,
+            from: Some(10),
+            spent: Spent::default(),
+        });
+        let merged = Merged::of(&part, &Work::default(), 100, Some(10)).expect("an empty work is read");
+        let mut taken = Taken::default();
+        taken.merged = Some(merged);
+        let pull = |part: &Part| {
+            series(part, &taken, 0, 200)
+                .merged
+                .expect("the merge is in the span")
+                .pull
+        };
+        assert_eq!(pull(&part), Some(5));
+        part.merged_outside = Some((559, 100, None));
+        assert_eq!(pull(&part), Some(559));
     }
 
     #[test]
