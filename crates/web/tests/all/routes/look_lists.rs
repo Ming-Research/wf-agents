@@ -19,6 +19,14 @@ const S: u64 = 1000;
 const HOUR: u64 = 3_600_000;
 const DAY: u64 = 86_400_000;
 
+#[test]
+fn the_current_look_recognizes_a_queue_request() {
+    let (_dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let result = look(&driver, &looking(|_| {}), START, "trial", r#"[{"queue": 0}]"#);
+    assert!(first_view(&result).contains("GitHub queue"), "{result}");
+}
+
 /// An item of the trial flow, added by the owner at this time under these items, depending on those.
 fn add_at(
     driver: &mut driver::Driver,
