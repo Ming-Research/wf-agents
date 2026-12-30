@@ -1569,7 +1569,6 @@ export class SnapScene {
   /// Whether the still parts were drawn again at the last frame, so that something moves besides the lights.
   private busy = true;
   private drawnList: number[] = [];
-  private nowShown = new Set<Container>();
   private drawnSize: [number, number] = [0, 0];
   private drawnView: View = { zoom: Number.NaN, at: Number.NaN, left: Number.NaN };
   private frame: Frame | null = null;
@@ -4056,7 +4055,6 @@ export class SnapScene {
         this.lensGrounds.delete(k);
       }
       this.drawnList = drawn;
-      this.nowShown = nowShown;
       for (const v of this.shown) if (!nowShown.has(v)) v.parent?.removeChild(v);
       this.shown = nowShown;
       this.stats.drawn = nowShown.size;
