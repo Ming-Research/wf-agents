@@ -88,8 +88,10 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
         }
     );
     assert_eq!(remaining, 1);
-    let asked = looks_asked(dir.path());
-    assert!(asked[5].iter().any(|arg| arg.contains("/runs/7/jobs?filter=latest")));
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    let job_reads: Vec<_> = asked.lines().filter(|line| line.contains("/runs/7/jobs?")).collect();
+    assert_eq!(job_reads.len(), 1, "{asked}");
+    assert!(job_reads[0].contains("filter=latest"), "{asked}");
 }
 
 // The step that failed a job is the first of its steps whose conclusion is a failure, by the name GitHub gives it; a job

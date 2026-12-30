@@ -86,6 +86,68 @@ fn a_look_definition_without_queue_cannot_read_it() {
     assert!(first_view(&result).contains("it names no view"), "{result}");
 }
 
+#[test]
+fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
+    let (_dir, driver) = opened();
+    let input = r#"[{"queue":0}]"#;
+    let asking = (WorkNumber(1), Some("trial"));
+    let mut reading = service::QueueReading {
+        began: Time(START),
+        ended: Time(START + 1000),
+        repositories: vec![
+            (
+                "owner/one".to_string(),
+                service::QueueCounts {
+                    self_hosted: 1,
+                    other: 2,
+                    no_labels: 3,
+                    gap: None,
+                },
+            ),
+            ("owner/two".to_string(), service::QueueCounts::default()),
+        ],
+    };
+    let render = |reading: &service::QueueReading, bound| {
+        let host = service::HostRead {
+            project: "trial".to_string(),
+            pulls: Ok(None),
+            branches: Ok(None),
+            queue: Some(Ok(reading.clone())),
+        };
+        looking(|bounds| bounds.queue = Some(bound)).look(&driver, Time(START + 1000), asking, input, Some(&host))
+    };
+    let complete = render(&reading, 16_384);
+    assert!(
+        complete.contains("Total observed across the listed scope"),
+        "{complete}"
+    );
+    assert!(
+        complete.contains("2026-11-10T00:00:00Z to 2026-11-10T00:00:01Z"),
+        "{complete}"
+    );
+    assert!(
+        complete.contains("6 queued jobs (1 with self-hosted, 2 with other labels, 3 with no labels)"),
+        "{complete}"
+    );
+    reading.repositories[1].1.gap = Some("GitHub refused access".to_string());
+    let partial = render(&reading, 16_384);
+    assert!(
+        partial.contains("owner/two") && partial.contains("GitHub refused access"),
+        "{partial}"
+    );
+    assert!(
+        partial.contains("Observed subtotal for incomplete coverage"),
+        "{partial}"
+    );
+    assert!(!partial.contains("Total observed across the listed scope"), "{partial}");
+    let cut = render(&reading, 400);
+    assert!(
+        cut.contains("incomplete because its repository scope and gaps do not fit"),
+        "{cut}"
+    );
+    assert!(!cut.contains("6 queued jobs"), "{cut}");
+}
+
 /// An item of the trial flow, added by the owner at this time under these items, depending on those.
 fn add_at(
     driver: &mut driver::Driver,

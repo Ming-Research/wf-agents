@@ -220,6 +220,7 @@ impl Looking {
         let mut reads = service::ViewReads::default();
         let mut items = std::collections::BTreeSet::new();
         for view in &parsed.views {
+            // default: a refused view requests no host reads and its error stays in the result.
             let Ok(view) = view else {
                 continue;
             };
