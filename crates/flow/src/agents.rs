@@ -1728,6 +1728,11 @@ impl Declaration {
                     faults.push(format!("{key}: {why}"));
                 }
             }
+            if let Some(command) = &ci.fast.direct
+                && (command.trim().is_empty() || command.contains(char::is_control))
+            {
+                faults.push("ci.fast.direct: give the name or path of the executable".to_string());
+            }
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
             faults.extend(ci.full.first_checks_faults(&ci.fast));
@@ -2668,6 +2673,8 @@ pub fn is_a_name(text: &str) -> bool {
 /// The fast workflow: dispatched by hand on a commit with the tests and checks to run, builds and runs only those.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct CiFast {
+    /// The executable on the build machine, read from main. Its arguments and input come from the engine.
+    pub direct: Option<String>,
     /// The workflow, by its file's name, always run by its file on the main branch.
     pub workflow: String,
     /// Where it may run, in the order of preference: each `github`, GitHub's own machines, or the label of a

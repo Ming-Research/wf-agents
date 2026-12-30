@@ -103,6 +103,7 @@ use crate::git::tests::{Repo, commit, history, no_maintenance, run};
 use crate::held::Held;
 
 mod agents;
+mod direct;
 mod fast;
 
 const WORK: WorkNumber = WorkNumber(1);
@@ -196,6 +197,7 @@ fn ci() -> flow::agents::Ci {
     use flow::agents::{Ci, CiFast, CiFull};
     Ci {
         fast: CiFast {
+            direct: None,
             workflow: "fast.yml".to_string(),
             runners: vec!["github".to_string()],
             runner_input: "runner".to_string(),
@@ -263,6 +265,7 @@ fn words() -> flow::agents::PullRequest {
 /// other test is not cut by a machine that is slow for a moment.
 fn config(bare: &std::path::Path) -> Config {
     Config {
+        direct_dir: bare.with_extension("direct"),
         url: bare.display().to_string(),
         remote: "origin".to_string(),
         start: Duration::from_secs(60),
@@ -291,6 +294,7 @@ fn put_back(config: &mut Config, tuned: &Tuned) {
         runners,
         credential,
         app_id,
+        direct: _,
     } = tuned.clone();
     (config.remote, config.start, config.runners) = (remote, start, runners);
     (config.credential, config.app_id) = (credential, app_id);
@@ -304,6 +308,7 @@ fn taken_from(config: &mut Config) -> Tuned {
         runners: std::mem::take(&mut config.runners),
         credential: config.credential.take(),
         app_id: std::mem::take(&mut config.app_id),
+        direct: None,
     }
 }
 
@@ -686,6 +691,7 @@ fn what_the_settings_give_the_host_is_what_a_tune_holds() {
     let github = crate::settings::GitHub {
         repository: "owner/name".to_string(),
         remote: "upstream".to_string(),
+        direct: None,
         start_minutes: 3,
         gh: "another-gh".to_string(),
         runners: vec!["github".to_string(), "nuc".to_string()],

@@ -283,6 +283,7 @@ fn every_key() -> String {
         "{}{}\n{}\n\
          [projects.example.github]\nrepository = \"owner/name\"\nremote = \"origin\"\nstart_minutes = 10\ngh = \"gh\"\n\
          runners = [\"github\", \"nuc\"]\n\n\
+         [projects.example.github.direct]\nssh = \"builder\"\nslots = 2\n\n\
          [github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"/path/to/app.pem\"\n\n\
          [backup]\nrepository = \"owner/backups\"\nkeep = 7\ngh = \"gh\"\n\n\
          [machines]\nengine_only = [\"nuc\"]\n",
@@ -290,6 +291,32 @@ fn every_key() -> String {
         block.join("\n"),
         &SAMPLE[end..],
     )
+}
+
+#[test]
+fn direct_checks_need_an_ssh_alias_and_a_positive_slot_count_shared_by_projects() {
+    let text = every_key();
+    let programs = both_programs();
+    let read = |text: &str| Settings::read(text, &programs);
+    let settings = read(&text).unwrap();
+    let direct = settings.projects["example"]
+        .github
+        .as_ref()
+        .unwrap()
+        .direct
+        .as_ref()
+        .unwrap();
+    assert_eq!((direct.ssh.as_str(), direct.slots), ("builder", 2));
+    for name in ["", "-V", "host:path", "host;echo", "host name"] {
+        assert!(read(&text.replace("builder", name)).unwrap_err().contains("direct.ssh"));
+    }
+    for field in ["slots = 0", "slots = 2\ncommand = 'test'", ""] {
+        assert!(read(&text.replace("ssh = \"builder\"\nslots = 2", &format!("ssh = 'builder'\n{field}"))).is_err());
+    }
+    let shared = format!(
+        "{text}\n[projects.other]\nrepo = 'other'\nmain = 'main'\nslots = 2\n[projects.other.github]\nrepository = 'other/repo'\n[projects.other.github.direct]\nssh = 'builder'\nslots = 3"
+    );
+    assert!(read(&shared).unwrap_err().contains("direct.slots"));
 }
 
 /// The agents' programs the engine's binary registers: the two whose tables the file with every key holds.
@@ -612,7 +639,7 @@ fn the_bounds_the_table_gives_a_key_are_the_ones_the_reader_holds() {
     assert_eq!(least("projects._.slots"), None);
 }
 
-// The keys the table names as the file's alone are those the page has no box for, four of a project's tables and the
+// The keys the table names as the file's alone are those the page has no box for, six of a project's tables and the
 // identity an install signs with, and the page is handed every other key of the table. Fails where a key is marked the file's alone that the page changes, or where the
 // keys handed to the page and the keys left to the file are not the table's keys.
 #[test]
@@ -623,6 +650,8 @@ fn the_page_is_handed_every_key_of_the_table_but_those_the_file_alone_changes() 
         alone,
         [
             "projects._.allowed_config",
+            "projects._.github.direct.ssh",
+            "projects._.github.direct.slots",
             "projects._.github.remote",
             "projects._.github.start_minutes",
             "projects._.github.gh",

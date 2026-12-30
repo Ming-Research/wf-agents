@@ -26,6 +26,7 @@ type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 
 /// The host's answers, and what it was asked.
 pub(crate) struct Fake {
+    pub(crate) removing: Option<Box<dyn Fn() + Send + Sync>>,
     /// What each look at main says it left of the checkout.
     left: Mutex<Option<store::CheckoutLeft>>,
     main: Mutex<String>,
@@ -201,6 +202,7 @@ impl Fake {
     /// A host whose main is at this commit, with no verdict to give.
     pub(crate) fn new(main: &str) -> Fake {
         Fake {
+            removing: None,
             left: Mutex::new(None),
             main: Mutex::new(main.to_string()),
             verdicts: Mutex::new(VecDeque::new()),
@@ -802,6 +804,12 @@ impl Host for Fake {
         }
         let said = lock(&self.tests).clone();
         said.map(Some).ok_or_else(|| Failed::from(NO_TOOLS))
+    }
+
+    async fn remove_builds(&self, _: store::WorkNumber) {
+        if let Some(removing) = &self.removing {
+            removing();
+        }
     }
 
     async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {

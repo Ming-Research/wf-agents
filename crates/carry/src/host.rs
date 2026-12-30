@@ -9,12 +9,11 @@
 //!   names, or else of the last commit of its work's branch.
 //! - [`GitHub`]: the repository on GitHub is the host: its main branch, the full workflows the engine runs by hand on
 //!   the commit the work's merge lands, which it pushes to a branch of its own for the check, and the push of that
-//!   commit to main; an agent's `run_tests` runs the tests it names by the fast workflow, on the commit it names or else
-//!   the last commit of its work's branch, which the engine pushes to a branch of its own.
+//!   commit to main. An agent's `run_tests` runs named tests and checks on the commit it names or the last commit
+//!   of its branch. The engine pushes it to the direct machine where set up, otherwise to GitHub for the fast workflow.
 //! - `fake`: a host for the tests, which gives what it is told to.
 //!
-//! Each operation can be asked again after the engine started again, and finds what it did already rather than doing
-//! it a second time.
+//! Each operation can be asked again after the engine starts again. A direct command may get the same call twice.
 
 mod continuing;
 pub mod github;
@@ -1234,6 +1233,11 @@ pub trait Host: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// Remote builds do not need the repository lock.
+    fn remove_builds(&self, _work: WorkNumber) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+
     /// Lets go of what the host holds for the work, which has ended with nothing of it under way. Of a work that did
     /// not merge, its pull request is closed with a word that its work ended, and its branch stays. Of a work that
     /// merged, a pull request that still reads open is closed saying the commit that landed, and then the work's branch
@@ -1393,6 +1397,8 @@ pub struct Named {
     pub commit: Option<String>,
     /// The commit selected by the lock step of this call, kept apart from the revision the agent names.
     pub(crate) lock_commit: Option<String>,
+    /// What the lock step said, also needed when the host saves a direct answer for replay.
+    pub(crate) lock_said: Option<String>,
     /// Whether the project's lock files are to be brought up to date first, which the tool does before it asks the host
     /// for anything: a host reads nothing of it.
     pub lock: bool,
@@ -1430,6 +1436,13 @@ pub struct Measure {
 }
 
 impl Named {
+    pub(crate) fn with_lock(&self, result: String) -> String {
+        match &self.lock_said {
+            Some(said) => format!("{said}\n\n{result}"),
+            None => result,
+        }
+    }
+
     pub(crate) fn revision(&self) -> Option<&str> {
         self.lock_commit.as_deref().or(self.commit.as_deref())
     }
@@ -1640,6 +1653,10 @@ impl<H: Host> Host for Arc<H> {
 
     fn refuse_tests(&self, named: &Named) -> Result<Option<String>, String> {
         (**self).refuse_tests(named)
+    }
+
+    async fn remove_builds(&self, work: WorkNumber) {
+        (**self).remove_builds(work).await;
     }
 
     async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {

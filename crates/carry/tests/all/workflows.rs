@@ -2070,10 +2070,9 @@ fn reading_test_names_stops_when_the_results_directory_cannot_be_made() {
     ];
 
     let (status, said) = try_script(&script, dir.path(), &env);
-    assert!(
-        said.contains("test-results/test"),
-        "mkdir reports the blocked directory: {said}"
-    );
+    // Some versions of mkdir omit the path from the error.
+    assert!(said.contains("mkdir"), "mkdir reports the failure: {said}");
+    assert_eq!(read(&results.join("test")), "blocks the results directory\n");
     assert!(!status.success(), "the step fails when mkdir fails: {said}");
     assert!(!dir.path().join("names/given").exists());
     assert_eq!(read(&output), "");

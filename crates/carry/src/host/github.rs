@@ -20,9 +20,10 @@
 //! pull request each check finds is said, through what it was given to say it with, so that the work keeps its number
 //! and address for its page.
 //!
-//! An agent's `run_tests` runs the tests and checks it names by the fast workflow (the module `fast`), on the commit it
-//! names or else the last commit of its work's branch, which is pushed to a branch of its own for the call and deleted
-//! once the run's result is read; the work's own branch and its pull request are the check's. Where no commit is named,
+//! An agent's `run_tests` runs on the commit it names or the last commit of its work's branch. With both settings
+//! it can send named tests and checks over ssh (`direct`). A lost connection or a mixed request takes the hosted
+//! route (`fast`), which pushes the commit to a branch of its own for the call and deletes it once the result is
+//! read. The work's own branch and its pull request are the check's. Where no commit is named,
 //! what the worktree holds that is not committed is said, and nothing is pushed. Each measurement it names is run by
 //! the workflow the project declares for it, on that commit, with the one the work's change began from among its inputs
 //! where the declaration puts it, one after the other and after the fast workflow where tests or checks are named too,
@@ -52,6 +53,7 @@
 mod api;
 mod app;
 pub mod building;
+mod direct;
 mod fast;
 #[cfg(test)]
 pub(crate) use fast::test_recovery_digests;
@@ -138,6 +140,8 @@ pub const LOOK: &str = "github.com:443";
 /// How the GitHub host reaches the repository and judges its CI.
 #[derive(Clone)]
 pub struct Config {
+    /// Records kept across restarts for unfinished works, outside all checkouts.
+    pub direct_dir: std::path::PathBuf,
     /// Where git pushes the works' branches and fetches main from: the repository's address on GitHub. It is given
     /// here, never read from the local repository's configuration, which an agent can write.
     pub url: String,
@@ -227,6 +231,7 @@ pub struct Given {
 /// begins, and keeps it to its end.
 #[derive(Clone, Debug, Default)]
 pub struct Tuned {
+    pub direct: Option<settings::Direct>,
     /// The local repository's name for the repository on GitHub: main's head is fetched to
     /// `refs/remotes/<remote>/<main>`.
     pub remote: String,
@@ -256,6 +261,7 @@ impl Tune {
         let (app, app_id) = app.ok_or(NO_APP)?;
         Ok(Tune {
             tuned: Tuned {
+                direct: github.direct.clone(),
                 remote: github.remote.clone(),
                 start: Duration::from_secs(github.start_minutes * 60),
                 runners: github.runners.clone(),
@@ -285,6 +291,7 @@ pub struct Behind {
 
 /// GitHub, reached through the API given.
 pub struct GitHub<A> {
+    ssh: Arc<dyn direct::Ssh>,
     api: A,
     project: Project,
     config: Config,
@@ -408,6 +415,7 @@ impl GitHub<Gh> {
         std::fs::create_dir_all(gh_dir).map_err(|e| format!("{}: {e}", gh_dir.display()))?;
         let credential = tuned.credential.clone().ok_or(NO_APP)?;
         let config = Config {
+            direct_dir: data.join("direct").join(installation.to_string()),
             url: github.url(),
             remote: github.remote.clone(),
             start: tuned.start,
@@ -444,6 +452,9 @@ impl<A: Api> GitHub<A> {
     /// Puts what the settings now give the host, besides the `gh` command line, in force in this host, which is the
     /// same host after as before, with its repository lock and its runs under way.
     pub(crate) fn take(&self, tuned: Tuned) {
+        if let Some(machine) = &tuned.direct {
+            self.config.machines.set_direct(machine);
+        }
         self.tuned.set(tuned);
     }
 
@@ -455,6 +466,7 @@ impl<A: Api> GitHub<A> {
             read: None,
         });
         let tuned = Swap::new(Tuned {
+            direct: project.github.as_ref().and_then(|github| github.direct.clone()),
             remote: std::mem::take(&mut config.remote),
             start: std::mem::take(&mut config.start),
             runners: std::mem::take(&mut config.runners),
@@ -462,6 +474,7 @@ impl<A: Api> GitHub<A> {
             app_id: std::mem::take(&mut config.app_id),
         });
         GitHub {
+            ssh: Arc::new(direct::OpenSsh),
             api,
             project,
             config,
@@ -487,6 +500,14 @@ impl<A: Api> GitHub<A> {
     /// What the settings give the host now, which a use of the host takes once and keeps to its end.
     pub(crate) fn tuned(&self) -> Arc<Tuned> {
         self.tuned.get()
+    }
+
+    /// Only startup and the commit of prepared settings may publish this host's limits.
+    pub(crate) fn activate(host: &Arc<Self>) {
+        if let Some(machine) = &host.tuned().direct {
+            host.config.machines.set_direct(machine);
+        }
+        Self::share_machines(host);
     }
 
     /// Tells the machines this project's workflows may run on that it runs there, so that the measurement whose turn it
@@ -1395,6 +1416,12 @@ impl<A: Api> Host for GitHub<A> {
         (self.tests(branch, named, asking, stop).await).map_err(crate::acts::failing::told)
     }
 
+    async fn remove_builds(&self, work: store::WorkNumber) {
+        if let Err(why) = self.remove_direct(work).await {
+            engine_log::say!("{why}");
+        }
+    }
+
     async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {
         // The pull request is closed first, and the branches the calls left are swept whether or not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
         let closed = match ended {
@@ -1729,6 +1756,9 @@ impl<A: Api> GitHub<A> {
         asking: Asking,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
+        if let Some(answer) = self.recorded_answer(branch.work, asking, stop) {
+            return Ok(Some(answer));
+        }
         // What the check before the merge refuses, this refuses the same way: the repository's configuration and a
         // worktree off the work's branch.
         let place = branch.place;
@@ -1749,6 +1779,15 @@ impl<A: Api> GitHub<A> {
                 .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [places.measure]")?;
             return Ok(Some(fill(&words.none_named, &[("measure", &measure)])));
         }
+        let eligible = matches!(asking, Asking::Call(_))
+            && named.measure.is_empty()
+            && named.workflows.is_empty()
+            && named.log.is_empty();
+        let previous = if eligible {
+            self.earlier_direct(branch.work, asking)?
+        } else {
+            None
+        };
         // Each workflow the request needs is asked for before anything is pushed, so that one the project cannot run
         // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
         // workflow for the measurements.
@@ -1803,7 +1842,7 @@ impl<A: Api> GitHub<A> {
         let kept = if pushed_by.is_some() {
             self.trial_head(&reference).await?
         } else {
-            None
+            previous.as_ref().map(|call| call.commit.clone())
         };
         if let (Some(kept), Some(selected)) = (&kept, &named.lock_commit)
             && kept != selected
@@ -1827,31 +1866,75 @@ impl<A: Api> GitHub<A> {
                 }
             },
         };
-        // Every refusal has been made by now: what only a runner stands in the way of is held, with nothing pushed.
-        if !missing.is_empty() {
-            missing.dedup();
-            let why = self.says_which_reading(missing.join("\n"), &given)?;
-            return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
-        }
-        let ToRun { commit, untracked } = match kept_is_none && pushed_by.is_some() {
+        let ToRun { commit, untracked } = match missing.is_empty() && kept_is_none && pushed_by.is_some() {
             true => self.create_trial(&reference, to_run).await?,
             false => to_run,
         };
-        let mut said: Vec<String> = Vec::new();
+        let tell = |mut said: Vec<String>| {
+            if !untracked.is_empty() {
+                said.insert(0, fill(&commit_words.untracked, &[("files", &untracked)]));
+            }
+            said.join("\n\n")
+        };
+        let request = fast::Request {
+            work: branch.work,
+            commit: &commit,
+            asking,
+            again: 0,
+            runs: fast::Runs::Own,
+            given: &given,
+            lot_input: None,
+            reads: None,
+        };
+        let mut said = Vec::new();
+
+        let resumed = previous.and_then(|call| call.hosted);
+        let mut fast = fast.cloned();
+        // A cancellation request alone does not mean the run ended. Reuse the hosted lookup
+        // below unless GitHub confirms that every run of this call was cancelled.
+        let mut listed = None;
+        let try_direct = match (resumed, &mut fast) {
+            (None, _) => eligible,
+            (Some(_), None) => false,
+            (Some(workflow), Some(fast)) => {
+                fast.workflow = workflow;
+                let Some(runs) = self.fast_runs(fast, request, named, stop).await? else {
+                    return Ok(None);
+                };
+                let cancelled = runs.all_cancelled();
+                listed = Some(runs);
+                cancelled
+            }
+        };
+        if try_direct
+            && ci.is_some_and(|ci| ci.fast.direct.is_some())
+            && let Some(machine) = &self.tuned().direct
+        {
+            let workflow = fast.as_ref().map(|fast| fast.workflow.as_str());
+            let direct = self.direct(machine, workflow, request, named, stop, tell);
+            let answer = tokio::select! {
+                biased;
+                () = stop.told() => return Ok(None),
+                answer = direct => answer?,
+            };
+            match answer {
+                direct::Answer::Done(result) => return Ok(Some(result)),
+                direct::Answer::Hosted(Some(note)) => said.push(note),
+                direct::Answer::Hosted(None) => {}
+            }
+        }
+        // Every refusal has been made by now: what only a runner stands in the way of is held, with nothing pushed.
+        if !missing.is_empty() {
+            missing.dedup();
+            missing.extend(said);
+            let why = self.says_which_reading(missing.join("\n"), &given)?;
+            return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
+        }
+        let fast = fast.as_ref();
         if fast.is_some() || !measure.is_empty() || pushed_by.is_some() {
             // The commit is pushed to a branch of its own for this call, never to the work's branch, which the check
             // before the merge pushes: a commit named only to be run, such as one that shows a new test red on the code
             // before the change, must not land on the work's branch.
-            let request = fast::Request {
-                work: branch.work,
-                commit: &commit,
-                asking,
-                again: 0,
-                runs: fast::Runs::Own,
-                given: &given,
-                lot_input: None,
-                reads: None,
-            };
             let pushed = tokio::sync::Notify::new();
             let stop = &*stop;
             let followed = async {
@@ -1888,9 +1971,10 @@ impl<A: Api> GitHub<A> {
                 // Ordinary checks can read the base and earlier fast runs while the push is in flight. A request
                 // with a named push workflow has already checked which commit reached its trial branch.
                 let ((), base, earlier) = tokio::join!(pushed.notified(), self.base_read(&commit), async {
-                    match fast {
-                        Some(fast) => self.fast_runs(fast, request, named, stop).await,
-                        None => Ok(None),
+                    match (listed, fast) {
+                        (Some(runs), _) => Ok(Some(runs)),
+                        (None, Some(fast)) => self.fast_runs(fast, request, named, stop).await,
+                        (None, None) => Ok(None),
                     }
                 });
                 let base = match measure.is_empty() {
@@ -1927,10 +2011,7 @@ impl<A: Api> GitHub<A> {
                 let _ = self.api.delete(&trying).await;
             }
         }
-        let untracked = (!untracked.is_empty()).then(|| fill(&commit_words.untracked, &[("files", &untracked)]));
-        let said = (!said.is_empty()).then(|| said.join("\n\n"));
-        let parts: Vec<String> = [untracked, said].into_iter().flatten().collect();
-        Ok(Some(parts.join("\n\n")))
+        Ok(Some(tell(said)))
     }
 
     /// The title of the work's pull request: the name of its merge, made [`neutral`] as what the work writes is, cut
