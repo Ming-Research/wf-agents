@@ -46,7 +46,7 @@ pub(super) struct OpenSsh;
 // Use the same host and options for git and ssh. Git need not start an extra client to detect its variant.
 const OPTIONS: &str = "-T -a -x -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes \
     -oControlMaster=auto -oControlPersist=10m -oControlPath=~/.ssh/wf-%C \
-    -oConnectTimeout=5 -oServerAliveInterval=5 -oServerAliveCountMax=2";
+    -oConnectTimeout=5 -oServerAliveInterval=5 -oServerAliveCountMax=6";
 
 /// The status by which the command gives a request over to the hosted workflow: `EX_TEMPFAIL` of sysexits.h.
 const HANDED_OVER: i32 = 75;
