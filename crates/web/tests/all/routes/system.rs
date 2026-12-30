@@ -2292,11 +2292,11 @@ fn system_keeps_the_first_slot_wait_from_release_through_cancellation() {
     assert_eq!(kept.stretches[0].until, work::Time(released + 2_000));
 }
 
-// An item ended as merged outside the engine is counted as neither a merge of the engine's nor a cancel, over all time
-// and in the week it ended in, while what its work spent stays in the span's spending and the work stays among those
-// added. Fails where it is read as merged, as the latest run it finished then dates a merge that did not happen.
+// An item ended as merged outside the engine is counted as a merge and as no cancel, over all time and in the week it
+// ended in, dated by when it was ended and not by the latest run it finished, with what its work spent. Fails where the
+// view leaves it out, as it did: nine works merged together by hand showed as an hour with no merge.
 #[test]
-fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_and_what_its_work_spent_stays() {
+fn an_item_merged_outside_the_engine_is_counted_as_a_merge_when_it_was_ended_with_what_its_work_spent() {
     const S: u64 = 1000;
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
@@ -2345,7 +2345,19 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let at = work::Time(START + 200 * S);
     let over = |span: &[u64]| serde_json::to_value(web::system::System::of(&driver, at, span).unwrap()).unwrap();
     let all = over(&[]);
-    assert_eq!(all["merged"], json!([]), "{all}");
+    let merged = &all["merged"][0];
+    assert_eq!(all["merged"].as_array().map(Vec::len), Some(1), "{all}");
+    assert_eq!(
+        (
+            &merged["work"],
+            &merged["item"],
+            &merged["at"],
+            &merged["spent"]["usdMicros"]
+        ),
+        (&json!(work.0), &json!(item.0), &json!(START + 100 * S), &json!(1_000)),
+        "{all}"
+    );
+    assert_eq!(all["whole"]["counts"]["merged"], 1, "{all}");
     assert_eq!(all["cancelled"], json!([]), "{all}");
     assert_eq!(
         all["added"].as_array().map(Vec::len),
@@ -2361,7 +2373,7 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let week = &weekly["weeks"][0];
     assert_eq!(
         (&week["merged"], &week["cancelled"], &week["added"]),
-        (&json!(0), &json!(0), &json!(2)),
+        (&json!(1), &json!(0), &json!(2)),
         "{weekly}"
     );
 }

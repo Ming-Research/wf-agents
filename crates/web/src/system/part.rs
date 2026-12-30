@@ -618,15 +618,15 @@ impl Part {
     /// What the work is to the reading of its project's main ([`outside::read`]): its pull request, how and when it was
     /// merged, where it was, and the commit the engine's merge landed.
     pub(super) fn for_outside(&self) -> outside::Work {
-        let merged = match (&self.ending, &self.merged_outside) {
-            (Some(Ended::Merged { at, .. }), _) => Some((MergedBy::Engine, *at)),
-            (_, Some((pull, at, why))) => Some((
+        let merged = match (&self.merged_outside, &self.ending) {
+            (Some((pull, at, why)), _) => Some((
                 MergedBy::Outside {
                     pull: *pull,
                     why: why.clone(),
                 },
                 *at,
             )),
+            (None, Some(Ended::Merged { at, .. })) => Some((MergedBy::Engine, *at)),
             _ => None,
         };
         outside::Work {
@@ -781,7 +781,8 @@ impl Part {
             running_reach,
         } = of_runs;
         let ending = match how {
-            Some(Ending::Merged(at)) => {
+            // A merge made outside the engine brought the work to main as well, and is counted as one.
+            Some(Ending::Merged(at) | Ending::MergedOutside(at)) => {
                 // What it took in all, and when its first round began, as the driver kept them as its records grew.
                 let whole = WholeLife::of(tally, work)?;
                 Some(Ended::Merged {
@@ -794,8 +795,7 @@ impl Part {
                 at,
                 why: (work.records.cancelled()).and_then(|at| work.why_cancelled.get(&at).cloned()),
             }),
-            // The work produced no merge and was not cancelled: it is counted in neither.
-            Some(Ending::MergedOutside(_)) | None => None,
+            None => None,
         };
         let merged_outside = match how {
             Some(Ending::MergedOutside(at)) => {
@@ -1610,7 +1610,7 @@ enum Ending {
 
 /// How the work ended, where it has, and when, as the work's summary says it ([`decide::ended_at`]): merged when a cell
 /// that ends it, the merge, finished, the latest finish of all; or cancelled when its item was; or merged outside the
-/// engine when its item was ended as so merged, which the engine did not merge and is counted as no merge of its own.
+/// engine when its item was ended as so merged, which is dated by when it was so ended.
 fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Option<Ending>, Broken> {
     if driver.fault_hold(kept.head.number).is_some() {
         return Ok(None);
