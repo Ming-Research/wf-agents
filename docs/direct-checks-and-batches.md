@@ -42,16 +42,20 @@ the wait for checks, about 6 hours of the 20.
 
 1. **The item.** Each project may have one standing item on the flow `batch`, a root beside the architect's. The
    architect does not keep it. A project has at most one item of each flow that says `root = true`.
-2. **What enters.** A work whose reviews passed waits to be taken. A work no longer catches up with main by itself.
+2. **What enters.** A work branches from main, never from `mq`, which may be red. Its engineer writes it on direct
+   checks: the tests it names and the files it changed, never everything above them. Once its reviews passed, the
+   engine merges it into the branch `mq` and the work waits there; where the merge conflicts, the work stands in the
+   queue unmerged, for B3. It catches up with main by itself no longer. The whole tests run only on `mq`, so an error
+   above the files a work changed is found there, and mended once for all the works of the batch.
 3. **The flow.** Each batch goes through these cells, and the next begins when it ends:
 
    | Cell | Who | What it does |
    |---|---|---|
-   | B1 Gather | engine | Takes every waiting work, those of the architect's order first, makes a branch from main and merges them one by one. It names each merge that conflicts and leaves it to B3. |
+   | B1 Gather | engine | Takes `mq` as it stands, with every work in it, as the batch. It names each work whose merge conflicts and leaves it to B3. A work that comes later waits for the next batch. |
    | B2 Check | engine | Runs every check a merge needs on the branch: on the machine what it can run, the rest hosted. It reports all failures at once. |
    | B3 Mend | agent | Resolves the conflicts and mends the failures. It may leave a work out, with the reason. |
    | B4 Review | agent | Reads only what B3 wrote: whether a statement, a definition, a test or a rule was weakened, and whether each work still does what its item asks. |
-   | B5 Land | engine | Moves main to the commit B2 passed and no other, through one pull request, and ends the works in it as merged. |
+   | B5 Land | engine | Moves main to the commit B2 passed and no other, through one pull request, and ends the works in it as merged. It makes `mq` anew from main and the works that came meanwhile. |
 
    B3 runs only where B1 or B2 found something, and B4 only where B3 wrote something. After B3 the walk goes back to
    B2, and it lands once B2 and B4 passed on the same commit.
