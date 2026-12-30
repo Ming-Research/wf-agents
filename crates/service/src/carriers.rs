@@ -108,11 +108,9 @@ pub trait Rounds: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// The pull requests open on the host of this project's repository, as the carrier that keeps the repository asks
-    /// the host; none, as by default, where the host has no pull requests, as the local repository; or why the host
-    /// could not say. It is called off the loop.
-    fn queue(&self, _project: &str) -> Pin<Box<dyn Future<Output = Result<QueueReading, String>> + Send + '_>> {
-        Box::pin(async { Err("the project has no GitHub queue reader".to_string()) })
+    /// The queued jobs in the asking project's configured repository scope.
+    fn queue(&self, _project: &str) -> Pin<Box<dyn Future<Output = Result<QueueReading, QueueIssue>> + Send + '_>> {
+        Box::pin(async { Err(QueueIssue::ReaderUnavailable) })
     }
 
     fn queue_repository<'a>(
@@ -121,12 +119,15 @@ pub trait Rounds: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = QueueCounts> + Send + 'a>> {
         Box::pin(async {
             QueueCounts {
-                gap: Some("the repository has no usable GitHub host".to_string()),
+                gaps: vec![QueueGap::repository(QueueIssue::HostUnavailable)],
                 ..QueueCounts::default()
             }
         })
     }
 
+    /// The pull requests open on the host of this project's repository, as the carrier that keeps the repository asks
+    /// the host; none, as by default, where the host has no pull requests, as the local repository; or why the host
+    /// could not say. It is called off the loop.
     fn open_pulls(&self, _project: &str) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
         Box::pin(async { Ok(None) })
     }
@@ -1174,7 +1175,47 @@ pub struct QueueCounts {
     pub self_hosted: usize,
     pub other: usize,
     pub no_labels: usize,
-    pub gap: Option<String>,
+    pub gaps: Vec<QueueGap>,
+}
+
+/// A queue read failure or a reason some of its data is missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum QueueIssue {
+    ReaderUnavailable,
+    NoGitHub,
+    Clock,
+    TaskFailed,
+    HostUnavailable,
+    RequestLimit,
+    PageLimit,
+    Access,
+    Http(u16),
+    Unreadable,
+    MissingList,
+    MissingTotal,
+    ChangedTotal,
+    OversizedPage,
+    UnreadableEntry,
+    ConflictingEntry,
+    DistinctTotal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum QueueList {
+    Runs(&'static str),
+    Jobs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct QueueGap {
+    pub list: Option<QueueList>,
+    pub issue: QueueIssue,
+}
+
+impl QueueGap {
+    pub fn repository(issue: QueueIssue) -> Self {
+        Self { list: None, issue }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1191,7 +1232,7 @@ pub struct HostRead {
     pub project: String,
     pub pulls: PullsSaid,
     pub branches: BranchesSaid,
-    pub queue: Option<Result<QueueReading, String>>,
+    pub queue: Option<Result<QueueReading, QueueIssue>>,
 }
 
 /// What the host of a project's repository says of one pull request that an item's end as merged outside the engine names.

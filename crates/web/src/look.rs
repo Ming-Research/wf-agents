@@ -182,18 +182,21 @@ impl service::Views for Looking {
     ) -> service::PreparedViews {
         let tool = driver
             .call_tool_file(asking.0, call, service::LOOK)
-            .map_err(|_| "The asking round's `look` definition could not be read.")
-            .and_then(|text| text.ok_or("The asking round's `look` definition was not kept."))
-            .and_then(|text| toml::from_str(&text).map_err(|_| "The asking round's `look` definition is invalid."))
+            .map_err(|_| "queue_definition_unread")
+            .and_then(|text| text.ok_or("queue_definition_missing"))
+            .and_then(|text| toml::from_str(&text).map_err(|_| "queue_definition_invalid"))
             .and_then(|tool| {
                 Self::live(tool, self.standing.clone(), self.account_programs.clone())
-                    .map_err(|_| "The asking round's `look` definition has no bounds.")
+                    .map_err(|_| "queue_definition_no_bounds")
             });
         match tool {
             Ok(looking) => Arc::new(looking).prepare(driver, asking.1, input),
             Err(why) => service::PreparedViews {
                 reads: service::ViewReads::default(),
-                render: Box::new(move |_, _, _, _, _| (why.to_string(), Vec::new())),
+                render: Box::new(move |_, _, _, _, _| {
+                    let words = self.tool.texts.get(why).or_else(|| self.tool.texts.get("unknown"));
+                    (words.cloned().unwrap_or_default(), Vec::new())
+                }),
             },
         }
     }
@@ -505,7 +508,7 @@ fn queue_view(said: &Said<'_>, room: usize) -> String {
     };
     let reading = match result {
         Ok(reading) => reading,
-        Err(why) => return said.text("queue_failed", &[("why", why)]),
+        Err(issue) => return said.text("queue_failed", &[("why", &queue_issue(said, *issue))]),
     };
     let mut lines = vec![said.text(
         "queue_interval",
@@ -521,7 +524,7 @@ fn queue_view(said: &Said<'_>, room: usize) -> String {
         if counts.observed {
             total.observed = true;
             let line = queue_counts(said, counts);
-            if counts.gap.is_some() {
+            if !counts.gaps.is_empty() {
                 lines.push(said.text("queue_partial", &[]));
             }
             lines.push(line);
@@ -529,9 +532,17 @@ fn queue_view(said: &Said<'_>, room: usize) -> String {
             total.other += counts.other;
             total.no_labels += counts.no_labels;
         }
-        if let Some(why) = &counts.gap {
+        for gap in &counts.gaps {
             incomplete = true;
-            lines.push(said.text("queue_gap", &[("why", why)]));
+            let reason = queue_issue(said, gap.issue);
+            let why = match gap.list {
+                Some(service::QueueList::Runs(status)) => {
+                    said.text("queue_run_list", &[("status", status), ("why", &reason)])
+                }
+                Some(service::QueueList::Jobs) => said.text("queue_job_list", &[("why", &reason)]),
+                None => reason,
+            };
+            lines.push(said.text("queue_gap", &[("why", &why)]));
         }
         if lines.iter().map(|line| line.len() + 1).sum::<usize>() > room {
             return said.text("queue_cut", &[]);
@@ -546,6 +557,30 @@ fn queue_view(said: &Said<'_>, room: usize) -> String {
         return said.text("queue_cut", &[]);
     }
     output
+}
+
+fn queue_issue(said: &Said<'_>, issue: service::QueueIssue) -> String {
+    use service::QueueIssue::*;
+    let key = match issue {
+        ReaderUnavailable => "queue_no_reader",
+        NoGitHub => "queue_no_github",
+        Clock => "queue_no_time",
+        TaskFailed => "queue_task_failed",
+        HostUnavailable => "queue_no_host",
+        RequestLimit => "queue_request_limit",
+        PageLimit => "queue_page_limit",
+        Access => "queue_access",
+        Http(status) => return said.text("queue_http", &[("status", &status.to_string())]),
+        Unreadable => "queue_unreadable",
+        MissingList => "queue_missing_list",
+        MissingTotal => "queue_missing_total",
+        ChangedTotal => "queue_changed_total",
+        OversizedPage => "queue_oversized_page",
+        UnreadableEntry => "queue_unreadable_entry",
+        ConflictingEntry => "queue_conflicting_entry",
+        DistinctTotal => "queue_distinct_total",
+    };
+    said.text(key, &[])
 }
 
 fn queue_counts(said: &Said<'_>, counts: &service::QueueCounts) -> String {

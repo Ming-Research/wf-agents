@@ -543,18 +543,21 @@ impl Rounds for ByProject<dyn Rounds> {
         }
     }
 
-    fn queue(&self, project: &str) -> Pin<Box<dyn Future<Output = Result<service::QueueReading, String>> + Send + '_>> {
-        use service::{Clock, QueueCounts, QueueReading, SystemClock};
+    fn queue(
+        &self,
+        project: &str,
+    ) -> Pin<Box<dyn Future<Output = Result<service::QueueReading, service::QueueIssue>> + Send + '_>> {
+        use service::{Clock, QueueCounts, QueueIssue, QueueReading, SystemClock};
 
         let projects = self.queue_projects.as_ref().map(|projects| projects.get());
         let project = project.to_string();
         Box::pin(async move {
-            let projects = projects.ok_or("the installation has no GitHub queue reader")?;
+            let projects = projects.ok_or(QueueIssue::ReaderUnavailable)?;
             let owner = projects
                 .get(&project)
                 .and_then(|(repository, _)| repository.split_once('/'))
                 .map(|(owner, _)| owner)
-                .ok_or("the asking project has no configured GitHub repository")?;
+                .ok_or(QueueIssue::NoGitHub)?;
             let mut scope = BTreeMap::new();
             for (repository, rounds) in projects.values() {
                 if let Some((candidate, _)) = repository.split_once('/')
@@ -568,7 +571,7 @@ impl Rounds for ByProject<dyn Rounds> {
                     }
                 }
             }
-            let began = SystemClock.now()?;
+            let began = SystemClock.now().map_err(|_| QueueIssue::Clock)?;
             let mut repositories = Vec::new();
             // One read at a time shares the App's request allowance with regular checks.
             let mut remaining = 128;
@@ -576,7 +579,7 @@ impl Rounds for ByProject<dyn Rounds> {
                 let counts = match rounds {
                     Some(rounds) => rounds.queue_repository(&mut remaining).await,
                     None => QueueCounts {
-                        gap: Some("the configured repository has no usable host".to_string()),
+                        gaps: vec![service::QueueGap::repository(service::QueueIssue::HostUnavailable)],
                         ..QueueCounts::default()
                     },
                 };
@@ -584,7 +587,7 @@ impl Rounds for ByProject<dyn Rounds> {
             }
             Ok(QueueReading {
                 began,
-                ended: SystemClock.now()?,
+                ended: SystemClock.now().map_err(|_| QueueIssue::Clock)?,
                 repositories,
             })
         })

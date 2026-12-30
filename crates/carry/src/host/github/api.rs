@@ -418,7 +418,7 @@ pub trait Api: Send + Sync + 'static {
     fn queue(&self, _remaining: &mut usize) -> impl Future<Output = service::QueueCounts> + Send {
         async {
             service::QueueCounts {
-                gap: Some("the GitHub host cannot list queued jobs".to_string()),
+                gaps: vec![service::QueueGap::repository(service::QueueIssue::ReaderUnavailable)],
                 ..service::QueueCounts::default()
             }
         }

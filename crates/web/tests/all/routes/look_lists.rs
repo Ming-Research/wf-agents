@@ -186,6 +186,54 @@ fn an_outstanding_look_uses_its_rounds_definition_after_a_flow_move() {
 }
 
 #[test]
+fn look_uses_the_tools_words_for_queue_and_definition_failures() {
+    use service::{QueueCounts, QueueGap, QueueIssue, QueueList, QueueReading};
+
+    let (_dir, driver) = opened();
+    let mut tool = crate::routes::look::tool();
+    tool.texts
+        .insert("queue_http".into(), "Service replied {status}".into());
+    tool.texts
+        .insert("queue_run_list".into(), "{status} list failed. {why}".into());
+    tool.texts
+        .insert("queue_definition_missing".into(), "Missing saved tool".into());
+    let looking = Arc::new(crate::routes::look::looking_with(tool));
+    let asking = (WorkNumber(1), Some("trial"));
+    let call = decide::HaltId(1);
+    let now = Time(START);
+    let input = r#"[{"queue":0}]"#;
+    let host = service::HostRead {
+        project: "trial".to_string(),
+        pulls: Ok(None),
+        branches: Ok(None),
+        queue: Some(Ok(QueueReading {
+            began: now,
+            ended: now,
+            repositories: vec![(
+                "owner/repo".into(),
+                QueueCounts {
+                    gaps: vec![QueueGap {
+                        list: Some(QueueList::Runs("in_progress")),
+                        issue: QueueIssue::Http(500),
+                    }],
+                    ..QueueCounts::default()
+                },
+            )],
+        })),
+    };
+    let result = looking.look(&driver, now, asking, input, Some(&host));
+    assert!(
+        result.contains("in_progress list failed. Service replied 500"),
+        "{result}"
+    );
+
+    let unavailable = looking.prepare_call(&driver, asking, call, input);
+    assert!(!unavailable.reads.queue);
+    let (result, _) = (unavailable.render)(&driver, now, asking, call, None);
+    assert_eq!(result, "Missing saved tool");
+}
+
+#[test]
 fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
     let (_dir, driver) = opened();
     let input = r#"[{"queue":0}]"#;
@@ -201,7 +249,7 @@ fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
                     self_hosted: 1,
                     other: 2,
                     no_labels: 3,
-                    gap: None,
+                    gaps: Vec::new(),
                 },
             ),
             (
@@ -236,7 +284,7 @@ fn the_queue_view_reports_observed_counts_and_keeps_gaps_visible() {
         "{complete}"
     );
     reading.repositories[1].1 = service::QueueCounts {
-        gap: Some("GitHub refused access".to_string()),
+        gaps: vec![service::QueueGap::repository(service::QueueIssue::Access)],
         ..service::QueueCounts::default()
     };
     let partial = render(&reading, 16_384);

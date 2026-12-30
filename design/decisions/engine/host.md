@@ -124,7 +124,7 @@ Errors of explicit GitHub API requests, including installation token requests, g
 - rejected: an agent proposed retaining error text after removing known sensitive values; the architect rejected it for the owner, because unfamiliar credential formats or private echoes could still enter the records.
 
 ### decision a-job-list-short-of-its-total-fails-in-passing
-A run's job list short of its total, its page after the last empty, fails in passing and is read again; artifact and check-run lists short of their totals are refused at once.
+In CI reads, a run's job list short of its total after the last page fails in passing and is read again; artifact and check-run lists short of their totals are refused at once.
 - rejected: an agent proposed a set of rules of its own for a job list short of its total; the architect rejected it for the owner, because a short job list is one transient fault like the others, which the existing eight tries (about 20 minutes) already serve.
 - rejected: an agent proposed shortening every one-time wait to about five minutes; the architect rejected it for the owner, because it changes a rule in use for every other one-time fault, which may need longer tries.
 - rejected: an agent proposed reading the artifact and check-run lists again as well; the architect rejected it for the owner, because a check-run list stops at the 1000 most recent check suites, so a short one stays short.
@@ -263,7 +263,7 @@ The engine judges a CI machine's load from its own waits, jobs and turns on no t
 - replaced: The history of every job's wait on the machine was on main; the owner changed it, because 95.8% of 927 jobs waited 1 s to 2 s, so the line stood at 2 s and 11 runs in one day were said that were no fault (data: `research/queue-wait-per-hour-measured.md`).
 
 ### decision the-architect-can-read-the-configured-github-job-queue
-An architect can read queued GitHub jobs across configured repositories of its repository owner, with the read interval, counts by runner label and gaps.
+An architect can read queued jobs on demand across configured repositories of its GitHub owner, with the interval, counts by label and, for partial reads, gaps and any observed subtotal.
 - rejected: an agent proposed counting only the asking project's repository; the architect rejected it for the owner, because it leaves out other configured repositories using shared runners.
 
 ### decision a-step-failing-for-several-works-on-a-machine-is-said-once-and-refused

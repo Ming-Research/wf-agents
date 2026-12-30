@@ -10,12 +10,16 @@ async fn malformed_queue_page_metadata_keeps_the_entries_and_marks_a_gap() {
         let mut oversized = first.clone();
         oversized.push(first[0].clone());
         for (body, count, reason) in [
-            (json!({"total_count": PAGE, (key): oversized}), PAGE, "page size"),
-            (json!({(key): [first[0].clone()]}), 1, "list total"),
+            (
+                json!({"total_count": PAGE, (key): oversized}),
+                PAGE,
+                QueueIssue::OversizedPage,
+            ),
+            (json!({(key): [first[0].clone()]}), 1, QueueIssue::MissingTotal),
             (
                 json!({"total_count": "unknown", (key): [first[0].clone()]}),
                 1,
-                "list total",
+                QueueIssue::MissingTotal,
             ),
         ] {
             let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
@@ -23,7 +27,7 @@ async fn malformed_queue_page_metadata_keeps_the_entries_and_marks_a_gap() {
                 .queue_list("repos/o/r/actions/runs?status=queued", key, &mut 1, QueueJob::read)
                 .await;
             assert_eq!(entries.len(), count, "{key}: {body}");
-            assert!(gap.as_deref().is_some_and(|gap| gap.contains(reason)), "{key}: {gap:?}");
+            assert_eq!(gap, Some(reason), "{key}: {body}");
         }
     }
 }
@@ -45,10 +49,7 @@ async fn queue_lists_report_a_gap_when_a_duplicate_replaces_a_missing_entry() {
             .queue_list("repos/o/r/actions/runs?status=queued", key, &mut 2, QueueJob::read)
             .await;
         assert_eq!(entries.len(), PAGE);
-        assert_eq!(
-            gap.as_deref(),
-            Some("the distinct entries do not match GitHub's list total")
-        );
+        assert_eq!(gap, Some(QueueIssue::DistinctTotal));
     }
 }
 
@@ -68,7 +69,7 @@ async fn a_queue_list_keeps_valid_entries_when_its_total_changes_or_a_job_status
         let (entries, gap) = gh.queue_list(endpoint, key, &mut 2, QueueJob::read).await;
         assert!(entries.get(&(PAGE as u64 + 1)) == Some(&QueueJob::NoLabels));
         assert_eq!(entries.len(), PAGE + 1);
-        assert_eq!(gap.as_deref(), Some("GitHub changed the list total during the read"));
+        assert_eq!(gap, Some(QueueIssue::ChangedTotal));
         if key == "jobs" {
             let gh = read(json!({"total_count": PAGE + 2, (key): [
                 {"id": PAGE + 1, "status": "queued"}, {"id": PAGE + 2}
@@ -76,7 +77,7 @@ async fn a_queue_list_keeps_valid_entries_when_its_total_changes_or_a_job_status
             let (entries, gap) = gh.queue_list(endpoint, key, &mut 2, QueueJob::read).await;
             assert_eq!(entries.len(), PAGE + 1);
             assert!(entries.get(&(PAGE as u64 + 1)) == Some(&QueueJob::NoLabels));
-            assert_eq!(gap.as_deref(), Some("a listed entry has no readable ID or status"));
+            assert_eq!(gap, Some(QueueIssue::UnreadableEntry));
         }
     }
 }
@@ -145,7 +146,7 @@ async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
             self_hosted: 2,
             other: 1,
             no_labels: 1,
-            gap: None,
+            gaps: Vec::new(),
         }
     );
     assert_eq!(remaining, 0);
@@ -177,7 +178,7 @@ async fn the_queue_distinguishes_an_empty_read_from_refusal_and_an_exhausted_bud
     let limited = empty.queue(&mut 4).await;
     assert!(!limited.observed);
     assert!(
-        limited.gap.as_deref().is_some_and(|gap| gap.contains("request limit")),
+        limited.gaps.iter().any(|gap| gap.issue == QueueIssue::RequestLimit),
         "{limited:?}"
     );
     let refused = gh_with_answer(
@@ -188,7 +189,7 @@ async fn the_queue_distinguishes_an_empty_read_from_refusal_and_an_exhausted_bud
     let refused = refused.queue(&mut 5).await;
     assert!(!refused.observed);
     assert!(
-        refused.gap.as_deref().is_some_and(|gap| gap.contains("refused access")),
+        refused.gaps.iter().all(|gap| gap.issue == QueueIssue::Access) && refused.gaps.len() == ACTIVE_RUNS.len(),
         "{refused:?}"
     );
 }

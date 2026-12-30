@@ -172,7 +172,10 @@ impl Rounds for Hosting {
         self.acts.release(release, reply);
     }
 
-    fn queue(&self, project: &str) -> Pin<Box<dyn Future<Output = Result<service::QueueReading, String>> + Send + '_>> {
+    fn queue(
+        &self,
+        project: &str,
+    ) -> Pin<Box<dyn Future<Output = Result<service::QueueReading, service::QueueIssue>> + Send + '_>> {
         self.host
             .asked
             .lock()

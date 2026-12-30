@@ -93,10 +93,10 @@ pub use carriers::{
     ForkPreview, ForkProblem, ForkProgress, ForkRecovery, ForkResend, ForkResultFile, ForkTeller, ForkTreeTrial,
     Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasureCancel, MeasurementStatus,
     MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping, PingReply, PreparedViews, PreviewCache, Pricing, Pull,
-    PullClosed, PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, QueueCounts, QueueReading,
-    RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal, Release, ReleaseReply, RenderViews, ResendProblem,
-    Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try,
-    ViewReads, Views, YEAR_MS,
+    PullClosed, PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, QueueCounts, QueueGap, QueueIssue,
+    QueueList, QueueReading, RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal, Release, ReleaseReply,
+    RenderViews, ResendProblem, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens,
+    Told, ToolCall, Tools, Try, ViewReads, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::record_fault_words;
@@ -4307,27 +4307,34 @@ impl Service {
                 let (pulls, branches, queue) = tokio::join!(
                     async {
                         if list || !items.is_empty() {
-                            read_look_host(async move {
+                            tokio::spawn(async move {
                                 match items.as_slice() {
                                     [work] if !list => pull_acts.work_pulls(&pull_project, *work).await,
                                     _ => pull_acts.open_pulls(&pull_project).await,
                                 }
                             })
                             .await
+                            .unwrap_or_else(|e| Err(format!("it could not be asked: {e}")))
                         } else {
                             Ok(None)
                         }
                     },
                     async {
                         if list {
-                            read_look_host(async move { branch_acts.branches(&branch_project).await }).await
+                            tokio::spawn(async move { branch_acts.branches(&branch_project).await })
+                                .await
+                                .unwrap_or_else(|e| Err(format!("it could not be asked: {e}")))
                         } else {
                             Ok(None)
                         }
                     },
                     async {
                         if queue {
-                            Some(read_look_host(async move { acts.queue(&queue_project).await }).await)
+                            Some(
+                                tokio::spawn(async move { acts.queue(&queue_project).await })
+                                    .await
+                                    .unwrap_or(Err(QueueIssue::TaskFailed)),
+                            )
                         } else {
                             None
                         }
@@ -6251,15 +6258,6 @@ fn stopped(refusal: &Refusal) -> Option<Fault> {
         Refusal::Failed(Failed::Stopped { fault, .. }) => Some(Fault::Driver(fault.clone())),
         _ => None,
     }
-}
-
-/// Keep a failed host task from discarding the other reads in the same look.
-async fn read_look_host<T: Send + 'static>(
-    read: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
-) -> Result<T, String> {
-    tokio::spawn(read)
-        .await
-        .unwrap_or_else(|_| Err("the host read task did not finish".to_string()))
 }
 
 /// What a look at the acts' host found, run in a task of its own: whether it reached the host. A look that panicked

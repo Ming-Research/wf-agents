@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use service::{QueueGap, QueueIssue, QueueList};
 
 use super::Credential;
 use super::api::{
@@ -426,13 +427,13 @@ impl Gh {
         key: &str,
         remaining: &mut usize,
         read: impl Fn(&Value) -> Option<T> + Send,
-    ) -> (BTreeMap<u64, T>, Option<String>) {
+    ) -> (BTreeMap<u64, T>, Option<QueueIssue>) {
         let mut seen = BTreeMap::new();
         let mut expected = None;
         let mut gap = None;
         for page in 1..=PAGES {
             let Some(left) = remaining.checked_sub(1) else {
-                return (seen, Some("the request limit was reached".to_string()));
+                return (seen, Some(QueueIssue::RequestLimit));
             };
             *remaining = left;
             let path = format!("{path}&per_page={PAGE}&page={page}");
@@ -440,32 +441,32 @@ impl Gh {
                 Ok(answer) => answer,
                 Err(why) => {
                     let reason = match why.http.map(|http| http.status) {
-                        Some(401 | 403 | 404) => "GitHub refused access or could not find the list".to_string(),
-                        Some(status) => format!("GitHub refused the list with HTTP {status}"),
-                        None => "GitHub did not return a readable list".to_string(),
+                        Some(401 | 403 | 404) => QueueIssue::Access,
+                        Some(status) => QueueIssue::Http(status),
+                        None => QueueIssue::Unreadable,
                     };
                     return (seen, Some(reason));
                 }
             };
             let Some(rows) = answer[key].as_array() else {
-                return (seen, Some("GitHub did not give a usable list".to_string()));
+                return (seen, Some(QueueIssue::MissingList));
             };
             let total = answer["total_count"].as_u64();
             match total {
                 Some(total) if *expected.get_or_insert(total) != total => {
-                    gap.get_or_insert_with(|| "GitHub changed the list total during the read".to_string());
+                    gap.get_or_insert(QueueIssue::ChangedTotal);
                 }
                 None => {
-                    gap.get_or_insert_with(|| "GitHub did not give a usable list total".to_string());
+                    gap.get_or_insert(QueueIssue::MissingTotal);
                 }
                 Some(_) => {}
             }
             if rows.len() > PAGE {
-                gap.get_or_insert_with(|| "GitHub exceeded the requested page size".to_string());
+                gap.get_or_insert(QueueIssue::OversizedPage);
             }
             for row in rows {
                 let (Some(id), Some(value)) = (row["id"].as_u64(), read(row)) else {
-                    gap.get_or_insert_with(|| "a listed entry has no readable ID or status".to_string());
+                    gap.get_or_insert(QueueIssue::UnreadableEntry);
                     continue;
                 };
                 match seen.entry(id) {
@@ -473,22 +474,22 @@ impl Gh {
                         entry.insert(value);
                     }
                     std::collections::btree_map::Entry::Occupied(entry) if *entry.get() != value => {
-                        gap.get_or_insert_with(|| "GitHub gave conflicting states for an entry".to_string());
+                        gap.get_or_insert(QueueIssue::ConflictingEntry);
                     }
                     std::collections::btree_map::Entry::Occupied(_) => {}
                 }
             }
             if rows.len() != PAGE || expected.is_none_or(|total| (page * PAGE) as u64 >= total) {
                 if page == PAGES && rows.len() == PAGE {
-                    gap.get_or_insert_with(|| "the list reached the page limit".to_string());
+                    gap.get_or_insert(QueueIssue::PageLimit);
                 }
                 if expected.is_some_and(|total| seen.len() as u64 != total) {
-                    gap.get_or_insert_with(|| "the distinct entries do not match GitHub's list total".to_string());
+                    gap.get_or_insert(QueueIssue::DistinctTotal);
                 }
                 return (seen, gap);
             }
         }
-        (seen, Some("the list page limit was reached".to_string()))
+        (seen, Some(QueueIssue::PageLimit))
     }
 }
 
@@ -505,21 +506,30 @@ impl Api for Gh {
                 .await;
             runs.extend(listed.into_keys());
             if let Some(gap) = gap {
-                gaps.insert(format!("Reading {status} workflow runs: {gap}"));
+                gaps.insert(QueueGap {
+                    list: Some(QueueList::Runs(status)),
+                    issue: gap,
+                });
             }
         }
         let mut jobs = BTreeMap::new();
         let mut observed = false;
         for run in runs {
             if *remaining == 0 {
-                gaps.insert("The request limit left some job lists unread".to_string());
+                gaps.insert(QueueGap {
+                    list: Some(QueueList::Jobs),
+                    issue: QueueIssue::RequestLimit,
+                });
                 break;
             }
             let path = format!("repos/{}/actions/runs/{run}/jobs?filter=latest", self.repository);
             let (listed, gap) = self.queue_list(&path, "jobs", remaining, QueueJob::read).await;
             observed |= gap.is_none() || !listed.is_empty();
             if let Some(gap) = gap {
-                gaps.insert(format!("Reading latest jobs: {gap}"));
+                gaps.insert(QueueGap {
+                    list: Some(QueueList::Jobs),
+                    issue: gap,
+                });
             }
             for (id, job) in listed {
                 match jobs.entry(id) {
@@ -527,7 +537,10 @@ impl Api for Gh {
                         entry.insert(job);
                     }
                     std::collections::btree_map::Entry::Occupied(entry) if *entry.get() != job => {
-                        gaps.insert("GitHub gave conflicting job states".to_string());
+                        gaps.insert(QueueGap {
+                            list: Some(QueueList::Jobs),
+                            issue: QueueIssue::ConflictingEntry,
+                        });
                     }
                     std::collections::btree_map::Entry::Occupied(_) => {}
                 }
@@ -549,9 +562,7 @@ impl Api for Gh {
                 | QueueJob::Requested => {}
             }
         }
-        if !gaps.is_empty() {
-            counts.gap = Some(gaps.into_iter().collect::<Vec<_>>().join(". "));
-        }
+        counts.gaps = gaps.into_iter().collect();
         counts
     }
 
