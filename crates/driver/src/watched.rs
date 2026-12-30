@@ -965,7 +965,7 @@ impl Driver {
             return Err(fault.clone());
         }
         self.acting = by.cloned();
-        if self.watched.is_empty() && self.batch_projects.is_empty() {
+        if self.watched.is_empty() && self.batches_declared.is_empty() && self.batches_started.is_empty() {
             return Ok(false);
         }
         match self.store.open_scope() {

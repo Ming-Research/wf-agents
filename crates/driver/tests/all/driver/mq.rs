@@ -154,6 +154,32 @@ fn the_setting_without_a_batch_root_leaves_the_lot_alone() {
 }
 
 #[test]
+fn withdrawing_batches_before_adding_the_root_keeps_lots() {
+    let mut h = H::with(vec![engineer(), batches()]);
+    enable(&mut h);
+    set_batches(&mut h, false);
+    let root = add_root(&mut h, "batch");
+    h.let_on(root);
+    let (_, w) = h.add(new_item("change", &[], "offer"));
+    assert_eq!(begun(&h.let_on(w)), [(w, "check")]);
+    assert_eq!(begun(&h.hands_in(w, &[("pass", Some("yes"))])), [(w, "merge")]);
+}
+
+#[test]
+fn withdrawing_batches_after_the_switch_keeps_the_queue_across_restart() {
+    let mut h = H::with(vec![engineer(), batches()]);
+    enable(&mut h);
+    let root = add_root(&mut h, "batch");
+    h.let_on(root);
+    set_batches(&mut h, false);
+    restart(&mut h);
+    set_batches(&mut h, false);
+    let (_, w) = h.add(new_item("change", &[], "offer"));
+    assert_eq!(begun(&h.let_on(w)), [(w, "offer")]);
+    assert_eq!(begun(&admit(&mut h, w)), [(root, "B1")]);
+}
+
+#[test]
 fn the_open_lot_drains_then_the_queue_survives_a_restart_and_a_recall() {
     let mut h = H::with(vec![engineer(), batches()]);
     let root = add_root(&mut h, "batch");

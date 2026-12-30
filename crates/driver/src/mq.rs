@@ -286,15 +286,15 @@ impl Driver {
             .collect();
         for (project, root) in roots {
             let of_project = |h: &&Held| h.item.project.as_deref() == Some(&project);
-            let active = self
-                .works
-                .unsettled()
-                .filter(of_project)
-                .any(|h| batches(&h.flow, &h.work));
             // After a restart a recorded switch stands even before the declaration arrives.
-            if active {
-                self.batch_projects.insert(project.clone());
-            } else if !self.batch_projects.contains(&project) {
+            if !self.batches_started.contains(&project)
+                && !self.batches_declared.contains(&project)
+                && !self
+                    .works
+                    .unsettled()
+                    .filter(of_project)
+                    .any(|h| batches(&h.flow, &h.work))
+            {
                 continue;
             }
             // A lot already checking or pushing keeps the turn until it ends.
@@ -318,6 +318,7 @@ impl Driver {
             for number in numbers {
                 self.mq_write(now, number, "merge_mode", "batches".into(), Some("batches"), todos)?;
             }
+            self.batches_started.insert(project.clone());
             let fault = |why| Fault::RequiredEntryRefused { work: root, why };
             let Some(held) = self.works.going(&root) else { continue };
             let batch = open(&held.flow, &held.work).map_err(fault)?;

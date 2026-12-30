@@ -969,7 +969,10 @@ pub struct Driver {
     /// outside says, kept in memory: a driver opened on the store is told it again by the reading of each project's
     /// declaration the engine makes as it starts, and a lot that holds the turn stands meanwhile whatever its size.
     lot_most: BTreeMap<String, usize>,
-    batch_projects: BTreeSet<String>,
+    /// Projects whose last usable declaration asks for batches.
+    batches_declared: BTreeSet<String>,
+    /// Projects whose works have recorded the switch to batches.
+    batches_started: BTreeSet<String>,
     /// The last usable reach declaration of each project. Empty where it was withdrawn.
     reach: BTreeMap<String, String>,
     /// The lots, by their lists, that the driver found as it opened with a round of their check under way and a listed
@@ -2236,7 +2239,8 @@ impl Driver {
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
-            batch_projects: BTreeSet::new(),
+            batches_declared: BTreeSet::new(),
+            batches_started: BTreeSet::new(),
             reach: launch.reach,
             merging_apart: BTreeSet::new(),
             runs_ahead: BTreeSet::new(),
@@ -8048,7 +8052,9 @@ impl Driver {
                 .and_then(|d| d.pull_request)
                 .is_some_and(|p| p.batches)
             {
-                self.batch_projects.insert(read.project.clone());
+                self.batches_declared.insert(read.project.clone());
+            } else {
+                self.batches_declared.remove(&read.project);
             }
             self.reach.insert(read.project.clone(), reach_rule(text));
             (self.lot_most).insert(read.project.clone(), flow::agents::Declaration::lot_most_of(text));
@@ -9113,7 +9119,10 @@ impl Driver {
             .map(|held| held.stands(held.work.merge_may_have_landed()))
             .chain(landed)
             .collect();
-        if project.is_some_and(|p| self.batch_projects.contains(p) && self.root_for(p, flow::Root::Batch).is_some()) {
+        if project.is_some_and(|p| {
+            self.batches_started.contains(p)
+                || (self.batches_declared.contains(p) && self.root_for(p, flow::Root::Batch).is_some())
+        }) {
             let draining: Vec<_> = works
                 .into_iter()
                 .filter(|w| {

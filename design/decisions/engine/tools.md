@@ -80,7 +80,7 @@ Before each start of an isolated read, the installed program is run on a copy of
 
 ### decision tests-run-where-the-host-checks
 `run_tests` allows conflicts with main in batch mode, runs locally on a local host and sends named checks direct when set up, using GitHub for mixed calls or a lost connection.
-- replaced: Refusing to test a branch in conflict with main was on main; the owner changed it, because a batch can resolve the conflict after the engineer has tested the branch.
+- replaced: Refusing to test a branch in conflict with main was on main; the overseer changed it for the owner, because a batch can resolve the conflict after the engineer has tested the branch.
 - replaced: Sending every fast request through GitHub was on main; the owner changed it, because on 73 works answers took about 13 minutes at the mean and the same builds 6 seconds at the median directly. GitHub covers an unreachable machine (data: `docs/direct-checks-and-batches.md`).
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
 - rejected: an agent proposed that agents build and test on a machine of their own; the owner rejected it, because a run in CI and a local one differ in nothing essential, and tests run locally fight the owner for the processor.
