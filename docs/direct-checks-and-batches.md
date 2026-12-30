@@ -25,7 +25,7 @@ the wait for checks, about 6 hours of the 20.
    opened connection answers in 0.05 seconds where a new one takes 0.5.
 3. **What is built.** The files the commit changed since the work's last passing request, the names the agent gives,
    and what those need beneath them. What stands above them is not built: the result says how many files that leaves,
-   and the batch builds them once for all its works. Of 417 such builds of proofs, half took 6 seconds or less, 72%
+   and the check before the reviews builds them (6). Of 417 such builds of proofs, half took 6 seconds or less, 72%
    took 10 or less and 90% took 38 or less; bringing everything above up to date took 108 seconds at the median and
    up to 20 minutes.
 4. **Where it is built.** Each work has a directory of its own on the machine, begun as a copy of main's build that
@@ -33,9 +33,14 @@ the wait for checks, about 6 hours of the 20.
    (`docs/fast-checks.md`, principle 2).
 5. **How many at once.** The installation says how many requests the machine answers at once. The next waits its turn,
    and the wait is recorded apart from the run.
-6. **When the machine is away.** A request that cannot reach it goes to the hosted workflow, and the engine says so
+6. **The check before the reviews.** Once the engineer hands the change in, the engine builds and tests on the machine
+   everything the change reaches, once, before any review. A failure goes back to the engineer, who knows the change;
+   the next time only what changed since is built. No agent can ask for it, so none runs it after each small change. It
+   takes 1 to 3 minutes for most works and about 20 where a low definition changed. Two run at once at most, and with
+   fewer threads than the direct requests, which go before them.
+7. **When the machine is away.** A request that cannot reach it goes to the hosted workflow, and the engine says so
    once. The machine is tried again at the next request after a minute.
-7. **What it may do.** The machine holds no credentials and nothing of the owner's. A command is stopped at its limit
+8. **What it may do.** The machine holds no credentials and nothing of the owner's. A command is stopped at its limit
    with everything it started.
 
 ## Part 2. Batches
@@ -43,10 +48,10 @@ the wait for checks, about 6 hours of the 20.
 1. **The item.** Each project may have one standing item on the flow `batch`, a root beside the architect's. The
    architect does not keep it. A project has at most one item of each flow that says `root = true`.
 2. **What enters.** A work branches from main, never from `mq`, which may be red. Its engineer writes it on direct
-   checks: the tests it names and the files it changed, never everything above them. Once its reviews passed, the
-   engine merges it into the branch `mq` and the work waits there; where the merge conflicts, the work stands in the
-   queue unmerged, for B3. It catches up with main by itself no longer. The whole tests run only on `mq`, so an error
-   above the files a work changed is found there, and mended once for all the works of the batch.
+   checks, and what it broke elsewhere is found by the check before the reviews and mended by the engineer (Part 1, 6).
+   Once its reviews passed, the engine merges it into the branch `mq` and the work waits there; where the merge
+   conflicts, the work stands in the queue unmerged, for B3. It catches up with main by itself no longer. The whole
+   tests run only on `mq`: what fails there is what the works break together.
 3. **The flow.** Each batch goes through these cells, and the next begins when it ends:
 
    | Cell | Who | What it does |
