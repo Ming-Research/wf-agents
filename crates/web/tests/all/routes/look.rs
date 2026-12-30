@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use serde_json::Value;
-use service::{HostBranch, HostRead, OpenPull};
+use service::{HostBranch, HostRead, OpenPull, Views};
 use store::{ItemNumber, Store, WorkNumber};
 use web::look::Looking;
 
