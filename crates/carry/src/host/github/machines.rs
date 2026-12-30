@@ -86,6 +86,8 @@ struct Accounts {
 #[derive(Default)]
 struct Account {
     slots: Option<usize>,
+    reach_slots: Option<usize>,
+    reaching: usize,
     /// When a direct request may try this ssh destination again. Cleared by a reply.
     retry: Option<tokio::time::Instant>,
     /// Waiting requests in order. A direct destination has its own label and takes the first unconditionally.
@@ -271,6 +273,7 @@ pub(crate) struct Placed {
     machine: String,
     why: Why,
     started: AtomicBool,
+    reach: bool,
 }
 
 impl Placed {
@@ -313,6 +316,10 @@ impl Drop for Placed {
     fn drop(&mut self) {
         let started = self.started.load(Ordering::SeqCst);
         self.accounts.edit(&self.machine, |account| {
+            if self.reach {
+                account.reaching -= 1;
+                return;
+            }
             account.placed = account.placed.saturating_sub(1);
             if !started {
                 account.unstarted = account.unstarted.saturating_sub(1);
@@ -829,6 +836,7 @@ impl Machines {
             machine,
             why,
             started: AtomicBool::new(false),
+            reach: false,
         })
     }
 
@@ -852,8 +860,32 @@ impl Machines {
 
     pub(super) fn set_direct(&self, machine: &crate::settings::Direct) {
         self.accounts.edit(&format!("ssh/{}", machine.ssh), |account| {
-            account.slots = Some(machine.slots)
+            account.slots = Some(machine.slots);
+            account.reach_slots = Some(machine.reach_slots);
         });
+    }
+
+    /// Reach has its own places. Give waiting direct requests first use of the machine.
+    /// A reach check never joins their queue or takes one of their places.
+    pub(super) fn reach(&self, machine: &crate::settings::Direct) -> Option<Placed> {
+        let label = format!("ssh/{}", machine.ssh);
+        let mut accounts = self.accounts.lock();
+        let account = accounts.entry(label.clone()).or_default();
+        if !account.queued.is_empty()
+            || account.retry.is_some_and(|at| at > tokio::time::Instant::now())
+            // default: before the first settings update use the limit of the machine we were given.
+            || account.reaching >= account.reach_slots.unwrap_or(machine.reach_slots)
+        {
+            return None;
+        }
+        account.reaching += 1;
+        Some(Placed {
+            accounts: self.accounts.clone(),
+            machine: label,
+            why: Why::Only,
+            started: AtomicBool::new(true),
+            reach: true,
+        })
     }
 
     /// Share the queue, placement count and wakeups across projects. A direct request needs a slot,
@@ -901,6 +933,7 @@ impl Machines {
                             machine: label,
                             why: Why::Only,
                             started: AtomicBool::new(true),
+                            reach: false,
                         },
                         queue.asked,
                     ));
@@ -934,6 +967,7 @@ impl Machines {
             machine: machine.to_string(),
             why: Why::Found,
             started: AtomicBool::new(false),
+            reach: false,
         }
     }
 

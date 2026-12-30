@@ -1404,6 +1404,19 @@ impl<A: Api> Host for GitHub<A> {
         self.recover_run(run).await
     }
 
+    async fn reach(
+        &self,
+        branch: &Branch<'_>,
+        commit: &str,
+        fast: &flow::agents::CiFast,
+        asking: Asking,
+        stop: &Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        self.check_reach(branch, commit, fast, asking, stop)
+            .await
+            .map_err(crate::acts::failing::told)
+    }
+
     async fn run_tests(
         &self,
         branch: &Branch<'_>,
@@ -1567,10 +1580,9 @@ fn heads(listed: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The branch on GitHub that the commit a call of `run_tests` runs is pushed to, which the workflow checks out: one for
-/// each call, so that calls asked together do not take each other's branch.
+/// One branch for each tool call or reach run. A retried round uses the same branch.
 fn trial_branch(branch: &Branch<'_>, asking: Asking) -> String {
-    format!("{TRIALS}{}/{}", branch.place.branch, asking.name())
+    format!("{TRIALS}{}/{}", branch.place.branch, asking.call_name())
 }
 
 /// The pattern of git's that takes the name of every branch the check of the work pushes a commit to, a place no work's
@@ -1756,7 +1768,7 @@ impl<A: Api> GitHub<A> {
         asking: Asking,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
-        if let Some(answer) = self.recorded_answer(branch.work, asking, stop) {
+        if let Some((answer, _)) = self.recorded_answer(branch.work, asking, stop) {
             return Ok(Some(answer));
         }
         // What the check before the merge refuses, this refuses the same way: the repository's configuration and a
@@ -1901,24 +1913,25 @@ impl<A: Api> GitHub<A> {
                 let Some(runs) = self.fast_runs(fast, request, named, stop).await? else {
                     return Ok(None);
                 };
-                let cancelled = runs.all_cancelled();
+                let cancelled = runs.all_cancelled(&fast.workflow, stop);
                 listed = Some(runs);
                 cancelled
             }
         };
         if try_direct
-            && ci.is_some_and(|ci| ci.fast.direct.is_some())
+            && let Some(ci) = ci
+            && ci.fast.direct.is_some()
             && let Some(machine) = &self.tuned().direct
         {
             let workflow = fast.as_ref().map(|fast| fast.workflow.as_str());
-            let direct = self.direct(machine, workflow, request, named, stop, tell);
+            let direct = self.direct((Some(machine), &ci.fast), workflow, request, named, stop, tell);
             let answer = tokio::select! {
                 biased;
                 () = stop.told() => return Ok(None),
                 answer = direct => answer?,
             };
             match answer {
-                direct::Answer::Done(result) => return Ok(Some(result)),
+                direct::Answer::Done(result, _) => return Ok(Some(result)),
                 direct::Answer::Hosted(Some(note)) => said.push(note),
                 direct::Answer::Hosted(None) => {}
             }

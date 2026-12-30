@@ -228,6 +228,19 @@ impl<H: Host> Host for Answering<H> {
         self.host.refuse_tests(named)
     }
 
+    async fn reach(
+        &self,
+        branch: &Branch<'_>,
+        commit: &str,
+        fast: &flow::agents::CiFast,
+        asking: Asking,
+        stop: &Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        let judged = self.host.reach(branch, commit, fast, asking, stop).await;
+        self.tell(matches!(judged, Ok(Some(_))));
+        judged
+    }
+
     async fn run_tests(
         &self,
         branch: &Branch<'_>,

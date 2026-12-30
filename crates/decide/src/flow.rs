@@ -68,6 +68,7 @@ pub struct Flow {
     completing: Vec<CellId>,
     /// Each line input has one set of receivers. Only the selected one takes a prefix.
     receivers: BTreeMap<BlockId, Vec<CellId>>,
+    pub(crate) reach: Vec<CellId>,
     /// These cells can finish a delivery but never open a line for new sends.
     messages_only: Vec<CellId>,
     /// The line of each cell that is on one, by its name.
@@ -239,6 +240,7 @@ impl Flow {
             outsiders,
             defaults: BTreeMap::new(),
             receivers: BTreeMap::new(),
+            reach: Vec::new(),
             messages_only: Vec::new(),
             lines: BTreeMap::new(),
             ending,
@@ -291,6 +293,12 @@ impl Flow {
 
     pub fn receivers(&self, block: &BlockId) -> Option<&[CellId]> {
         self.receivers.get(block).map(Vec::as_slice)
+    }
+
+    /// The places of one check. Either deals with the head and declaration for both.
+    pub fn with_reach(mut self, cells: impl Iterator<Item = CellId>) -> Self {
+        self.reach.extend(cells);
+        self
     }
 
     /// A line has separate queues for the owner's words and other agents' requests.

@@ -1,8 +1,8 @@
 # Direct checks and batches
 
 How an agent's small checks are answered in seconds by a machine the engine reaches over ssh, and how finished works
-are merged many at a time by an item that mends what they break together. The engine can send direct checks.
-The reach check, the shared limits for all three kinds and batches are still to come.
+are merged many at a time by an item that mends what they break together. The engine can send direct and reach checks.
+The shared limits for all three kinds and batches are still to come.
 
 ## Why
 
@@ -95,6 +95,20 @@ It clears the work's saved calls even if the machine was down and every call wen
 3. It took 108 seconds at the median, and up to 20 minutes where a low definition changed, with other builds beside it.
 4. Where both its places on the machine are taken, it goes to the hosted workflow at once. Hosted machines are many and
    slower, and a slow reach check holds back one work alone.
+
+The [contract](fast-checks.md#the-reach-check) gives the declaration and the command. I4 runs before the first
+code review. T6 is the second place, after the reviews and before the present merge steps. They share the versions
+of `head` and `reach_declaration` dealt with by a finished run. The walk can tell from the records alone whether
+it needs another run. The declaration is the fast table from main, including the hosted jobs and timeout. A change
+to another table does not cost a run. A failure writes `reach_failed` for I1, which must commit a fix to run the
+check again. Since main moves only after the whole check passes, the engine treats a failure as the work's
+until shown otherwise, and three consecutive returns from the same cell bring a mistaken verdict to the owner.
+When the check gives no verdict, the engine tries once more on the same head on GitHub. If that too gives
+no verdict, it holds the work for the owner with both reasons.
+A project without `ci.fast.reach` and a submission without a change skip both places.
+
+The engine keeps separate counts for direct and reach checks on each ssh alias. It sends a reach check hosted
+also when a direct request is waiting. The builder controls how much processor time and memory each command uses.
 
 ### When the machine is away
 

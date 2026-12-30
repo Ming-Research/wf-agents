@@ -1212,6 +1212,18 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
+    /// The engine alone asks for this check, on the head and the declaration its run was given.
+    fn reach(
+        &self,
+        _branch: &Branch<'_>,
+        _commit: &str,
+        _fast: &flow::agents::CiFast,
+        _asking: Asking,
+        _stop: &Stop,
+    ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send {
+        std::future::ready(Err(Failed::refused("Reach checks need a GitHub host.")))
+    }
+
     /// What the agents' tool `run_tests` finds of the tests, checks, measurements and workflows named, on the commit
     /// named or else the work's last commit. It gives the result whole, or none where told to stop. A request that
     /// names none of them is run as nothing, and said so. An `Err` is why it could not run them, for the agent
@@ -1638,6 +1650,17 @@ impl<H: Host> Host for Arc<H> {
 
     async fn follow_measurement_recovery(&self, run: u64) -> Result<(), Failed> {
         (**self).follow_measurement_recovery(run).await
+    }
+
+    async fn reach(
+        &self,
+        branch: &Branch<'_>,
+        commit: &str,
+        fast: &flow::agents::CiFast,
+        asking: Asking,
+        stop: &Stop,
+    ) -> Result<Option<Verdict>, Failed> {
+        (**self).reach(branch, commit, fast, asking, stop).await
     }
 
     async fn run_tests(

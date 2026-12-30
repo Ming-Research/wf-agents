@@ -54,6 +54,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "dependencies",
@@ -78,6 +79,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "start",
             "check",
             "mergeable",
+            "reach",
             "ahead",
             "precheck",
             "landable",

@@ -42,6 +42,7 @@ fn compiled(source: &Source) -> Compiled {
     let has = Has {
         sources: names(&[
             "completion_hold",
+            "reach_declaration",
             "answer",
             "asked",
             "conversation",
@@ -67,6 +68,7 @@ fn compiled(source: &Source) -> Compiled {
             "start",
             "check",
             "mergeable",
+            "reach",
             "ahead",
             "precheck",
             "landable",

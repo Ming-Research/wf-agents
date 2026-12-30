@@ -65,7 +65,9 @@ describe('the flowchart of the engineer flow', () => {
       'f:D1 deep_needed',
       'f:D2 d2_handed_in',
       'f:I3 work_result',
+      'f:I4 test',
       'f:T4 needs_testing',
+      'f:T6 test',
     ]);
     // After R0: deep_needed may hold either, as a walk again after R1 wrote it finds it.
     expect(step(chart, cellNode('R0'), forkNode('R1'))).toBeDefined();
@@ -151,7 +153,10 @@ describe('the flowchart of the engineer flow', () => {
         'c:Q2 > c:I1',
         'c:I1 > w:I2',
         'c:I2 > f:I3',
-        'f:I3 merge > c:T1',
+        'f:I3 merge > f:I4',
+        'f:I4 ✓ > w:I4',
+        'f:I4 ✗ > c:T1',
+        'c:I4 > c:T1',
         'f:I3 no_change > c:I3',
         'c:I3 > c:T1',
         'c:T1 > c:T2',
@@ -165,6 +170,10 @@ describe('the flowchart of the engineer flow', () => {
         'c:D3 > c:T5',
         'c:T5 > w:M1',
         'c:T5 > c:M3',
+        'c:T5 > f:T6',
+        'f:T6 ✓ > w:T6',
+        'f:T6 ✗ > c:M3',
+        'c:T6 > c:M3',
         'c:M3 > c:M4',
         'c:M4 > w:M5',
         'c:M1 > w:M2',
@@ -204,13 +213,15 @@ describe('the flowchart of the engineer flow', () => {
       'Q1',
       'Q2',
       'I2',
+      'I4',
+      'T6',
       'M1',
       'M2',
       'M5',
       'M6',
       'M7',
     ]);
-    for (const id of ['S1', 'Q1', 'Q2', 'I2', 'M1', 'M2', 'M5', 'M6', 'M7']) {
+    for (const id of ['S1', 'Q1', 'Q2', 'I2', 'I4', 'T6', 'M1', 'M2', 'M5', 'M6', 'M7']) {
       expect(chart.edges.find((e) => e.id === `in:${id}`)).toMatchObject({
         source: wayInNode(id),
         target: cellNode(id),
@@ -261,7 +272,7 @@ describe('the flowchart of the engineer flow', () => {
     const pairs = everyArrow(chart).map((e) => `${e.from}>${e.to}`);
     expect(new Set(pairs).size).toBe(pairs.length);
     // Four ways back are drawn as one each, into a fork (below).
-    expect(pairs).toHaveLength(84);
+    expect(pairs).toHaveLength(86);
   });
 
   it('folds an arrow that runs along the main path into its step, its names on the step after the branch', () => {
@@ -358,6 +369,7 @@ describe('the flowchart of the engineer flow', () => {
       'Q2>c:P2 plan',
       'I2>c:I1 mergeable_found',
       'I3>c:I1 check',
+      'I4>c:I1 reach_failed',
       'T1>c:I1 review',
       'T2>c:I1 test_review',
       'T3>c:I1 design_review',
@@ -365,6 +377,7 @@ describe('the flowchart of the engineer flow', () => {
       'T4>c:T1 change',
       'T4>c:T2 change',
       'T4>c:T3 change',
+      'T6>c:I1 reach_failed',
       'M1>c:I1 check',
       'M4>c:I1 check',
       'M5>c:I1 check',
@@ -372,7 +385,7 @@ describe('the flowchart of the engineer flow', () => {
     ]);
     // The three arrows into the fork after R1 and the one into D2's each stand for the ways back to both cells
     // it leads to.
-    expect(chart.waysBack).toBe(27);
+    expect(chart.waysBack).toBe(29);
     const place = (id: string | null) => engineer.cells.findIndex((c) => c.id === id);
     for (const e of chart.edges.filter((x) => x.kind === 'arrow')) expect(e.back).toBe(place(e.from) > place(e.to));
   });
@@ -455,6 +468,7 @@ describe('the flowchart of the engineer flow', () => {
       'design_review all watches',
       'testing all watches',
       'check latest watches',
+      'reach_failed latest watches',
       'mergeable_found latest watches',
       'i1_questions openAndAnswered watches',
       'engineer_owner_messages {"newEntries":3} watches',
@@ -467,6 +481,7 @@ describe('the flowchart of the engineer flow', () => {
       'D1',
       'I2',
       'I3',
+      'I4',
       'M1',
       'M4',
       'M5',
@@ -478,6 +493,7 @@ describe('the flowchart of the engineer flow', () => {
       'T2',
       'T3',
       'T4',
+      'T6',
     ]);
   });
 });

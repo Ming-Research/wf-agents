@@ -78,3 +78,39 @@ fn an_unusable_declaration_is_said_once_in_the_flows_words_and_each_reading_is_k
     ));
     assert_eq!(h.reader.engine_observations().expect("read").len(), 2);
 }
+
+#[test]
+fn reach_follows_the_last_usable_declaration_for_existing_and_new_works() {
+    let mut h = H::with(vec![super::delivering::engineer()]);
+    let (_, first) = h.add(new_item("first", &[], "engineer"));
+    let block = decide::BlockId::from("reach_declaration");
+    let latest = |h: &H, number| {
+        let held = h.d().work(number).unwrap();
+        let at = decide::latest_version(&held.work.records, &block, None)?;
+        Some((at, held.work.content(&block, at).unwrap().unwrap()))
+    };
+    assert_eq!(latest(&h, first), None);
+    let mut read = reading("aaaaaaa", "", None, true);
+    read.text = Some(format!(
+        "{}\n[ci.fast]\nworkflow = 'fast.yml'\nrunners = ['github']\ntoo_long = '5m'\n\
+        [ci.fast.reach]\nchecks = ['all']\ntoo_long = '30m'\n\
+        [ci.full]\nworkflows = ['ci.yml']\nrunners = ['github']\ntoo_long = '2h'",
+        include_str!("../../../../flow/tests/declaration/wf-agents.toml")
+    ));
+    let apply = |h: &mut H, read: &DeclarationReading| {
+        kept(h, read);
+        let now = h.now();
+        h.dm().bring_reach(now, &mut Vec::new()).unwrap();
+    };
+    apply(&mut h, &read);
+    let rule = latest(&h, first).unwrap();
+    assert!(rule.1.contains("30m"));
+    let (_, second) = h.add(new_item("second", &[], "engineer"));
+    assert_eq!(latest(&h, second).unwrap().1, rule.1);
+    apply(&mut h, &reading("bbbbbbb", "broken", Some("bad key"), false));
+    assert_eq!(latest(&h, first).unwrap(), rule);
+    read.commit = "ccccccc".into();
+    read.text = Some(include_str!("../../../../flow/tests/declaration/wf-agents.toml").into());
+    apply(&mut h, &read);
+    assert!(latest(&h, first).unwrap().1.is_empty());
+}
