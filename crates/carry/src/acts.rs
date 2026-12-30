@@ -1496,8 +1496,14 @@ impl<H: Host> Inner<H> {
             End::Merged => Ended::Merged(release.kept.merges.last().map(|merged| merged.commit.clone())),
             _ => Ended::Unmerged,
         };
-        self.host.end(&branch, ended).await?;
-        git::remove(&self.project, &place).await?;
+        let removed = async {
+            self.host.end(&branch, ended).await?;
+            git::remove(&self.project, &place).await
+        }
+        .await;
+        drop(_held);
+        self.host.remove_builds(release.work).await;
+        removed?;
         crate::tools::remove_work_dir(&crate::tools::work_dir(&self.temp, &self.tag, release.work)).await
     }
 }

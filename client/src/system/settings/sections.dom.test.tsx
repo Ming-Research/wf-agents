@@ -29,7 +29,8 @@ const PATTERNS = [...TABLE.matchAll(new RegExp(KEY.source, 'g'))].map((m) => m[1
 const matches = (pattern: string, key: string) =>
   new RegExp(`^${pattern.split('.').map((p) => (p === '_' ? '[^.]+' : p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('\\.')}$`).test(key);
 
-/// The page with a second program that keeps a cache and reports no cost, whose tables hold every key of a program's.
+/// The page with a second program that keeps a cache and reports no cost, whose tables hold every key of a program's, and
+/// a project whose direct checks run on a machine of their own.
 function completePage(): SettingsPage {
   const page = fixtureSettings();
   const count = { kind: 'count' } as const;
@@ -64,6 +65,11 @@ function completePage(): SettingsPage {
       keys: ['input', 'cached', 'output'].map((p) => key(p, '1.0', { kind: 'price' })),
     },
   );
+  page.projects[0].tables.push({
+    name: `projects.${page.projects[0].name}.github.direct`,
+    leftOut: false,
+    keys: [key('ssh', '"builder"', null), key('slots', '2', null)],
+  });
   return page;
 }
 
@@ -92,6 +98,8 @@ describe("the keys of the engine's table and the sections of the Settings view",
   it('leaves the keys the table names as the file’s alone to the file: the page lists them as written and no box changes them', () => {
     expect(ALONE).toEqual([
       'projects._.allowed_config',
+      'projects._.github.direct.ssh',
+      'projects._.github.direct.slots',
       'projects._.github.remote',
       'projects._.github.start_minutes',
       'projects._.github.gh',

@@ -57,6 +57,7 @@ fn name(purpose: Purpose<'_>) -> &'static str {
         Purpose::Git { why: Git::Remote } => "git remote",
         Purpose::Git { why: Git::Settings } => "git settings",
         Purpose::GitHub(_) => "github",
+        Purpose::Direct => "direct",
         Purpose::AppToken(_) => "app token",
         Purpose::AppSigning => "app signing",
         Purpose::Round(_) => "round",

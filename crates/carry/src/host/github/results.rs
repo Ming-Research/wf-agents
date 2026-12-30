@@ -9,6 +9,8 @@
 //!   run; any other passed. Its `time` is in seconds. What a test that failed said is the text of its failure element
 //!   (or its message) and, after it, its `system-err`; the element's `type` is the kind of its failure. A testcase in a
 //!   testsuite inside another is of the innermost one.
+//! - A direct command prints one such document. The suite `checks` gives one case per named check.
+//!   Its root properties must echo `wf.call` and `wf.commit`. The count of files left is required as `wf.deferred`.
 //! - A test a fast workflow will not run is written as skipped, the reason as the `skipped` element's message, which is
 //!   said to the one who asked; never as a failure, which says the code was judged.
 //!   The check before a merge gives its fast runs no budget, so that a workflow can run for it what it refuses an agent
@@ -171,6 +173,8 @@ pub struct Unbuilt {
 /// reported a file of its own, as the paths of its files give them ([`job_of`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Run {
+    /// Files above the change left for the full build, when the command gives a count.
+    pub deferred: Option<u64>,
     pub cases: Vec<Case>,
     pub unbuilt: Vec<Unbuilt>,
     pub reported: Vec<String>,
@@ -227,6 +231,14 @@ pub fn read_unnamed(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
 /// which file and why, when one is not JUnit XML the engine reads, or a list is not text, or when there is no JUnit
 /// file: a test of a file that cannot be read may be any of those named, so none is read as passed.
 pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
+    read_files(files, None)
+}
+
+pub(super) fn direct(document: Vec<u8>, call: &str, commit: &str) -> Result<Run, String> {
+    read_files(&[("direct.xml".into(), document)], Some((call, commit)))
+}
+
+fn read_files(files: &[(String, Vec<u8>)], direct: Option<(&str, &str)>) -> Result<Run, String> {
     let mut run = Run::default();
     let any = holds_xml(files);
     add_nightly_lists(files, &mut run)?;
@@ -243,6 +255,33 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                 "{path} is not JUnit: its root element is <{}>, not <testsuites> or <testsuite>",
                 root.tag_name().name()
             ));
+        }
+        if let Some((call, commit)) = direct {
+            let required = |name: &str| {
+                let mut found = root
+                    .children()
+                    .filter(|p| p.has_tag_name("properties"))
+                    .flat_map(|p| p.children())
+                    .filter(|p| p.has_tag_name("property") && p.attribute("name") == Some(name));
+                let value = found
+                    .next()
+                    .and_then(|p| p.attribute("value"))
+                    .ok_or_else(|| format!("direct result has no {name}"))?;
+                if found.next().is_some() {
+                    return Err(format!("direct result repeats {name}"));
+                }
+                Ok(value)
+            };
+            for (key, expected) in [("wf.call", call), ("wf.commit", commit)] {
+                if required(key)? != expected {
+                    return Err(format!("direct result has the wrong {key}"));
+                }
+            }
+            run.deferred = Some(
+                required("wf.deferred")?
+                    .parse()
+                    .map_err(|_| "wf.deferred must be a file count")?,
+            );
         }
         let machine = (root.children().find(|c| c.has_tag_name("properties")))
             .and_then(|properties| {

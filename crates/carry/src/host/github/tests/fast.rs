@@ -934,7 +934,7 @@ async fn the_first_line_says_a_failed_job_and_a_failed_test_nobody_named() {
 // times are left out, or an unknown name is passed over in silence.
 #[tokio::test]
 async fn the_log_of_a_job_of_the_run_is_given_where_asked_though_it_passed_and_a_name_no_job_has_is_said() {
-    let hub = Hub::new();
+    let hub = super::direct::hosted_only(Hub::new());
     let head = hub.committed().await;
     let mut lint = job("lint", Outcome::Passed, 9);
     lint.steps = vec![Step {
@@ -2542,7 +2542,7 @@ async fn a_measurement_that_may_take_the_gate_and_holds_no_place_for_it_is_refus
 // workflow's first. Milliseconds alone; the one test of a request of several.
 #[tokio::test]
 async fn tests_and_measurements_named_together_run_the_fast_workflow_and_then_each_measurement() {
-    let hub = Hub::new().with(measuring);
+    let hub = super::direct::hosted_only(Hub::new().with(measuring));
     let head = hub.committed().await;
     hub.github().fast(&head, vec![], Some(("test-results", junit())));
     hub.github().of_workflow(

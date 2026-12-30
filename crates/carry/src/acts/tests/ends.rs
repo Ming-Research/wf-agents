@@ -3447,7 +3447,14 @@ async fn landing_attempt(
     let run = async move { acts.inner.act(&saved, &teller, &mut Stop::never()).await };
     let respond = async {
         let mut actions = vec![];
+        let mut reported = false;
         while let Some(message) = messages.recv().await {
+            if let service::Message::WorkObservation { text, .. } = &message
+                && text == "Promotion failed."
+            {
+                assert_eq!(actions.last(), Some(&Landing::Landed));
+                reported = true;
+            }
             if let service::Message::BatchLanding { tip, action, kept, .. } = message {
                 let work = Arc::make_mut(&mut round.kept);
                 let at = work.tick();
@@ -3474,6 +3481,7 @@ async fn landing_attempt(
                 kept.send(true).unwrap();
             }
         }
+        assert_eq!(reported, actions.contains(&Landing::Landed));
         actions
     };
     tokio::join!(run, respond)
@@ -3516,13 +3524,33 @@ async fn batch_restarts_after_a_lost_push_reply_and_main_advances() {
     let requests: Vec<_> = host
         .asked()
         .into_iter()
-        .filter(|a| matches!(a, Asked::Published(..) | Asked::Land(..)))
+        .filter(|a| matches!(a, Asked::Published(..) | Asked::Land(..) | Asked::Promoted(..)))
         .collect();
     assert_eq!(
         requests,
         [
-            Asked::Published(tip, "hosted runs".into()),
-            Asked::Land(p.steps.into_iter().map(|s| s.commit).collect())
+            Asked::Published(tip.clone(), "hosted runs".into()),
+            Asked::Land(p.steps.into_iter().map(|s| s.commit).collect()),
+            Asked::Promoted(tip)
         ]
     );
+}
+
+#[tokio::test]
+async fn removing_direct_builds_leaves_the_repository_free() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let mut host = Fake::new(&run(&repo.project.repo, &["rev-parse", "main"]));
+    let repository = Arc::new(tokio::sync::Mutex::new(()));
+    let lock = repository.clone();
+    let checked = Arc::new(std::sync::OnceLock::new());
+    let called = checked.clone();
+    host.removing = Some(Box::new(move || {
+        let _held = lock.try_lock().expect("the repository is free while ssh waits");
+        called.set(()).unwrap();
+    }));
+    let mut acts = acts(&repo, host);
+    Arc::get_mut(&mut acts.inner).unwrap().repository = repository;
+    acts.inner.release(&release(End::Cancelled)).await.unwrap();
+    assert!(checked.get().is_some());
 }

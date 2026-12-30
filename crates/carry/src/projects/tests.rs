@@ -535,6 +535,7 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         github: Some(crate::settings::GitHub {
             repository: "owner/name".to_string(),
             remote: "origin".to_string(),
+            direct: None,
             start_minutes: 10,
             gh: "gh".to_string(),
             runners: Vec::new(),

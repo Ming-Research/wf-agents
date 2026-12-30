@@ -569,7 +569,8 @@ fn stands_at_a_root(name: &str) -> bool {
     let text = std::fs::read_to_string(&path).expect("the flow's definition is read");
     let definition: toml::Table = toml::from_str(&text).expect("the flow's definition is TOML");
     match definition.get("root") {
-        Some(root) => root.as_bool().expect("`root` is true or false"),
+        Some(toml::Value::Boolean(root)) => *root,
+        Some(root) => matches!(root.as_str(), Some("architect" | "batch")),
         None => false,
     }
 }

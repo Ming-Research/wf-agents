@@ -11,12 +11,11 @@ The program is made by the workflow `build.yml` on each push to `main`, for macO
 the flows built into it, and kept 30 days as the artifact `wf-agents-macos-arm64-<commit>`. Nothing is compiled on the
 machine that installs. The program says the commit it was built from in `wf-agents --version`.
 
-The engine needs git 2.43 or newer on the machine it runs on: it reads what a fetch from GitHub wrote from what
-`git fetch --porcelain` prints, and it compares a protected file's change across main with `git merge-file
---object-id`, which older gits do not know. The engine does not look at git's version as it starts; with a git older
-than 2.41 each fetch from GitHub fails, saying that git 2.41 or newer is needed, and with 2.41 or 2.42 the look at a
-protected file whose change main has moved fails, saying git's words. The full workflow tests the engine's crates
-that run git, `carry` and `carry_base`, on git 2.43.0.
+The engine needs git 2.43 or newer on the machine it runs on. The full workflow tests the engine's crates
+that run git, `carry` and `carry_base`, on git 2.43.0. The engine does not check git's version at startup.
+With git older than 2.41 each fetch from GitHub fails because the engine reads `git fetch --porcelain`.
+To compare a protected change across main the engine uses `git merge-file` on private copies of the files.
+Git 2.53.0 can abort when given object IDs directly.
 
 The `PATH` the engine gives the agents' programs must give `python3` 3.11 or later, which scripts the agents run need;
 the one macOS keeps at `/usr/bin/python3` is older.
@@ -102,9 +101,9 @@ committed state. An opening that refuses the store leaves no new files beside it
 
 The engine's settings route, which the Settings view reads and writes, lists every key of `install.toml` that the
 engine takes, each with the value written, the value the engine runs with where it differs, and, for a key the file
-leaves out, what the engine takes for it. Four keys of a project's tables (the configuration its agents may use, the
-git remote, how long to wait for GitHub to start a run, the gh program) and the signing identity of an install
-(`install.signing_identity`) are the file's alone: the listing gives them as written, and a change of one is refused,
+leaves out, what the engine takes for it. Six keys of a project's tables (the configuration its agents may use, the
+git remote, how long to wait for GitHub to start a run, the gh program and the two direct check settings) and the signing
+identity of an install (`install.signing_identity`) are the file's alone: the listing gives them as written, and a change of one is refused,
 saying it is changed only in the file. A key is changed through it as the file is: its comments and layout kept,
 written only where the file has not changed since it was read and its directory's git has nothing uncommitted of it, and
 committed there. A key can be left out of the file again; one
@@ -571,6 +570,11 @@ to main, never forced, only while main's head is still its parent, and, for a sq
 the same push, so that GitHub shows the pull request merged. A pull request still open once the merge landed is
 closed, saying the commit. A project merges by `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is
 refused.
+
+A GitHub project can run named tests and checks on a machine the installation reaches over ssh.
+Set `ssh` and `slots` in `[projects.<name>.github.direct]` and declare `ci.fast.direct` on main.
+[Direct checks](fast-checks.md#direct-checks) gives the setup, the command and its result.
+Keep the fast workflow available for mixed requests, connection failures and the checks before a merge.
 
 A `run_tests` call that names a push-started workflow keeps its `wf-try/…` branch until the work ends. A retry
 reads the commit already at that branch, even if the local reference now points to a different commit. If the push

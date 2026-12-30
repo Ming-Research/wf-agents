@@ -720,8 +720,7 @@ async fn answer(
                 Ok(None) => {}
             }
             // The lock files come first, so that what else is named runs on the commit that holds them.
-            let mut standing = None;
-            if named.lock {
+            if named.lock && stop.direct_reading(asking).is_none() {
                 let update = lock::Update {
                     project,
                     repository,
@@ -737,25 +736,20 @@ async fn answer(
                     Ok(lock::Updated::Withdrawn) => return Answer::Withdrawn,
                     Ok(lock::Updated::Standing { commit, said }) => {
                         named.lock_commit = Some(commit);
-                        standing = Some(said);
+                        if named.asks_only_lock() {
+                            return Answer::Result(said);
+                        }
+                        named.lock_said = Some(said);
                     }
                 }
             }
-            match standing {
-                Some(said) if named.asks_only_lock() => Ok(Some(said)),
-                standing => {
-                    match run_tests(host, project, branch, &named, (asking, call.batches), repository, stop).await {
-                        Err(Failed {
-                            hindrance: Some(hindrance),
-                            ..
-                        }) => return Answer::Held(hindrance),
-                        Err(failed) => Err(fill(&told.said.could_not, &[("why", &failed.why)])),
-                        Ok(found) => Ok(match (standing, found) {
-                            (Some(standing), Some(found)) => Some(format!("{standing}\n\n{found}")),
-                            (_, found) => found,
-                        }),
-                    }
-                }
+            match run_tests(host, project, branch, &named, (asking, call.batches), repository, stop).await {
+                Err(Failed {
+                    hindrance: Some(hindrance),
+                    ..
+                }) => return Answer::Held(hindrance),
+                Err(failed) => Err(fill(&told.said.could_not, &[("why", &failed.why)])),
+                Ok(found) => Ok(found.map(|result| named.with_lock(result))),
             }
         }
     };
@@ -765,11 +759,12 @@ async fn answer(
     }
 }
 
+/// A recorded direct result belongs to the original commit. Only a new run needs a conflict check.
 /// Runs the tests and checks as the host does, unless the request names no commit and the work's branch does not merge
 /// into main's head as the host last gave it, which is said at once. A named commit is run whatever it merges into: it
 /// has no pull request and never merges as it is. An `Err` says why it could not run, and where the host only could not
 /// for now, that it holds the call ([`Failed::held`]).
-async fn run_tests(
+pub(crate) async fn run_tests(
     host: &impl Host,
     project: &Project,
     branch: &Branch<'_>,
@@ -781,6 +776,7 @@ async fn run_tests(
     // `commit`, not `revision()`: the commit a request for the lock files selects is the branch's head.
     if !batches
         && named.commit.is_none()
+        && stop.direct_reading(asking).is_none()
         && let Some(said) = conflict::found(project, branch.place, &host.kept_main()).await?
     {
         return Ok(Some(said));
@@ -895,6 +891,7 @@ fn asked(input: &str) -> Result<Named, String> {
         log: once(request.log),
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
         lock_commit: None,
+        lock_said: None,
         lock: request.lock,
     })
 }
@@ -955,6 +952,18 @@ pub(crate) mod tests {
         locking: &Locking,
         may_change: bool,
     ) -> String {
+        answer_with_stop(host, repo, name, input, locking, may_change, &mut Stop::never()).await
+    }
+
+    pub(crate) async fn answer_with_stop(
+        host: &impl Host,
+        repo: &Repo,
+        name: &str,
+        input: &str,
+        locking: &Locking,
+        may_change: bool,
+        stop: &mut Stop,
+    ) -> String {
         let place = repo.place(WORK);
         let branch = Branch {
             work: WORK,
@@ -978,17 +987,7 @@ pub(crate) mod tests {
             said: &said,
             tools: &["query", "run_tests"],
         };
-        match answer(
-            host,
-            &repo.project,
-            &branch,
-            &told,
-            &call,
-            &Mutex::new(()),
-            &mut Stop::never(),
-        )
-        .await
-        {
+        match answer(host, &repo.project, &branch, &told, &call, &Mutex::new(()), stop).await {
             Answer::Result(result) => result,
             Answer::Withdrawn => panic!("nothing withdrew it"),
             Answer::Held(_) => panic!("nothing held it"),
@@ -2761,7 +2760,7 @@ pub(crate) mod tests {
     }
 
     /// The commands of a project that keeps two lock files, each written by a command of its own.
-    fn two_lock_files() -> Locking {
+    pub(crate) fn two_lock_files() -> Locking {
         let entry = |command: &str, file: &str| flow::agents::Lock {
             command: command.to_string(),
             files: vec![file.to_string()],

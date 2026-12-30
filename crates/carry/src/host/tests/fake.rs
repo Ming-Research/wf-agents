@@ -29,6 +29,7 @@ pub(crate) struct Fake {
     pub(crate) batch_heads: BTreeMap<u64, String>,
     pub(crate) recover_dispatch: bool,
     pub(crate) lose_push_reply: bool,
+    pub(crate) removing: Option<Box<dyn Fn() + Send + Sync>>,
     /// What each look at main says it left of the checkout.
     left: Mutex<Option<store::CheckoutLeft>>,
     main: Mutex<String>,
@@ -183,6 +184,7 @@ pub(crate) enum Asked {
     /// To land these commits of a lot, by one push.
     Land(Vec<String>),
     Published(String, String),
+    Promoted(String),
     /// To settle the merge in a lot of this commit, as the push answered.
     Settle(String, Pushed),
     /// To let go of what it holds for the branch, the work having merged or not.
@@ -208,6 +210,7 @@ impl Fake {
             batch_heads: BTreeMap::new(),
             recover_dispatch: false,
             lose_push_reply: false,
+            removing: None,
             left: Mutex::new(None),
             main: Mutex::new(main.to_string()),
             verdicts: Mutex::new(VecDeque::new()),
@@ -794,6 +797,11 @@ impl Host for Fake {
         }))
     }
 
+    async fn promote_batch(&self, _work: store::WorkNumber, tip: &str, _publication: &str) -> Result<(), String> {
+        lock(&self.asked).push(Asked::Promoted(tip.into()));
+        Err("Promotion failed.".into())
+    }
+
     async fn publish_batch(&self, tip: &str, record: &str) -> Result<(), Failed> {
         lock(&self.asked).push(Asked::Published(tip.into(), record.into()));
         Ok(())
@@ -863,6 +871,12 @@ impl Host for Fake {
         }
         let said = lock(&self.tests).clone();
         said.map(Some).ok_or_else(|| Failed::from(NO_TOOLS))
+    }
+
+    async fn remove_builds(&self, _: store::WorkNumber) {
+        if let Some(removing) = &self.removing {
+            removing();
+        }
     }
 
     async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {

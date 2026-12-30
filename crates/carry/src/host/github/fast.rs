@@ -16,7 +16,7 @@
 //! the latest runs alone.
 //!
 //! - fast: runs the tests and checks a request names, and builds only what they need, besides the tests the project's
-//!   workflow runs beside a request; every `run_tests` that names a test or a check is run by it, and so is what the
+//!   workflow runs beside a request. It runs the named tests and checks of a hosted `run_tests` and what the
 //!   check before a merge runs again of what failed and of the tests new to the project that took longer in the full
 //!   workflows than the project's limit for one test. Its result counts and says each test named, and says of the other
 //!   tests of the run only those that did not pass, and each unit not built that no named test says.
@@ -48,6 +48,8 @@
 //! it says none came, and with one it says which jobs sent one and which passed checks sent none. A job that failed
 //! with no failed test of its own to say why, as a lint, is said with what the step that failed it printed, whole, read
 //! from its log on GitHub with the engine's token (`log`); a log that cannot be read is said so, and nothing else.
+
+mod report;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -482,6 +484,13 @@ struct BesideFirst<'a> {
 pub(super) struct FastRuns {
     call: String,
     listed: Vec<Run>,
+}
+
+impl FastRuns {
+    /// An empty listing cannot confirm that GitHub acted on a cancellation.
+    pub(super) fn all_cancelled(&self) -> bool {
+        !self.listed.is_empty() && self.listed.iter().all(Run::cancelled)
+    }
 }
 
 /// The checks the project runs first, looked up before asking for any full workflow.
@@ -2099,6 +2108,31 @@ fn slice_rows(table: &Table, of: &Of<'_>, slice: u32) -> MeasuredSlice {
     }
 }
 
+fn tests_read(
+    results: &Result<results::Run, String>,
+    judging: Option<&Judging<'_>>,
+    machine: impl Fn(&Case) -> Option<MachineName>,
+) -> Vec<Test> {
+    match results {
+        Ok(run) => (run.cases.iter())
+            .filter(|case| !matches!(case.outcome, results::Outcome::Skipped | results::Outcome::NotStarted))
+            .map(|case| Test {
+                test: NamedTest::of(&case.test.unit, &case.test.name),
+                passed: case.outcome == results::Outcome::Passed,
+                millis: case.millis,
+                machine: machine(case),
+                over_line: judging.is_some_and(|judging| {
+                    case.millis.is_some_and(|millis| millis > judging.limit)
+                        && (judging.tests.iter()).any(|c| c.unit == case.test.unit && c.name == case.test.name)
+                }),
+            })
+            .collect(),
+        // default: this builds the record of how long jobs and tests took, so a run with unreadable results keeps only
+        // its jobs, while the verdict says the results were unread elsewhere.
+        Err(_) => Vec::new(),
+    }
+}
+
 /// What the jobs and the tests of a run came to, as the work's records keep it: each job that ran to a conclusion or
 /// that GitHub gave a time for, with whether it passed and whether its name is one of the checks the fast workflow runs
 /// by name (`named`), and each test the run ran, with its time where it gave one and the machine it ran on, by the
@@ -2116,31 +2150,15 @@ fn reading(
     let declared = ran.machine.as_str();
     let jobs = jobs_read(&ran.jobs, declared, named);
     let judged_the_code = concluded(ran);
-    let tests = match &ran.results {
-        Ok(run) => (run.cases.iter())
-            .filter(|case| !matches!(case.outcome, results::Outcome::Skipped | results::Outcome::NotStarted))
-            .map(|case| Test {
-                test: NamedTest::of(&case.test.unit, &case.test.name),
-                passed: case.outcome == results::Outcome::Passed,
-                millis: case.millis,
-                machine: machine_of(
-                    ran.jobs.iter().find(|job| job.is_job(&case.job)),
-                    declared,
-                    case.machine.as_ref(),
-                )
-                .as_deref()
-                .map(MachineName::of),
-                over_line: judged_the_code
-                    && judging.is_some_and(|judging| {
-                        case.millis.is_some_and(|millis| millis > judging.limit)
-                            && (judging.tests.iter()).any(|c| c.unit == case.test.unit && c.name == case.test.name)
-                    }),
-            })
-            .collect(),
-        // default: this builds the record of how long jobs and tests took, so a run with unreadable results keeps only
-        // its jobs, while the verdict says the results were unread elsewhere.
-        Err(_) => Vec::new(),
-    };
+    let tests = tests_read(&ran.results, judging.filter(|_| judged_the_code), |case| {
+        machine_of(
+            ran.jobs.iter().find(|job| job.is_job(&case.job)),
+            declared,
+            case.machine.as_ref(),
+        )
+        .as_deref()
+        .map(MachineName::of)
+    });
     let steps = (ran.steps.iter())
         .map(|seconds| Step {
             command: seconds.command.clone(),
@@ -3457,6 +3475,45 @@ impl<A: Api> GitHub<A> {
         Ok(found.map(|(listed, _, _)| FastRuns { call, listed }))
     }
 
+    fn fast_lines(
+        &self,
+        words: &ResultWords,
+        request: Request<'_>,
+        named: &Named,
+        stop: &Stop,
+        reports: &Reports<'_>,
+        read: Option<&Reading>,
+    ) -> Vec<String> {
+        let on_main = OnMain {
+            main: &self.project.main,
+            red: stop.red_tests(),
+            checks: stop.red_checks(),
+        };
+        let limit = request.given.ci.as_ref().and_then(Ci::test_limit_millis);
+        let mut lines = said_lines(
+            words,
+            &Role::Fast,
+            request.commit,
+            reports,
+            named,
+            Some(&on_main),
+            limit,
+        );
+        // Where the request took longer than the project's own history says, the result says so, after what it opens with.
+        if let Some(read) = read {
+            let asked = driver::requests::AskedFor {
+                tests: named.tests.clone(),
+                checks: named.checks.iter().cloned().collect(),
+            };
+            if let Some(this) = driver::requests::Request::of(request.work, read, Some(asked))
+                && let Some(slow) = slow_said(words, stop, &this, &named.tests, reports)
+            {
+                lines.insert(1, slow);
+            }
+        }
+        lines
+    }
+
     /// Runs the fast workflow on the commit, pushed already, and says what became of it; none where it was told to
     /// stop. The workflow is run by its file on main, so that no work chooses what runs on the project's machines, and
     /// GitHub always has that file and that branch.
@@ -3475,33 +3532,22 @@ impl<A: Api> GitHub<A> {
         else {
             return Ok(None);
         };
-        let role = Role::Fast;
         let words = &self
             .tool()?
             .result
             .as_ref()
             .ok_or("the words of run_tests have no [result]")?;
-        let on_main = OnMain {
-            main: &self.project.main,
-            red: stop.red_tests(),
-            checks: stop.red_checks(),
-        };
-        let limit = request.given.ci.as_ref().and_then(Ci::test_limit_millis);
-        let mut lines = said_lines(words, &role, request.commit, &ran, named, Some(&on_main), limit);
-        // Where the request took longer than the project's own history says, the result says so, after what it opens with.
-        if let Some(first) = ran.first() {
-            let checks = Self::fast_checks(request.given);
-            let read = reading(first, Source::Fast, &fast.workflow, request, &checks, None);
-            let asked = driver::requests::AskedFor {
-                tests: named.tests.clone(),
-                checks: named.checks.iter().cloned().collect(),
-            };
-            if let Some(this) = driver::requests::Request::of(request.work, &read, Some(asked))
-                && let Some(slow) = slow_said(words, stop, &this, &named.tests, &ran)
-            {
-                lines.insert(1, slow);
-            }
-        }
+        let read = ran.first().map(|first| {
+            reading(
+                first,
+                Source::Fast,
+                &fast.workflow,
+                request,
+                &Self::fast_checks(request.given),
+                None,
+            )
+        });
+        let mut lines = self.fast_lines(words, request, named, stop, &Reports::of(&ran), read.as_ref());
         for name in &named.log {
             let asked = tokio::select! {
                 biased;
@@ -3605,7 +3651,17 @@ impl<A: Api> GitHub<A> {
         let main = super::kept_main(&self.tuned().remote, &self.project.main);
         let repo = &self.project.repo;
         let base = git::git(Git::Read, repo, &["merge-base", commit, &main]).await?;
-        let shown = git::git(Git::Read, repo, &["show", "-s", "--format=%ct%n%B", &base]).await?;
+        self.base_at(base).await
+    }
+
+    /// A batch already knows its exact base. Only Git has its time and work line.
+    pub(super) async fn base_at(&self, base: String) -> Result<Base, String> {
+        let shown = git::git(
+            Git::Read,
+            &self.project.repo,
+            &["show", "-s", "--format=%ct%n%B", &base],
+        )
+        .await?;
         let (time, message) = (shown.split_once('\n')).ok_or_else(|| format!("git show of {base} gave no time"))?;
         let time: u64 = (time.trim().parse()).map_err(|_| format!("git show of {base} gave no time: {time}"))?;
         Ok(Base {
@@ -9406,7 +9462,7 @@ fn said(
     on_main: Option<&OnMain<'_>>,
     limit: Option<u64>,
 ) -> String {
-    said_lines(words, role, commit, ran, named, on_main, limit).join("\n\n")
+    said_lines(words, role, commit, &Reports::of(ran), named, on_main, limit).join("\n\n")
 }
 
 /// What a result of the fast workflow says of how long the request took, where it took longer than the project's own
@@ -9418,7 +9474,7 @@ fn slow_said(
     stop: &Stop,
     this: &driver::requests::Request,
     named: &[String],
-    ran: &[Ran],
+    reports: &Reports<'_>,
 ) -> Option<String> {
     let usual = stop.usual();
     let ran_past = (usual.line.zip(usual.median))
@@ -9476,9 +9532,9 @@ fn slow_said(
         }
         parts.push(format!("{}\n{listed}", words.slow_names_title));
     }
-    let cases: Vec<&Case> = (ran.iter())
+    let cases: Vec<&Case> = (reports.results.iter())
         // default: a run whose results could not be read has no test to say a time of; the result says that beside this.
-        .filter_map(|one| one.results.as_ref().ok())
+        .filter_map(|one| one.as_ref().ok())
         .flat_map(|run| run.cases.iter())
         .collect();
     if !cases.is_empty() && cases.iter().all(|case| case.millis.is_none()) {
@@ -9498,16 +9554,36 @@ fn step_machine_notes<'a>(words: &'a ResultWords, ran: &'a [Ran]) -> impl Iterat
         })
 }
 
+/// A direct command has no GitHub run, logs or step artifacts. Both routes report the same JUnit and checks.
+struct Reports<'a> {
+    hosted: &'a [Ran],
+    results: Vec<&'a Result<results::Run, String>>,
+    jobs: Vec<&'a Check>,
+    ends: Vec<&'a StepEnd>,
+}
+
+impl<'a> Reports<'a> {
+    fn of(hosted: &'a [Ran]) -> Self {
+        Self {
+            hosted,
+            results: hosted.iter().map(|r| &r.results).collect(),
+            jobs: hosted.iter().flat_map(|r| &r.jobs).collect(),
+            ends: hosted.iter().flat_map(|r| &r.ends).collect(),
+        }
+    }
+}
+
 /// The lines [`said`] joins: what it opens with, then the rest.
 fn said_lines(
     words: &ResultWords,
     role: &Role,
     commit: &str,
-    ran: &[Ran],
+    reports: &Reports<'_>,
     named: &Named,
     on_main: Option<&OnMain<'_>>,
     limit: Option<u64>,
 ) -> Vec<String> {
+    let ran = reports.hosted;
     let which = match role {
         Role::Fast => &words.which_fast,
         Role::Full => &words.which_full,
@@ -9521,8 +9597,8 @@ fn said_lines(
     // The tests of the fast run nobody named that did not pass, which the head counts apart from those asked for.
     let mut beside = 0;
     let mut unreadable: Vec<String> = Vec::new();
-    for one in ran {
-        let run = match &one.results {
+    for one in &reports.results {
+        let run = match one {
             Ok(run) => run,
             Err(why) => {
                 // A run that names no test has no test results to be missing, so its read failure is said as it is.
@@ -9567,7 +9643,7 @@ fn said_lines(
             }
         }
     }
-    let jobs: Vec<&Check> = ran.iter().flat_map(|r| &r.jobs).collect();
+    let jobs = &reports.jobs;
     // The checks that came to something: the jobs named in the fast workflow, every job in the full ones, but for a
     // job that did not run.
     let checks: Vec<&Check> = (jobs.iter().copied())
@@ -9592,17 +9668,17 @@ fn said_lines(
         // sent none are said unknown, since the engine cannot tell whether they have test results. A run whose results
         // could not be read is not said any of this: its reason is said by its own line.
         let names_none = matches!(role, Role::Fast) && named.tests.is_empty();
-        let all_read = ran.iter().all(|one| one.results.is_ok());
+        let all_read = reports.results.iter().all(|one| one.is_ok());
         let mut sent: Vec<&str> = Vec::new();
         // default: a run whose results could not be read names no job here; `all_read` then keeps this sentence unsaid.
-        for read in ran.iter().filter_map(|one| one.results.as_ref().ok()) {
+        for read in reports.results.iter().filter_map(|one| one.as_ref().ok()) {
             for job in &read.reported {
                 if !sent.contains(&job.as_str()) {
                     sent.push(job.as_str());
                 }
             }
         }
-        if names_none && passed_checks > 0 && all_read {
+        if !ran.is_empty() && names_none && passed_checks > 0 && all_read {
             if sent.is_empty() {
                 came.extend(words.came_no_results.clone());
             } else {
@@ -9644,34 +9720,37 @@ fn said_lines(
     } else {
         came.join(&words.came_join)
     };
-    let head = fill(
-        &words.head,
-        &[
-            ("which", which),
-            ("commit", commit),
-            ("url", &urls.join(", ")),
-            ("came", &came),
-        ],
-    );
+    let head = if ran.is_empty() && !reports.results.is_empty() {
+        format!("The direct check ran on the commit {commit}. {came}.")
+    } else {
+        fill(
+            &words.head,
+            &[
+                ("which", which),
+                ("commit", commit),
+                ("url", &urls.join(", ")),
+                ("came", &came),
+            ],
+        )
+    };
     lines.push(head);
     lines.extend(unreadable);
     let missing: Vec<&String> = match role {
         Role::Fast => (named.checks.iter())
-            .filter(|c| !ran.iter().flat_map(|r| &r.jobs).any(|j| &j.name == *c))
+            .filter(|c| !jobs.iter().any(|j| &j.name == *c))
             .collect(),
         Role::Full => Vec::new(),
     };
     // Every job of the runs, with how it ended and how long it took, and beneath one whose log was read what it says;
     // only those that did not pass where only what did not pass is said, the others being the note of the check. They
     // come before the tests, since a result too long for a message is cut at its end, and what is cut is tests.
-    let ends: Vec<&StepEnd> = ran.iter().flat_map(|r| &r.ends).collect();
     let shown = jobs.iter().filter(|j| matches!(role, Role::Fast) || red_job(j));
     let mut said_jobs: Vec<String> = shown
         .map(|j| {
             job_said(
                 words,
                 j,
-                &ends,
+                &reports.ends,
                 on_main.and_then(|on_main| on_main.said_of_check(words, j)),
             )
         })

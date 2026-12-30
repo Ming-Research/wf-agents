@@ -768,7 +768,7 @@ fn build(
                     clock.clone(),
                 );
                 let shared = host.clone();
-                let activate: Box<dyn FnOnce() + Send> = Box::new(move || GitHub::share_machines(&shared));
+                let activate: Box<dyn FnOnce() + Send> = Box::new(move || GitHub::activate(&shared));
                 (
                     rounds,
                     answers,
@@ -838,6 +838,7 @@ mod tests {
         project.github = Some(crate::settings::GitHub {
             repository: "owner/name".to_string(),
             remote: "origin".to_string(),
+            direct: None,
             start_minutes: 10,
             gh: "gh".to_string(),
             runners: vec!["github".to_string()],

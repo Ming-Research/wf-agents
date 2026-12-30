@@ -1731,8 +1731,32 @@ impl Declaration {
                     faults.push(format!("{key}: {why}"));
                 }
             }
+            if let Some(command) = &ci.fast.direct
+                && (command.trim().is_empty() || command.contains(char::is_control))
+            {
+                faults.push("ci.fast.direct: give the name or path of the executable".to_string());
+            }
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
+            if let Some(whole) = &ci.full.whole {
+                if ci.fast.direct.is_none() {
+                    faults.push("ci.full.whole needs ci.fast.direct".into());
+                }
+                if let Err(why) = budget_of(&whole.too_long) {
+                    faults.push(format!("ci.full.whole.too_long: {why}"));
+                }
+                if whole.workflows.is_empty()
+                    || whole
+                        .workflows
+                        .iter()
+                        .enumerate()
+                        .any(|(i, name)| !ci.full.workflows.contains(name) || whole.workflows[..i].contains(name))
+                {
+                    faults.push(
+                        "ci.full.whole.workflows: name one or more different workflows from ci.full.workflows".into(),
+                    );
+                }
+            }
             faults.extend(ci.full.first_checks_faults(&ci.fast));
             faults.extend(ci.full.ahead_faults());
             faults.extend(ci.full.earlier_commits_faults());
@@ -2671,6 +2695,8 @@ pub fn is_a_name(text: &str) -> bool {
 /// The fast workflow: dispatched by hand on a commit with the tests and checks to run, builds and runs only those.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct CiFast {
+    /// The executable on the build machine, read from main. Its arguments and input come from the engine.
+    pub direct: Option<String>,
     /// The workflow, by its file's name, always run by its file on the main branch.
     pub workflow: String,
     /// Where it may run, in the order of preference: each `github`, GitHub's own machines, or the label of a
@@ -2722,6 +2748,8 @@ pub struct CiFast {
 /// The full workflows: every job required to merge, dispatched on the exact commit, run once before the merge.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct CiFull {
+    /// Full workflows the direct command can judge together on a batch.
+    pub whole: Option<Whole>,
     /// The workflows, by their files' names, always run by their files on the main branch.
     pub workflows: Vec<String>,
     /// Where they may run, as for the fast workflow.
@@ -2786,6 +2814,12 @@ pub struct CiFull {
     /// It names the lot manifest those runs were given, so it needs `ci.lot_input`.
     #[serde(default)]
     pub publish_runs: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Whole {
+    pub workflows: Vec<String>,
+    pub too_long: String,
 }
 
 impl CiFull {

@@ -67,7 +67,7 @@ While the tail waits, its listings may start one prefix per lot. All named workf
 - replaced: Waiting for the tail and search to finish before starting the remaining checks was on main; the architect changed it for the owner, because starting one evidenced prefix saved an estimated 445 s in 12 replayed lots (data: `research/lot-prefix-completion.md`).
 
 ### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit
-GitHub records each full workflow run and attempt on the checked tip, after reservation for batches and on a pass for lots that declare publication.
+GitHub records each hosted run and attempt or passing machine call on the checked tip, after reservation for batches and on a pass for lots that declare publication.
 - rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once

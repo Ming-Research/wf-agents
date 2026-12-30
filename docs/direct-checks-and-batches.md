@@ -1,8 +1,8 @@
 # Direct checks and batches
 
 How an agent's small checks are answered in seconds by a machine the engine reaches over ssh, and how finished works
-are merged many at a time by an item that mends what they break together. The queue and batch flow in Part 2
-use the existing host check. The machine and reach check are separate changes.
+are merged many at a time by an item that mends what they break together. Direct checks and batches are in place.
+The reach check is a separate change.
 
 ## Why
 
@@ -24,6 +24,22 @@ So the time goes into waiting, and into merging again after other works merged f
 
 ## Part 1. Direct checks and the reach check
 
+### What the engine does today
+
+`run_tests` sends a request for named tests and checks directly when the installation gives an ssh name and a
+slot count for the project, and main declares the executable. Projects sharing an ssh name share the slots.
+Only one call per work can ask for a machine slot at a time. The machine takes waiting calls in arrival order.
+The engine applies a new slot count and wakes waiters only when it accepts the settings. It records both waits
+apart from the run. A measurement, a workflow named by hand or a request for a job log keeps the whole call
+hosted. Lots stay hosted. A batch can send named full workflows to the same command.
+
+[Direct checks](fast-checks.md#direct-checks) gives the settings and the command's input and output. The engine
+sends a small supervisor in the same ssh command. The project's installed program sets up the sandbox and the work
+directory. It builds what changed since the last passing check or the base, the names asked for and what they need.
+The engine keeps the destinations used by each work in its data directory. At the end it asks every one to
+remove the directory, even if disabled since. It releases the repository lock first and allows a minute in all.
+It clears the work's saved calls even if the machine was down and every call went hosted.
+
 ### The machine
 
 1. The installation names the machine, not a project: its ssh name, the requests it answers at once, and which projects
@@ -43,16 +59,21 @@ So the time goes into waiting, and into merging again after other works merged f
 
 1. The engine pushes the commit to a bare repository on the machine and starts the command there, over one connection
    kept open: 0.05 seconds a call where a new connection takes 0.5.
-2. The engine records an attempt, with a number of its own, its commit and what it asks, before it sends it. The command
-   runs apart from the connection and keeps its result under the attempt's number. Where the connection breaks or the
-   engine restarts, the engine asks for that attempt and gets the run still going or its result. A test asked for again
-   on purpose is a new attempt. Where an attempt is given up for a hosted run, the record says so and its late result is
-   not read. Writes to one directory take turns.
+2. The installation, work, tool call and commit identify a direct request. Before pushing, the engine saves
+   the commit and destination. The supervisor takes the work lock and checks that the input pipe is still open.
+   It advances the installation's counter for this work in the bare repository before starting the command.
+   It holds the lock until the command and its children are gone, so an older attempt cannot write after a
+   newer one. Removal advances the same counter and leaves it in place. The engine keeps no copy. A restart
+   can retry an unfinished call even if another ran first. It gets a fresh number and keeps its call ID.
+   Closing the input pipe stops the command and its children. The command must keep and replay a finished
+   call's result if the engine stopped before recording it. The engine saves the whole answer, including the
+   lock step and any warning about untracked files, before publishing the reading. Once that reading is recorded
+   it returns the saved answer before checking the branch against main.
 3. The command writes one JUnit document in the form of the hosted workflow (`crates/carry/src/host/github/results.rs`),
    so the engine reads both alike.
-4. A direct request stops at 5 minutes, a limit chosen and not measured. The result names the file that was being built
-   and says that the reach check builds it to its end. Of 417 such builds of
-   proofs, half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less.
+4. A direct request stops at 5 minutes or the fast workflow's limit if shorter. The command must report the file
+   it was building before that stop if it can. A hard stop gives the time limit alone. Of 417 builds of proofs,
+   half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less.
 5. The result says how many files above the change were not built.
 
 ### Directories
@@ -77,8 +98,12 @@ So the time goes into waiting, and into merging again after other works merged f
 
 ### When the machine is away
 
-A request that cannot reach it goes to the hosted workflow, which the engine says once, and the machine is tried again
-after a minute. A whole check goes hosted too. The hosted workflows and their kept builds therefore stay.
+If the machine cannot be reached or the connection breaks before a result, the engine tries it again after
+a minute. If a hosted runner is available the engine announces the switch once and saves the choice before dispatch.
+After a restart it follows that same run. Once GitHub confirms that every run of the call was cancelled,
+the engine can try the machine again. With no runner configured it holds the call without choosing a workflow.
+A command that reported a failure gives a result. A whole check falls back to hosted runs only for a missing verdict or an unavailable machine.
+The hosted workflows and their kept builds therefore stay.
 
 ### Rust
 
@@ -105,8 +130,7 @@ checks the forms of the design tree.
 B2 asks `Host::verdict` once for the whole manifest. On GitHub the declaration must supply a lot manifest input and
 the App must be able to write checks. Check keeps the host's proposed record in `publication` and Land publishes
 it on the checked tip after reservation. The local host has only its check command and keeps the result on the
-work. Reruns, reports of missing jobs and the use of a machine are those of the host. The separate machine build,
-its proof records and its promotion to main depend on Part 1. The mender uses the installed `run_tests` tool.
+work. The mender uses the installed `run_tests` tool. Its direct builds have a separate directory from the whole check.
 
 The engine defines `whole` and `closed` beside the other shared data. The batch's records also hold the landing commits and repair inputs in `parts`, the list for the agents in
 `works`, the last unresolved point in `dispute`, and the tip and outcome in `reservation`. The driver writes
@@ -227,6 +251,75 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    across its files. It reports any faults as failures before asking the host to build.
 7. The host records requests and receipts as for a lot. After a restart the same check can follow a
    run by its receipt even before the host lists it.
+
+#### The machine command and the published record
+
+On main, add this table to the declaration that already names `ci.fast.direct`, the full workflows and
+the lot manifest input. The installation supplies the same SSH destination as for direct calls.
+
+```toml
+[ci.full.whole]
+workflows = ["proof.yml"]
+too_long = "40m"
+```
+
+Name each workflow once, from `ci.full.workflows`. Give a positive limit in whole seconds or longer.
+Without this table or without a machine the full check stays hosted. Only a batch uses the table.
+One `whole` runs per SSH destination at a time, independently of the direct slots. The other full
+workflows start alongside it. The installed command sets the sandbox, CPU weight and memory limit.
+The engine supplies the kind and enforces the time limit.
+
+The engine pushes the assembly and runs the direct executable with the word `whole`. Use the
+[direct request and JUnit format](fast-checks.md#direct-checks), including the work lock, attempt
+counter and replay of a finished call. Here `work` is the batch root's work. Use a separate whole-build
+directory keyed by repository, installation and work. Keep it across mends. A new assembly gets a new
+call. A retry of the same check keeps its call even across a restart. Here are the fields with shortened IDs.
+
+```json
+{"repository":"wf-checks/owner/name.git","installation":"00000000-0000-0000-0000-000000000001","work":8,"attempt":4,"call":"40c082383c485ac1948bc6dc56ed8356","commit":"222…","base":"aaa…","tests":[],"checks":["proof.yml"],"seconds":2400,"test_seconds":null}
+```
+
+`base` is the commit of main the batch began on. Report a case in the `checks` suite for each workflow
+file. A pass needs exit zero, every named check passed and `wf.deferred` zero. A reported failure or a
+unit that did not build goes to the mender. If the command gives no verdict, the engine runs its workflows
+hosted. It saves that choice before dispatch. An unreachable machine shares the direct calls' minute of
+backoff. With no hosted runner the check waits and can try the machine again.
+
+After reservation the GitHub App publishes the check run on the exact tip. Its output text is compact
+JSON. All-hosted batches keep [version 1](installing.md). Version 2 keeps the same manifest and SHA-256
+of its compact bytes. In declaration order, `runs` has one entry per full workflow. A hosted entry names
+the run ID and attempt. A machine entry names the SSH alias and the call that passed. Multiple workflows
+can share a call. This example adds whitespace for reading.
+
+```json
+{
+  "version": 2,
+  "manifest": {
+    "version": 1,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "works": [
+      {"work":31,"item":71,"head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","commit":"1111111111111111111111111111111111111111"},
+      {"work":12,"item":52,"head":"cccccccccccccccccccccccccccccccccccccccc","commit":"2222222222222222222222222222222222222222"}
+    ],
+    "tail": "2222222222222222222222222222222222222222"
+  },
+  "sha256": "99bc03033b2e830d5d43671290c759bdaed15e2566ebaf6d831de861d81f24ed",
+  "runs": [
+    {"workflow":"full.yml","run":7,"attempt":1},
+    {"workflow":"proof.yml","machine":"builder","call":"40c082383c485ac1948bc6dc56ed8356"}
+  ]
+}
+```
+
+Before skipping a check verify the App, tip, manifest, digest and complete workflow list. Check hosted
+attempts as for version 1. Accept machine entries only for declared whole workflows on a trusted machine.
+On a missing, conflicting or unknown record, run the checks.
+
+After the engine confirms the push, even by reading history after a restart, it asks the same command
+for `main` with the same repository, installation, work, commit and call and a new attempt. The installed
+command finds the whole-build directory from the work and invokes Whitefoot's `main <commit> <directory>`.
+Accept only that commit's completed build. Make replay safe. The engine allows one minute, reports a
+failure on the batch item and closes the batch either way. An all-hosted check has no build to promote.
 
 ### B3 Mend
 

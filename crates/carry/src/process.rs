@@ -1529,8 +1529,18 @@ pub(crate) async fn output_given_file(
 
 /// What [`output_ended_by`] gives the program on its standard input.
 enum Input<'a> {
+    Open(&'a [u8]),
     Bytes(&'a [u8]),
     File(tokio::fs::File),
+}
+
+/// Keep the pipe open after writing the request. Its closing tells the far end to stop, even if the engine dies.
+pub(crate) async fn output_open(
+    command: Command,
+    stdin: &[u8],
+    limit: Duration,
+) -> Result<std::process::Output, Unrun> {
+    output_ended_by(command, Input::Open(stdin), limit, PACE, None, None).await
 }
 
 /// Whether a line of a program's standard output, without its line break, is the answer a program is read until.
@@ -1774,6 +1784,7 @@ async fn output_ended_by(
 ) -> Result<std::process::Output, Unrun> {
     let program = crate::programs::named(command.as_std().get_program());
     let piped = match &input {
+        Input::Open(_) => true,
         Input::Bytes(bytes) => !bytes.is_empty(),
         Input::File(_) => true,
     } || answered.is_some();
@@ -1809,15 +1820,16 @@ async fn output_ended_by(
             told.notify_one();
         }
     };
+    let keep = matches!(input, Input::Open(_));
     let mut pipes = Pipes::of(
         &mut child,
         piped.then(|| match input {
-            Input::Bytes(bytes) => Given::Bytes(bytes.to_vec()),
+            Input::Bytes(bytes) | Input::Open(bytes) => Given::Bytes(bytes.to_vec()),
             Input::File(file) => Given::File(file),
         }),
         stream.then_some(&mut each as Lines<'_>),
     );
-    pipes.keep_input = answered.is_some();
+    pipes.keep_input = keep || answered.is_some();
     let ended = async {
         let by_itself = tokio::select! {
             status = child.wait() => Some(status),

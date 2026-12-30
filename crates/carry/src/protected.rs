@@ -233,6 +233,40 @@ fn turned_down(work: &Work, words: &AskProtected, files: &[&File]) -> BTreeMap<S
     past
 }
 
+/// Git 2.53.0 can abort in `merge-file --object-id`. One `cat-file --batch` reads all four
+/// blobs so the same three-way merge can use private files. Compare the result byte for byte.
+async fn carries(place: &Place, now: &Told, then: &Told) -> Result<bool, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let blobs = git::original_objects(&place.dir, &[&now.from, &then.from, &then.to, &now.to]).await?;
+    let [Some(main), Some(base), Some(change), Some(expected)] = blobs.as_slice() else {
+        // A missing old object cannot establish that the change was approved.
+        return Ok(false);
+    };
+    if [main, base, change, expected].iter().any(|o| o.kind != "blob") {
+        return Ok(false);
+    }
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| format!("no directory for the protected file comparison: {e}"))?;
+    for (name, blob) in [("main", main), ("base", base), ("change", change)] {
+        std::fs::write(dir.path().join(name), &blob.content).map_err(|e| format!("writing {name}: {e}"))?;
+    }
+    let merged = git::said(Git::Read, dir.path(), &["merge-file", "main", "base", "change"]).await?;
+    match merged.code {
+        Some(0) => Ok(
+            std::fs::read(dir.path().join("main")).map_err(|e| format!("reading the merge: {e}"))? == expected.content,
+        ),
+        Some(129) | None => Err(format!(
+            "git merge-file could not compare the protected change: {}",
+            merged.err
+        )),
+        // A conflict or a file git cannot merge, such as a binary, needs a fresh answer.
+        Some(_) => Ok(false),
+    }
+}
+
 /// What the owner answered and was asked of the files under the protected paths, read once of the records.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Approvals {
@@ -272,25 +306,8 @@ impl Approvals {
                 continue;
             }
             compared.push(told);
-            let args = [
-                "merge-file",
-                "--quiet",
-                "--object-id",
-                file.told.from.as_str(),
-                told.from.as_str(),
-                told.to.as_str(),
-            ];
-            let merged = git::said_with(Git::Read, &place.dir, &git::With::default(), &args).await?;
-            match merged.code {
-                Some(0) if merged.out == file.told.to => file.carried.push(told.clone()),
-                // 129 is git's end for an option it does not know.
-                Some(129) | None => {
-                    return Err(format!(
-                        "git merge-file could not compare the change of {}: {}",
-                        file.path, merged.err
-                    ));
-                }
-                Some(_) => {}
+            if carries(place, &file.told, told).await? {
+                file.carried.push(told.clone());
             }
         }
         Ok(())

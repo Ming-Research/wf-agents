@@ -136,6 +136,42 @@ pub(super) fn prepare(
     Ok(made)
 }
 
+/// Version two is needed only when at least one workflow ran on the machine.
+/// Keep the manifest bytes and their digest exactly as the hosted workflows saw them.
+pub(super) fn batch(
+    words: &CheckRecord,
+    commit: &str,
+    input: Option<&LotInput<'_>>,
+    runs: &[Adopted],
+    proof: Option<&super::direct::whole::Proof>,
+    given: &super::Given,
+) -> Result<NewCheckRun, Failed> {
+    let mut made = prepare(words, commit, input, runs)?;
+    let Some(proof) = proof else { return Ok(made) };
+    let input = input.ok_or("Missing lot manifest")?;
+    let mut records = Vec::new();
+    for workflow in &given.ci.as_ref().ok_or("Missing workflows")?.full.workflows {
+        if proof.workflows.contains(workflow) {
+            records.push(serde_json::json!({"workflow":workflow,"machine":proof.machine,"call":proof.call}));
+            made.summary
+                .push_str(&format!("\n{workflow} passed on {}.", proof.machine));
+        } else {
+            let run = runs
+                .iter()
+                .find(|r| &r.workflow == workflow)
+                .ok_or_else(|| Failed::refused(format!("No passing run of {workflow}")))?;
+            records.push(serde_json::json!({"workflow":workflow,"run":run.run,"attempt":run.attempt}));
+        }
+    }
+    let records = serde_json::Value::Array(records);
+    made.text = format!(
+        r#"{{"version":2,"manifest":{},"sha256":"{}","runs":{records}}}"#,
+        input.manifest(),
+        input.sha256
+    );
+    Ok(made)
+}
+
 pub(super) async fn publish_record(
     api: &impl Api,
     words: &CheckRecord,

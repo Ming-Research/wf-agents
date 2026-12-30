@@ -241,6 +241,10 @@ impl<H: Host> Host for Answering<H> {
         ran
     }
 
+    async fn remove_builds(&self, work: store::WorkNumber) {
+        self.host.remove_builds(work).await;
+    }
+
     async fn end(&self, branch: &Branch<'_>, how: Ended) -> Result<(), String> {
         let ended = self.host.end(branch, how).await;
         self.tell(ended.is_ok());

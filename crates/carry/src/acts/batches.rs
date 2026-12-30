@@ -485,8 +485,23 @@ impl<H: Host> Inner<H> {
         let _guard = working_in(&self.repository, stop).await;
         let now = host.main().await?;
         let status = mq::reservation(flow, work);
-        if p.gave_up.is_some() || p.steps.is_empty() || status.as_deref() == Some("landed") {
+        if p.gave_up.is_some() || p.steps.is_empty() {
             return close(round, &batch, &p, &now);
+        }
+        let finish = async |main: String| {
+            drop(_guard);
+            let promote = async {
+                let publication = mq::field(flow, "whole", 1).ok_or("Missing publication")?;
+                let text = mq::text(work, &publication)?;
+                host.promote_batch(round.work, &p.tip, &text).await
+            };
+            if let Err(why) = promote.await {
+                teller.work_observation(format!("Could not promote the batch build for {}", round.work), why);
+            }
+            close(round, &batch, &p, &main)
+        };
+        if status.as_deref() == Some("landed") {
+            return finish(now).await;
         }
         let sent = status.as_deref() == Some("reserved");
         let tip = &p.tip;
@@ -508,7 +523,7 @@ impl<H: Host> Inner<H> {
         match git::standing_on(&self.project.repo, &now, tip, beneath).await? {
             git::Standing::Landed if sent => {
                 let main = landed(now).await?;
-                return close(round, &batch, &p, &main);
+                return finish(main).await;
             }
             git::Standing::Next if now == batch.base => {}
             _ => {
@@ -594,7 +609,7 @@ impl<H: Host> Inner<H> {
         match git::standing_on(&self.project.repo, &now, tip, beneath).await? {
             git::Standing::Landed => {
                 let main = landed(now).await?;
-                close(round, &batch, &p, &main)
+                finish(main).await
             }
             git::Standing::Apart => {
                 if !record(Released).await {
