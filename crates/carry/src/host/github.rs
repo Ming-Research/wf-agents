@@ -113,8 +113,9 @@ enum Push {
 
 /// How often GitHub is asked how the runs of a workflow go near the time a run is expected to end, and throughout where
 /// the workflow has no usual time (the module `fast`): a run takes from half a minute to some minutes, and is waited
-/// for while an agent or the check before a merge waits, so it is seen done within a few seconds. One look serves every
-/// wait on the workflow, and costs GitHub's limit on requests nothing where nothing changed (the module `looks`).
+/// for while an agent or the check before a merge waits, so it is seen done within a few seconds. A run waited for more
+/// than five minutes is looked at less often (`fast::waited_poll`). One look serves every wait on the workflow, and
+/// costs GitHub's limit on requests nothing where nothing changed (the module `looks`).
 pub const FAST_POLL: Duration = Duration::from_secs(5);
 
 /// How often GitHub is asked how a run goes before it is near the time it is expected to end, which is half the time

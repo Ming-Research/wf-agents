@@ -740,6 +740,14 @@ pub(super) const RUN_CLOCK_MARGIN: Duration = Duration::from_secs(60);
 /// workflow has none.
 const USUAL_OF: usize = 5;
 
+/// How long after a look the next one comes, of a run waited for this long and near the time it is expected to end, or
+/// past it: a sixtieth of the wait, so that its end is seen later by no more than that share of the wait, but no less
+/// than a fast poll and no more than four slow ones. Each look starts a program: while GitHub gave few machines, runs
+/// waited an hour and more in its queue, and looks at them every five seconds started 250 programs a minute.
+pub(super) fn waited_poll(waited: Duration, fast: Duration, slow: Duration) -> Duration {
+    (waited / 60).min(4 * slow).max(fast)
+}
+
 /// How long the workflow's runs usually take: the median of the times of those of these runs that completed and were
 /// not cancelled, the upper of the two middle ones where they are an even number; none where fewer than [`USUAL_OF`]
 /// have a time.
@@ -7626,8 +7634,9 @@ impl<A: Api> GitHub<A> {
     /// same way, and so is a run the latest runs no longer hold, by its number ([`GitHub::runs_of`]). Once the run is
     /// found, it is looked at so only near the time it is expected to end, from half the time the workflow's runs
     /// listed with it usually take ([`usual`]) after the wait began; before that, every
-    /// [`Config::slow_poll`](super::Config::slow_poll). A workflow with no usual time is looked at often throughout. A
-    /// run asked for before the engine started again is timed from the wait, which began later than the run.
+    /// [`Config::slow_poll`](super::Config::slow_poll). A workflow with no usual time is looked at often from the start.
+    /// A run waited for long is looked at less often, in step with how long it was waited for ([`waited_poll`]). A run
+    /// asked for before the engine started again is timed from the wait, which began later than the run.
     async fn execute<R: Reader>(
         &self,
         plan: &Plan<'_>,
@@ -7851,7 +7860,7 @@ impl<A: Api> GitHub<A> {
         let run = loop {
             let poll = match near {
                 Some(near) if tokio::time::Instant::now() < near => slow,
-                _ => fast,
+                _ => waited_poll(began.elapsed(), fast, slow),
             };
             // default: no run of the call found yet means the wait asked for it just now, as the wait that found none
             // dispatches one, so it is looked for as the run just asked for; a run found before is followed by its
@@ -8168,7 +8177,8 @@ impl<A: Api> GitHub<A> {
             let first_sample_due = looked.is_none() && active_before;
             let next = match near {
                 Some(near) if now < near && !first_sample_due => (at + slow).min(near),
-                _ => at + fast,
+                _ if first_sample_due => at + fast,
+                _ => at + waited_poll(now - began, fast, slow),
             };
             let next = if dispatch.is_some() && found.is_none() {
                 next.min(discovery_deadline)
