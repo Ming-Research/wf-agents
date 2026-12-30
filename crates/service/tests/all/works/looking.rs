@@ -43,31 +43,30 @@ struct Asked {
 }
 
 impl service::Views for Asked {
-    fn reads_host(&self, input: &str) -> bool {
-        input.contains("pulls")
-    }
-
-    fn pull_items(&self, _: &driver::Driver, _: &str, input: &str) -> Vec<WorkNumber> {
-        if input == ITEM_PULL {
+    fn prepare(self: Arc<Self>, _: &driver::Driver, _: Option<&str>, input: &str) -> service::PreparedViews {
+        let pulls = input.contains("pulls");
+        let items = if input == ITEM_PULL {
             vec![WorkNumber(2)]
         } else {
             Vec::new()
+        };
+        let input = input.to_string();
+        service::PreparedViews {
+            reads: service::ViewReads {
+                pulls,
+                items,
+                queue: false,
+            },
+            render: Box::new(move |driver, now, (work, project), _, host| {
+                let held = driver.work(work).is_some();
+                let call = (work, project.map(str::to_string), now, input.clone(), host.cloned());
+                self.calls.lock().expect("the calls").push(call);
+                (
+                    format!("Views of {input} for {work}, of {project:?}, which the driver holds: {held}."),
+                    Vec::new(),
+                )
+            }),
         }
-    }
-
-    fn look(
-        &self,
-        driver: &driver::Driver,
-        now: Time,
-        asking: (WorkNumber, Option<&str>),
-        input: &str,
-        host: Option<&HostRead>,
-    ) -> String {
-        let (work, project) = asking;
-        let held = driver.work(work).is_some();
-        let call = (work, project.map(str::to_string), now, input.to_string(), host.cloned());
-        self.calls.lock().expect("the calls").push(call);
-        format!("Views of {input} for {work}, of {project:?}, which the driver holds: {held}.")
     }
 
     // The trial flow has no datum whose versions name an item, so no round of it is given one.
@@ -332,6 +331,7 @@ async fn a_call_of_look_whose_views_read_the_host_reads_it_once_for_the_asking_p
     let calls = views.calls.lock().expect("the calls").clone();
     assert_eq!(calls.len(), 1, "the views are worked out once, after the host was read");
     let read = HostRead {
+        queue: None,
         project,
         pulls,
         branches,

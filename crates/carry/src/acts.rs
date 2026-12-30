@@ -845,6 +845,13 @@ impl<H: Host> Rounds for Acts<H> {
     }
 
     // The acts keep one project's repository, whatever name the loop asks by.
+    fn queue_repository<'a>(
+        &'a self,
+        remaining: &'a mut usize,
+    ) -> Pin<Box<dyn Future<Output = service::QueueCounts> + Send + 'a>> {
+        Box::pin(self.inner.host.queue(remaining))
+    }
+
     fn open_pulls(&self, _: &str) -> Pin<Box<dyn Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send + '_>> {
         Box::pin(async move {
             let pulls = self.inner.host.open_pulls().await?;

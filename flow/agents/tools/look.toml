@@ -31,6 +31,7 @@ words = '''
   - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
     branches on the host with no pull request and no item, as the host says when you ask.
     `"after": n` starts after PRn, `"after_branch": "name"` after that branch.
+  - `{"queue": 0}`: queued GitHub jobs across configured repositories under your repository owner, with read times, labels and gaps.
   - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
     by and the works waiting for main; and each nightly workflow's latest run.
   - `{"accounts": 0}`: the registered accounts of every program, which is in use, which are at a usage limit and
@@ -68,6 +69,7 @@ text = 49152
 messages = 16384
 datum = 4096
 pulls = 16384
+queue = 16384
 main = 16384
 talk = 10
 message = 1500
@@ -106,6 +108,16 @@ line_chars = 160
 # known, or none: `unknown` and `none`. Of an item: `named` (`{title}` its title), and `other` where it is of another
 # project than the asking work's, `{project}` its project, or `no_project`.
 [texts]
+queue_unavailable = "GitHub queue unavailable for this request."
+queue_failed = "GitHub queue unavailable. {why}"
+queue_interval = "GitHub queue read from {began} to {ended}. Scope includes only configured repositories under the same GitHub owner. Counts cover jobs marked queued. Labels do not establish shared runner capacity."
+queue_repository = "- {repository}"
+queue_counts = "  {total} queued jobs ({self_hosted} with self-hosted, {other} with other labels, {no_labels} with no labels)."
+queue_gap = "  Incomplete. {why}"
+queue_partial = "Observed subtotal for incomplete coverage"
+queue_total = "Total observed across the listed scope"
+queue_cut = "GitHub queue incomplete because its repository scope and gaps do not fit the response."
+
 exact_wait_open = "{wait} still waits. {why}"
 exact_wait_gone = "{wait} no longer waits on the owner."
 exact_wait_unrecognized = "That wait reference was not delivered to this run."
@@ -613,4 +625,4 @@ accounts_cannot_run = "; the program cannot run under the account"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { messages = { type = "integer" }, sender = { type = "string" }, recipient = { type = "string" }, since = { type = "integer" }, after_item = { type = "integer" }, after_message = { type = "integer" }, numbered = { type = "boolean" }, item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string", enum = ["head", "now", "talk", "card", "blocks", "dependencies", "questions", "course", "pull", "runs", "recipients"] }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, count = { type = "integer" }, after_branch = { type = "string" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { queue = { type = "integer" }, messages = { type = "integer" }, sender = { type = "string" }, recipient = { type = "string" }, since = { type = "integer" }, after_item = { type = "integer" }, after_message = { type = "integer" }, numbered = { type = "boolean" }, item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string", enum = ["head", "now", "talk", "card", "blocks", "dependencies", "questions", "course", "pull", "runs", "recipients"] }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, count = { type = "integer" }, after_branch = { type = "string" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

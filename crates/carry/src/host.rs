@@ -1241,6 +1241,15 @@ pub trait Host: Send + Sync + 'static {
 
     /// The pull requests open on the host, whatever their branch; none where the host has no pull requests, as the
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
+    fn queue(&self, _remaining: &mut usize) -> impl Future<Output = service::QueueCounts> + Send {
+        async {
+            service::QueueCounts {
+                gap: Some("the repository has no usable GitHub host".to_string()),
+                ..service::QueueCounts::default()
+            }
+        }
+    }
+
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
 
     fn open_branch_pulls(&self, _branch: &str) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send {
@@ -1635,6 +1644,10 @@ impl<H: Host> Host for Arc<H> {
 
     fn checkout_left(&self) -> Option<store::CheckoutLeft> {
         (**self).checkout_left()
+    }
+
+    async fn queue(&self, remaining: &mut usize) -> service::QueueCounts {
+        (**self).queue(remaining).await
     }
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {

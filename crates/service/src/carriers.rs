@@ -111,6 +111,22 @@ pub trait Rounds: Send + Sync {
     /// The pull requests open on the host of this project's repository, as the carrier that keeps the repository asks
     /// the host; none, as by default, where the host has no pull requests, as the local repository; or why the host
     /// could not say. It is called off the loop.
+    fn queue(&self, _project: &str) -> Pin<Box<dyn Future<Output = Result<QueueReading, String>> + Send + '_>> {
+        Box::pin(async { Err("the project has no GitHub queue reader".to_string()) })
+    }
+
+    fn queue_repository<'a>(
+        &'a self,
+        _remaining: &'a mut usize,
+    ) -> Pin<Box<dyn Future<Output = QueueCounts> + Send + 'a>> {
+        Box::pin(async {
+            QueueCounts {
+                gap: Some("the repository has no usable GitHub host".to_string()),
+                ..QueueCounts::default()
+            }
+        })
+    }
+
     fn open_pulls(&self, _project: &str) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
         Box::pin(async { Ok(None) })
     }
@@ -1151,6 +1167,21 @@ pub type PullClosedSaid = Result<PullClosed, String>;
 /// repository, as the local repository; or why it could not say.
 pub type BranchesSaid = Result<Option<Vec<HostBranch>>, String>;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueueCounts {
+    pub self_hosted: usize,
+    pub other: usize,
+    pub no_labels: usize,
+    pub gap: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueueReading {
+    pub began: Time,
+    pub ended: Time,
+    pub repositories: Vec<(String, QueueCounts)>,
+}
+
 /// What the host of a project's repository said for the views of one call of [`LOOK`], read once off the loop before
 /// they are worked out: its open pull requests and its branches. It is given to the views of that call alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1158,6 +1189,7 @@ pub struct HostRead {
     pub project: String,
     pub pulls: PullsSaid,
     pub branches: BranchesSaid,
+    pub queue: Option<Result<QueueReading, String>>,
 }
 
 /// What the host of a project's repository says of one pull request that an item's end as merged outside the engine names.
@@ -1311,41 +1343,24 @@ pub const LOOK: &str = "look";
 /// observations among it, which the driver reads on its store's own connection, and what the loop gives it, and changes
 /// nothing. A view that reads the host of the project, as its open pull requests do, is worked out once the loop has
 /// read the host off the loop ([`HostRead`]).
-pub trait Views: Send + Sync {
-    /// Whether the views `input` asks for read the host of the asking work's project: the loop then reads the host
-    /// once, off the loop, and works the views out once it has.
-    fn reads_host(&self, input: &str) -> bool;
+#[derive(Default)]
+pub struct ViewReads {
+    pub pulls: bool,
+    pub items: Vec<WorkNumber>,
+    pub queue: bool,
+}
 
-    /// Placed work whose current pull requests an item-only view asks for.
-    fn pull_items(&self, _driver: &driver::Driver, _project: &str, _input: &str) -> Vec<WorkNumber> {
-        Vec::new()
-    }
+pub type ViewResult = (String, Vec<decide::records::WaitDisposition>);
+pub type RenderViews =
+    Box<dyn FnOnce(&driver::Driver, Time, (WorkNumber, Option<&str>), HaltId, Option<&HostRead>) -> ViewResult + Send>;
 
-    /// The call's result: the views `input` asks for, worked out from `driver` at `now`, in the words of the tool's
-    /// file, for the work that asks, `asking`, whose item is of the project `project`, none where it is of none, with
-    /// what the host of that project said where the loop read it for the call. What the request asks that cannot be
-    /// read is said in the result, which is all the call is given.
-    fn look(
-        &self,
-        driver: &driver::Driver,
-        now: Time,
-        asking: (WorkNumber, Option<&str>),
-        input: &str,
-        host: Option<&HostRead>,
-    ) -> String;
+pub struct PreparedViews {
+    pub reads: ViewReads,
+    pub render: RenderViews,
+}
 
-    /// A call's bounded view and any delivered waits it explicitly reports gone.
-    fn look_call(
-        &self,
-        driver: &driver::Driver,
-        now: Time,
-        asking: (WorkNumber, Option<&str>),
-        _halt: HaltId,
-        input: &str,
-        host: Option<&HostRead>,
-    ) -> (String, Vec<decide::records::WaitDisposition>) {
-        (self.look(driver, now, asking, input, host), Vec::new())
-    }
+pub trait Views: Send + Sync + 'static {
+    fn prepare(self: Arc<Self>, driver: &driver::Driver, project: Option<&str>, input: &str) -> PreparedViews;
 
     /// The bounded view given with an entry about an item, without the talk.
     /// The loop supplies addressed messages separately by their exact numbers.

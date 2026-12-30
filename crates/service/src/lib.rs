@@ -92,10 +92,11 @@ pub use carriers::{
     FileChanged, Fork, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation,
     ForkPreview, ForkProblem, ForkProgress, ForkRecovery, ForkResend, ForkResultFile, ForkTeller, ForkTreeTrial,
     Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasureCancel, MeasurementStatus,
-    MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping, PingReply, PreviewCache, Pricing, Pull, PullClosed,
-    PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply,
-    RehearsalRefusal, Release, ReleaseReply, ResendProblem, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
-    Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping, PingReply, PreparedViews, PreviewCache, Pricing, Pull,
+    PullClosed, PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, QueueCounts, QueueReading,
+    RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal, Release, ReleaseReply, RenderViews, ResendProblem,
+    Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try,
+    ViewReads, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::record_fault_words;
@@ -718,11 +719,11 @@ pub enum Message {
         halt: HaltId,
     },
     /// The host of the project of the work that made this call of the tool [`LOOK`] was read for its views, which the
-    /// loop works out now, as `input` asks: their result brought in what the engine's records do not hold, and is kept.
+    /// loop works out now: their result brought in what the engine's records do not hold, and is kept.
     HostRead {
         work: WorkNumber,
         call: HaltId,
-        input: String,
+        render: carriers::RenderViews,
         read: HostRead,
     },
     /// The host of the project of a batch of the tool `act` that closes pull requests said what came of each close, in
@@ -1801,7 +1802,7 @@ impl Service {
             Message::HostRead {
                 work,
                 call,
-                input,
+                render,
                 read,
             } => {
                 // A call withdrawn while the host was read has its result already, and what was read is dropped; a call
@@ -1809,11 +1810,10 @@ impl Service {
                 // The records say which, with the texts the work holds: a text not held is no sign that a call is open,
                 // as the text of a call withdrawn is not kept either.
                 let open = (self.driver.work(work)).is_some_and(|kept| kept.work.waits_for_answer(call));
-                if open && let Some(views) = self.carriers.views.clone() {
+                if open {
                     let now = self.now()?;
                     let project = (self.driver.work(work)).and_then(|kept| kept.item.project.clone());
-                    let (result, waits) =
-                        views.look_call(&self.driver, now, (work, project.as_deref()), call, &input, Some(&read));
+                    let (result, waits) = render(&self.driver, now, (work, project.as_deref()), call, Some(&read));
                     // What the host said is held by no record of the engine's: the result is kept, so that a round
                     // given it after a stop is given the same, and the host is not read again for it.
                     let todos = self.give_event(now, work, Event::tool_result(call, result, waits, true))?;
@@ -4293,52 +4293,44 @@ impl Service {
     /// hold, where a result worked out from the records alone is not.
     fn views(&self, now: Time, asking: (WorkNumber, Option<&str>), call: HaltId, input: &str) -> Option<Event> {
         // default: the caller names the tool only where the carriers have what works out its views.
-        let views = self.carriers.views.as_ref()?;
-        let list = views.reads_host(input);
-        if let Some(project) = asking.1 {
-            let items = if list {
-                Vec::new()
-            } else {
-                views.pull_items(&self.driver, project, input)
-            };
-            if list || !items.is_empty() {
-                let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
-                let (work, project, input) = (asking.0, project.to_string(), input.to_string());
-                tokio::spawn(async move {
-                    let (for_pulls, for_branches) = (acts.clone(), acts);
-                    let (of_pulls, of_branches) = (project.clone(), project.clone());
-                    let pulls = tokio::spawn(async move {
-                        match items.as_slice() {
-                            [work] => for_pulls.work_pulls(&of_pulls, *work).await,
-                            _ => for_pulls.open_pulls(&of_pulls).await,
+        let views = self.carriers.views.clone()?;
+        let carriers::PreparedViews { reads, render } = views.prepare(&self.driver, asking.1, input);
+        let carriers::ViewReads {
+            pulls: list,
+            items,
+            queue,
+        } = reads;
+        if let Some(project) = asking.1.filter(|_| list || !items.is_empty() || queue) {
+            let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
+            let (work, project) = (asking.0, project.to_string());
+            tokio::spawn(async move {
+                let (pulls, branches, queue) = tokio::join!(
+                    async {
+                        match (list, items.as_slice()) {
+                            (true, _) | (_, [_, _, ..]) => acts.open_pulls(&project).await,
+                            (_, [work]) => acts.work_pulls(&project, *work).await,
+                            (_, []) => Ok(None),
                         }
-                    });
-                    let branches = tokio::spawn(async move {
-                        if list {
-                            for_branches.branches(&of_branches).await
-                        } else {
-                            Ok(None)
-                        }
-                    });
-                    let pulls = (pulls.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
-                    let branches = (branches.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
-                    let read = HostRead {
-                        project,
-                        pulls,
-                        branches,
-                    };
-                    // default: the send fails only where the loop has ended, and then no round waits for the call.
-                    let _ = to.send(Message::HostRead {
-                        work,
-                        call,
-                        input,
-                        read,
-                    });
+                    },
+                    async { if list { acts.branches(&project).await } else { Ok(None) } },
+                    async { if queue { Some(acts.queue(&project).await) } else { None } },
+                );
+                let read = HostRead {
+                    project,
+                    pulls,
+                    branches,
+                    queue,
+                };
+                let _ = to.send(Message::HostRead {
+                    work,
+                    call,
+                    render,
+                    read,
                 });
-                return None;
-            }
+            });
+            return None;
         }
-        let (result, waits) = views.look_call(&self.driver, now, asking, call, input, None);
+        let (result, waits) = render(&self.driver, now, asking, call, None);
         Some(Event::tool_result(call, result, waits, false))
     }
 

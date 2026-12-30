@@ -14,9 +14,7 @@ use driver::NewItem;
 use driver::entries::TALKS;
 use engine::{Came, Event};
 use flow::{Compiled, Has, Source};
-use service::{
-    Act, Carriers, Clock, HostRead, Inbox, Message, Round, RoundReply, Rounds, Scripted, Service, TokioClock, Views,
-};
+use service::{Act, Carriers, Clock, Inbox, Message, Round, RoundReply, Rounds, Scripted, Service, TokioClock, Views};
 use store::{ItemNumber, Store, WorkNumber};
 use work::talk::Who;
 use work::{Spent, Time};
@@ -148,19 +146,8 @@ fn shown((work, project, now, item, said): &Asked) -> String {
 }
 
 impl Views for Shown {
-    fn reads_host(&self, _: &str) -> bool {
-        false
-    }
-
-    fn look(
-        &self,
-        _: &driver::Driver,
-        _: Time,
-        asking: (WorkNumber, Option<&str>),
-        _: &str,
-        _: Option<&HostRead>,
-    ) -> String {
-        panic!("{} calls no tool", asking.0)
+    fn prepare(self: Arc<Self>, _: &driver::Driver, _: Option<&str>, _: &str) -> service::PreparedViews {
+        panic!("this flow calls no tool")
     }
 
     fn item(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {

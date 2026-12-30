@@ -1549,6 +1549,7 @@ fn the_view_of_the_host_gives_the_open_pull_requests_with_their_items_and_the_br
     happened(&mut driver, START + S, work, pulled);
     let now = START + 3 * 86_400 * S;
     let host = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Ok(Some(vec![
             open_pull(13, "Try a farewell", "farewell", true, now - 2 * 86_400 * S),
@@ -1612,6 +1613,7 @@ fn a_new_open_pull_on_a_works_branch_is_shown_with_its_item_in_both_views() {
     second_current.own_main = true;
     second_current.branch_work = Some(work);
     let branch_read = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Ok(Some(vec![second_current.clone(), replacement.clone()])),
         branches: Ok(None),
@@ -1626,6 +1628,7 @@ fn a_new_open_pull_on_a_works_branch_is_shown_with_its_item_in_both_views() {
         now,
     );
     let host = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Ok(Some(vec![
             second_current,
@@ -1651,7 +1654,13 @@ fn a_new_open_pull_on_a_works_branch_is_shown_with_its_item_in_both_views() {
         "{unplaced}"
     );
     let query = format!(r#"[{{"item": {}, "part": "pull"}}]"#, item.0);
-    assert!(looking.pull_items(&driver, "trial", &query).is_empty());
+    assert!(
+        std::sync::Arc::new(looking.clone())
+            .prepare(&driver, Some("trial"), &query)
+            .reads
+            .items
+            .is_empty()
+    );
 
     let todos = crate::routes::open_work(&mut driver, work::Time(START + S), work);
     let start = todos
@@ -1699,12 +1708,36 @@ fn a_new_open_pull_on_a_works_branch_is_shown_with_its_item_in_both_views() {
         )
         .unwrap();
     let pull = look_hosted(&driver, &looking, now, &host, pulls_query);
-    assert_eq!(looking.pull_items(&driver, "trial", &query), [work]);
-    assert!(looking.pull_items(&driver, "other", &query).is_empty());
+    assert_eq!(
+        std::sync::Arc::new(looking.clone())
+            .prepare(&driver, Some("trial"), &query)
+            .reads
+            .items,
+        [work]
+    );
+    assert!(
+        std::sync::Arc::new(looking.clone())
+            .prepare(&driver, Some("other"), &query)
+            .reads
+            .items
+            .is_empty()
+    );
     let now_query = format!(r#"[{{"item": {}, "part": "now"}}]"#, item.0);
-    assert!(looking.pull_items(&driver, "trial", &now_query).is_empty());
+    assert!(
+        std::sync::Arc::new(looking.clone())
+            .prepare(&driver, Some("trial"), &now_query)
+            .reads
+            .items
+            .is_empty()
+    );
     let missing = r#"[{"item": 999, "part": "pull"}]"#;
-    assert!(looking.pull_items(&driver, "trial", missing).is_empty());
+    assert!(
+        std::sync::Arc::new(looking.clone())
+            .prepare(&driver, Some("trial"), missing)
+            .reads
+            .items
+            .is_empty()
+    );
     let details = look_hosted(&driver, &looking, now, &branch_read, &query);
     let combined_query = format!(r#"[{{"item": {}, "part": "pull"}}, {{"pulls": 0}}]"#, item.0);
     let combined = look_hosted(&driver, &looking, now, &host, &combined_query);
@@ -1734,6 +1767,7 @@ fn a_new_open_pull_on_a_works_branch_is_shown_with_its_item_in_both_views() {
     assert_eq!(current, ["PR13 (draft)", "PR15"], "{details}");
     assert!(details.contains("Previously recorded pull request: PR12"), "{details}");
     let unavailable = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Err("the host did not answer".to_string()),
         branches: Ok(None),
@@ -1760,6 +1794,7 @@ fn the_view_of_the_host_says_what_the_host_could_not_say_and_never_takes_it_for_
     home(&mut driver, "trial");
     let looking = looking(|_| {});
     let refused = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Err("HTTP 403: API rate limit exceeded".to_string()),
         branches: Ok(Some(vec![host_branch("greet", 'a', None)])),
@@ -1772,6 +1807,7 @@ fn the_view_of_the_host_says_what_the_host_could_not_say_and_never_takes_it_for_
          - greet, at aaaaaaaaaaaa"
     );
     let local = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Ok(None),
         branches: Ok(None),
@@ -1819,6 +1855,7 @@ fn the_view_of_the_host_gives_each_once_under_any_bound() {
     branches.extend(free.iter().map(|name| host_branch(name, 'b', None)));
     branches.reverse();
     let host = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Ok(Some(pulls)),
         branches: Ok(Some(branches)),
@@ -1865,6 +1902,7 @@ fn the_view_of_the_host_past_its_bound_goes_on_and_gives_each_pull_request_and_b
         .map(|n| host_branch(&format!("idea-{n:03}"), 'b', None))
         .collect();
     let host = HostRead {
+        queue: None,
         project: "trial".to_string(),
         pulls: Ok(Some(pulls)),
         branches: Ok(Some(branches)),

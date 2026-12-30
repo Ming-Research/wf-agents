@@ -415,6 +415,15 @@ impl Artifact {
 /// words that say which, of the kind the status of GitHub's answer tells: a fault of GitHub's or its limit on requests
 /// passes, any other refusal does not; none where GitHub gave no answer.
 pub trait Api: Send + Sync + 'static {
+    fn queue(&self, _remaining: &mut usize) -> impl Future<Output = service::QueueCounts> + Send {
+        async {
+            service::QueueCounts {
+                gap: Some("the GitHub host cannot list queued jobs".to_string()),
+                ..service::QueueCounts::default()
+            }
+        }
+    }
+
     /// The configured repository as owner/name.
     fn repository(&self) -> &str;
 

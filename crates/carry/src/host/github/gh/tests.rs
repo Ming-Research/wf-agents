@@ -2,6 +2,82 @@
 
 use super::*;
 
+#[tokio::test]
+async fn queue_lists_report_a_gap_when_a_duplicate_replaces_a_missing_entry() {
+    for key in ["workflow_runs", "jobs"] {
+        let dir = tempfile::tempdir().unwrap();
+        let first: Vec<_> = (1..=PAGE).map(|id| json!({"id": id, "status": "queued"})).collect();
+        let pages = [
+            answer("200 OK", &json!({"total_count": PAGE + 1, (key): first}).to_string()),
+            answer(
+                "200 OK",
+                &json!({"total_count": PAGE + 1, (key): [{"id": PAGE, "status": "queued"}]}).to_string(),
+            ),
+        ];
+        let gh = gh_with_pages(dir.path(), &pages);
+        let (entries, gap) = gh
+            .queue_list("repos/o/r/actions/runs?status=queued", key, &mut 2, QueueJob::read)
+            .await;
+        assert_eq!(entries.len(), PAGE);
+        assert_eq!(
+            gap.as_deref(),
+            Some("the distinct entries do not match GitHub's list total")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_workflow_seen_in_two_status_lists_has_its_latest_jobs_read_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let listed = |status| {
+        answer(
+            "200 OK",
+            &json!({
+                "total_count": 1, "workflow_runs": [{"id": 7, "status": status}],
+            })
+            .to_string(),
+        )
+    };
+    let empty = answer("200 OK", r#"{"total_count":0,"workflow_runs":[]}"#);
+    let jobs = answer(
+        "200 OK",
+        &json!({"total_count": 7, "jobs": [
+            {"id": 1, "status": "queued", "labels": ["self-hosted", "linux"]},
+            {"id": 2, "status": "queued", "labels": ["ubuntu-latest"]},
+            {"id": 3, "status": "queued"},
+            {"id": 4, "status": "pending"},
+            {"id": 5, "status": "waiting"},
+            {"id": 6, "status": "requested"},
+            {"id": 7, "status": "in_progress"}
+        ]})
+        .to_string(),
+    );
+    let gh = gh_with_pages(
+        dir.path(),
+        &[
+            listed("queued"),
+            listed("in_progress"),
+            empty.clone(),
+            empty.clone(),
+            empty,
+            jobs,
+        ],
+    );
+    let mut remaining = 7;
+    assert_eq!(
+        gh.queue(&mut remaining).await,
+        service::QueueCounts {
+            self_hosted: 1,
+            other: 1,
+            no_labels: 1,
+            gap: None,
+        }
+    );
+    assert_eq!(remaining, 1);
+    let asked = looks_asked(dir.path());
+    assert!(asked[5].iter().any(|arg| arg.contains("/runs/7/jobs?filter=latest")));
+}
+
 // The step that failed a job is the first of its steps whose conclusion is a failure, by the name GitHub gives it; a job
 // that passed, and one whose steps list no failure, name none.
 #[test]

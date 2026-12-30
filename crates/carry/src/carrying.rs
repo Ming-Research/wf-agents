@@ -78,6 +78,7 @@ struct Fixed {
     shown: Arc<Shown>,
     agents: Arc<Agents>,
     acts: Arc<Swap<Table<dyn Rounds>>>,
+    queue_projects: Arc<Swap<projects::QueueProjects>>,
     tools: Arc<Swap<Table<dyn ToolsTrait>>>,
     outside: Arc<outside::Checks>,
     account_programs: Arc<Swap<Vec<AccountProgram>>>,
@@ -224,6 +225,7 @@ impl Carrying {
             shown: shown.clone(),
             agents,
             acts: Swap::new(BTreeMap::new()),
+            queue_projects: Swap::new(BTreeMap::new()),
             tools: Swap::new(BTreeMap::new()),
             account_programs: Swap::new(Vec::new()),
         };
@@ -269,6 +271,7 @@ impl Carrying {
             .account_programs
             .set(account_programs_of(&settings, &fixed.programs, &fixed.data));
         fixed.agents.put_in_force(settings.clone(), of, &BTreeSet::new());
+        fixed.queue_projects.set(projects::queue_projects(&settings, &acts));
         fixed.acts.set(acts);
         fixed.tools.set(tools);
         let slots = settings.slots();
@@ -285,12 +288,14 @@ impl Carrying {
             agents: fixed.agents.clone(),
             acts: Arc::new(ByProject {
                 of: fixed.acts.clone(),
+                queue_projects: Some(fixed.queue_projects.clone()),
                 said: fixed.beside.installation.no_project.clone(),
                 withdrawn: fixed.beside.halts.withdrawn.clone(),
             }),
             tools: Arc::new(ProjectTools {
                 projects: ByProject {
                     of: fixed.tools.clone(),
+                    queue_projects: None,
                     said: fixed.beside.installation.no_project.clone(),
                     withdrawn: fixed.beside.halts.withdrawn.clone(),
                 },
@@ -579,6 +584,7 @@ impl Carrying {
             of.insert(name, Err(why));
         }
         fixed.agents.put_in_force(settings.clone(), of, &removed);
+        fixed.queue_projects.set(projects::queue_projects(&settings, &acts));
         fixed.acts.set(acts);
         fixed.tools.set(tools);
         fixed.outside.replace(checks);

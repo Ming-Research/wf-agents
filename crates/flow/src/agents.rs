@@ -556,6 +556,15 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "recipients",
             "recipients_incomplete",
             "recipients_bound",
+            "queue_unavailable",
+            "queue_failed",
+            "queue_interval",
+            "queue_repository",
+            "queue_counts",
+            "queue_gap",
+            "queue_partial",
+            "queue_total",
+            "queue_cut",
             "messages_cursor",
             "messages_time",
             "messages_unreadable",
@@ -3570,6 +3579,8 @@ pub struct ViewBounds {
     pub text: usize,
     /// The most bytes a page of the message directory gives; older definitions use the item bound.
     pub messages: Option<usize>,
+    /// The byte limit for the queue view, when declared.
+    pub queue: Option<usize>,
     /// The most bytes the view of the project's open pull requests and branches on its host gives.
     pub pulls: usize,
     /// The most bytes the view of the project's main gives.
@@ -5258,6 +5269,7 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
             ("look", key) if key.starts_with("numbered_") => tool.look_property("numbered"),
             ("look", "recipients_unavailable") => tool.look_part("recipients") || tool.look_property("messages"),
             ("look", key) if key == "recipients" || key.starts_with("recipients_") => tool.look_part("recipients"),
+            ("look", key) if key.starts_with("queue_") => tool.look_property("queue"),
             ("look", key) if key.starts_with("messages_") => tool.look_property("messages"),
             ("look", "view_too_small") => {
                 tool.look_part("recipients") || tool.look_property("numbered") || tool.look_property("messages")
@@ -5282,6 +5294,12 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
     }
     for (name, tool) in &tools {
         let file = at.join("tools").join(format!("{name}.toml"));
+        if name == "look"
+            && tool.look_property("queue")
+            && tool.bounds.as_ref().and_then(|bounds| bounds.queue).is_none()
+        {
+            return Err(format!("{}: the queue view gives no queue bound", file.display()));
+        }
         if tool.requests == 0 {
             return Err(format!("{}: requests is 0: a return could ask none", file.display()));
         }

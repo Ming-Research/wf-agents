@@ -1415,6 +1415,10 @@ impl<A: Api> Host for GitHub<A> {
         (self.project.github.as_ref()).map(|github| github.pull_at(number))
     }
 
+    async fn queue(&self, remaining: &mut usize) -> service::QueueCounts {
+        self.api.queue(remaining).await
+    }
+
     async fn open_pulls(&self) -> Result<Option<Vec<service::OpenPull>>, String> {
         Ok(Some(self.open_pull_views(self.api.open_pulls().await?)))
     }

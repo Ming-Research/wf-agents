@@ -89,6 +89,7 @@ const WITHDRAWN: &str = "Dropped, no answer came.";
 /// The carriers of the one project `one`, and what reaches them, and the project `held`, which is held.
 fn by_project<T: ?Sized>(reached: Arc<T>) -> ByProject<T> {
     ByProject {
+        queue_projects: None,
         of: service::Swap::new(
             [
                 ("one".to_string(), Ok(reached)),

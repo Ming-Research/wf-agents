@@ -43,7 +43,7 @@ use crate::works::{Failure, Halt, Maker, Now, Obstacle, Outages, Pauser, Summary
 const LEAST_ROOM: usize = 2048;
 
 /// The views a request may name, each by its key.
-const VIEWS: [&str; 13] = [
+const VIEWS: [&str; 14] = [
     "item",
     "items",
     "text",
@@ -57,9 +57,11 @@ const VIEWS: [&str; 13] = [
     "main",
     "accounts",
     "messages",
+    "queue",
 ];
 
 /// The views of the tool `look`, in the words of its file, as the engine's loop asks for them.
+#[derive(Clone)]
 pub struct Looking {
     tool: Tool,
     bounds: ViewBounds,
@@ -158,79 +160,29 @@ enum View {
     },
     /// The open pull requests and the branches of the asking work's project on its host, from where one is named.
     Pulls(pulls::From),
+    Queue,
     /// Main of the asking work's project: its head, whether it is red, and its nightly workflows.
     Main,
     /// The accounts the agents' programs run under, whichever project asks.
     Accounts,
 }
 
+struct ParsedViews {
+    names: Vec<String>,
+    views: Vec<Result<View, String>>,
+}
+
 impl service::Views for Looking {
-    // A `pulls` view asks for the project's host snapshot. Item queries that show the current pull request select
-    // their branches in `pull_items`. A view past the request limit is not run.
-    fn reads_host(&self, input: &str) -> bool {
-        match serde_json::from_str::<Value>(input) {
-            Ok(Value::Array(views)) => (views.iter().take(self.bounds.views)).any(|view| view.get("pulls").is_some()),
-            Ok(view @ Value::Object(_)) => view.get("pulls").is_some(),
-            // default: a request that is no list of views is answered at once with why, and reads nothing.
-            _ => false,
-        }
-    }
-
-    fn pull_items(&self, driver: &Driver, project: &str, input: &str) -> Vec<WorkNumber> {
-        let views = match serde_json::from_str::<Value>(input) {
-            Ok(Value::Array(views)) => views,
-            Ok(view @ Value::Object(_)) => vec![view],
-            // default: the view parser gives the error without asking the host.
-            _ => return Vec::new(),
+    fn prepare(self: Arc<Self>, driver: &Driver, project: Option<&str>, input: &str) -> service::PreparedViews {
+        let parsed = self.parse(project, input);
+        let reads = match (&parsed, project) {
+            (Ok(parsed), Some(project)) => self.host_reads(driver, project, parsed),
+            _ => service::ViewReads::default(),
         };
-        let said = Said {
-            tool: &self.tool,
-            bounds: &self.bounds,
-            now: Time(0),
-            project: Some(project),
-            host: None,
-            automatic: false,
-            shared: OnceCell::new(),
-        };
-        let works: std::collections::BTreeSet<_> = views
-            .iter()
-            .take(self.bounds.views)
-            // default: invalid views will get their refusal from the view parser without a host read.
-            .filter_map(|view| match read(&said, view).ok()? {
-                View::Item { item, part } if part.as_ref().is_none_or(|part| part.name == "pull") => {
-                    let work = driver.work_of_item(ItemNumber(item))?;
-                    let kept = driver.work(work)?;
-                    (said.own(kept.item.project.as_deref()) && driver::changes::placed(kept.flow, kept.work))
-                        .then_some(work)
-                }
-                _ => None,
-            })
-            .collect();
-        works.into_iter().collect()
-    }
-
-    fn look(
-        &self,
-        driver: &Driver,
-        now: Time,
-        asking: (WorkNumber, Option<&str>),
-        input: &str,
-        host: Option<&HostRead>,
-    ) -> String {
-        self.look_views(driver, now, (asking.0, asking.1, None), input, host, false)
-            .0
-    }
-
-    fn look_call(
-        &self,
-        driver: &Driver,
-        now: Time,
-        asking: (WorkNumber, Option<&str>),
-        halt: decide::HaltId,
-        input: &str,
-        host: Option<&HostRead>,
-    ) -> (String, Vec<decide::records::WaitDisposition>) {
-        self.look_views(driver, now, (asking.0, asking.1, Some(halt)), input, host, false)
+        let render: service::RenderViews = Box::new(move |driver, now, (work, project), halt, host| {
+            self.look_views(driver, now, (work, project, Some(halt)), &parsed, host, false)
+        });
+        service::PreparedViews { reads, render }
     }
 
     // Keep the view's bounds and cut notices. Leave conversation out of the automatic
@@ -241,7 +193,7 @@ impl service::Views for Looking {
             driver,
             now,
             (asking.0, asking.1, None),
-            &request.to_string(),
+            &self.parse(asking.1, &request.to_string()),
             None,
             true,
         )
@@ -250,12 +202,85 @@ impl service::Views for Looking {
 }
 
 impl Looking {
+    pub fn look(
+        &self,
+        driver: &Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> String {
+        let parsed = self.parse(asking.1, input);
+        self.look_views(driver, now, (asking.0, asking.1, None), &parsed, host, false)
+            .0
+    }
+
+    fn host_reads(&self, driver: &Driver, project: &str, parsed: &ParsedViews) -> service::ViewReads {
+        let mut reads = service::ViewReads::default();
+        let mut items = std::collections::BTreeSet::new();
+        for view in parsed.views.iter().filter_map(|view| view.as_ref().ok()) {
+            match view {
+                View::Pulls(_) => reads.pulls = true,
+                View::Queue => reads.queue = true,
+                View::Item { item, part } if part.as_ref().is_none_or(|part| part.name == "pull") => {
+                    if let Some(work) = driver.work_of_item(ItemNumber(*item))
+                        && let Some(kept) = driver.work(work)
+                        && kept.item.project.as_deref() == Some(project)
+                        && driver::changes::placed(kept.flow, kept.work)
+                    {
+                        items.insert(work);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !reads.pulls {
+            reads.items.extend(items);
+        }
+        reads
+    }
+
+    fn parse(&self, project: Option<&str>, input: &str) -> Result<ParsedViews, String> {
+        let asked = match serde_json::from_str::<Value>(input) {
+            Ok(Value::Array(views)) => views,
+            Ok(view @ Value::Object(_)) => vec![view],
+            Ok(other) => return Err(shortened(&other.to_string(), 200).to_string()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let said = Said {
+            tool: &self.tool,
+            bounds: &self.bounds,
+            now: Time(0),
+            project,
+            host: None,
+            automatic: false,
+            shared: OnceCell::new(),
+        };
+        let names = asked
+            .iter()
+            .map(|view| {
+                let name = view.to_string();
+                if view.get("messages").is_some() && name.len() > LEAST_ROOM {
+                    format!("{}…", &name[..name.floor_char_boundary(LEAST_ROOM)])
+                } else {
+                    name
+                }
+            })
+            .collect();
+        let views = asked
+            .iter()
+            .take(self.bounds.views)
+            .map(|view| read(&said, view))
+            .collect();
+        Ok(ParsedViews { names, views })
+    }
+
     fn look_views(
         &self,
         driver: &Driver,
         now: Time,
         (work, project, halt): (WorkNumber, Option<&str>, Option<decide::HaltId>),
-        input: &str,
+        parsed: &Result<ParsedViews, String>,
         host: Option<&HostRead>,
         automatic: bool,
     ) -> (String, Vec<decide::records::WaitDisposition>) {
@@ -268,30 +293,11 @@ impl Looking {
             automatic,
             shared: OnceCell::new(),
         };
-        let asked = match serde_json::from_str::<Value>(input) {
-            Ok(Value::Array(views)) => views,
-            Ok(view @ Value::Object(_)) => vec![view],
-            Ok(other) => {
-                return (
-                    said.text("unreadable", &[("error", &shortened(&other.to_string(), 200))]),
-                    Vec::new(),
-                );
-            }
-            Err(e) => return (said.text("unreadable", &[("error", &e.to_string())]), Vec::new()),
+        let ParsedViews { names, views } = match parsed {
+            Ok(parsed) => parsed,
+            Err(error) => return (said.text("unreadable", &[("error", error)]), Vec::new()),
         };
-        let names: Vec<String> = asked
-            .iter()
-            .map(|view| {
-                let name = view.to_string();
-                if view.get("messages").is_some() && name.len() > LEAST_ROOM {
-                    // A long filter must leave room for the refusal, even though it is echoed in the heading.
-                    format!("{}…", &name[..name.floor_char_boundary(LEAST_ROOM)])
-                } else {
-                    name
-                }
-            })
-            .collect();
-        let most = self.bounds.views.min(names.len());
+        let most = views.len();
         let past_count = (names.len() > most).then(|| {
             let views = names[most..].join(", ");
             said.text(
@@ -305,7 +311,7 @@ impl Looking {
         let intro = out.len();
         let mut not_run: Vec<String> = Vec::new();
         let mut waits = Vec::new();
-        for (at, view) in asked[..most].iter().enumerate() {
+        for (at, view) in views.iter().enumerate() {
             let heading = said.text("view", &[("view", &names[at])]);
             // What the result would still need were this view and every one after it not run: the line that names them,
             // and the line of those past the most views of a request.
@@ -346,14 +352,14 @@ impl Looking {
         &self,
         driver: &Driver,
         said: &Said<'_>,
-        view: &Value,
+        view: &Result<View, String>,
         (left, alone): (usize, impl FnOnce() -> usize),
         (work, halt): (WorkNumber, Option<decide::HaltId>),
         waits: &mut Vec<decide::records::WaitDisposition>,
     ) -> String {
         let (standing, account_programs) = (self.standing.get(), self.account_programs.get());
         let levels = &standing.levels;
-        match read(said, view) {
+        match view.clone() {
             Err(why) => said.text("refused", &[("why", &why)]),
             Ok(View::Item { item, part }) => item::view(driver, levels, said, (item, part), left.min(self.bounds.item)),
             Ok(View::Recipients(item)) => {
@@ -452,17 +458,73 @@ impl Looking {
                 line
             }
             Ok(View::Pulls(from)) => pulls::view(driver, said, &from, (left.min(self.bounds.pulls), self.bounds.pulls)),
+            Ok(View::Queue) => queue_view(said, left.min(self.bounds.queue.unwrap_or(0))),
             Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
             Ok(View::Accounts) => accounts::view(driver, &account_programs, said, left.min(self.bounds.accounts)),
         }
     }
 }
 
+fn queue_view(said: &Said<'_>, room: usize) -> String {
+    let Some(result) = said.host.and_then(|host| host.queue.as_ref()) else {
+        return said.text("queue_unavailable", &[]);
+    };
+    let reading = match result {
+        Ok(reading) => reading,
+        Err(why) => return said.text("queue_failed", &[("why", why)]),
+    };
+    let mut lines = vec![said.text(
+        "queue_interval",
+        &[
+            ("began", &engine_log::utc(reading.began.0)),
+            ("ended", &engine_log::utc(reading.ended.0)),
+        ],
+    )];
+    let mut total = service::QueueCounts::default();
+    let mut incomplete = false;
+    for (repository, counts) in &reading.repositories {
+        lines.push(said.text("queue_repository", &[("repository", repository)]));
+        lines.push(queue_counts(said, counts));
+        total.self_hosted += counts.self_hosted;
+        total.other += counts.other;
+        total.no_labels += counts.no_labels;
+        if let Some(why) = &counts.gap {
+            incomplete = true;
+            lines.push(said.text("queue_gap", &[("why", why)]));
+        }
+        if lines.iter().map(|line| line.len() + 1).sum::<usize>() > room {
+            return said.text("queue_cut", &[]);
+        }
+    }
+    lines.push(said.text(if incomplete { "queue_partial" } else { "queue_total" }, &[]));
+    lines.push(queue_counts(said, &total));
+    let output = lines.join("\n");
+    if output.len() > room {
+        return said.text("queue_cut", &[]);
+    }
+    output
+}
+
+fn queue_counts(said: &Said<'_>, counts: &service::QueueCounts) -> String {
+    said.text(
+        "queue_counts",
+        &[
+            (
+                "total",
+                &(counts.self_hosted + counts.other + counts.no_labels).to_string(),
+            ),
+            ("self_hosted", &counts.self_hosted.to_string()),
+            ("other", &counts.other.to_string()),
+            ("no_labels", &counts.no_labels.to_string()),
+        ],
+    )
+}
+
 /// The view a request names, or why it cannot be read, in the words of the tool's file.
 fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
     let views = VIEWS
         .into_iter()
-        .filter(|&name| name != "messages" || said.tool.look_property(name));
+        .filter(|&name| !matches!(name, "messages" | "queue") || said.tool.look_property(name));
     let no_view = || said.text("no_view", &[("views", &ticked(&views.clone().collect::<Vec<_>>()))]);
     let Some(object) = view.as_object() else {
         return Err(no_view());
@@ -598,7 +660,9 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         }),
         // A view of the asking work's own project, or of the installation's accounts, takes no number but 0, which
         // names none.
-        "order" | "owner" | "pulls" | "main" | "accounts" if own != 0 => Err(not_a_value(said, name, &object[name])),
+        "order" | "owner" | "pulls" | "main" | "accounts" | "queue" if own != 0 => {
+            Err(not_a_value(said, name, &object[name]))
+        }
         "order" => Ok(View::Order),
         "layer" => Ok(View::Layer { parent: own }),
         "owner" => match object.get("reserved") {
@@ -630,6 +694,7 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
                 _ => Ok(View::Pulls(from)),
             }
         }
+        "queue" => Ok(View::Queue),
         "main" => Ok(View::Main),
         "accounts" => Ok(View::Accounts),
         "search" => {

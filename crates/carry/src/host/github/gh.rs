@@ -375,7 +375,151 @@ impl Gh {
     }
 }
 
+const ACTIVE_RUNS: [&str; 5] = ["queued", "in_progress", "waiting", "pending", "requested"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QueueJob {
+    SelfHosted,
+    Other,
+    NoLabels,
+    NotQueued,
+}
+
+impl QueueJob {
+    fn read(job: &Value) -> Option<Self> {
+        match job["status"].as_str()? {
+            "queued" => {
+                let labels = job["labels"].as_array();
+                Some(match labels {
+                    Some(labels) if labels.iter().any(|label| label.as_str() == Some("self-hosted")) => {
+                        Self::SelfHosted
+                    }
+                    Some(labels)
+                        if labels
+                            .iter()
+                            .any(|label| label.as_str().is_some_and(|label| !label.is_empty())) =>
+                    {
+                        Self::Other
+                    }
+                    _ => Self::NoLabels,
+                })
+            }
+            "completed" | "in_progress" | "waiting" | "pending" | "requested" => Some(Self::NotQueued),
+            _ => None,
+        }
+    }
+}
+
+impl Gh {
+    // Keep each advertised total attached to its own list. A repeated ID cannot stand in for a missing row.
+    async fn queue_list<T: Copy + Eq>(
+        &self,
+        path: &str,
+        key: &str,
+        remaining: &mut usize,
+        read: impl Fn(&Value) -> Option<T> + Send,
+    ) -> (BTreeMap<u64, T>, Option<String>) {
+        let mut seen = BTreeMap::new();
+        let mut expected = None;
+        let mut gap = None;
+        for page in 1..=PAGES {
+            let Some(left) = remaining.checked_sub(1) else {
+                return (seen, Some("the request limit was reached".to_string()));
+            };
+            *remaining = left;
+            let path = format!("{path}&per_page={PAGE}&page={page}");
+            let answer = match self.json("GET", &path, None, &[200]).await {
+                Ok(answer) => answer,
+                Err(why) => return (seen, Some(why.to_string())),
+            };
+            let (Some(total), Some(rows)) = (answer["total_count"].as_u64(), answer[key].as_array()) else {
+                return (seen, Some("GitHub did not give a usable list and total".to_string()));
+            };
+            if *expected.get_or_insert(total) != total {
+                gap = Some("GitHub changed the list total during the read".to_string());
+            }
+            for row in rows {
+                let (Some(id), Some(value)) = (row["id"].as_u64(), read(row)) else {
+                    gap.get_or_insert_with(|| "a listed entry has no readable ID or status".to_string());
+                    continue;
+                };
+                match seen.entry(id) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(value);
+                    }
+                    std::collections::btree_map::Entry::Occupied(entry) if *entry.get() != value => {
+                        gap.get_or_insert_with(|| "GitHub gave conflicting states for an entry".to_string());
+                    }
+                    std::collections::btree_map::Entry::Occupied(_) => {}
+                }
+            }
+            if rows.len() < PAGE || (page * PAGE) as u64 >= total {
+                if seen.len() as u64 != total {
+                    gap.get_or_insert_with(|| "the distinct entries do not match GitHub's list total".to_string());
+                }
+                return (seen, gap);
+            }
+        }
+        (seen, Some("the list page limit was reached".to_string()))
+    }
+}
+
 impl Api for Gh {
+    async fn queue(&self, remaining: &mut usize) -> service::QueueCounts {
+        let mut runs = std::collections::BTreeSet::new();
+        let mut gaps = std::collections::BTreeSet::new();
+        for status in ACTIVE_RUNS {
+            let path = format!("repos/{}/actions/runs?status={status}", self.repository);
+            let (listed, gap) = self
+                .queue_list(&path, "workflow_runs", remaining, |run| {
+                    ACTIVE_RUNS.contains(&run["status"].as_str()?).then_some(())
+                })
+                .await;
+            runs.extend(listed.into_keys());
+            if let Some(gap) = gap {
+                gaps.insert(format!("Reading {status} workflow runs: {gap}"));
+            }
+        }
+        let mut jobs = BTreeMap::new();
+        for run in runs {
+            if *remaining == 0 {
+                gaps.insert("The request limit left some job lists unread".to_string());
+                break;
+            }
+            let path = format!("repos/{}/actions/runs/{run}/jobs?filter=latest", self.repository);
+            let (listed, gap) = self.queue_list(&path, "jobs", remaining, QueueJob::read).await;
+            if let Some(gap) = gap {
+                // Errors here must not expose a workflow run ID from the request path.
+                let safe = gap.replace(&format!("/runs/{run}/"), "/runs/<id>/");
+                gaps.insert(format!("Reading latest jobs: {safe}"));
+            }
+            for (id, job) in listed {
+                match jobs.entry(id) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(job);
+                    }
+                    std::collections::btree_map::Entry::Occupied(entry) if *entry.get() != job => {
+                        gaps.insert("GitHub gave conflicting job states".to_string());
+                    }
+                    std::collections::btree_map::Entry::Occupied(_) => {}
+                }
+            }
+        }
+        let mut counts = service::QueueCounts::default();
+        for job in jobs.into_values() {
+            match job {
+                QueueJob::SelfHosted => counts.self_hosted += 1,
+                QueueJob::Other => counts.other += 1,
+                QueueJob::NoLabels => counts.no_labels += 1,
+                QueueJob::NotQueued => {}
+            }
+        }
+        if !gaps.is_empty() {
+            counts.gap = Some(gaps.into_iter().collect::<Vec<_>>().join(". "));
+        }
+        counts
+    }
+
     fn repository(&self) -> &str {
         &self.repository
     }

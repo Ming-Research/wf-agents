@@ -262,6 +262,10 @@ The engine judges a CI machine's load from its own waits, jobs and turns on no t
 - replaced: A history of 19 values met over any span was on main; the owner changed it, because 220 waits from 38 readings fell within 4 separate hours, so the count said little of how many occasions drew the line (data: `research/ci-queue-wait-measured.md`).
 - replaced: The history of every job's wait on the machine was on main; the owner changed it, because 95.8% of 927 jobs waited 1 s to 2 s, so the line stood at 2 s and 11 runs in one day were said that were no fault (data: `research/queue-wait-per-hour-measured.md`).
 
+### decision the-architect-can-read-the-configured-github-job-queue
+An architect can read queued GitHub jobs across configured repositories of its repository owner, with the read interval, counts by runner label and gaps.
+- rejected: an agent proposed counting only the asking project's repository; the architect rejected it for the owner, because it leaves out other configured repositories using shared runners.
+
 ### decision a-step-failing-for-several-works-on-a-machine-is-said-once-and-refused
 The engine says once, in an observation of the works' project, a step that failed on a machine for two of its works, and keeps the measurements that failed there off it until handled.
 - replaced: Saying it under the engine's project was on main; the architect changed it for the owner, because the project whose works failed could not take it in and resume its measurement.

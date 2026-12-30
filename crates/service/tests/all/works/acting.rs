@@ -60,21 +60,15 @@ struct Counting {
 }
 
 impl service::Views for Counting {
-    fn reads_host(&self, _: &str) -> bool {
-        false
-    }
-
-    fn look(
-        &self,
-        driver: &driver::Driver,
-        _: Time,
-        _: (WorkNumber, Option<&str>),
-        _: &str,
-        _: Option<&service::HostRead>,
-    ) -> String {
-        let works = driver.works().count();
-        self.held.lock().expect("the counts").push(works);
-        format!("The driver holds {works} works.")
+    fn prepare(self: Arc<Self>, _: &driver::Driver, _: Option<&str>, _: &str) -> service::PreparedViews {
+        service::PreparedViews {
+            reads: service::ViewReads::default(),
+            render: Box::new(move |driver, _, _, _, _| {
+                let works = driver.works().count();
+                self.held.lock().expect("the counts").push(works);
+                (format!("The driver holds {works} works."), Vec::new())
+            }),
+        }
     }
 
     fn item(&self, _: &driver::Driver, _: Time, _: (WorkNumber, Option<&str>), item: ItemNumber) -> String {

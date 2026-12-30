@@ -432,12 +432,28 @@ fn held<T: Clone>(of: &BTreeMap<String, Result<T, String>>, item: &Item) -> Opti
 /// What each project of the table carries, by the project's name: the carriers of its works, or why it is held.
 pub type Table<T> = BTreeMap<String, Result<Arc<T>, String>>;
 
+/// The configured GitHub repository and usable round carrier for each project, from one settings change.
+pub type QueueProjects = BTreeMap<String, (String, Option<Arc<dyn Rounds>>)>;
+
+pub fn queue_projects(settings: &crate::settings::Settings, rounds: &Table<dyn Rounds>) -> QueueProjects {
+    settings
+        .projects
+        .iter()
+        .filter_map(|(name, project)| {
+            let repository = project.github.as_ref()?.repository.clone();
+            let carrier = rounds.get(name).and_then(|carrier| carrier.as_ref().ok()).cloned();
+            Some((name.clone(), (repository, carrier)))
+        })
+        .collect()
+}
+
 /// What each project carries out, by the project's name: the rounds or the tools of each, given what the loop gives
 /// them for the works of that project's items; or why the project is held.
 pub struct ByProject<T: ?Sized> {
     /// The table the loop's requests are carried out by, which a change of the settings put in force while the engine
     /// runs replaces whole: a project added is put in, one taken away is taken out. A request takes it as it begins.
     pub of: Arc<Swap<Table<T>>>,
+    pub queue_projects: Option<Arc<Swap<QueueProjects>>>,
     /// What a tool's result says where the work's item belongs to no project of these, as the files beside the flows
     /// word it.
     pub said: NoProject,
@@ -521,6 +537,53 @@ impl Rounds for ByProject<dyn Rounds> {
                 None => Box::pin(async { Ok(None) }),
             },
         }
+    }
+
+    fn queue(&self, project: &str) -> Pin<Box<dyn Future<Output = Result<service::QueueReading, String>> + Send + '_>> {
+        use service::{Clock, QueueCounts, QueueReading, SystemClock};
+
+        let projects = self.queue_projects.as_ref().map(|projects| projects.get());
+        let project = project.to_string();
+        Box::pin(async move {
+            let projects = projects.ok_or("the installation has no GitHub queue reader")?;
+            let owner = projects
+                .get(&project)
+                .and_then(|(repository, _)| repository.split_once('/'))
+                .map(|(owner, _)| owner)
+                .ok_or("the asking project has no configured GitHub repository")?;
+            let mut scope = BTreeMap::new();
+            for (repository, rounds) in projects.values() {
+                if let Some((candidate, _)) = repository.split_once('/')
+                    && candidate.eq_ignore_ascii_case(owner)
+                {
+                    let member = scope
+                        .entry(repository.to_ascii_lowercase())
+                        .or_insert_with(|| (repository, rounds.as_ref()));
+                    if member.1.is_none() {
+                        member.1 = rounds.as_ref();
+                    }
+                }
+            }
+            let began = SystemClock.now()?;
+            let mut repositories = Vec::new();
+            // One read at a time shares the App's request allowance with regular checks.
+            let mut remaining = 128;
+            for (_, (repository, rounds)) in scope {
+                let counts = match rounds {
+                    Some(rounds) => rounds.queue_repository(&mut remaining).await,
+                    None => QueueCounts {
+                        gap: Some("the configured repository has no usable host".to_string()),
+                        ..QueueCounts::default()
+                    },
+                };
+                repositories.push((repository.clone(), counts));
+            }
+            Ok(QueueReading {
+                began,
+                ended: SystemClock.now()?,
+                repositories,
+            })
+        })
     }
 
     // A project the settings do not name, or one held for its declaration, has no host to ask, which is not a host with
