@@ -363,16 +363,17 @@ async fn a_late_queue_read_leaves_a_withdrawn_look_result_in_place() {
         })),
         ..Forks::default()
     };
-    let mut trial = Trial::opened_by(
-        script_asking(r#"[{"queue":0}]"#),
-        (None, None),
-        Scripted::halts(),
-        forks,
-    );
+    let script = Script::read(
+        r#"
+        [[flows.trial.rounds]]
+        cell = "plan"
+        asks = [{ tool = "look", input = '[{"queue":0}]' }]
+        "#,
+    )
+    .expect("the first round asks for the queue");
+    let mut trial = Trial::opened_by(script, (None, None), Scripted::halts(), forks);
     let (_, work) = trial.add("Greet the user", &[]);
     trial.let_on(work);
-    trial.until_the_owners_call(work).await;
-    trial.let_go_on(work);
     let call = loop {
         if let Some((call, result)) = look_made(&trial.work(work)) {
             assert!(result.is_none());
