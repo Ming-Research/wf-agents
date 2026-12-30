@@ -67,7 +67,8 @@ So the time goes into waiting, and into merging again after other works merged f
    before the work enters `mq` where the change moved since. Between two rounds of a review only direct checks run.
 2. A failure goes to the engineer with every error at once. No agent can ask for the check.
 3. It took 108 seconds at the median, and up to 20 minutes where a low definition changed, with other builds beside it.
-4. Where two wait before it, it goes to the hosted workflow instead, whose machines are many and whose builds are slower.
+4. Where both its places on the machine are taken, it goes to the hosted workflow at once. Hosted machines are many and
+   slower, and a slow reach check holds back one work alone.
 
 ### When the machine is away
 
@@ -124,8 +125,10 @@ Where nothing conflicts and nothing fails, B3 and B4 do not run and no agent is 
 
 ### B2 Check
 
-1. The whole check runs on the machine. What only a hosted machine can run (Windows, macOS, sanitizers) starts at the
-   same time, and only where the batch touches its paths, as now.
+1. The project's declaration says which checks of the whole run on the machine; the others start hosted at the same
+   time, and only where the batch touches their paths, as now. For Whitefoot the proofs run on the machine, since every
+   waiting work waits for them and a batch builds them several times: hosted they took 57 minutes at the median, there 2
+   to 20. The compiler's checks, Windows, macOS and the sanitizers run hosted.
 2. It reports everything that failed. A failed test runs once more on the same commit, and once on main where it fails
    again; a red main holds is not the batch's.
 3. After a mend, only what the mend reaches is built again. The files that passed are kept.
