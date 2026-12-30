@@ -26,6 +26,9 @@ type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 
 /// The host's answers, and what it was asked.
 pub(crate) struct Fake {
+    pub(crate) batch_heads: BTreeMap<u64, String>,
+    pub(crate) recover_dispatch: bool,
+    pub(crate) lose_push_reply: bool,
     /// What each look at main says it left of the checkout.
     left: Mutex<Option<store::CheckoutLeft>>,
     main: Mutex<String>,
@@ -179,6 +182,7 @@ pub(crate) enum Asked {
     Ready(String),
     /// To land these commits of a lot, by one push.
     Land(Vec<String>),
+    Published(String, String),
     /// To settle the merge in a lot of this commit, as the push answered.
     Settle(String, Pushed),
     /// To let go of what it holds for the branch, the work having merged or not.
@@ -201,6 +205,9 @@ impl Fake {
     /// A host whose main is at this commit, with no verdict to give.
     pub(crate) fn new(main: &str) -> Fake {
         Fake {
+            batch_heads: BTreeMap::new(),
+            recover_dispatch: false,
+            lose_push_reply: false,
             left: Mutex::new(None),
             main: Mutex::new(main.to_string()),
             verdicts: Mutex::new(VecDeque::new()),
@@ -529,6 +536,9 @@ impl Fake {
 }
 
 impl Host for Fake {
+    fn recovers_check_dispatches(&self) -> bool {
+        self.recover_dispatch
+    }
     type CheckSettings = ();
 
     fn check_settings(&self) -> Self::CheckSettings {}
@@ -616,6 +626,45 @@ impl Host for Fake {
     ) -> Result<Option<Verdict>, Failed> {
         self.given(branch);
         let commit = manifest.tail();
+        if self.recover_dispatch {
+            assert_eq!(stop.check_source(), Some(manifest.base));
+            let (owner, _, records) = stop.formal_check().expect("indexed dispatch recovery");
+            let workflow = "proof.yml".to_string();
+            let call = "dispatch".to_string();
+            let run = work::CheckCiRun {
+                repository: "o/r".into(),
+                id: 42,
+            };
+            let dispatch = records.check_recovery.dispatches(owner).next();
+            if let Some(place) = dispatch {
+                stop.restore_check_dispatch(owner, place, records);
+                assert_eq!(stop.dispatch_run(&EarlyRun { workflow, call }), Some(run));
+            } else {
+                stop.keep_check_ci(work::CheckCiOperation::Dispatch {
+                    workflow: workflow.clone(),
+                    call: call.clone(),
+                    commit: Some(commit.into()),
+                    discovery_ms: Some(1000),
+                    runner: Some("linux".into()),
+                    prefix_completion: None,
+                    evidence: Some(work::CheckCiDispatch {
+                        repository: run.repository.clone(),
+                        reference: "main".into(),
+                        input_digest: "inputs".into(),
+                        request: Some(work::CheckCiRequest {
+                            source: manifest.base.into(),
+                            call: call.clone(),
+                            role: work::timed::Source::Full,
+                            again: 0,
+                            inputs_without_call: None,
+                        }),
+                    }),
+                })
+                .await?;
+                stop.keep_check_ci(work::CheckCiOperation::DispatchReceipt { workflow, call, run })
+                    .await?;
+            }
+        }
         if self.noting_runs {
             stop.note_run("proof.yml", commit);
         }
@@ -735,10 +784,19 @@ impl Host for Fake {
         let number = branch.work.0;
         Ok(Readied::Ready(Ready {
             checked: checked.to_string(),
-            head: format!("head of {}", branch.place.branch),
+            head: self
+                .batch_heads
+                .get(&number)
+                .cloned()
+                .unwrap_or_else(|| format!("head of {}", branch.place.branch)),
             reference: branch.place.reference(),
             pull: Some((number, format!("https://example.test/pull/{number}"))),
         }))
+    }
+
+    async fn publish_batch(&self, tip: &str, record: &str) -> Result<(), Failed> {
+        lock(&self.asked).push(Asked::Published(tip.into(), record.into()));
+        Ok(())
     }
 
     /// Main moves to the last commit, unless it was told to answer otherwise.
@@ -750,6 +808,9 @@ impl Host for Fake {
         }
         if let Some(last) = commits.last() {
             *lock(&self.main) = last.clone();
+            if self.lose_push_reply {
+                return Err(Failed::passing("Lost the push reply."));
+            }
         }
         Ok(Pushed::Landed)
     }

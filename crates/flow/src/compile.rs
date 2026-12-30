@@ -64,6 +64,7 @@ pub struct Compiled {
     pub card: Vec<CardEntry>,
     /// The role of an item added with `--root`. A project may have one root of each role.
     pub root: Option<crate::Root>,
+    pub batch: Option<crate::source::BatchRoles>,
     /// A return of the flow may name questions its cell waits for, as `flow.toml` says (`named_waits = true`).
     pub named_waits: bool,
     /// How many hours apart the engine tells a work of the flow that keeps what happened in its project which items of
@@ -1201,6 +1202,14 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         .with_messages_only(message_tasks.into_values())
         .with_lines((specs.iter()).filter_map(|spec| Some((spec.id.clone(), spec.line.clone()?))))
         .with_completing(completing);
+    if parsed.batch.is_some()
+        || specs
+            .iter()
+            .any(|s| matches!(s.act.as_deref(), Some("gather" | "land")))
+    {
+        check_batch(parsed.root, parsed.batch.as_ref(), &flow, &specs)
+            .map_err(|why| vec![fault(FLOW_FILE, "batch", FaultKind::Unreadable { message: why.into() })])?;
+    }
     let reminders = def.reminders(&specs);
     Ok(Compiled {
         name: flow_file.name.clone(),
@@ -1235,6 +1244,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         waits: parsed.waits.clone(),
         card,
         root: parsed.root,
+        batch: parsed.batch.clone(),
         named_waits: parsed.named_waits,
         holds_review_hours,
         merge_first,
@@ -1365,6 +1375,7 @@ struct Parsed {
     earlier_ids: Vec<RenumberingFile>,
     /// Whether an item of the flow stands at a root, as `flow.toml` says.
     root: Option<crate::Root>,
+    batch: Option<crate::source::BatchRoles>,
     /// Whether a return of the flow may name questions its cell waits for, as `flow.toml` says.
     named_waits: bool,
     /// How many hours apart the items on hold are told, as `flow.toml` says.
@@ -1391,6 +1402,7 @@ struct Whole {
     every_agent: EveryAgentFile,
     earlier_ids: Vec<RenumberingFile>,
     root: Option<crate::Root>,
+    batch: Option<crate::source::BatchRoles>,
     named_waits: bool,
     holds_review_hours: Option<i64>,
 }
@@ -1478,6 +1490,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
             every_agent: flow.every_agent.clone(),
             earlier_ids: flow.earlier_ids.clone(),
             root: flow.root,
+            batch: flow.batch.clone(),
             named_waits: flow.named_waits,
             holds_review_hours: flow.holds_review_hours,
         };
@@ -1507,6 +1520,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 own,
                 earlier_ids: whole.earlier_ids,
                 root: whole.root,
+                batch: whole.batch,
                 named_waits: whole.named_waits,
                 holds_review_hours: whole.holds_review_hours,
                 ending: files.ending,
@@ -3900,4 +3914,47 @@ struct Takes {
     given: Vec<Given>,
     watches: Vec<Watched>,
     reads: Vec<Taken>,
+}
+
+/// The writer of the action and the judge who can refer a dispute share one dialogue.
+fn check_batch(
+    root: Option<crate::Root>,
+    roles: Option<&crate::source::BatchRoles>,
+    flow: &Flow,
+    specs: &[CellSpec],
+) -> Result<(), &'static str> {
+    let Some(r) = roles.filter(|_| root == Some(crate::Root::Batch)) else {
+        return Err("Batch acts need a batch root and its action, referral and approval blocks.");
+    };
+    let cells = flow.cells();
+    let act = |name: &str| {
+        specs
+            .iter()
+            .position(|s| s.act.as_deref() == Some(name))
+            .map(|i| &cells[i])
+    };
+    let gather = act("gather").ok_or("Missing gather act.")?;
+    let land = act("land").ok_or("Missing land act.")?;
+    if !gather.runs_on.contains(&r.action)
+        || !gather.runs_on.contains(&r.referral)
+        || !land.runs_on.contains(&r.approval)
+    {
+        return Err("Gather must watch the action and referral. Land must watch the approval.");
+    }
+    let writer = |b: &BlockId| cells.iter().find(|c| c.agent && c.outputs.contains(b));
+    let maker = writer(&r.action).ok_or("An agent must write the action.")?;
+    let judge = writer(&r.approval).ok_or("An agent must write the approval.")?;
+    if maker.id == judge.id
+        || !judge.outputs.contains(&r.referral)
+        || r.referral == r.approval
+        || !judge
+            .verdicts
+            .get(&r.approval)
+            .is_some_and(|v| maker.outputs.contains(&v.dialogue) && v.dialogue != r.action && v.dialogue != r.referral)
+    {
+        return Err(
+            "The judge of the action must write the referral and approval and share a dialogue with the maker.",
+        );
+    }
+    Ok(())
 }

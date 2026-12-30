@@ -1610,11 +1610,16 @@ pub(crate) async fn standing_on(repo: &Path, now: &str, checked: &str, beneath: 
         return Ok(Standing::Next);
     }
     let parent = git(Git::Read, repo, &["rev-parse", "--verify", &format!("{checked}^1")]).await?;
-    if !said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, now])
-        .await?
-        .ok
-    {
-        return Ok(Standing::Apart);
+    let ancestry = said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, now]).await?;
+    match ancestry.code {
+        Some(0) => {}
+        Some(1) => return Ok(Standing::Apart),
+        code => {
+            return Err(format!(
+                "Cannot read ancestry of {checked} and {now} ({code:?}): {}",
+                ancestry.err
+            ));
+        }
     }
     // The line of first parents from main's head down to the commit's own first parent, which main's history holds.
     let range = format!("{parent}..{now}");

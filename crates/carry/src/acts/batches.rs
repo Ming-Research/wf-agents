@@ -117,7 +117,8 @@ impl<H: Host> Inner<H> {
             parts.mends.clear();
         }
         batch.base = base.clone();
-        let dispute = mq::watched(flow, "gather", 4).ok_or("Missing dispute")?;
+        let roles = flow.batch.as_ref().ok_or("Missing batch roles")?;
+        let dispute = roles.referral.clone();
         if prior.is_some() && mq::latest(work, &dispute) > prior {
             let point = mq::text(work, &dispute)?;
             // default: an empty point names no work and leave refuses it.
@@ -133,17 +134,26 @@ impl<H: Host> Inner<H> {
             );
             if name == "main" {
                 parts.gave_up = Some(reason)
-            } else {
+            } else if mq::remaining(&batch, &parts, &removed, name)?.is_some() {
                 parts.leave(&members, name, &reason, true)?
             }
         }
-        let mend = mq::watched(flow, "gather", 1).ok_or("Missing mend")?;
+        let mend = roles.action.clone();
         if prior.is_some() && mq::latest(work, &mend) > prior {
             let text = mq::text(work, &mend)?;
             // default: a one-line reply gives only the action, which the driver refuses.
             let (action, why) = text.split_once('\n').unwrap_or((&text, &text));
+            let action = action.trim();
             if let Some(names) = action.strip_prefix("leave ") {
-                parts.leave(&members, names, why, false)?;
+                let mut left = vec![];
+                for name in names.split_whitespace() {
+                    if mq::remaining(&batch, &parts, &removed, name)?.is_some() {
+                        left.push(name);
+                    }
+                }
+                if !left.is_empty() {
+                    parts.leave(&members, &left.join(" "), why, false)?;
+                }
             } else if action.starts_with("give_up") {
                 parts.gave_up = Some(why.to_string());
             } else if !changed {
@@ -350,6 +360,7 @@ impl<H: Host> Inner<H> {
                     ..Default::default()
                 }));
             }
+            stop.set_check_source(&batch.base);
             // One whole verdict, including any checks the host runs on its machine.
             host.verdict(branch, manifest, &host.check_settings(), asking, &self.repository, stop)
                 .await

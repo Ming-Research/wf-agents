@@ -5,7 +5,7 @@ takes_slot = false
 when = { test = "needs_mend" }
 task = """
 Resolve the first conflict for both sides or fix all failures, including main's. Keep proof statements, expected results and protected files intact. Commit and explain each fix in `mend`.
-Answer disputed points in `mend_talk` alone. Leave out a work that would need a different item or contradicts main or an earlier work. After four unsuccessful mends leave out the failing works or give up if you cannot identify them.
+Answer a review point in `mend_talk` alone only if you made no change. Leave out a work that would need a different item or contradicts main or an earlier work. After four unsuccessful mends leave out the failing works or give up if you cannot identify them.
 """
 watches = ["assembled", "whole", "works", "mend_talk"]
 reads = ["tree", "mend", "test_runs"]

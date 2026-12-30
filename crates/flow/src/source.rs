@@ -249,6 +249,14 @@ pub struct DoneFile {
     pub value: String,
 }
 
+/// The agent outputs the batch acts consume, independent of watch order.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct BatchRoles {
+    pub action: decide::BlockId,
+    pub referral: decide::BlockId,
+    pub approval: decide::BlockId,
+}
+
 /// `flow.toml`: what is the flow's as a whole. Its lines, blocks and named tests are each in a file of its own.
 #[derive(Clone, Debug, Deserialize)]
 pub struct FlowFile {
@@ -291,6 +299,7 @@ pub struct FlowFile {
     /// The role the flow gives its root. The project can have one of each.
     #[serde(default, deserialize_with = "crate::source::root_role")]
     pub root: Option<crate::Root>,
+    pub batch: Option<BatchRoles>,
     /// A return of the flow may name, in `waits_for_questions`, questions its cell waits for. A flow that does not say
     /// so has no such field in its returns.
     #[serde(default)]

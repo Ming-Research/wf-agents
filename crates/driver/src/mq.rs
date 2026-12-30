@@ -571,9 +571,38 @@ pub fn parts(flow: &flow::Compiled, work: &Work) -> Result<Option<Parts>, String
     read(work, &id)
 }
 
-pub fn watched(flow: &flow::Compiled, act: &str, index: usize) -> Option<BlockId> {
-    let c = flow.cells.iter().find(|c| c.act.as_deref() == Some(act))?;
-    c.watches.get(index)?.blocks.first().cloned()
+/// Resolve an action against the original list. A withdrawal can race a
+/// previously accepted action, in which case Gather has nothing left to do for it.
+pub fn remaining<'a>(
+    batch: &'a Batch,
+    parts: &Parts,
+    removed: &Withdrawn,
+    name: &str,
+) -> Result<Option<&'a Member>, String> {
+    let member = batch
+        .works
+        .iter()
+        .find(|m| WorkNumber(m.work).to_string() == name)
+        .ok_or_else(|| format!("{name} is not in this batch"))?;
+    Ok((!parts.omitted.contains_key(&member.work)
+        && !(removed.number == batch.number && removed.reasons.contains_key(&member.work)))
+    .then_some(member))
+}
+
+fn present(flow: &flow::Compiled, work: &Work, name: &str) -> bool {
+    let read = || -> Result<bool, String> {
+        let Some(batch) = open(flow, work)? else {
+            return Ok(false);
+        };
+        let Some(parts) = parts(flow, work)? else {
+            return Ok(false);
+        };
+        let id = source(flow, "withdrawn").ok_or("Missing withdrawals")?;
+        // default: before the first withdrawal no work was recalled.
+        let removed = read::<Withdrawn>(work, &id)?.unwrap_or_default();
+        Ok(remaining(&batch, &parts, &removed, name)?.is_some())
+    };
+    matches!(read(), Ok(true))
 }
 
 pub fn text(work: &Work, block: &BlockId) -> Result<String, String> {
@@ -586,7 +615,7 @@ pub fn text(work: &Work, block: &BlockId) -> Result<String, String> {
 
 /// A point, an answer, a point and another answer leave the next refusal to the architect.
 /// Count only words on the present assembly. The mender's count spans the entire batch.
-pub(super) fn judge_return(held: &Held, came: &mut engine::Came) {
+pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::Came) {
     let (flow, work) = (&held.flow, &held.work);
     // Read the current queue as the close is accepted, including arrivals during the push.
     if let Some(closed) = output(flow, "land")
@@ -605,27 +634,22 @@ pub(super) fn judge_return(held: &Held, came: &mut engine::Came) {
             value: None,
         });
     }
-    let (Some(mend), Some(dispute), Some(verdict)) = (
-        watched(flow, "gather", 1),
-        watched(flow, "gather", 4),
-        watched(flow, "land", 2),
-    ) else {
-        return;
-    };
+    let Some(roles) = &flow.batch else { return };
+    let (mend, dispute, verdict) = (&roles.action, &roles.referral, &roles.approval);
     let Some(talk) = flow
         .flow
         .cells()
         .iter()
-        .find_map(|c| c.verdicts.get(&verdict).map(|v| v.dialogue.clone()))
+        .find_map(|c| c.verdicts.get(verdict).map(|v| v.dialogue.clone()))
     else {
         return;
     };
     let assembly = output(flow, "gather").and_then(|b| latest(work, &b));
-    came.writes.retain(|w| w.block != dispute);
+    came.writes.retain(|w| &w.block != dispute);
     if came
         .writes
         .iter()
-        .any(|w| w.block == verdict && w.value.as_deref() == Some("no"))
+        .any(|w| &w.block == verdict && w.value.as_deref() == Some("no"))
         && decide::version_from_end(&flow.flow, &work.records, &talk, 4, None) > assembly
         && let Some(point) = came.writes.iter().find(|w| w.block == talk)
     {
@@ -636,26 +660,35 @@ pub(super) fn judge_return(held: &Held, came: &mut engine::Came) {
             // default: an empty point names no work and is sent back.
             .unwrap_or("")
             .trim_end_matches(':');
-        if name != "main"
-            && !open(flow, work)
-                // default: a dispute cannot name a work without a readable batch.
-                .ok()
-                .flatten()
-                .is_some_and(|b| b.works.iter().any(|w| name == WorkNumber(w.work).to_string()))
-        {
+        if name != "main" && !present(flow, work, name) {
             came.found.push(decide::run::Unmet::Unreadable {
                 why: "Name the disputed work or main first.".into(),
             });
             return;
         }
         came.writes.push(work::Handed {
-            block: dispute,
+            block: dispute.clone(),
             content: point.content.clone(),
             matters: true,
             value: None,
         });
     }
-    let Some(write) = came.writes.iter().find(|w| w.block == mend) else {
+    let Some(write) = came.writes.iter().find(|w| &w.block == mend) else {
+        let maker = work
+            .records
+            .started_of(run)
+            .and_then(|started| flow.flow.place(&started.cell))
+            .is_some_and(|i| flow.flow.cells()[i].outputs.contains(mend));
+        let red = |block: &BlockId| latest(work, block) >= assembly && value(work, block).as_deref() == Some("no");
+        if maker
+            && came.asks.is_empty()
+            && !came.stopped
+            && (field(flow, "gather", 1).as_ref().is_some_and(red) || output(flow, "whole").as_ref().is_some_and(red))
+        {
+            came.found.push(decide::run::Unmet::Unreadable {
+                why: "Resolve the conflict or failure, leave out a work or give up.".into(),
+            });
+        }
         return;
     };
     // default: an empty answer has no valid action.
@@ -673,14 +706,8 @@ pub(super) fn judge_return(held: &Held, came: &mut engine::Came) {
         came.found
             .push(bad("Four mends failed. Leave out the failing works or give up."));
     } else if let Some(names) = first.strip_prefix("leave ") {
-        // default: no work can be left out without a readable batch.
-        let batch = open(flow, work).ok().flatten();
-        if names.split_whitespace().any(|n| {
-            !batch
-                .as_ref()
-                .is_some_and(|b| b.works.iter().any(|w| n == WorkNumber(w.work).to_string()))
-        }) {
-            came.found.push(bad("Name only works in this batch."));
+        if names.trim().is_empty() || names.split_whitespace().any(|name| !present(flow, work, name)) {
+            came.found.push(bad("Name only works still in this batch."));
         }
     } else if !fixed && first != "give_up" {
         came.found.push(bad(

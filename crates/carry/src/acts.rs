@@ -717,7 +717,7 @@ impl<H: Host> Rounds for Acts<H> {
             .known_on_main(round.lines.on_main.clone())
             .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
-        if round.cell.act.as_deref() == Some("check") {
+        if matches!(round.cell.act.as_deref(), Some("check" | "whole")) {
             stop = if self.inner.host.recovers_check_dispatches() {
                 stop.indexed_check_ci(round.run, round.number, round.cell.id.clone(), round.kept.clone())
             } else {
@@ -1066,6 +1066,22 @@ impl<H: Host> Inner<H> {
         }
         // The round is told once the host has answered a request of the act.
         let host = Answering::new(self.host.clone(), teller.clone());
+        if matches!(act, "whole" | "check" | "enter") {
+            let unavailable =
+                restore_dispatch_limits(&self.data, round.item.project.as_deref(), round.run, &round.kept, stop)
+                    .await?;
+            if unavailable > 0 {
+                teller.work_observation(
+                        format!("Original merge dispatch settings unavailable for {}", round.work),
+                        format!(
+                            "Merge check run {}, round {} could not recover the original settings of {unavailable} \
+                             unresolved dispatches. If the regular listing misses one, the current limit gives the deadline \
+                             for its dated lookup.",
+                            round.run.0, round.number,
+                        ),
+                    );
+            }
+        }
         match act {
             "prepare_completion" | "check_completion" | "complete_unchanged" => {
                 let words = words.completion.as_ref().ok_or("the completion words are missing")?;
@@ -1115,20 +1131,6 @@ impl<H: Host> Inner<H> {
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
             "check" | "enter" => {
-                let unavailable =
-                    restore_dispatch_limits(&self.data, round.item.project.as_deref(), round.run, &round.kept, stop)
-                        .await?;
-                if unavailable > 0 {
-                    teller.work_observation(
-                        format!("Original merge dispatch settings unavailable for {}", round.work),
-                        format!(
-                            "Merge check run {}, round {} could not recover the original settings of {unavailable} \
-                             unresolved dispatches. If the regular listing misses one, the current limit gives the deadline \
-                             for its dated lookup.",
-                            round.run.0, round.number,
-                        ),
-                    );
-                }
                 // The check reads the branch for its round, and holds the work's head to what the judges that take it
                 // dealt with, as the flow's graph finds them.
                 let mut looking = looking();

@@ -3032,7 +3032,7 @@ async fn a_relisted_check_reports_an_unconfirmed_cancellation_before_handing_in(
 }
 
 /// Assemble two successive conflicts. A second resolution must keep the first landing unchanged.
-async fn three_works() -> (Repo, Round, String) {
+pub(crate) async fn three_works() -> (Repo, Round, String) {
     use driver::mq::{self, Admission, Member};
     let repo = Repo::new("true");
     let (numbers, places, base) = super::lots::started(
@@ -3345,4 +3345,184 @@ async fn batch_whole_accepts_a_combined_mend_once_the_expected_file_is_restored(
         }
     }
     assert_eq!(acts.inner.host.whole_verdicts(), 1);
+}
+
+#[tokio::test]
+async fn batch_gather_skips_an_omission_already_fulfilled_by_withdrawal() {
+    use driver::mq;
+    let (repo, original, _) = three_works().await;
+    for (block, words) in [
+        ("mend", "leave W13\nNeeds a new item."),
+        ("dispute", "W13: cannot agree."),
+    ] {
+        let mut round = original.clone();
+        let kept = Arc::make_mut(&mut round.kept);
+        write_outside(kept, block, words);
+        let removed = mq::Withdrawn {
+            number: 1,
+            reasons: [(13, "Stopped".into())].into(),
+        };
+        write_outside(kept, "withdrawn", &mq::encode(&removed));
+        let (done, ..) = act_on(&repo, &round).await;
+        let Done::HandsIn(came) = done.unwrap() else {
+            panic!("no assembly")
+        };
+        let parts: mq::Parts = serde_json::from_str(&came.writes[2].content).unwrap();
+        assert!(parts.omitted.is_empty());
+        assert!(parts.steps.iter().all(|s| s.member.work != 13));
+    }
+}
+
+#[tokio::test]
+async fn batch_whole_recovers_the_dispatch_and_receipt_before_listing() {
+    let (repo, mut round, _) = three_works().await;
+    batch_cell(&mut round, "whole");
+    let base = run(&repo.project.repo, &["rev-parse", "main"]);
+    for attempt in 1..=2 {
+        let mut host = Fake::new(&base).judges(Ok(Some(Verdict::default())));
+        host.recover_dispatch = true;
+        let acts = acts(&repo, host);
+        round.number = attempt;
+        let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+        acts.give(round.clone(), RoundReply::new(WORK, round.run, to));
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), told.recv())
+                .await
+                .unwrap()
+                .expect("the round ends")
+            {
+                service::Message::HappenedAndKept {
+                    event:
+                        engine::Event::CheckCi {
+                            run,
+                            round: which,
+                            operation,
+                        },
+                    kept,
+                    ..
+                } => {
+                    let work = Arc::make_mut(&mut round.kept);
+                    let at = work.tick();
+                    work.keep_check_ci(work::CheckCi {
+                        at,
+                        run,
+                        round: which,
+                        operation,
+                    });
+                    kept.send(true).unwrap();
+                }
+                service::Message::Happened {
+                    event: engine::Event::Returned { .. },
+                    ..
+                } => break,
+                service::Message::Happened {
+                    event: engine::Event::Failed { why, .. },
+                    ..
+                } => panic!("{why}"),
+                _ => {}
+            }
+        }
+        assert_eq!(round.kept.check_ci.len(), 2);
+    }
+}
+
+/// Start a fresh carrier. Keep only the reservation changes it asks the store for.
+async fn landing_attempt(
+    repo: &Repo,
+    host: Arc<Fake>,
+    round: &mut Round,
+) -> (Result<Done, Failed>, Vec<driver::mq::Landing>) {
+    use driver::mq::Landing;
+    let acts = Acts::new(
+        host,
+        repo.project.clone(),
+        repo.data.clone(),
+        TAG.to_string(),
+        super::words(),
+    )
+    .declared_by(designed());
+    let (to, mut messages) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, round.run, to).teller();
+    let saved = round.clone();
+    let run = async move { acts.inner.act(&saved, &teller, &mut Stop::never()).await };
+    let respond = async {
+        let mut actions = vec![];
+        while let Some(message) = messages.recv().await {
+            if let service::Message::BatchLanding { tip, action, kept, .. } = message {
+                let work = Arc::make_mut(&mut round.kept);
+                let at = work.tick();
+                work.records.push_written(Written {
+                    block: "reservation".into(),
+                    by: Outsider::Outside,
+                    matters: false,
+                    value: Some(
+                        match action {
+                            Landing::Reserve => "reserved",
+                            Landing::Landed => "landed",
+                            Landing::Released => "released",
+                            Landing::Recall(..) => panic!("unexpected recall"),
+                        }
+                        .into(),
+                    ),
+                    said_to: None,
+                    exchange: None,
+                    empty: false,
+                    at,
+                });
+                work.contents.insert(("reservation".into(), at), tip.into());
+                actions.push(action);
+                kept.send(true).unwrap();
+            }
+        }
+        actions
+    };
+    tokio::join!(run, respond)
+}
+
+#[tokio::test]
+async fn batch_restarts_after_a_lost_push_reply_and_main_advances() {
+    use driver::mq::{self, Landing};
+    let (repo, mut round, tip) = three_works().await;
+    batch_cell(&mut round, "land");
+    write_outside(Arc::make_mut(&mut round.kept), "publication", "hosted runs");
+    let p = mq::parts(&round.flow, &round.kept).unwrap().unwrap();
+    let base = run(&repo.project.repo, &["rev-parse", "main"]);
+    let mut fake = Fake::new(&base);
+    fake.batch_heads = p.steps.iter().map(|s| (s.member.work, s.member.head.clone())).collect();
+    fake.lose_push_reply = true;
+    let host = Arc::new(fake);
+    let (result, actions) = landing_attempt(&repo, host.clone(), &mut round).await;
+    assert_eq!(result.err().unwrap().why, "Lost the push reply.");
+    assert_eq!(actions, [Landing::Reserve]);
+    assert_eq!(host.main().await.unwrap(), tip);
+    run(&repo.project.repo, &["reset", "--hard", &tip]);
+    let advanced = commit(&repo.project.repo, "later", "by hand");
+    // A fetched head whose history cannot be read says nothing about this push.
+    host.moves("ffffffffffffffffffffffffffffffffffffffff");
+    round.number += 1;
+    let (result, actions) = landing_attempt(&repo, host.clone(), &mut round).await;
+    assert!(result.err().unwrap().why.contains("Cannot read ancestry"));
+    assert!(actions.is_empty());
+    assert_eq!(mq::reservation(&round.flow, &round.kept).as_deref(), Some("reserved"));
+    host.moves(&advanced);
+    round.number += 1;
+    let (result, actions) = landing_attempt(&repo, host.clone(), &mut round).await;
+    assert_eq!(actions, [Landing::Landed]);
+    let Done::HandsIn(came) = result.unwrap() else {
+        panic!("no close")
+    };
+    assert!(came.writes[0].content.contains(&advanced));
+    assert_eq!(came.writes[0].content.matches("on main at").count(), 3);
+    let requests: Vec<_> = host
+        .asked()
+        .into_iter()
+        .filter(|a| matches!(a, Asked::Published(..) | Asked::Land(..)))
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            Asked::Published(tip, "hosted runs".into()),
+            Asked::Land(p.steps.into_iter().map(|s| s.commit).collect())
+        ]
+    );
 }

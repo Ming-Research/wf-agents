@@ -176,6 +176,10 @@ from its lines name those lines. An empty queue leaves the walk waiting at Gathe
 A new version of `batch` or `assembled` makes void what was judged before it. The works of an open batch are kept apart
 from the queue, so that new arrivals change nothing of it.
 
+In `flow.toml`, `[batch]` names the action (`mend`), referral (`dispute`) and approval (`mend_ok`).
+The compiler checks who writes each, the dialogue they share and which acts watch them. The order of
+the watches has no meaning.
+
 ### The flow
 
 | Cell | Who | Runs when | Does |
@@ -201,6 +205,8 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
 4. Where the batch is assembled again, a conflict resolved before is resolved the same way where the same two sides
    meet, and is otherwise given to B3 again. The mends are kept where the works are the same, and dropped where a work
    left, since they may hold a part of it; B3 makes anew what `whole` still needs.
+5. An omission or dispute may name only works still in the batch. If a withdrawal takes a work out
+   after the driver accepts the instruction, gather skips that name and carries out the rest.
 
 ### B2 Check
 
@@ -219,6 +225,8 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    `review` if the assembly contains a mend.
 6. On the assembled commit the engine checks the forms of the changed design tree and the uniqueness of names
    across its files. It reports any faults as failures before asking the host to build.
+7. The host records requests and receipts as for a lot. After a restart the same check can follow a
+   run by its receipt even before the host lists it.
 
 ### B3 Mend
 
@@ -231,6 +239,7 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    each resolution against its marker commit and the combined repair against the last work’s landing. A change to
    a protected or temporary file or an expected value goes back to B3. This also applies if the project
    changes its file rules between checking and landing. No engineer's work is withdrawn for a mend.
+   Each engineer's approvals stay with that work. The mender answers only for the repair.
 5. **Leaving a work out.** It leaves a work out where the mending would change what the item asks, or where the work
    contradicts main or another work; of two that contradict each other, the later one. The works that depend on it by
    their items go too. Others that used what it brought are found by the check of what is left.
@@ -245,7 +254,9 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
 
 It is another session, new for each batch, at least at B3's level, given what B3 was given. It reads what B3 wrote and
 the works it touches: was a statement, a definition, a test or a rule weakened; does each work still do what its item
-asks; is each conflict resolved for both sides. B3 may answer a point instead of mending it, in the dialogue the two share.
+asks; is each conflict resolved for both sides. B3 may answer a point in their dialogue alone if the branch still has the checked tip.
+A changed tip must come back as a mend for assembly, checking and review. A conflict or failed check
+always needs a fresh action, even if an earlier mend is on record.
 Where they still disagree after two exchanges, the work in question leaves the batch and waits for the architect, or the
 owner where the architect's answers are off. That is not counted as left out. Whoever decides writes how the point is to
 be settled, and the work goes to I1 with it and with B3's mend to read. No mend of one batch is carried into another.
@@ -272,7 +283,8 @@ person decides how that failure is mended.
      tries again once someone lets it on.
 4. After a restart, or an answer that never came, it reads main's history. The landings are there: it landed. They are
    not, and main is still where the batch began: it goes on from 2 where the records of 1 stand, and else goes on
-   waiting. Otherwise main had moved.
+   waiting. Otherwise main had moved. If Git cannot read the history, the reservation stands until a
+   later read settles it. A push can have landed even when a later commit now heads main.
 5. The machine's build of the batch becomes main's build. Where the batch was checked hosted there is none, and main's
    build is brought up to date after the landing.
 
@@ -295,7 +307,8 @@ Slots go up while nine in ten direct requests begin within 2 seconds.
 1. Direct checks for Whitefoot's proofs, then the reach check, then Rust in both projects. Works under way go on: a cell
    already passed is not run again.
 2. The flow `batch`, with the engineer's flow that enters `mq`. A project turns from lots to batches at one moment: no new
-   lot begins, the one open lands or fails, and the works still waiting enter `mq`. The two never merge at once.
+   lot begins, the one open lands or fails, and the works still waiting enter `mq`. A work paused with
+   an unanswered push can take its turn again to settle it. The two never merge at once.
 3. Once ten batches have landed in both projects: the lot's search, the early runs, the checks before a work's turn, the
    rule that a work leads after ten conflicts and the checks a pull request starts are removed from the engine.
 

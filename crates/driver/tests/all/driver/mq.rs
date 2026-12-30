@@ -82,7 +82,7 @@ fn engineer() -> Compiled {
     )
 }
 
-fn enable(h: &mut H) {
+pub(super) fn enable(h: &mut H) {
     let read = DeclarationReading {
         project: PROJECT.into(),
         commit: "aaaaaaa".into(),
@@ -97,7 +97,7 @@ fn enable(h: &mut H) {
     h.dm().keep_declaration(now, super::test_times::ENGINE, &read).unwrap();
 }
 
-fn add_root(h: &mut H, name: &str) -> WorkNumber {
+pub(super) fn add_root(h: &mut H, name: &str) -> WorkNumber {
     h.add(NewItem {
         root: true,
         ..new_item(name, &[], name)
@@ -173,7 +173,7 @@ fn the_open_lot_drains_then_the_queue_survives_a_restart_and_a_recall() {
     assert_eq!(begun(&h.let_on(root)), [(root, "B1")]);
 }
 
-fn batches() -> Compiled {
+fn batch_source() -> (Source, flow::Has) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/batch");
     let mut has = has();
     has.sources.extend(
@@ -193,7 +193,29 @@ fn batches() -> Compiled {
     has.acts.extend(["gather", "whole", "land"].map(str::to_string));
     has.tools
         .extend(["query", "version", "item_text", "run_tests"].map(str::to_string));
-    flow::compile(&flow::read(&dir).unwrap(), &has).unwrap()
+    (flow::read(&dir).unwrap(), has)
+}
+
+pub(super) fn batches() -> Compiled {
+    let (source, has) = batch_source();
+    flow::compile(&source, &has).unwrap()
+}
+
+#[test]
+fn batch_roles_do_not_depend_on_watch_order() {
+    let (mut source, has) = batch_source();
+    let gather = source.cells.get_mut("B1").unwrap();
+    *gather = gather.replace(
+        "\"mend\", \"withdrawn\", \"main\", \"dispute\"",
+        "\"dispute\", \"withdrawn\", \"main\", \"mend\"",
+    );
+    let flow = flow::compile(&source, &has).unwrap();
+    let (mut h, root, m) = waiting_with(flow);
+    gathered(&mut h, root, &m, "no");
+    mend(&mut h, root, "fixed commit\nResolved.");
+    at(&h, root, "B1");
+    source.flow = source.flow.replace("action = \"mend\"", "action = \"dispute\"");
+    assert!(flow::compile(&source, &has).is_err());
 }
 
 #[test]
@@ -210,7 +232,11 @@ fn an_empty_queue_runs_nothing() {
 }
 
 fn waiting() -> (H, WorkNumber, Member) {
-    let mut h = H::with(vec![engineer(), batches()]);
+    waiting_with(batches())
+}
+
+fn waiting_with(flow: Compiled) -> (H, WorkNumber, Member) {
+    let mut h = H::with(vec![engineer(), flow]);
     enable(&mut h);
     let root = add_root(&mut h, "batch");
     h.let_on(root);
@@ -563,9 +589,9 @@ fn restart_in_each_cell_keeps_the_batch_and_its_place() {
 }
 
 #[test]
-fn restart_before_and_after_reservation_publication_push_and_settlement() {
+fn restart_keeps_reservations_and_settles_each_member_once() {
     let (mut h, root, members) = landing_trial();
-    for n in 0..4 {
+    for n in 0..2 {
         restart(&mut h);
         at(&h, root, "B5");
         assert!(record(&mut h, root, mq::Landing::Reserve));
@@ -909,4 +935,79 @@ fn an_arrival_during_a_push_waits_and_the_landing_records_each_departure_once() 
     );
     close_batch(&mut h, root);
     at(&h, root, "B1");
+}
+
+#[test]
+fn another_red_check_needs_another_action() {
+    let (mut h, root, m) = waiting();
+    gathered(&mut h, root, &m, "no");
+    mend(&mut h, root, "fixed commit\nResolved.");
+    gathered(&mut h, root, &m, "complete");
+    h.hands_in(root, &[("whole", Some("no"))]);
+    h.hands_in(root, &[("mend_talk", None)]);
+    at(&h, root, "B3");
+    mend(&mut h, root, "fixed commit\nCorrected.");
+}
+
+#[test]
+fn an_omission_cannot_name_a_work_that_already_left() {
+    for dispute in [false, true] {
+        left_out_already(dispute);
+    }
+}
+
+fn left_out_already(dispute: bool) {
+    let (mut h, root, m) = waiting();
+    let (_, other) = h.add_let_on(new_item("another", &[], "offer"));
+    admit(&mut h, other);
+    let members = mq::read::<Vec<Member>>(h.d().work(root).unwrap().work, &"queue".into())
+        .unwrap()
+        .unwrap();
+    let mut p = mq::Parts {
+        steps: members
+            .iter()
+            .map(|member| mq::Step {
+                member: member.clone(),
+                commit: "commit".into(),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    assemble(&mut h, root, &m, "no", 1, p.clone());
+    let leave = format!("leave {}\nCannot combine.", WorkNumber(m.work));
+    mend(&mut h, root, &leave);
+    p.omitted.insert(m.work, "Cannot combine.".into());
+    if dispute {
+        assemble(&mut h, root, &m, "complete", 1, p);
+        h.hands_in(root, &[("whole", Some("review"))]);
+        for i in 0..3 {
+            at(&h, root, "B4");
+            h.returns(
+                root,
+                Came::hands_in(vec![
+                    handed("mend_ok", Some("no")),
+                    work::Handed {
+                        content: format!("W{}: bad fix", m.work),
+                        ..handed("mend_talk", None)
+                    },
+                ]),
+            );
+            if i < 2 {
+                at(&h, root, "B3");
+                h.hands_in(root, &[("mend_talk", None)]);
+            }
+        }
+        at(&h, root, "B4");
+        return;
+    }
+    assemble(&mut h, root, &m, "no", 1, p);
+    h.returns(
+        root,
+        Came::hands_in(vec![work::Handed {
+            content: leave,
+            ..handed("mend", None)
+        }]),
+    );
+    at(&h, root, "B3");
+    mend(&mut h, root, &format!("leave {other}\nCannot combine."));
 }

@@ -3938,11 +3938,11 @@ impl Driver {
             return Err(Failed::refused(&self.works[&work].flow, Refused::CannotReleaseExchange));
         }
         let mut event = event;
-        if let Event::Returned { came, .. } = &mut event
+        if let Event::Returned { run, came, .. } = &mut event
             && let Some(held) = self.works.going(&work)
             && held.on.root_role() == Some(flow::Root::Batch)
         {
-            mq::judge_return(held, came);
+            mq::judge_return(held, *run, came);
         }
         let event = self.with_calls_line(work, event);
         let event = self.with_standing_waits(now, work, event);
@@ -9085,7 +9085,14 @@ impl Driver {
         if project.is_some_and(|p| self.batch_projects.contains(p) && self.root_for(p, flow::Root::Batch).is_some()) {
             let draining: Vec<_> = works
                 .into_iter()
-                .filter(|w| matches!(w.stood, Some(turn::Stood::Holds { .. })) || w.landed)
+                .filter(|w| {
+                    matches!(w.stood, Some(turn::Stood::Holds { .. }))
+                        || w.landed
+                        || self
+                            .works
+                            .going(&w.number)
+                            .is_some_and(|h| h.work.merge_may_have_landed() && !mq::batches(&h.flow, &h.work))
+                })
                 .collect();
             return lot::choose(&draining, most);
         }

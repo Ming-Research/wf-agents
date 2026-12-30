@@ -5,6 +5,11 @@ data = ["running", "merge_mode", "queue", "withdrawn", "departures", "reservatio
 tools = ["item_text", "query", "run_tests", "version"]
 card = ["works", "assembled", "whole", "mend", "mend_talk", "mend_ok", "closed"]
 
+[batch]
+action = "mend"
+referral = "dispute"
+approval = "mend_ok"
+
 [limits]
 runs = 6
 returns = 3
