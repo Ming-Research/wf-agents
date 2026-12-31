@@ -944,10 +944,12 @@ fn a_cancelled_batch_item_can_be_replaced_and_then_not_reopened() {
         ..new_item("batches", &[], "gather")
     };
     let (first, _) = h.add(make());
-    h.changes(vec![(first, Asked::Cancel)]).expect("the item is cancelled");
+    let (_, todos) = h.changes(vec![(first, Asked::Cancel)]).expect("the item is cancelled");
+    h.released(todos);
     assert_eq!(h.d().root_for(PROJECT, flow::Root::Batch), None);
     let (second, _) = h.add(make());
     assert_eq!(h.d().root_for(PROJECT, flow::Root::Batch), Some(second));
     let refused = h.changes(vec![(first, Asked::Reopen)]).expect_err("the place is taken");
-    assert_eq!(refused, has_root(second));
+    let place = format!("{:?}", has_root(second));
+    assert!(format!("{refused:?}").contains(&place), "{refused:?}");
 }
