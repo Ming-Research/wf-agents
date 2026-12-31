@@ -645,7 +645,12 @@ impl Host for Fake {
         self.given(branch);
         let commit = manifest.tail();
         if self.recover_dispatch {
-            assert_eq!(stop.check_source(), Some(manifest.base));
+            let main = lock(&self.main).clone();
+            assert_eq!(
+                stop.check_source(),
+                Some(main.as_str()),
+                "the workflows run as main has them"
+            );
             let (owner, _, records) = stop.formal_check().expect("indexed dispatch recovery");
             let workflow = "proof.yml".to_string();
             let call = "dispatch".to_string();
@@ -670,7 +675,7 @@ impl Host for Fake {
                         reference: "main".into(),
                         input_digest: "inputs".into(),
                         request: Some(work::CheckCiRequest {
-                            source: manifest.base.into(),
+                            source: main,
                             call: call.clone(),
                             role: work::timed::Source::Full,
                             again: 0,
