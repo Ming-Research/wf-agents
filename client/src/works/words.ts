@@ -3624,7 +3624,7 @@ export const SYSTEM_TIMELINE = {
   firstRoundToMergeExcludingPausesAndEngine: 'First round to merge, excluding pauses and engine stops',
   agentTime: 'Agent time',
   timeWithAnAgentRunningBeforeMergeConcurrent: 'Time with an agent running before merge. Concurrent calls count once',
-  quickFailedTitle: 'A quick check counts once if any of its jobs failed.',
+  quickFailedTitle: 'A quick check counts once if any of its jobs failed. The checks a batch’s agent asks for count too.',
   mergeFailedTitle: 'A whole check of a batch, or of a work before its own merge, counts once if any of its jobs failed.',
   workCostThroughTheLatestReading: 'Work cost through the latest reading, including maintenance and forks',
   uncached: 'Uncached',
@@ -3962,16 +3962,16 @@ export const SYSTEM_TIMELINE = {
 <section id="ci">
   <div class="chart-title"><h2>CI &amp; merge queue</h2></div>
   <div class="chart-title"><h3>Work checks</h3><span class="grow"></span>
-    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="quick-mark" d="M8 6h0"/></svg>Quick check</span>
-    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="passed-mark" d="M8 6h0"/></svg>Final check passed</span>
-    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="failed-mark" d="M5 3l6 6M11 3l-6 6"/></svg>Final check failed</span>
-    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="goal-mark" d="M0 6h16"/></svg>Goal</span>
-    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="above-mark" d="M5 6l3-4l3 4M8 9h0"/></svg>Above the scale</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="quick-mark" d="M 8 6h0"/></svg>Quick check</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="passed-mark" d="M 8 6h0"/></svg>Final check passed</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="failed-mark" d="M 5 3l6 6M 11 3l-6 6"/></svg>Final check failed</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="goal-mark" d="M 0 6h16"/></svg>Goal</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="above-mark" d="M 5 6l3-4l3 4M 8 9h0"/></svg>Above the scale</span>
   </div>
   <div class="graph" id="work-checks" role="group" tabindex="0" aria-label="How long each check of a work took. Click or drag the solid line to read a time. Left and right arrows move one time interval."><svg role="img" aria-label="One mark per check at the time it ended, higher for longer"></svg></div>
   <div class="read" id="work-checks-read"></div>
   <div class="chart-title"><h3>Merge queue</h3><span class="grow"></span>
-    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="wait-mark" d="M0 10H6V3H16"/></svg>Works waiting</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="wait-mark" d="M 0 10H6V3H16"/></svg>Works waiting</span>
     <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><rect class="agent-block" y="1" width="16" height="10"/></svg>Agent mends or reviews</span>
     <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><rect class="failed-block" y="1" width="16" height="10"/></svg>Whole check failed</span>
     <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><rect class="passed-block" y="1" width="16" height="10"/></svg>Whole check passed</span>

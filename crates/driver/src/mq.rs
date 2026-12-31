@@ -44,7 +44,8 @@ pub fn latest(work: &Work, block: &BlockId) -> Option<Seq> {
 }
 
 pub fn read<T: DeserializeOwned>(work: &Work, block: &BlockId) -> Result<Option<T>, String> {
-    latest(work, block).map_or(Ok(None), |at| read_at(work, block, at))
+    let Some(at) = latest(work, block) else { return Ok(None) };
+    read_at(work, block, at)
 }
 
 /// What the version of the block at this place holds.
