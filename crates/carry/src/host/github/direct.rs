@@ -10,7 +10,6 @@ use std::path::Path;
 use std::pin::Pin;
 use std::time::Duration;
 
-use flow::agents::CiFast;
 use serde_json::{Value, json};
 use store::WorkNumber;
 use tokio::time::Instant;
@@ -22,11 +21,6 @@ use crate::held::Stop;
 use crate::process;
 use crate::programs::{self, Git, Purpose};
 use crate::settings::Direct;
-
-pub(super) enum Answer {
-    Done(String),
-    Hosted(Option<String>),
-}
 
 pub(super) struct Reply {
     pub status: Option<i32>,
@@ -155,7 +149,35 @@ pub(super) struct Finished {
     pub results: Result<results::Run, String>,
 }
 
+/// The check waits for this machine, and is asked for again after a wait that grows. It never goes hosted: a repair
+/// tried in one place and judged in another fails again.
+fn waits(machine: &Direct, why: &str) -> Failed {
+    let why = format!("The build machine {} {why} The check waits for it.", machine.ssh);
+    // The records of a call that is held keep what kind of cause held it, and not these words.
+    engine_log::say!("{why}");
+    Failed::held(why, decide::Obstacle::NoRunner, None)
+}
+
+fn away(machine: &Direct) -> Failed {
+    waits(machine, "could not be reached.")
+}
+
 impl<A: Api> GitHub<A> {
+    /// The call the machine keeps its reply under. A reply without a verdict must not be read again, so the next try
+    /// has another.
+    fn call_id(&self, key: &str, unjudged: u32) -> String {
+        uuid::Uuid::new_v5(&self.config.installation, format!("{key}/{unjudged}").as_bytes())
+            .simple()
+            .to_string()
+    }
+
+    /// The machine answered without a verdict, for a fault of its own.
+    fn unjudged<T>(&self, machine: &Direct, request: Request<'_>, record: &mut Record, why: &str) -> Result<T, Failed> {
+        record.call(request.asking, request.commit).unjudged += 1;
+        record.save(&self.direct_dir(request.work))?;
+        Err(waits(machine, why))
+    }
+
     fn direct_call(&self, work: WorkNumber, asking: super::Asking, commit: &str) -> String {
         let name = format!("direct/{}/{}/{commit}", work.0, asking.call_name());
         uuid::Uuid::new_v5(&self.config.installation, name.as_bytes())
@@ -227,44 +249,28 @@ impl<A: Api> GitHub<A> {
         Ok(self.ssh.push(&self.project.repo, &destination, &target, with).await)
     }
 
+    /// What a batch's agent names, on the machine alone.
     pub(super) async fn direct(
         &self,
-        destination: (Option<&Direct>, &CiFast),
-        workflow: Option<&str>,
+        machine: &Direct,
         request: Request<'_>,
         named: &Named,
         stop: &Stop,
         tell: impl FnOnce(Vec<String>) -> String,
-    ) -> Result<Answer, Failed> {
-        let (machine, fast) = destination;
-        // Only a batch comes here, and what it names may take as long as its whole check: a check that is cut early
-        // gives no verdict, and all of it runs once more.
-        let whole = request.given.ci.as_ref().and_then(|ci| ci.full.whole.as_ref());
-        // default: where nothing runs whole there, the fast workflow's own limit holds.
-        let limit = flow::agents::span(whole.map_or(&fast.too_long, |whole| &whole.too_long))?;
+    ) -> Result<String, Failed> {
+        let ci = request.given.ci.as_ref().ok_or("Missing direct command")?;
+        let command = ci.fast.direct.as_deref().ok_or("Missing direct command")?;
+        // What it names may take as long as the batch's whole check.
+        let whole = ci.full.whole.as_ref().ok_or("Missing whole workflows")?;
+        let limit = flow::agents::span(&whole.too_long)?;
         let budget = limit.as_secs();
         let waiting = Instant::now();
         let created = self.config.machines.now()?.0;
         let _writer = self.config.machines.writer(request.work).await;
         let dir = self.direct_dir(request.work);
         let mut record = Record::read(&dir)?;
-        let hosted = |mut record: Record, say: bool| -> Result<Answer, Failed> {
-            // A hold for a missing runner dispatches nothing. The next try may use the builder.
-            let Some(workflow) = workflow else {
-                return Ok(Answer::Hosted(None));
-            };
-            record.call(request.asking, request.commit).hosted = Some(workflow.to_owned());
-            record.save(&dir)?;
-            Ok(Answer::Hosted(say.then(|| {
-                "The direct machine could not be reached. This request goes to the hosted workflow.".to_string()
-            })))
-        };
-        let (Some(command), Some(machine)) = (fast.direct.as_deref(), machine) else {
-            return hosted(record, false);
-        };
-        let machines = &self.config.machines;
-        let Some((placed, _)) = machines.direct(machine, stop).await? else {
-            return hosted(record, false);
+        let Some((placed, _)) = self.config.machines.direct(machine, stop).await? else {
+            return Err(away(machine));
         };
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
@@ -274,13 +280,14 @@ impl<A: Api> GitHub<A> {
             self.base_read(commit).await.map_err(Failed::from)
         })?;
         let mut input = self.work_input(request.work);
-        record.call(request.asking, commit).hosted = None;
-        let call = self.direct_call(request.work, request.asking, commit);
+        let answer = self.direct_call(request.work, request.asking, commit);
+        let call = self.call_id(&answer, record.call(request.asking, commit).unjudged);
         if !self
             .send_build(machine, command, request, &mut record, &input, with)
             .await?
         {
-            return hosted(record, placed.answered(false));
+            placed.answered(false);
+            return Err(away(machine));
         }
         input["commit"] = json!(commit);
         input["call"] = json!(call);
@@ -300,10 +307,18 @@ impl<A: Api> GitHub<A> {
             .await;
         let millis = started.elapsed().as_millis() as u64;
         let results = results::direct(reply.stdout, &call, commit);
-        if matches!(reply.status, None | Some(255)) && results.is_err() {
-            return hosted(record, placed.answered(false));
+        let reached = !matches!(reply.status, None | Some(255)) || results.is_ok();
+        placed.answered(reached);
+        if !reached {
+            return Err(away(machine));
         }
-        placed.answered(true);
+        // The time limit is the command's answer, whatever it printed.
+        if let Err(why) = &results
+            && reply.status != Some(124)
+        {
+            let why = format!("gave no readable answer. {why}");
+            return self.unjudged(machine, request, &mut record, &why);
+        }
         let finished = Finished {
             kind: Kind::Run,
             machine: placed.machine().into(),
@@ -314,12 +329,11 @@ impl<A: Api> GitHub<A> {
             results,
         };
         drop(placed);
-        let (answer, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
-        let answer = tell(vec![answer]);
-        let complete = named.with_lock(answer.clone());
-        record::replace(&dir.join("answers"), &call, complete.as_bytes())?;
+        let (said, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
+        let said = tell(vec![said]);
+        record::replace(&dir.join("answers"), &answer, named.with_lock(said.clone()).as_bytes())?;
         stop.timed(reading);
-        Ok(Answer::Done(answer))
+        Ok(said)
     }
 
     /// The full workflows on the work's own commit, against its own base. Each picks what it checks by the paths the work

@@ -434,13 +434,13 @@ fn no_mend_comes_while_a_question_of_the_mender_is_open() {
 #[test]
 fn the_fourth_failed_check_in_a_row_is_told_to_the_architect_before_another_mend() {
     let (mut h, root, m) = waiting();
-    let mut p = mq::Parts::default();
-    for failures in 0..mq::UNTOLD {
-        p.failures = failures;
-        assemble(&mut h, root, &m, "complete", 1, p.clone());
-        h.hands_in(root, &[("whole", Some("no"))]);
-        mend(&mut h, root, "commit\nFix.");
-    }
+    let mut p = mq::Parts {
+        failures: mq::UNTOLD - 1,
+        ..Default::default()
+    };
+    assemble(&mut h, root, &m, "complete", 1, p.clone());
+    h.hands_in(root, &[("whole", Some("no"))]);
+    mend(&mut h, root, "commit\nFix.");
     p.failures = mq::UNTOLD;
     assemble(&mut h, root, &m, "complete", 1, p);
     h.hands_in(root, &[("whole", Some("no"))]);

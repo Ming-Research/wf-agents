@@ -1265,11 +1265,13 @@ pub enum Halt {
     /// The run reached a limit: the owner lets it go on or cancels the work.
     AtLimit { limit: Limit },
     /// The engine waits until this time before the run's last round, which failed in passing or which the host only
-    /// kept from running for now, the `failed`th time in a row, is tried again; in the second case, what kept it.
+    /// kept from running for now, the `failed`th time in a row, is tried again; in the second case, what kept it and why, in the host's words.
     Wait {
         until: u64,
         failed: u32,
         obstacle: Option<Obstacle>,
+        #[serde(default)]
+        why: Option<String>,
     },
 }
 
@@ -7401,8 +7403,8 @@ fn held_call(work: &Work, call: HaltId) -> Result<Option<HeldCall>, Broken> {
     }))
 }
 
-/// What kept the host from running the act's round that the engine's wait is for, read by the halt's run and place.
-fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
+/// What kept the host from running the act's round that the engine's wait is for, and why, read by the halt's run and place.
+fn wait_obstacle(work: &Work, wait: HaltId) -> Option<(Obstacle, String)> {
     let called = work.records.halted_of(wait)?;
     let ended = work.records.returns_before(called.run, called.at);
     obstacle_after(work, called.run, ended)
@@ -7410,19 +7412,20 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
 
 /// What kept the host from running the act's round that a wait made after the run's round of this number came back is
 /// for, where that round was one it only kept from running for now.
-fn obstacle_after(work: &Work, run: RunId, ended: usize) -> Option<Obstacle> {
+fn obstacle_after(work: &Work, run: RunId, ended: usize) -> Option<(Obstacle, String)> {
     match work.back.get(&(run, ended)).map(|back| &**back) {
         Some(BackOf::Failed {
             failure: FailureOf::Held,
             hindrance: Some(hindrance),
+            why,
             ..
-        }) => Some(Obstacle::of(hindrance.obstacle)),
+        }) => Some((Obstacle::of(hindrance.obstacle), why.clone())),
         _ => None,
     }
 }
 
 /// What the halt is; of a wait, with what kept the host from running the act's round it is for, as `obstacle` finds it.
-fn halt_of(work: &Work, halt: HaltId, obstacle: impl FnOnce() -> Option<Obstacle>) -> Result<Halt, Broken> {
+fn halt_of(work: &Work, halt: HaltId, obstacle: impl FnOnce() -> Option<(Obstacle, String)>) -> Result<Halt, Broken> {
     Ok(match work.halts.get(&halt) {
         Some(HaltOf::Asked(ask)) => match Ask::of(ask) {
             Ask::Tool { name, input } => Halt::Tool { name, input },
@@ -7434,11 +7437,15 @@ fn halt_of(work: &Work, halt: HaltId, obstacle: impl FnOnce() -> Option<Obstacle
                 LimitOf::Calls { made } => Limit::Calls { made: *made },
             },
         },
-        Some(HaltOf::Wait { until, failed }) => Halt::Wait {
-            until: until.0,
-            failed: *failed,
-            obstacle: obstacle(),
-        },
+        Some(HaltOf::Wait { until, failed }) => {
+            let (obstacle, why) = obstacle().unzip();
+            Halt::Wait {
+                until: until.0,
+                failed: *failed,
+                obstacle,
+                why,
+            }
+        }
         None => return Err(Broken(format!("halt {} is not held", halt.0))),
     })
 }
@@ -12443,7 +12450,7 @@ pub(crate) mod tests {
         }
         work.records.change_in_place(|lists| lists.returned.reverse());
         assert_eq!(
-            wait_obstacle(&work, first.expect("the first wait")),
+            wait_obstacle(&work, first.expect("the first wait")).map(|(obstacle, _)| obstacle),
             Some(Obstacle::Limit)
         );
     }

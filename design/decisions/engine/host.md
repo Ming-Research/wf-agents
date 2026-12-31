@@ -75,6 +75,10 @@ GitHub records each hosted run and attempt or passing machine call on the checke
 A batch's check follows every workflow to its end, so that its mender has every failure at once, while a lot's is judged by the first sure failure.
 - replaced: Judging a batch by its first sure failure, as a lot, was on main; the owner changed it, because the mender then learned of each further failure only from another whole check.
 
+### decision a-batch-is-checked-on-its-machine-alone
+Where a project has a batch machine, a batch's whole workflows and what its agents name run there alone, and wait for it while it is away or gives no verdict for a fault of its own.
+- replaced: Running them hosted where the machine was away or gave no verdict was on main; the owner changed it, because a repair tried in one place and judged in another fails again, and two ways are two things to keep right.
+
 ### decision a-work-is-checked-whole-before-a-batch-takes-it
 In batch mode the full workflows judge each work's own commit against its own base, hosted, before its first review and again if its head has changed since.
 - replaced: A list of the fast workflow's checks for what a change reaches was on main; the owner changed it, because a second list falls behind the full check, and a batch should find only what comes of joining works.

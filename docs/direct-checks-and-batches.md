@@ -25,20 +25,20 @@ So the time goes into waiting, and into merging again after other works merged f
 
 ### What the engine does today
 
-`run_tests` sends the batch item's request for named tests and checks directly when the installation gives an ssh name
-and a slot count for the project, and main declares the executable. Another work's request goes to GitHub. Projects sharing an ssh name share the slots.
+A project whose main declares the executable and whole workflows, and whose installation gives an ssh name and a slot
+count, has a batch machine. What the batch's agents name in `run_tests` runs there, as the batch's whole check does,
+and nowhere else. Another work's request goes to GitHub, and so do lots. Projects sharing an ssh name share the slots.
 Only one call per work can ask for a machine slot at a time. The machine takes waiting calls in arrival order.
 The engine applies a new slot count and wakes waiters only when it accepts the settings. It records both waits
-apart from the run. A measurement, a workflow named by hand or a request for a job log keeps the whole call
-hosted. Lots stay hosted. The batch's whole check goes to the same command, and its mender may name the same full
-workflows beside its checks.
+apart from the run. The mender may name the full workflows the machine runs whole beside its checks. It asks for a
+measurement, a workflow of its own or a job's log in a request apart, since GitHub runs those.
 
 [Direct checks](fast-checks.md#direct-checks) gives the settings and the command's input and output. The engine
 sends a small supervisor in the same ssh command. The project's installed program sets up the sandbox and the work
 directory. It builds what changed since the last passing check or the base, the names asked for and what they need.
 The engine keeps the destinations used by each work in its data directory. At the end it asks every one to
 remove the directory, even if disabled since. It releases the repository lock first and allows a minute in all.
-It clears the work's saved calls even if the machine was down and every call went hosted.
+It clears the work's saved calls.
 
 ### The machine
 
@@ -70,8 +70,8 @@ It clears the work's saved calls even if the machine was down and every call wen
    so the engine reads both alike.
 4. A direct request has as long as the batch's whole check on the machine. The command must report the file it was
    building before that stop if it can. A hard stop gives the time limit alone. Of 417 builds of proofs, half took 6
-   seconds or less, 72% took 10 or less and 90% took 38 or less. The command answers every request itself. GitHub is
-   asked only where the machine cannot be reached or gives no readable answer.
+   seconds or less, 72% took 10 or less and 90% took 38 or less.
+   The command answers every request itself.
 5. The result says how many files above the change were not built.
 
 ### Directories
@@ -105,12 +105,13 @@ A project that merges in lots and a submission without a change skip both places
 
 ### When the machine is away
 
-If the machine cannot be reached or the connection breaks before a result, the engine tries it again after
-a minute. If a hosted runner is available the engine announces the switch once and saves the choice before dispatch.
-After a restart it follows that same run. Once GitHub confirms that every run of the call was cancelled,
-the engine can try the machine again. With no runner configured it holds the call without choosing a workflow.
-A command that reported a failure gives a result. Of a whole check, only the workflows the machine gave no verdict on run hosted.
-The hosted workflows and their kept builds therefore stay.
+A batch is checked where its mender tries its repairs, and no check goes to GitHub instead. A repair tried in one place
+and judged in another fails again, and two ways are two things to keep right.
+
+If the machine cannot be reached, or answers with no verdict for a fault of its own, the check waits. The engine tries
+again after pauses that grow, and never within a minute of a lost connection. The batch item says why it waits, and
+once the wait is long `wf-agents wait` tells the overseer. A lost connection asks for the same call again. An answer
+without a verdict gets a new call, so that the command does not repeat its saved answer.
 
 ### Rust
 
@@ -284,14 +285,16 @@ GitHub batches need the first two keys and permission for the App to write check
 even if `ci.full.publish_runs` is off for lots. The fast and whole additions are optional. Name as many workflows as
 the machine can run whole, each once, from `ci.full.workflows`. Give a positive limit in whole seconds or longer. The
 limit is for all of them together, and for whatever the mender names.
-Without `ci.full.whole` or without a machine the full check stays hosted. Only a batch uses the table.
+The workflows of the table run on the machine alone, and the others hosted beside them, as those that need another
+system. A project without `ci.full.whole`, or an installation without a machine, checks its batches hosted: that is its
+declaration. Only a batch uses the table.
 The engine supplies the kind and enforces the time limit.
 
 The engine pushes the assembly and runs the direct executable with the word `whole`. Use the
 [direct request and JUnit format](fast-checks.md#direct-checks), including the work lock, attempt
 counter and replay of a finished call. Here `work` is the batch item's work. Use a separate whole-build
 directory keyed by repository, installation and work. Keep it across mends. A new assembly gets a new
-call. A retry of the same check keeps its call even across a restart. Here are the fields with shortened IDs.
+call. A lost connection and a restart keep the call of the check. Here are the fields with shortened IDs.
 
 ```json
 {"repository":"wf-checks/owner/name.git","installation":"00000000-0000-0000-0000-000000000001","work":8,"attempt":4,"call":"40c082383c485ac1948bc6dc56ed8356","commit":"222…","base":"aaa…","tests":[],"checks":["proof.yml"],"seconds":2400,"test_seconds":null}
@@ -300,14 +303,11 @@ call. A retry of the same check keeps its call even across a restart. Here are t
 `base` is the commit of main the batch began on. One request names every workflow of the table and one reply answers all.
 Report a case in the `checks` suite for each workflow file, and each failed test as a case of its own suite. A workflow
 passes by its own case, where `wf.deferred` is zero. A reported failure or a unit that did not build goes to the mender,
-even if SSH lost the exit status after a complete report for this call and commit. A workflow with no case, or one
-skipped or not started, has no verdict: it alone runs hosted, and the others keep theirs. A failed exit with every
-workflow passed counts as no verdict on any. A restart keeps the saved verdicts and their source across machine settings
-changes.
-The engine saves the choice to run hosted before dispatch. An unreachable
-machine shares the direct calls' minute of backoff. With no runner configured the check can try the
-machine again. After dispatch it can do so only once GitHub confirms cancellation for every fallback
-workflow and no replacement awaits listing.
+even if SSH lost the exit status after a complete report for this call and commit, and even if another workflow has no
+verdict. With nothing failed, a workflow with no case, or one skipped or not started, is no verdict, and so is a failed
+exit or a stop at the time limit that names nothing. Say in the `skipped` message what the machine lacks, such as a
+toolchain: the batch item shows it. The check then waits for the machine and runs whole again, as "When the machine is away" says.
+A restart keeps the saved verdict even across a change of the machine's settings.
 
 The mender may name the same workflows among the `checks` of `run_tests`. They go with its other checks in one `run`
 request, and the command runs each whole.
@@ -347,7 +347,7 @@ again after taking the machine slot. If the tip still heads main, it asks the sa
 with the same repository, installation, work, commit and call and a new attempt. The installed
 command finds the whole-build directory from the work and invokes Whitefoot's `main <commit> <directory>`.
 Accept only that commit's completed build. Make replay safe. The engine allows one minute, reports a
-failure on the batch item, closes the batch either way, and asks once more as the next batch opens. An all-hosted check has no build to promote.
+failure on the batch item, closes the batch either way, and asks once more as the next batch opens. A check with no part on the machine has no build to promote.
 
 ### B3 Mend
 

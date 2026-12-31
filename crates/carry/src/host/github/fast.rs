@@ -486,18 +486,6 @@ pub(super) struct FastRuns {
     listed: Vec<Run>,
 }
 
-impl FastRuns {
-    /// A cancellation can belong to a run whose replacement GitHub has yet to list.
-    pub(super) fn all_cancelled(&self, workflow: &str, stop: &Stop) -> bool {
-        !self.listed.is_empty()
-            && self.listed.iter().all(Run::cancelled)
-            && !stop.awaits_listing(&EarlyRun {
-                workflow: workflow.into(),
-                call: self.call.clone(),
-            })
-    }
-}
-
 /// The checks the project runs first, looked up before asking for any full workflow.
 struct FirstRun<'a> {
     part: usize,
@@ -3475,23 +3463,6 @@ impl<A: Api> GitHub<A> {
             call = ordinary;
         }
         self.earlier_runs(&fast.workflow, call, stop).await
-    }
-
-    pub(super) async fn fallback_cancelled(
-        &self,
-        request: Request<'_>,
-        workflows: &[String],
-        stop: &Stop,
-    ) -> Result<bool, Failed> {
-        let full = &request.given.ci.as_ref().expect("whole workflows").full;
-        for workflow in workflows {
-            let call = self.full_call(full, request, workflow, stop);
-            let runs = self.earlier_runs(workflow, call, stop).await?;
-            if !runs.is_some_and(|runs| runs.all_cancelled(workflow, stop)) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     async fn earlier_runs(&self, workflow: &str, call: String, stop: &Stop) -> Result<Option<FastRuns>, Failed> {

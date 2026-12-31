@@ -54,8 +54,10 @@ direct = "bin/check"
 ```
 
 The value is one executable name or path on the builder. Install it outside the checkout under test.
-If either side is absent the engine uses the fast workflow as before. A request naming a measurement, a workflow
-or a job log stays hosted in full. Lot checks stay hosted. A batch can use [whole checks](direct-checks-and-batches.md#the-machine-command-and-the-published-record).
+A batch's machine also needs `[ci.full.whole]`, whose `too_long` is its limit. If any of the three is absent the engine
+uses the fast workflow as before. The batch's agent asks for a measurement, a workflow or a job log in a request apart,
+which stays hosted. Lot checks stay hosted. The batch's own check uses
+[whole checks](direct-checks-and-batches.md#the-machine-command-and-the-published-record).
 
 Beside `ci.fast.checks` the batch's agent may name the workflows of `ci.full.whole`, each by its file, in the same list
 `checks`. The command runs each whole. The engine checks the commit as for a hosted request. Calls for one work take turns before
@@ -75,7 +77,7 @@ tool call and commit. A workflow rename does not change it. The supervisor takes
 `attempt` from a counter in the bare repository for this installation and work. It starts at one and advances
 on every run and removal. A retry gets a fresh number even after a restart. Use `call` to find a saved result.
 `base` is the merge base of the requested commit and the engine's copy of the remote main.
-`seconds` is the command's limit: `ci.full.whole.too_long`, or `ci.fast.too_long` where no workflow runs whole there.
+`seconds` is the command's limit, `ci.full.whole.too_long`.
 The budget of a hosted request, `ci.fast.budget`, does not apply: a check cut early would run once more.
 `test_seconds` is the stop for one test from history, or `null` when there is none. Either list may be empty.
 Treat names as data, including quotes and shell characters. The engine never puts them in a command line.
@@ -115,13 +117,10 @@ if any of these are missing, repeated or wrong. The example shortens the commit 
 The engine records one fast job named `direct` on `ssh/<alias>`. Its queue time is separate from the push and run.
 There is no GitHub run number or step archive. The wrapper stops the command and its descendants at `seconds` or when
 the engine closes the request pipe. Allow time within that limit to report
-where the build stopped. A command failure, timeout or unreadable result is reported to the caller, and is no reason
-to ask GitHub. If the push cannot reach the machine or ssh
-disconnects before a result, the engine uses the hosted workflows if a runner is available: the fast workflow for the
-tests and checks named, and each whole workflow by itself. It records that choice
-before dispatch so a restart follows the same workflow. If GitHub confirms that all runs of the call were cancelled,
-the engine can retry it directly. With no runner configured it holds the request without choosing a workflow. It
-announces the switch to hosted once and tries the machine again on the next request after a minute. If the connection
+where the build stopped. A command failure or timeout is reported to the caller. If the push cannot reach the machine,
+if ssh disconnects before a result or if the document cannot be read, the engine holds the request and tries the machine
+again after pauses that grow, never within a minute of a lost connection. It never asks GitHub instead. A lost
+connection asks again with the same `call`. A document that cannot be read gets a new one. If the connection
 breaks after a verified document arrives, the test results stand but the command's verdict and completed run time are
 unknown.
 

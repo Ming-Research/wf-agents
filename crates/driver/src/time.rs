@@ -196,6 +196,38 @@ pub fn held_waits(work: &Work, now: Time) -> Vec<(Time, Time, Went)> {
     out
 }
 
+/// Since when no machine has taken what a call or the latest run of the work asks for, tried again and again: from the
+/// first of the holds in a row for that cause ([`Obstacle::NoRunner`]). None where nothing of the work waits so.
+pub fn no_machine_since(work: &Work) -> Option<Time> {
+    let r = &work.records;
+    let mut calls: BTreeMap<HaltId, Option<Time>> = BTreeMap::new();
+    for held in &r.held {
+        if r.done.iter().any(|done| done.halt == held.halt) {
+            continue;
+        }
+        let since = calls.entry(held.halt).or_default();
+        *since = match held.obstacle {
+            Obstacle::NoRunner => since.or_else(|| work.time_of(held.at)),
+            _ => None,
+        };
+    }
+    let round = r.rounds.last().and_then(|last| {
+        let ended: Vec<Seq> = (r.returned.iter())
+            .filter(|one| one.run == last.run)
+            .map(|one| one.at)
+            .collect();
+        let held = |number: &usize| {
+            let back = work.back.get(&(last.run, *number));
+            back.is_some_and(
+                |back| matches!(&**back, Back::Failed { hindrance: Some(h), .. } if h.obstacle == Obstacle::NoRunner),
+            )
+        };
+        let first = (1..=ended.len()).rev().take_while(held).last()?;
+        work.time_of(ended[first - 1])
+    });
+    calls.into_values().flatten().chain(round).min()
+}
+
 thread_local! {
     /// How many entries of a work's records, and of what the driver keeps of them, a reading of a stretch of its time
     /// visited on this thread ([`since`]): what a test of a reading that must not grow with the work's age counts, in
@@ -3110,12 +3142,56 @@ mod tests {
                 (Time(92_000), Time(100_000), Went::Offline),
             ]
         );
+        assert_eq!(no_machine_since(&work), None, "the latest run waits for the network");
         // The engine's wait for a call under way is counted to now.
         work.records.change_in_place(|r| r.done.clear());
         assert_eq!(
             held_waits(&work, Time(20_000)).first(),
             Some(&(Time(5000), Time(20_000), Went::HostFault))
         );
+    }
+
+    // A run no machine takes waits since the first of its tries in a row that found none, the try under way among them,
+    // and no longer once one ended in another way.
+    #[test]
+    fn a_run_no_machine_takes_waits_since_the_first_try_in_a_row_that_found_none() {
+        let mut work = Work::default();
+        let run = RunId(2);
+        let failed = |obstacle| {
+            std::sync::Arc::new(Back::Failed {
+                why: "held".to_string(),
+                failure: Failure::Held,
+                resets: None,
+                hindrance: Some(decide::Hindrance { obstacle, retry: None }),
+                outside: Vec::new(),
+            })
+        };
+        work.records
+            .extend_rounds([1, 3, 5, 7].map(|at| decide::Round { run, at: Seq(at) }));
+        work.records.extend_returned([2, 4, 6].map(|at| decide::Returned {
+            run,
+            at: Seq(at),
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+            failed: None,
+        }));
+        work.moments = (1..8)
+            .map(|n| work::Moment {
+                from: Seq(n),
+                at: Time(n * 1000),
+                launch: None,
+                applied: None,
+            })
+            .collect();
+        for (last, since) in [(Obstacle::NoRunner, Some(Time(4000))), (Obstacle::Fault, None)] {
+            work.back = BTreeMap::from([
+                ((run, 1), failed(Obstacle::Fault)),
+                ((run, 2), failed(Obstacle::NoRunner)),
+                ((run, 3), failed(last)),
+            ])
+            .into();
+            assert_eq!(no_machine_since(&work), since);
+        }
     }
 
     // What the engine held back for the host is what the work waited for in it: here a call of a tool held from 5000 to

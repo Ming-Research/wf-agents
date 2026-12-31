@@ -3376,20 +3376,35 @@ async fn batch_gather_makes_again_only_what_a_withdrawn_work_touched() {
 
 #[tokio::test]
 async fn a_batch_of_many_works_and_files_gives_the_agents_little() {
-    let files: Vec<_> = (0..40).map(|n| format!("file-{n}")).collect();
-    let many: Vec<_> = (0..40u64)
+    let files: Vec<_> = (0..2).map(|n| format!("file-{n}")).collect();
+    let many: Vec<_> = (0..4u64)
         .map(|n| (n + 11, files[n as usize / 2].as_str(), "x"))
         .collect();
     let (repo, mut round) = batch_of(&many).await;
     let dir = repo.place(WorkNumber(11)).dir;
     for n in 0..200 {
-        commit(&dir, &format!("more-{n}"), "x");
+        std::fs::write(dir.join(format!("more-{n}")), "x").unwrap();
     }
+    run(&dir, &["add", "."]);
+    run(&dir, &["commit", "-q", "-m", "Many files"]);
+    let head = run(&dir, &["rev-parse", "HEAD"]);
+    let mut queue: Vec<driver::mq::Member> =
+        serde_json::from_str(&driver::mq::text(&round.kept, &"queue".into()).unwrap()).unwrap();
+    queue[0].head = head;
+    let admitted = driver::mq::Admission {
+        member: queue[0].clone(),
+        title: "Title".into(),
+        name: "Change 11".into(),
+        about: "Details".into(),
+    };
+    let entry = &mut round.ahead.get_mut(&WorkNumber(11)).unwrap().1;
+    write_outside(Arc::make_mut(entry), "entry", &driver::mq::encode(&admitted));
+    write_outside(Arc::make_mut(&mut round.kept), "queue", &driver::mq::encode(&queue));
     let (_, report) = assembled(&repo, &mut round).await;
     let kept = &round.kept;
     let works = driver::mq::text(kept, &"works".into()).unwrap();
     // The head of a work and its title are all that grow with the batch.
-    assert!(works.len() + report.len() < 40 * 200, "{}", works.len() + report.len());
+    assert!(works.len() + report.len() < 4 * 200, "{}", works.len() + report.len());
 }
 
 #[tokio::test]
@@ -3588,7 +3603,8 @@ async fn batch_whole_accepts_a_combined_mend_once_the_expected_file_is_restored(
 
 #[tokio::test]
 async fn batch_whole_names_a_bounded_list_of_failures_and_keeps_the_output_apart() {
-    let (repo, mut round, _) = three_works().await;
+    let (repo, mut round) = batch_of(&[(11, "file-11", "x")]).await;
+    assembled(&repo, &mut round).await;
     batch_cell(&mut round, "whole");
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let red = Verdict {

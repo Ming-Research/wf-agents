@@ -4069,6 +4069,8 @@ pub struct GithubWords {
     pub none_named: String,
     /// Tests or checks are named and the project declares no workflows to run them by.
     pub no_fast: String,
+    /// A batch's agent names tests or checks, which its machine runs, beside what only the host runs.
+    pub apart: String,
     /// Said after a refusal that comes of the project's declaration, of which reading of it the refusal was made from:
     /// `{commit}` the commit of main it was read at and `{at}` when.
     pub declaration_read: String,

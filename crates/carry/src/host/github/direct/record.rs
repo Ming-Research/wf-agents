@@ -26,9 +26,11 @@ pub(super) struct Target {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(in crate::host::github) struct Call {
+pub(super) struct Call {
     pub commit: String,
-    pub hosted: Option<String>,
+    /// How many replies of the machine to this call had no verdict.
+    #[serde(default)]
+    pub unjudged: u32,
 }
 
 impl Record {
@@ -52,7 +54,7 @@ impl Record {
     pub fn call(&mut self, asking: Asking, commit: &str) -> &mut Call {
         self.calls.entry(asking.call_name()).or_insert_with(|| Call {
             commit: commit.into(),
-            hosted: None,
+            unjudged: 0,
         })
     }
 
@@ -87,11 +89,13 @@ impl<A: Api> GitHub<A> {
         self.config.direct_dir.join(work.0.to_string())
     }
 
+    /// The commit an earlier try of this call ran on.
     pub(in crate::host::github) fn earlier_direct(
         &self,
         work: WorkNumber,
         asking: Asking,
-    ) -> Result<Option<Call>, String> {
-        Ok(Record::read(&self.direct_dir(work))?.calls.remove(&asking.call_name()))
+    ) -> Result<Option<String>, String> {
+        let kept = Record::read(&self.direct_dir(work))?.calls.remove(&asking.call_name());
+        Ok(kept.map(|call| call.commit))
     }
 }

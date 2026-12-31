@@ -447,7 +447,7 @@ export function haltWords(halt: Halt): string {
       return `the run waiting to go on past its limit (${limitWords(halt.limit)})`;
     case 'wait':
       return halt.obstacle
-        ? `the engine's wait until ${clock(halt.until)}, before the round the host kept from running is tried again: ${obstacleWords(halt.obstacle)} (${halt.failed} in a row)`
+        ? `the engine's wait until ${clock(halt.until)}, before the round the host kept from running is tried again: ${obstacleWords(halt.obstacle)} (${halt.failed} in a row)${halt.why ? `: ${halt.why}` : ''}`
         : `the engine's wait until ${clock(halt.until)}, before a round that failed in passing is tried again (${halt.failed} in a row)`;
   }
 }
