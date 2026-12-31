@@ -10,7 +10,8 @@ else the one it recommends. Write into the design tree each choice that a questi
 rules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.
 
 Where a test can show the change, start with a failing test from research or write one. A proof needs no
-failing run first. Verify added or extended tests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical
+failing run first. Verify added or extended tests before and after the change. Cite matching `test_runs` in `evidence`
+and run missing cases. Give a technical
 reason for removing, skipping or weakening a test.
 
 If the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the
