@@ -18,10 +18,8 @@ words = '''
     under depends on.
   - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
     `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
-    `merged_outside` (the pull request that merged it). For an item that repairs your project's main, set
-    `repairs_main` to one current failure ID from `look main`, including a nightly failure. Its measurements get
-    priority across projects on a shared machine while the engine confirms that failure. Slices already sent to CI
-    keep running. The priority ends when the failure clears. Use `""` to remove the link.
+    `merged_outside` (the pull request that merged it). `repairs_main`, a failure ID from
+    `look main`, puts the measurements of the item that repairs it first until it clears; `""` takes it back.
     `"insert":{"block":"background","version":2,"after_line":3,"text":"..."}` adds text after a line from numbered
     `look text`. A changed version, missing line or unreadable text refuses the batch.
   - With `answering` on, `change` takes `hold_before_merge` (true or false).

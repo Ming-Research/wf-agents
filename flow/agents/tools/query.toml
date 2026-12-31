@@ -1,5 +1,5 @@
 # One read-only SQL query on the engine's records, run by the engine. `{store}` is filled with the tables of the records
-# that agents may see, each with its columns' names; what a table and its columns hold is read from the table
+# that `lists` names, each with its columns' names; what a table and its columns hold is read from the table
 # `table_descriptions`, which the engine makes on each query's connection. The engine gives a result as
 # `{"rows": [...]}`, each row an object by the column names, with `cut` where rows are left out.
 after_compaction = "`tools.query` runs read-only SQL."
@@ -16,6 +16,17 @@ words = '''
 # What the words use that this tool defines: the keys of its result `{"rows": [...]}`, the SQL function it points to and
 # the table, with its columns, that the engine makes for the descriptions.
 defines = ["rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr", "table_descriptions", "name", "description"]
+# The tables the words list with their columns: those that 30 or more works' queries read between December 8 and 31, 2026.
+# Any other table agents may see is found in `table_descriptions`.
+lists = [
+    "items", "mains", "item_changes", "depends", "works", "flow_files", "flows", "on_flow", "started", "basis",
+    "rounds", "returned", "halted", "done", "held", "finished", "writes", "abandoned", "put_in", "written",
+    "questions", "answers", "let_go", "pauses", "pause_waits", "cancelled", "reopened", "merged_outside",
+    "launches", "released", "contents", "given", "filled", "back", "halts", "tool_calls", "results", "spent",
+    "sessions", "ran", "measured", "forked", "pulls", "tests_ever_reported", "machines", "timed", "timed_jobs",
+    "timed_tests", "timed_steps", "machine_holds", "merges", "merge_sent", "merge_settled", "lot_checks",
+    "began_on", "moments", "acted", "answered_questions", "observations", "observation_changes", "overseer_messages",
+]
 # How many bytes of a result a message gives, past which it is given cut.
 given_bytes = 12000
 # The engine works each result out from its own records, so it keeps none: a kept result would be a second copy of what
@@ -34,7 +45,7 @@ new_request_is_progress = true
 
 # What the engine says of its own answers: `{why}` the reason, `{ms}` the milliseconds a query may take, `{bytes}` the
 # bytes a row or a value may take. `store` is what fills `{store}`: `{opening}`, what the schema says of every table,
-# and `{tables}`, each of which is `store_table` (`{table}` and `{columns}`, the names of its columns). The row of
+# and `{tables}`, those `lists` names, each of which is `store_table` (`{table}` and `{columns}`, the names of its columns). The row of
 # `table_descriptions` of a table holds `description` (`{comment}` and `{columns}`, which are `description_column`, or
 # `description_column_commented` where a column has a comment, with `{column}`, `{type}` and `{comment}`).
 [texts]
@@ -46,7 +57,7 @@ row_too_long = "A row of the query is over {bytes} bytes, and is not given: ask 
 too_big = "A value, read or made by the query, is over {bytes} bytes. A stored value is read only in parts, with `part(table, column, rowid, from, length)`."
 store = '''
 {opening}
-What each table and column holds is in `table_descriptions` (`name`, `description`), one row for each table below: read a table's row before you query it.
+What each table and column holds is in `table_descriptions` (`name`, `description`): read a table's row before you query it. It also holds the tables not listed here.
 {tables}'''
 store_table = "`{table}`: {columns}"
 description = '''

@@ -9,9 +9,8 @@ words = '''
   - `{"project_notice":true}`: the active project notice, with its revision for withdrawal.
   - `{"item": n}`: item details. Your project's items include talk, question remarks and any current merge check notice.
     `{"item": n, "part": "recipients"}` gives current recipients and the latest message number, which conveys no read position.
-  - `{"messages": 0, "sender": "architect", "recipient": "owner", "before": 1797593760000}`: recorded roles and message
-    numbers for all your project's items. Optional roles and UTC milliseconds (`since` inclusive, `before` exclusive).
-    Copy the next request even on empty pages.
+  - `{"messages": 0}`: who wrote to whom, by message number, in all your project's items; `sender`, `recipient`,
+    `since` and `before` (UTC milliseconds) narrow it. Copy the next request even on empty pages.
   - `{"items": 0}`: the tree of your project's items not ended, one line an item, each under the item that waits for
     it; `{"items": n}`, the tree under #n. An item several wait for is drawn once, and pointed to elsewhere.
   - `{"text": n, "block": "name"}`: read a block; `version` selects an earlier one. Use `"numbered": true` to locate an
