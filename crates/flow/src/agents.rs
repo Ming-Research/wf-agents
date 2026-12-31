@@ -3861,13 +3861,10 @@ pub struct ResultWords {
     pub step_machine_unknown: Option<String>,
     /// The steps of the run's commands that have a budget (a file ending `.budgets.csv` beside their files of seconds),
     /// of the fast workflow: the title, and a line for each, `step`: `{step}`, `{command}`, `{unit}` as `step_unit` says
-    /// it where the step has a unit, `{seconds}` it took, `{budget}` it may take and `{how}` one of `step_within` and
-    /// `step_over`. A step with no budget is not said.
+    /// it where the step has a unit, `{seconds}` it took and `{budget}` it may take.
     pub steps_title: String,
     pub step: String,
     pub step_unit: String,
-    pub step_within: String,
-    pub step_over: String,
     /// The steps of a job that ended with no verdict, or of a job of a workflow the push of a branch started, which GitHub
     /// lists: the title, and a line for each, `job_step`: `{name}`, `{how}` as the words of a job say how it ended,
     /// `{time}` as `time` says it.
