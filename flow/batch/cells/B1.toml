@@ -1,4 +1,4 @@
-title = "Gather up to twelve works or rebuild the open batch"
+title = "Gather every waiting work or rebuild the open batch"
 kind = "engine"
 act = "gather"
 requires = { test = "active", merge_mode = "batches", running = "running" }

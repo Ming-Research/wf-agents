@@ -23,20 +23,20 @@ number the whole rebuild.
 
 ## Direct checks
 
-A project on GitHub can answer `run_tests` over ssh. In the installation's `install.toml`, write `ssh` and `slots` together.
+The machine an installation reaches over ssh answers `run_tests` for a project's batch item alone. Every other work's
+named checks, and its reach check, run on GitHub: one machine cannot carry dozens of works at once. In the installation's `install.toml`, write `ssh` and `slots` together.
 Replace `example` with the installation's project name.
 
 ```toml
 [projects.example.github.direct]
 ssh = "builder"
 slots = 2
-reach_slots = 2 # optional, defaults to two
 ```
 
 Use an ssh host name or alias made of ASCII letters, digits, dots, underscores and hyphens. It cannot start with a
 hyphen or be `.` or `..`. Put the user, port and key in OpenSSH's configuration. A key only the ssh agent holds works
 too, if the engine was started where the agent is. The engine uses noninteractive authentication and requires a known
-host key. Give every project sharing a machine the same alias and the same positive counts for both kinds of slot.
+host key. Give every project sharing a machine the same alias and the same positive count of slots.
 Give the builder a separate account with no credentials or owner's files. Allow enough ssh sessions for the slots. Use
 a Linux builder with Git, Python 3.9 or later, `pidfd_open`, `memfd_create` and `/proc`. For the GitHub repository
 `owner/name`, prepare a bare repository at `wf-checks/owner/name.git` under that account's home. The engine runs from
@@ -144,28 +144,16 @@ The engine checks the work's own `head` before its first review. It checks again
 head or the fast declaration has changed. A move of main alone does not count. The engine keeps the declaration
 with the work. After a restart it uses the head and declaration the round began with.
 
-Provide `bin/check reach` beside `bin/check run`. Use the same push, input, lock, saved reply and JUnit format.
-The run of the engine's check takes the place of the tool call in `call`. The lists `tests` and `checks` are
-empty. Start from `base` and `commit` and cover the whole change, including files a previous `run` left out.
-Report all errors together. A pass needs exit status zero, a verified result with no failures or unbuilt units,
-and `wf.deferred` equal to zero. The fast reading names the job `reach`. The command limit and `seconds` come
-from `ci.fast.reach.too_long`. The five-minute limit of `run` does not apply.
-
-Direct requests take priority. If any are waiting, or all `reach_slots` on the ssh alias are taken, the engine
-tries the hosted workflow immediately. It also tries it where either side of the ssh setup is missing or the
-connection fails. With no runner the engine can try the builder again. Once it dispatches, it follows the same
-run across restarts, even while GitHub has yet to list it. A command that returns a failure gets no hosted retry.
-
-An unreadable result, a lost exit status, a timeout, a missing hosted job or a check that never started
-gives no verdict. The engine asks the hosted workflow once more on the same head, even if the first attempt
-was hosted. A restart follows that retry. If neither attempt gives a verdict, the engine holds the work for
+Once the engine dispatches the check, it follows the same run across restarts, even while GitHub has yet to list it.
+A timeout, a missing job or a check that never started gives no verdict. The engine asks once more on the same head.
+A restart follows that retry. If neither attempt gives a verdict, the engine holds the work for
 the owner and gives both reasons. When the owner lets the work go on, the engine asks for a fresh hosted
 run. Only a failure goes to I1.
 
 On GitHub the engine dispatches `ci.fast.workflow` on main for the same commit, with no named tests and
 `ci.fast.reach.checks` as the checks input. Give one or more distinct job names. Every named job must pass.
 The workflow has the same reach time limit. The list grants no names to `run_tests`. Only `ci.fast.checks`
-does that. No tool selects the `reach` command.
+does that.
 
 ## How time is counted
 

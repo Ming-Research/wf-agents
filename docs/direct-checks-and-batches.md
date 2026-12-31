@@ -1,7 +1,7 @@
 # Direct checks and batches
 
-How an agent's small checks are answered in seconds by a machine the engine reaches over ssh, and how finished works
-are merged many at a time by an item that mends what they break together. The engine runs direct, reach and whole checks.
+How finished works are merged many at a time by an item that mends what they break together, and how the machine the
+engine reaches over ssh answers that item's checks. Every work's own checks run on GitHub. The engine runs direct, reach and whole checks.
 
 ## Why
 
@@ -17,16 +17,16 @@ So the time goes into waiting, and into merging again after other works merged f
 
 | Check | When | What it runs | What it finds | Who mends |
 |---|---|---|---|---|
-| Direct | while writing, as the engineer asks | the files changed and the tests named | faults where the work is being written | the engineer |
-| Reach | the engine, before the first review and again if needed before lots or `mq` | all that the change reaches | what the work broke elsewhere | the engineer |
-| Whole | the engine, on a batch | every check a merge needs | what the works break together | the batch's mender |
+| Named | while writing, as the engineer asks, on GitHub | the files changed and the tests named | faults where the work is being written | the engineer |
+| Reach | the engine, on GitHub, before the first review and again if needed before lots or `mq` | all that the change reaches | what the work broke elsewhere | the engineer |
+| Whole | the engine, on a batch, on the machine where the project says so | every check a merge needs | what the works break together | the batch's mender |
 
 ## Part 1. Direct checks and the reach check
 
 ### What the engine does today
 
-`run_tests` sends a request for named tests and checks directly when the installation gives an ssh name and a
-slot count for the project, and main declares the executable. Projects sharing an ssh name share the slots.
+`run_tests` sends the batch item's request for named tests and checks directly when the installation gives an ssh name
+and a slot count for the project, and main declares the executable. Another work's request goes to GitHub. Projects sharing an ssh name share the slots.
 Only one call per work can ask for a machine slot at a time. The machine takes waiting calls in arrival order.
 The engine applies a new slot count and wakes waiters only when it accepts the settings. It records both waits
 apart from the run. A measurement, a workflow named by hand or a request for a job log keeps the whole call
@@ -45,10 +45,8 @@ It clears the work's saved calls even if the machine was down and every call wen
    use it. Its processors are one pool, so its limits are one too.
 2. The project's declaration names the command that answers a request. The command is main's; what it builds is the
    commit's, as with the hosted workflow.
-3. The engine counts `run`, `reach` and `whole` separately per ssh alias. The installation sets `slots` for
-   direct calls and `reach_slots` for reach (two by default). One whole check may run at a time. For Whitefoot
-   the proposed limits are 12, 2 and 1. The installed command sets memory limits and processor weights
-   (for example, `CPUWeight` of 100, 20 and 10).
+3. The engine counts `run` and `whole` separately per ssh alias. The installation sets `slots` for direct calls.
+   One whole check may run at a time. The installed command sets memory limits and processor weights.
 4. The installed command must give a request a sandbox (`bwrap`) with no network, no home directory, the toolchain and main's build read-only, and
    its own work's directory. Proofs and tests are programs an agent wrote (principle agent-writing-is-data), and one
    that could write another work's directory, main's build or a batch's could turn a red check green. Only `whole` may write the batch build. Only `main` may promote it.
@@ -89,13 +87,12 @@ It clears the work's saved calls even if the machine was down and every call wen
 ### The reach check
 
 1. The same check runs before the first review and, if the head or declaration changed, after the reviews.
-   Between two rounds of a review only direct checks run.
+   Between two rounds of a review only named checks run.
 2. A failure goes to the engineer with every error at once. No agent can ask for the check. On lots the
    engineer waits for a pass on the last commit, or, with reach enabled, a direct build that stopped at
    its limit without an error. On batches the engineer hands in the change and evidence without that wait.
 3. It took 108 seconds at the median, and up to 20 minutes where a low definition changed, with other builds beside it.
-4. Where both its places on the machine are taken, it goes to the hosted workflow at once. Hosted machines are many and
-   slower, and a slow reach check holds back one work alone.
+4. It runs on GitHub. Hosted machines are many and slower, and a slow reach check holds back one work alone.
 
 The [contract](fast-checks.md#the-reach-check) gives the declaration and the command. I4 runs before the first
 code review. T6 is the second place, after the reviews and before either E1 or the lot steps. They share the versions
@@ -107,8 +104,6 @@ until shown otherwise, and three consecutive returns from the same cell bring a 
 When the check gives no verdict, the engine tries once more on the same head on GitHub. If that too gives
 no verdict, it holds the work for the owner with both reasons.
 A project without `ci.fast.reach` and a submission without a change skip both places.
-
-The engine also sends a reach check hosted when a direct request is waiting.
 
 ### When the machine is away
 
@@ -223,7 +218,7 @@ the watches has no meaning.
 
 | Cell | Who | Runs when | Does |
 |---|---|---|---|
-| B1 Gather | engine | `queue` holds a work and no batch is open; in an open batch, a new `mend` or `withdrawn`, or main moved by another hand | opens a batch of at most 12 works, or goes on with the open one; assembles its works and mends in order on main |
+| B1 Gather | engine | `queue` holds a work and no batch is open; in an open batch, a new `mend` or `withdrawn`, or main moved by another hand | opens a batch of every work in the queue, or goes on with the open one; assembles its works and mends in order on main |
 | B2 Check | engine | `assembled` holds every work | runs the whole check on it |
 | B3 Mend | agent | `assembled` names a conflict, `whole` reports a failure, or `mend_talk` has a point of B4 | resolves, mends, answers, or leaves a work out |
 | B4 Review | agent | a new `assembled` that has every work and holds a mend, or an answer of B3 in `mend_talk` | judges every mend in it |
@@ -240,7 +235,6 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
 2. What B3 mends beyond conflicts is one more commit after them, under the batch item's number. A project whose scripts
    read the landings, as Whitefoot's `lot_manifest.py` does, is taught this form before its first batch.
 3. Works put first by hand go first, then the project's order. Gather watches `next` as well as `queue`.
-   When twelve of thirteen land, the thirteenth starts a batch even if the queue has no new version.
 4. Where the batch is assembled again, a conflict resolved before is resolved the same way where the same two sides
    meet, and is otherwise given to B3 again. The mends are kept where the works are the same, and dropped where a work
    left, since they may hold a part of it; B3 makes anew what `whole` still needs.
@@ -360,7 +354,7 @@ failure on the batch item and closes the batch either way. An all-hosted check h
 
 1. A new session for each batch, and none of an earlier one. It goes on until the batch lands.
 2. It is given a list: for each work its item's title, its description of the change and the files it changed. It reads
-   the background, the plan and the diff of those in a conflict or a failure through the tools; twelve plans whole would
+   the background, the plan and the diff of those in a conflict or a failure through the tools; the plans whole would
    fill its context.
 3. It has direct checks on the batch, in a directory apart from the one B2 judges in.
 4. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. B5 looks at
@@ -426,20 +420,11 @@ System view counts each work landed, as now, and the time from the last review t
 
 ## What it can carry
 
-The machine carries the small requests of many works, not the large ones of a few. On 2026-12-30 the first real works
-got their answers in 4 to 12 seconds once they had taken in main and built their own modules. Then 40 works, each
-joined with main, asked at once, six at a time. The processors were full (a load of 110 to 120 on 32 threads, with 20
-GB of memory free): 22 of the first 31 requests stopped at their limit, half waited 9 minutes or more, and a reach
-check ran out of its 30 minutes. Asked again, half still stopped at the limit.
-
-The requests differ widely. Of 306 hosted fast checks of proofs on 2026-12-29 and 30, 56% had at most 1,500 seconds of
-modules to build, and together 2% of all the building; the other 44% had 98%. So the command estimates each request
-from the kept module times and hands the large ones over. Hosted machines divide them among several, and there are
-enough of those now that the small requests are gone from them. A reach check builds much of the model (1,971 of 3,739
-modules for one work, 12 minutes of the whole machine), so one runs at a time and the rest go hosted.
-
-Before the slots of a project are raised, direct, reach and whole checks are run together and their waits, processor
-time and writes read. Slots go up while nine in ten direct requests begin within 2 seconds.
+The machine answers one item, the batch's mender, and runs that item's whole check. It once answered every work. On
+2026-12-30 40 works asked at once, six at a time: the processors were full (a load of 110 to 120 on 32 threads), 22 of
+the first 31 requests stopped at their limit, and half waited 9 minutes or more. So every work's own checks run on
+GitHub, where the time of one does not hold back another. The command still estimates each request from the kept module
+times and hands one that is too large to the hosted workflow.
 
 ## Moving over
 

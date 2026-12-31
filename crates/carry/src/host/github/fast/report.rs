@@ -17,18 +17,9 @@ impl<A: Api> GitHub<A> {
         fast: &CiFast,
         request: Request<'_>,
         named: &Named,
-        listed: Option<FastRuns>,
         stop: &Stop,
     ) -> Result<Option<(String, Option<bool>)>, Failed> {
-        let ran = match listed {
-            Some(runs) => {
-                let base = self.base_of(request.commit).await;
-                self.execute_fast_on(fast, request, named, None, None, base, runs, stop)
-                    .await?
-            }
-            None => self.execute_fast(fast, request, named, None, None, stop).await?,
-        };
-        let Some(ran) = ran else {
+        let Some(ran) = self.execute_fast(fast, request, named, None, None, stop).await? else {
             return Ok(None);
         };
         let mut complete = ran.iter().all(|one| {

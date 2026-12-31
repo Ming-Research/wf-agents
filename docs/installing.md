@@ -571,10 +571,9 @@ the same push, so that GitHub shows the pull request merged. A pull request stil
 closed, saying the commit. A project merges by `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is
 refused.
 
-A GitHub project can run named tests and checks on a machine the installation reaches over ssh.
+A GitHub project can run the checks of its batch item on a machine the installation reaches over ssh.
 Set `ssh` and `slots` in `[projects.<name>.github.direct]` and declare `ci.fast.direct` on main.
-For the check before review, add `[ci.fast.reach]` on main. The machine has two places for it by default.
-Set `reach_slots` beside `slots` to change that count.
+For the check before review, add `[ci.fast.reach]` on main. It runs on GitHub, as every work's own checks do.
 [Direct checks](fast-checks.md#direct-checks) gives the setup, the command and its result.
 Keep the fast workflow available for mixed requests, connection failures and the checks before a merge.
 

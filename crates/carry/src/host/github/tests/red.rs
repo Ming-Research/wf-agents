@@ -1010,6 +1010,7 @@ async fn the_checks_of_two_works_that_wait_on_one_head_of_main_at_once_run_what_
         about: "",
         place: &other,
         continues: None,
+        batch: false,
     };
     let started = crate::acts::start(
         &hub.repo.project,

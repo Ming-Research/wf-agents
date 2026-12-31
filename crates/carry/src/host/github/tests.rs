@@ -604,6 +604,7 @@ fn branch(place: &Place) -> Branch<'_> {
         about: "Greets the user by name.",
         place,
         continues: None,
+        batch: false,
     }
 }
 

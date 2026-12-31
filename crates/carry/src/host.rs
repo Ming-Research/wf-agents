@@ -66,6 +66,8 @@ pub struct Branch<'a> {
     /// What the work's item continues, where it continues something: the host closes the pull request that was open
     /// on it, once the work's own is open, saying the address of its own (`superseded` of `agents/pull_request.toml`).
     pub continues: Option<&'a Continues>,
+    /// Whether the work is its project's batch item, whose checks alone a machine reached over ssh answers.
+    pub batch: bool,
 }
 
 impl Branch<'_> {

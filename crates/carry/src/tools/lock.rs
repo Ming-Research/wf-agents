@@ -450,6 +450,7 @@ mod tests {
             about: "",
             place,
             continues: None,
+            batch: false,
         }
     }
 

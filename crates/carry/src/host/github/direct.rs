@@ -24,7 +24,7 @@ use crate::programs::{self, Git, Purpose};
 use crate::settings::Direct;
 
 pub(super) enum Answer {
-    Done(String, Option<bool>),
+    Done(String),
     Hosted(Option<String>),
 }
 
@@ -132,7 +132,6 @@ pub(super) fn remote(program: &str, action: &str, limit: Duration) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Run,
-    Reach,
     Whole,
 }
 
@@ -140,7 +139,6 @@ impl Kind {
     fn word(self) -> &'static str {
         match self {
             Self::Run => "run",
-            Self::Reach => "reach",
             Self::Whole => "whole",
         }
     }
@@ -160,15 +158,6 @@ pub(super) struct Finished {
     pub results: Result<results::Run, String>,
 }
 
-impl super::Asking {
-    fn fast_kind(self) -> Kind {
-        match self {
-            Self::Call(_) => Kind::Run,
-            Self::Round(..) => Kind::Reach,
-        }
-    }
-}
-
 impl<A: Api> GitHub<A> {
     fn direct_call(&self, work: WorkNumber, asking: super::Asking, commit: &str) -> String {
         let name = format!("direct/{}/{}/{commit}", work.0, asking.call_name());
@@ -179,22 +168,13 @@ impl<A: Api> GitHub<A> {
 
     /// The tool answer can be lost after the reading was saved. Use the answer saved before that
     /// reading. Even an old reading without its answer takes precedence over a second run.
-    pub(super) fn recorded_answer(
-        &self,
-        work: WorkNumber,
-        asking: Asking,
-        stop: &Stop,
-    ) -> Option<(String, Option<bool>)> {
+    pub(super) fn recorded_answer(&self, work: WorkNumber, asking: Asking, stop: &Stop) -> Option<String> {
         let read = stop.direct_reading(asking)?;
-        let passed = read
-            .jobs
-            .iter()
-            .find(|job| job.name == asking.fast_kind().job())?
-            .passed;
+        let passed = read.jobs.iter().find(|job| job.name == Kind::Run.job())?.passed;
         let call = self.direct_call(work, asking, &read.commit);
         let path = self.direct_dir(work).join("answers").join(call);
         // default: without the saved words the recorded verdict is given with the reason they cannot be read.
-        let answer = std::fs::read_to_string(path).unwrap_or_else(|why| {
+        Some(std::fs::read_to_string(path).unwrap_or_else(|why| {
             let verdict = match passed {
                 Some(true) => "passed",
                 Some(false) => "failed",
@@ -204,8 +184,7 @@ impl<A: Api> GitHub<A> {
                 "The recorded direct check of {} {verdict}. Its full answer is unavailable: {why}",
                 read.commit
             )
-        });
-        Some((answer, passed))
+        }))
     }
 
     fn work_input(&self, work: WorkNumber) -> Value {
@@ -261,18 +240,11 @@ impl<A: Api> GitHub<A> {
         tell: impl FnOnce(Vec<String>) -> String,
     ) -> Result<Answer, Failed> {
         let (machine, fast) = destination;
-        let (limit, budget) = match self.budget(request.given, request.asking)? {
-            Some(budget) => {
-                let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
-                (limit, budget.min(limit.as_secs()))
-            }
-            None => {
-                let reach = fast.reach.as_ref().ok_or("no reach check declared")?;
-                let limit = flow::agents::span(&reach.too_long)?;
-                (limit, limit.as_secs())
-            }
-        };
-        let kind = request.asking.fast_kind();
+        let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
+        let budget = self
+            .budget(request.given, request.asking)?
+            .ok_or("only a call of the tests goes to the machine")?
+            .min(limit.as_secs());
         let waiting = Instant::now();
         let created = self.config.machines.now()?.0;
         let _writer = self.config.machines.writer(request.work).await;
@@ -293,11 +265,7 @@ impl<A: Api> GitHub<A> {
             return hosted(record, false);
         };
         let machines = &self.config.machines;
-        let placed = match request.asking {
-            super::Asking::Round(..) => machines.reach(machine),
-            super::Asking::Call(_) => machines.direct(machine, stop).await?.map(|(placed, _)| placed),
-        };
-        let Some(placed) = placed else {
+        let Some((placed, _)) = machines.direct(machine, stop).await? else {
             return hosted(record, false);
         };
         let queued = waiting.elapsed().as_millis() as u64;
@@ -327,7 +295,7 @@ impl<A: Api> GitHub<A> {
             .ssh
             .command(
                 &machine.ssh,
-                &remote(command, kind.word(), limit),
+                &remote(command, Kind::Run.word(), limit),
                 format!("{input}\n").as_bytes(),
                 limit,
             )
@@ -342,7 +310,7 @@ impl<A: Api> GitHub<A> {
             return hosted(record, false);
         }
         let finished = Finished {
-            kind,
+            kind: Kind::Run,
             machine: placed.machine().into(),
             created,
             queued,
@@ -355,12 +323,11 @@ impl<A: Api> GitHub<A> {
         let answer = tell(vec![answer]);
         let complete = named.with_lock(answer.clone());
         record::replace(&dir.join("answers"), &call, complete.as_bytes())?;
-        let passed = reading.jobs[0].passed;
         stop.timed(reading);
-        Ok(Answer::Done(answer, passed))
+        Ok(Answer::Done(answer))
     }
 
-    /// The work's recorded head is the input on both routes. No trial merge or agent selection.
+    /// The work's recorded head is the input. No trial merge or agent selection.
     pub(super) async fn check_reach(
         &self,
         branch: &Branch<'_>,
@@ -377,10 +344,6 @@ impl<A: Api> GitHub<A> {
                 ..Verdict::default()
             }))
         };
-        let replay = self.recorded_answer(work, asking, stop);
-        if let Some((said, Some(passed))) = replay {
-            return verdict(said, passed);
-        }
         git::configuration(&self.project, branch.place).await?;
         let given = self.given();
         let mut request = Request {
@@ -402,8 +365,6 @@ impl<A: Api> GitHub<A> {
         };
         let previous = self.earlier_direct(work, asking)?.filter(|call| call.commit == commit);
         let mut first = None;
-        let mut listed = None;
-        let mut try_direct = true;
         if let Some(call) = previous {
             first = call.unjudged;
             if first.is_some() {
@@ -411,39 +372,6 @@ impl<A: Api> GitHub<A> {
             }
             if let Some(workflow) = call.hosted {
                 hosted.workflow = workflow;
-                try_direct = false;
-                // Only a confirmed cancellation gives the original request back to the builder.
-                if first.is_none() && missing.is_none() {
-                    let Some(runs) = self.fast_runs(&hosted, request, &checks, stop).await? else {
-                        return Ok(None);
-                    };
-                    try_direct = runs.all_cancelled(&hosted.workflow, stop);
-                    listed = Some(runs);
-                }
-            }
-        }
-        first = first.or_else(|| replay.map(|(said, _)| said));
-        if first.is_none() && try_direct {
-            let tuned = self.tuned();
-            let named = Named::default();
-            let direct = self.direct(
-                (tuned.direct.as_ref(), fast),
-                missing.is_none().then_some(hosted.workflow.as_str()),
-                request,
-                &named,
-                stop,
-                |lines| lines.join("\n\n"),
-            );
-            let answer = tokio::select! {
-                biased;
-                () = stop.told() => return Ok(None),
-                answer = direct => answer?,
-            };
-            match answer {
-                Answer::Done(said, Some(passed)) => return verdict(said, passed),
-                Answer::Done(said, None) => first = Some(said),
-                Answer::Hosted(Some(note)) => engine_log::say!("{work}: {note}"),
-                Answer::Hosted(None) => {}
             }
         }
         let trying = trial_branch(branch, asking);
@@ -454,7 +382,6 @@ impl<A: Api> GitHub<A> {
             {
                 self.retry_reach(request, &hosted.workflow, why).await?;
                 request.again = 1;
-                listed = None;
             }
             if let Some(why) = missing {
                 return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
@@ -464,10 +391,7 @@ impl<A: Api> GitHub<A> {
                     .await?;
                 pushed = true;
             }
-            let Some((said, passed)) = self
-                .hosted_reach(&hosted, request, &checks, listed.take(), stop)
-                .await?
-            else {
+            let Some((said, passed)) = self.hosted_reach(&hosted, request, &checks, stop).await? else {
                 return Ok(None);
             };
             if let Some(passed) = passed {

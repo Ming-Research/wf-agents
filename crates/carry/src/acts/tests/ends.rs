@@ -97,6 +97,7 @@ async fn started(repo: &Repo) {
         about: "",
         place: &place,
         continues: None,
+        batch: false,
     };
     let started = start(
         &repo.project,
@@ -389,6 +390,7 @@ async fn another(repo: &Repo) -> git::Place {
         about: "",
         place: &other,
         continues: None,
+        batch: false,
     };
     start(
         &repo.project,
@@ -2081,6 +2083,7 @@ async fn a_start_of_a_reopened_work_writes_and_reopens_without_the_repository() 
         about: "",
         place: &place,
         continues: None,
+        batch: false,
     };
     let starting = start(&repo.project, &host, &branched, &lock, &stop);
     let both = started_and_listed(starting, &lock, &repo.project.repo);
@@ -2461,6 +2464,7 @@ async fn a_lot_does_not_land_while_an_earlier_work_of_it_has_a_reason_the_review
             about: "",
             place: &place,
             continues: None,
+            batch: false,
         };
         let host = Fake::new(&main);
         start(&repo.project, &host, &branch, &Mutex::new(()), &Stop::never())

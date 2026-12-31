@@ -1035,6 +1035,7 @@ impl<H: Host> Inner<H> {
             about: &about,
             place: &place,
             continues: round.item.continues.as_ref(),
+            batch: round.flow.root == Some(flow::Root::Batch),
         };
         // What an act reads of the work's branch is no round's commit: it is written from outside.
         let read_with = branch::Reading {
@@ -1527,6 +1528,7 @@ impl<H: Host> Inner<H> {
             about: "",
             place: &place,
             continues: None,
+            batch: release.flow.root == Some(flow::Root::Batch),
         };
         let _held = self.repository.lock().await;
         if release.end == End::Completed {
@@ -3541,6 +3543,7 @@ pub(crate) mod tests {
             about: "",
             place,
             continues: None,
+            batch: false,
         }
     }
 

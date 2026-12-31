@@ -1799,7 +1799,7 @@ impl<A: Api> GitHub<A> {
         asking: Asking,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
-        if let Some((answer, _)) = self.recorded_answer(branch.work, asking, stop) {
+        if let Some(answer) = self.recorded_answer(branch.work, asking, stop) {
             return Ok(Some(answer));
         }
         // What the check before the merge refuses, this refuses the same way: the repository's configuration and a
@@ -1822,7 +1822,8 @@ impl<A: Api> GitHub<A> {
                 .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [places.measure]")?;
             return Ok(Some(fill(&words.none_named, &[("measure", &measure)])));
         }
-        let eligible = matches!(asking, Asking::Call(_))
+        let eligible = branch.batch
+            && matches!(asking, Asking::Call(_))
             && named.measure.is_empty()
             && named.workflows.is_empty()
             && named.log.is_empty();
@@ -1962,7 +1963,7 @@ impl<A: Api> GitHub<A> {
                 answer = direct => answer?,
             };
             match answer {
-                direct::Answer::Done(result, _) => return Ok(Some(result)),
+                direct::Answer::Done(result) => return Ok(Some(result)),
                 direct::Answer::Hosted(Some(note)) => said.push(note),
                 direct::Answer::Hosted(None) => {}
             }

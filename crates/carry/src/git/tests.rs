@@ -1000,6 +1000,7 @@ pub(crate) async fn landing(repo: &Repo) -> String {
         about: "",
         place: &place,
         continues: None,
+        batch: false,
     };
     let host = repo.local();
     let mut stop = crate::held::Stop::never();
