@@ -1587,3 +1587,57 @@ async fn a_held_wait_is_answered_as_a_round_meets_the_usage_limit() {
         .collect();
     assert_eq!(kinds, [&json!("agents")], "{answer}");
 }
+
+/// The trial's tools, each of whose calls is said to wait until its work goes on again, as the service says of a call
+/// of `run_tests` made for a work that is held back.
+struct Resuming(Arc<dyn Tools>);
+
+impl Tools for Resuming {
+    fn call(&self, call: ToolCall, reply: CallReply) {
+        reply.saying().say(Some(Along::WaitingForResume));
+        self.0.call(call, reply);
+    }
+
+    fn withdraw(&self, call: ToolCall, reply: CallReply) {
+        self.0.withdraw(call, reply);
+    }
+}
+
+// A work outside the running scope whose call waits until the work goes on is out of scope, in its state and at its
+// cell, since nothing is carried out for it. Fails where the page is told that the call is under way.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_waits_for_its_work_to_go_on_leaves_the_work_out_of_scope() {
+    let mut script = trial_script();
+    script.tools.get_mut("ci").unwrap().ms = Some(3_600_000);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
+    carriers.tools = Arc::new(Resuming(carriers.tools.clone()));
+    let running = running_flow(Box::new(store), dir, carriers, &trial_flow());
+    let router = &running.router;
+    assert_eq!(add_item(router, &item("First", json!([]))).await.0, StatusCode::OK);
+    let act = |kind: &str| json!({ "kind": kind, "item": 2 });
+    assert_eq!(
+        post(router, "/api/v1/engine/acts", &act("open")).await.0,
+        StatusCode::OK
+    );
+    pass(6000).await;
+    let go_on = json!({ "kind": "goOn", "halt": 2 });
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &go_on).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(20_000).await;
+    let summary = async || get_json(router, "/api/v1/works/2").await["summary"].clone();
+    let before = summary().await;
+    assert_eq!(before["state"], "calling", "{before}");
+    assert_eq!(
+        post(router, "/api/v1/engine/acts", &act("close")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(2000).await;
+    let after = summary().await;
+    assert_eq!(after["state"], "outOfScope", "{after}");
+    let cells = after["cells"].as_array().unwrap();
+    assert!(cells.iter().all(|cell| cell["state"] != "calling"), "{after}");
+}
