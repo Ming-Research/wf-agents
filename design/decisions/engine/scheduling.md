@@ -115,5 +115,5 @@ A conflict with earlier works takes a work out of a lot, while in a batch the me
 - rejected: an agent proposed sending it back to its agent, as a conflict with main is; the owner rejected it, because the agent cannot mend a conflict with changes not yet on main, would most likely spend a round for nothing, and would be sent back again once they land.
 
 ### decision a-mend-only-joins-the-lines-of-a-guarded-file
-In a protected or expected file a mender may only resolve a conflict, with every line from one of its two sides and none lost that both hold; any other change there is refused.
+In a protected or expected file a mender may only settle a conflict, in its merge or a later repair, with every line from one of its two sides and none lost that both hold.
 - replaced: Refusing every change of a mend to such a file was on main; the owner changed it, because two works that each add a line to one list could not be joined.

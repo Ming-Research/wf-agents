@@ -74,6 +74,8 @@ pub(crate) struct Mended {
     pub merges: Vec<Merge>,
     pub steps: Vec<Step>,
     pub later: Vec<Later>,
+    /// Which merge asked for is not made yet, in words. Only an open question lets the mender leave one.
+    pub missing: Option<String>,
 }
 
 /// Reads what the mender put on the tip of `parts`, or says which rule it breaks. `works` are those of the batch.
@@ -90,13 +92,16 @@ pub(crate) async fn read(
         .into_iter();
     let (mut merges, mut steps, mut later) = (Vec::new(), Vec::new(), Vec::new());
     let mut before = tip.to_owned();
+    let mut missing = None;
     let left = parts.left.iter().map(|m| (m.head.as_str(), Some(m)));
     for (head, member) in left.chain(parts.takes.as_deref().map(|head| (head, None))) {
         let (start, whole) = match member {
             Some(member) => (subject(member, ""), subject(member, "<title>")),
             None => (main_subject(head), main_subject(head)),
         };
-        let commit = match made.next() {
+        let next = made.next();
+        let none = next.is_none();
+        let commit = match next {
             Some(c)
                 if c.parents == [before.as_str(), head]
                     && c.message
@@ -108,10 +113,15 @@ pub(crate) async fn read(
                 c
             }
             _ => {
-                return Ok(Err(format!(
+                let why = format!(
                     "The next commit after {before} must be the merge of {head}, with the subject {whole}. Make every \
                      merge asked for in the order given, and only then commit repairs."
-                )));
+                );
+                if none {
+                    missing = Some(why);
+                    break;
+                }
+                return Ok(Err(why));
             }
         };
         let (tree, sides) = match git::merge_onto(&place.dir, &before, head).await? {
@@ -176,7 +186,12 @@ pub(crate) async fn read(
     if before != after {
         return Ok(Err(format!("The branch no longer stands on {tip}. Restore it.")));
     }
-    Ok(Ok(Mended { merges, steps, later }))
+    Ok(Ok(Mended {
+        merges,
+        steps,
+        later,
+        missing,
+    }))
 }
 
 /// The tree of the merge of the commit onto `onto`, by a resolution of the same sides where one is given, which comes
@@ -226,15 +241,29 @@ fn refused(files: &[String]) -> Option<String> {
     (!files.is_empty()).then(|| format!("{REFUSED}\n{}", files.join("\n")))
 }
 
-/// Check only what the mender added after the works. Temporary paths are among the paths the project protects.
+/// Check only what the mender added after the works. Temporary paths are among the paths the project protects. A repair
+/// may join the lines anew in a file that one of these merges resolved, by the two sides of the last that did.
 pub(crate) async fn forbidden_repair(
     place: &Place,
-    before: &str,
-    after: &str,
+    (before, after): (&str, &str),
+    resolved: &[&Resolved],
     guarded: &[String],
 ) -> Result<Option<String>, String> {
-    let files = crate::file_changes::raw(place, before, after, guarded).await?;
-    Ok(refused(&files.into_iter().map(|(_, path)| path).collect::<Vec<_>>()))
+    let mut wrong = Vec::new();
+    for ((_, to), path) in crate::file_changes::raw(place, before, after, guarded).await? {
+        let joined = match resolved.iter().rev().find(|one| resolves(one, &path)) {
+            Some(one) => {
+                let left = git::entries_between(&place.dir, before, after).await?;
+                let mode = entry(&left, &path, None).map(|(mode, _)| mode);
+                joins(place, one, &path, (mode, &to)).await?
+            }
+            None => false,
+        };
+        if !joined {
+            wrong.push(path);
+        }
+    }
+    Ok(refused(&wrong))
 }
 
 /// Check the guarded files among those the mender resolved between two commits. The rest of the merge is the work's own.
@@ -246,32 +275,39 @@ pub(crate) async fn forbidden_merge(
 ) -> Result<Option<String>, String> {
     let mut wrong = Vec::new();
     for ((_, to), path) in crate::file_changes::raw(place, before, after, guarded).await? {
-        if resolves(resolved, &path) && !joins(place, resolved, &path, &to).await? {
+        // default: a file the mender left as Git merged it has the mode of a side.
+        let mode = entry(&resolved.files, &path, None).map(|(mode, _)| mode);
+        if resolves(resolved, &path) && !joins(place, resolved, &path, (mode, &to)).await? {
             wrong.push(path);
         }
     }
     Ok(refused(&wrong))
 }
 
-/// Whether the file joins the two sides of its conflict.
-async fn joins(place: &Place, resolved: &Resolved, path: &str, to: &str) -> Result<bool, String> {
-    let entry = |lines: &str, stage: Option<&str>| {
-        lines.lines().find_map(|line| {
-            let (fields, one) = line.split_once('\t')?;
-            let mut fields = fields.split(' ');
-            let (mode, object) = (fields.next()?, fields.next()?);
-            (one == path && fields.next() == stage).then(|| (mode.to_owned(), object.to_owned()))
-        })
-    };
-    let side = |stage| entry(&resolved.sides, Some(stage));
+/// The mode and the object these lines give the file, at the stage where one is asked for.
+fn entry(lines: &str, path: &str, stage: Option<&str>) -> Option<(String, String)> {
+    lines.lines().find_map(|line| {
+        let (fields, one) = line.split_once('\t')?;
+        let mut fields = fields.split(' ');
+        let (mode, object) = (fields.next()?, fields.next()?);
+        (one == path && fields.next() == stage).then(|| (mode.to_owned(), object.to_owned()))
+    })
+}
+
+/// Whether the file joins the two sides of its conflict, by its content and, where it changed, its mode.
+async fn joins(
+    place: &Place,
+    resolved: &Resolved,
+    path: &str,
+    (mode, to): (Option<String>, &str),
+) -> Result<bool, String> {
+    let side = |stage| entry(&resolved.sides, path, Some(stage));
     let (base, ours, theirs) = (side("1"), side("2"), side("3"));
     if to.bytes().all(|b| b == b'0') {
         return Ok(ours.is_none() || theirs.is_none());
     }
     let sides = [&ours, &theirs];
-    // default: a file the mender left as Git merged it has the mode of a side.
-    let mode_kept = entry(&resolved.files, None)
-        .is_none_or(|(mode, _)| sides.iter().any(|side| side.as_ref().is_some_and(|(m, _)| *m == mode)));
+    let mode_kept = mode.is_none_or(|mode| sides.iter().any(|side| side.as_ref().is_some_and(|(m, _)| *m == mode)));
     if !mode_kept {
         return Ok(false);
     }

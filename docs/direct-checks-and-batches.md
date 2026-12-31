@@ -241,7 +241,7 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
 1. The project's declaration says which full workflows the command answers on the machine. The others
    start hosted at the same time. The project decides which paths each job checks. For Whitefoot the proofs run on the machine, since every
    waiting work waits for them and a batch builds them several times: hosted they took 57 minutes at the median, there 2
-   to 20. The compiler's checks, Windows, macOS and the sanitizers run hosted.
+   to 20. The compiler's checks and the sanitizers of Linux run there too. What needs Windows or macOS runs hosted.
 2. It has passed when each check the declaration lists for these paths reported and passed. A check that is missing, was
    skipped without the declaration's leave, or ran on another commit has not passed.
 3. Every workflow runs to its end, so B3 has every failure at once. No red workflow calls off another, as it does for a
@@ -306,7 +306,8 @@ passes by its own case, where `wf.deferred` is zero. A reported failure or a uni
 even if SSH lost the exit status after a complete report for this call and commit, and even if another workflow has no
 verdict. With nothing failed, a workflow with no case, or one skipped or not started, is no verdict, and so is a failed
 exit or a stop at the time limit that names nothing. Say in the `skipped` message what the machine lacks, such as a
-toolchain: the batch item shows it. The check then waits for the machine and runs whole again, as "When the machine is away" says.
+toolchain: the batch item shows it. The check then waits for the machine and runs whole again, as "When the machine is away" says. A second
+stop at the time limit on the same commit goes to the mender as a failure of the workflows without a verdict.
 A restart keeps the saved verdict even across a change of the machine's settings.
 
 The mender may name the same workflows among the `checks` of `run_tests`. They go with its other checks in one `run`
@@ -359,14 +360,16 @@ failure on the batch item, closes the batch either way, and asks once more as th
    It hands all in at once with `mend`. The engine checks the form as the round ends and says what does not hold.
 5. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. In a
    conflict in such a file every line must come from one of the two sides, and each line both hold must stay. The engine
-   checks each resolution against its two sides and refuses any other change there.
+   checks each resolution against its two sides, and a later repair of the file against the sides of its last conflict. It
+   refuses any other change there.
 6. It repairs everything and leaves no work out. Where an item's meaning would change, two works contradict each other or
    a work may have to be dropped, it asks the architect, with options and advice, and goes on with the rest meanwhile. It
-   hands in no mend while a question is open. A work leaves an open batch only as the architect or the owner holds or
+   may hand in what is done, or the first of the merges asked for, beside an open question. Gather takes them, and the
+   check waits until the mender has acted on the answer. A work leaves an open batch only as the architect or the owner holds or
    cancels it.
 7. After four failed checks in a row it tells the architect what is stuck and how it means to go on before it may hand
    in another mend. Merging what conflicts does not count.
-8. For a failure a repeat does not show, it hands in `check_again` once `run_tests` has passed on the same commit. Each
+8. For a failure a repeat does not show, it hands in `check_again` once `run_tests` has run each thing that failed on the same commit and it passed. Each
    failing check or test gets that once. The second time it must be mended.
 
 ### B4 Review

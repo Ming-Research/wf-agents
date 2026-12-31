@@ -3155,9 +3155,7 @@ async fn batch_in(repo: &Repo, works: &[(u64, &str, &str)]) -> Round {
         };
         let a = Admission {
             member: m.clone(),
-            title: "Title".into(),
             name: format!("Change {}", w.0),
-            about: "Details".into(),
         };
         let mut kept = Work::default();
         write_outside(&mut kept, "entry", &mq::encode(&a));
@@ -3346,6 +3344,12 @@ async fn batch_gather_makes_again_only_what_a_withdrawn_work_touched() {
     let (parts, report) = assembled(&repo, &mut round).await;
     assert_eq!(works(&parts.steps), [11, 14, 12]);
     assert!(parts.lost.is_empty(), "the repair touches another work: {report}");
+    let heads = |parts: &driver::mq::Parts| parts.resolved.iter().map(|r| r.head.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        heads(&parts),
+        [parts.steps[2].member.head.clone()],
+        "one that merges cleanly now is no resolution"
+    );
     let dir = repo.place(WORK).dir;
     assert_eq!(run(&dir, &["show", "HEAD:a"]), "11 and 12");
     assert_eq!(run(&dir, &["show", "HEAD:b"]), "14");
@@ -3361,6 +3365,7 @@ async fn batch_gather_makes_again_only_what_a_withdrawn_work_touched() {
     );
     let (parts, report) = assembled(&repo, &mut round).await;
     assert_eq!((parts.lost.len(), parts.later.len()), (1, 0));
+    assert!(heads(&parts).is_empty() && !parts.unjudged());
     assert!(report.contains(&format!(
         "no longer apply. Make again what is still needed.\n{}",
         parts.lost[0]
@@ -3372,6 +3377,72 @@ async fn batch_gather_makes_again_only_what_a_withdrawn_work_touched() {
         &format!("{}\nNot needed.", parts.tip),
     );
     assert!(assembled(&repo, &mut round).await.0.lost.is_empty());
+}
+
+fn withdraw(round: &mut Round, works: &[u64]) {
+    let removed = driver::mq::Withdrawn {
+        number: 1,
+        reasons: works.iter().map(|w| (*w, "Stopped".to_string())).collect(),
+    };
+    let kept = Arc::make_mut(&mut round.kept);
+    write_outside(kept, "withdrawn", &driver::mq::encode(&removed));
+}
+
+#[tokio::test]
+async fn batch_whose_works_all_left_asks_the_mender_for_nothing() {
+    let (repo, mut round) = mended().await;
+    withdraw(&mut round, &[11, 12, 13, 14]);
+    let (parts, report) = assembled(&repo, &mut round).await;
+    assert_eq!(report, "No works remain.");
+    assert!(!parts.unfinished() && parts.steps.is_empty() && parts.pending.is_empty());
+}
+
+// The mender hands in the merge it made and asks about the next. The branch keeps the merge, and the check waits until
+// the mender has acted on the answer, though the work asked about left.
+#[tokio::test]
+async fn batch_gather_takes_commits_beside_an_open_question_and_holds_the_check() {
+    let (repo, mut round) = batch_of(&four_works()).await;
+    let (parts, _) = assembled(&repo, &mut round).await;
+    let dir = repo.place(WORK).dir;
+    let first = merge(&dir, &parts.left[0], "a", "11 and 12");
+    let cell = (round.flow.cells.iter().zip(round.flow.flow.cells()))
+        .find(|(_, c)| c.outputs.contains(&"mend".into()))
+        .map(|(cell, _)| cell.id.clone())
+        .unwrap();
+    let kept = Arc::make_mut(&mut round.kept);
+    write_outside(kept, "mend", &format!("{first}\ndone"));
+    let asked = kept.tick();
+    kept.records.push_questions(decide::Questioned {
+        name: "way".into(),
+        cell,
+        run: round.run,
+        engine: false,
+        waits: true,
+        withdrawn: false,
+        at: asked,
+    });
+    let (parts, report) = assembled(&repo, &mut round).await;
+    assert_eq!((works(&parts.steps), &parts.tip), (vec![11, 13, 12], &first));
+    assert_eq!((parts.left[0].work, parts.asked), (14, true));
+    assert!(report.contains("The check waits"), "{report}");
+    let kept = Arc::make_mut(&mut round.kept);
+    let at = kept.tick();
+    kept.records.push_answers(decide::Answered {
+        question: "way".into(),
+        version: asked,
+        option: 1,
+        why: None,
+        at,
+    });
+    withdraw(&mut round, &[14]);
+    let (parts, _) = assembled(&repo, &mut round).await;
+    assert_eq!(works(&parts.steps), [11, 13, 12]);
+    assert!(
+        parts.left.is_empty() && parts.unfinished(),
+        "the answer is not acted on"
+    );
+    write_outside(Arc::make_mut(&mut round.kept), "mend", &format!("{}\ndone", parts.tip));
+    assert!(!assembled(&repo, &mut round).await.0.unfinished());
 }
 
 #[tokio::test]
@@ -3393,9 +3464,7 @@ async fn a_batch_of_many_works_and_files_gives_the_agents_little() {
     queue[0].head = head;
     let admitted = driver::mq::Admission {
         member: queue[0].clone(),
-        title: "Title".into(),
         name: "Change 11".into(),
-        about: "Details".into(),
     };
     let entry = &mut round.ahead.get_mut(&WorkNumber(11)).unwrap().1;
     write_outside(Arc::make_mut(entry), "entry", &driver::mq::encode(&admitted));
@@ -3447,6 +3516,33 @@ async fn batch_joins_the_lines_two_works_add_to_a_protected_file() {
         let report = batch_choice(&round, &acts, choice).await;
         assert_eq!(report.contains("AGENTS.md"), choice == "no", "{report}");
     }
+    // A repair may join the two sides anew, and add nothing else.
+    for (text, choice) in [("one\nthree\ntwo\n", "review"), ("one\nthree\ntwo\nfour\n", "no")] {
+        round = start.clone();
+        run(&dir, &["reset", "-q", "--hard", &parts.tip]);
+        merge(&dir, &parts.left[0], "AGENTS.md", "one\ntwo\nthree\n");
+        let fixed = repair(&dir, "AGENTS.md", text, "W11");
+        write_outside(Arc::make_mut(&mut round.kept), "mend", &format!("{fixed}\nJoined."));
+        assembled(&repo, &mut round).await;
+        batch_cell(&mut round, "whole");
+        let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default())))).declared_by(listing());
+        batch_choice(&round, &acts, choice).await;
+    }
+}
+
+// A point left standing as an earlier batch closed is not of this one.
+#[tokio::test]
+async fn batch_whole_counts_only_a_review_of_its_own_batch() {
+    let (repo, mut round) = batch_of(&[(11, "file-11", "x")]).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    write_valued(Arc::make_mut(&mut round.kept), "mend_ok", "", "no");
+    write_valued(Arc::make_mut(&mut round.kept), "closed", "Batch 1 closed.", "done");
+    assembled(&repo, &mut round).await;
+    batch_cell(&mut round, "whole");
+    let acts = || acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    batch_choice(&round, &acts(), "yes").await;
+    write_valued(Arc::make_mut(&mut round.kept), "mend_ok", "", "no");
+    batch_choice(&round, &acts(), "review").await;
 }
 
 async fn batch_choice(round: &Round, acts: &Acts<Fake>, expected: &str) -> String {

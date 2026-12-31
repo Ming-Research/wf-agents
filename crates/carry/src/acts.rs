@@ -1256,10 +1256,8 @@ impl<H: Host> Inner<H> {
                                     head: checked.commit.clone(),
                                     entry: handed[0].block.to_string(),
                                 },
-                                title: branch.title.into(),
                                 // default: the host's words always have a first line, and a name left empty shows.
                                 name: landing.message.lines().next().unwrap_or("").into(),
-                                about: branch.about.into(),
                             });
                         }
                         // A check that holds the work waits for main to move: the work waits for main, not the owner. One

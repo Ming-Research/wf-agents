@@ -1,4 +1,4 @@
-title = "Check what the change reaches"
+title = "Run the full checks on the work alone"
 kind = "engine"
 act = "reach"
 when = { work_result = "merge", t1_handed_in = "yes", test = "reach_declared" }

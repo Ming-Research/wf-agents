@@ -158,6 +158,7 @@ impl<H: Host> Inner<H> {
                 let mended = batch_branch::read(branch.place, &parts, after, &batch.works)
                     .await?
                     .map_err(Failed::refused)?;
+                let made = mended.steps.len();
                 parts.steps.extend(mended.steps);
                 parts.later.extend(mended.later);
                 for merge in mended.merges {
@@ -166,11 +167,14 @@ impl<H: Host> Inner<H> {
                         parts.resolved.push(merge.resolved);
                     }
                 }
-                if let Some(taken) = parts.takes.take() {
+                parts.left.drain(..made);
+                if mended.missing.is_none()
+                    && let Some(taken) = parts.takes.take()
+                {
                     parts.main = taken;
                 }
-                parts.left.clear();
                 parts.lost.clear();
+                parts.asked = false;
                 parts.tip = after.into();
             }
             if verdict.as_deref() == Some("no") {
@@ -180,6 +184,18 @@ impl<H: Host> Inner<H> {
                     0
                 };
             }
+        }
+        // What the mender hands in beside an open question is taken, and the check waits for the answer. The mender acts
+        // on it first, even where a work left meanwhile.
+        let mender = (flow.cells.iter().zip(flow.flow.cells())).find(|(_, c)| c.outputs.contains(mend));
+        parts.asked |= mender.is_some_and(|(cell, _)| mq::asking(work, &cell.id, &[]));
+        if members.is_empty() {
+            parts = Parts {
+                date: parts.date,
+                tip: parts.tip,
+                main: parts.main,
+                ..Parts::default()
+            };
         }
         let date = work::Time(parts.date);
         // What the agents read of each work, its item and its change, they read themselves.
@@ -197,7 +213,8 @@ impl<H: Host> Inner<H> {
             .collect();
         let on: Vec<_> = parts.steps.iter().map(|s| &s.member).chain(&parts.left).collect();
         // The branch stands as it is until a work leaves. Then it is written anew.
-        if on.len() != members.len() || !on.into_iter().all(|m| members.iter().any(|a| &a.member == m)) {
+        let anew = on.len() != members.len() || !on.into_iter().all(|m| members.iter().any(|a| &a.member == m));
+        if anew {
             let repairs = std::mem::take(&mut parts.later)
                 .into_iter()
                 .filter(|l| l.main.is_none());
@@ -213,7 +230,11 @@ impl<H: Host> Inner<H> {
             let mut aside = Vec::new();
             for a in &members {
                 match batch_branch::tree_onto(&project.repo, &tip, &a.member.head, &[]).await? {
-                    Some((tree, _)) => tip = merged_on(project, &mut parts.steps, &tip, a, &tree, None, date).await?,
+                    Some((tree, _)) => {
+                        // Git now joins what the mender once did, so nothing here is the mender's any more.
+                        parts.resolved.retain(|one| one.head != a.member.head);
+                        tip = merged_on(project, &mut parts.steps, &tip, a, &tree, None, date).await?;
+                    }
                     None => aside.push(a),
                 }
             }
@@ -221,7 +242,11 @@ impl<H: Host> Inner<H> {
             for a in aside {
                 match batch_branch::tree_onto(&project.repo, &tip, &a.member.head, &parts.resolved).await? {
                     Some((tree, known)) => {
+                        let clean = known.is_none();
                         tip = merged_on(project, &mut parts.steps, &tip, a, &tree, known, date).await?;
+                        if clean {
+                            parts.resolved.retain(|one| one.head != a.member.head);
+                        }
                     }
                     None => parts.left.push(a.member.clone()),
                 }
@@ -261,6 +286,7 @@ impl<H: Host> Inner<H> {
         if parts.left.is_empty() && !parts.steps.is_empty() && parts.main != main {
             match batch_branch::tree_onto(&project.repo, &parts.tip, &main, &parts.resolved).await? {
                 Some((tree, known)) => {
+                    let clean = known.is_none();
                     let landing = Landing {
                         // default: a merge the mender did not resolve is in the rules' own words.
                         message: known.map_or_else(
@@ -281,6 +307,9 @@ impl<H: Host> Inner<H> {
                         main: Some(main.clone()),
                     });
                     parts.main.clone_from(&main);
+                    if clean {
+                        parts.resolved.retain(|one| one.head != main);
+                    }
                 }
                 None => parts.takes = Some(main.clone()),
             }
@@ -314,6 +343,9 @@ impl<H: Host> Inner<H> {
             report.push_str("\nThese repairs no longer apply. Make again what is still needed.\n");
             report.push_str(&bounded(&parts.lost));
         }
+        if parts.asked {
+            report.push_str("\nThe check waits until the architect's answer is acted on.");
+        }
         if let Some(judged) = parts.judged.as_ref().filter(|_| result == "complete") {
             report.push_str(&format!("\nLast judged at {judged}."));
         }
@@ -325,11 +357,16 @@ impl<H: Host> Inner<H> {
             git::start(project, branch.place, &tip, &batch.base, ()).await?;
             git::git(Git::Change, &branch.place.dir, &["reset", "--hard", &tip]).await?;
         }
+        // The mender waits for its answer, and what it handed in itself is nothing new to it.
+        let nothing_new = parts.asked && !anew && parts.takes.is_none() && parts.lost.is_empty();
         Ok(done(vec![
             put(&block(0)?, mq::encode(&batch), None),
             put(&block(1)?, report, Some(result)),
             put(&block(2)?, mq::encode(&parts), None),
-            put(&block(3)?, description.join("\n"), None),
+            Handed {
+                matters: !nothing_new,
+                ..put(&block(3)?, description.join("\n"), None)
+            },
         ]))
     }
 
@@ -395,10 +432,11 @@ impl<H: Host> Inner<H> {
                 return Err(fault);
             }
         };
-        let refused = mq::value(
-            &round.kept,
-            &round.flow.batch.as_ref().ok_or("Missing batch roles")?.approval,
-        );
+        let approval = &round.flow.batch.as_ref().ok_or("Missing batch roles")?.approval;
+        let closed = mq::output(&round.flow, "land").ok_or("Missing close record")?;
+        // What stood before the last batch closed was of that batch.
+        let refused = mq::value(&round.kept, approval)
+            .filter(|_| mq::latest(&round.kept, approval) > mq::latest(&round.kept, &closed));
         let failed = [verdict.failed, verdict.held];
         let choice = if !found.is_empty() || failed.iter().any(Option::is_some) {
             "no"
@@ -484,6 +522,7 @@ async fn forbidden_mend(
 ) -> Result<Option<String>, Failed> {
     let guarded = [&policy.paths[..], &policy.expected[..]].concat();
     let (mut before, mut merged) = (base, base);
+    let mut resolved = Vec::new();
     let works = parts.steps.iter().map(|s| (Some(&s.member.head), &s.commit));
     let later = parts.later.iter().map(|l| (l.main.as_ref(), &l.commit));
     for (head, commit) in works.chain(later).chain([(None, &parts.tip)]) {
@@ -491,16 +530,17 @@ async fn forbidden_mend(
         if (head.is_some() || *commit == parts.tip)
             && let to = if head.is_some() { before } else { commit }
             && merged != to
-            && let Some(why) = batch_branch::forbidden_repair(place, merged, to, &guarded).await?
+            && let Some(why) = batch_branch::forbidden_repair(place, (merged, to), &resolved, &guarded).await?
         {
             return Ok(Some(why));
         }
         if let Some(head) = head {
             // Git made a merge with no conflict, so it holds only what the two sides hold.
-            if let Some(resolved) = parts.resolved(head)
-                && let Some(why) = batch_branch::forbidden_merge(place, (before, commit), resolved, &guarded).await?
-            {
-                return Ok(Some(why));
+            if let Some(one) = parts.resolved(head) {
+                if let Some(why) = batch_branch::forbidden_merge(place, (before, commit), one, &guarded).await? {
+                    return Ok(Some(why));
+                }
+                resolved.push(one);
             }
             merged = commit;
         }

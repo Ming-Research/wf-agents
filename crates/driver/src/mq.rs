@@ -18,10 +18,8 @@ pub struct Member {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Admission {
     pub member: Member,
-    pub title: String,
     /// The title its merge into main takes.
     pub name: String,
-    pub about: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -400,6 +398,8 @@ pub struct Parts {
     pub judged: Option<String>,
     /// The mends handed in since a whole check passed or the architect was told, each after a failed one.
     pub failures: usize,
+    /// Whether a question of the mender's was open as it was assembled, and no mend came since the answer.
+    pub asked: bool,
     /// What the mender had checked again with nothing changed. It may ask that once of each.
     pub repeated: Vec<String>,
 }
@@ -433,9 +433,16 @@ impl Parts {
         self.resolved.iter().find(|r| r.head == head)
     }
 
-    /// Whether the mender still has something to put on the branch.
+    /// How the mender resolved each conflict of the branch, in the order they stand on it.
+    pub fn resolutions(&self) -> Vec<&Resolved> {
+        let works = self.steps.iter().map(|s| &s.member.head);
+        let heads = works.chain(self.later.iter().filter_map(|l| l.main.as_ref()));
+        heads.filter_map(|head| self.resolved(head)).collect()
+    }
+
+    /// Whether the mender still has something to put on the branch, or an answer to act on.
     pub fn unfinished(&self) -> bool {
-        !self.left.is_empty() || self.takes.is_some() || !self.lost.is_empty()
+        !self.left.is_empty() || self.takes.is_some() || !self.lost.is_empty() || self.asked
     }
 
     /// Whether the branch holds something of the mender's that the review has not judged.
@@ -558,18 +565,7 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
     let failed = whole.as_ref().is_some_and(red);
     // default: Gather refuses a missing assembly before it can use a mend.
     let parts = parts(flow, work).ok().flatten().unwrap_or_default();
-    // What it asks or withdraws now stands before what it asked earlier.
-    let mut asked: BTreeMap<&str, bool> = decide::questions::unanswered(&work.records, None)
-        .into_iter()
-        .map(|(name, one)| (name, &one.latest.cell == cell))
-        .collect();
-    for question in &came.said.questions {
-        match question {
-            work::Question::Asked { name, .. } => asked.insert(name, true),
-            work::Question::Withdrawn { name, .. } => asked.insert(name, false),
-        };
-    }
-    let asking = asked.values().any(|open| *open);
+    let asking = asking(work, cell, &came.said.questions);
     let Some(write) = came.writes.iter_mut().find(|w| &w.block == mend) else {
         let due = failed || field(flow, "gather", 1).as_ref().is_some_and(red);
         if due && !asking && came.asks.is_empty() && !came.stopped {
@@ -584,12 +580,7 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
     let told = |m: &work::talk::Talked| {
         m.to == work::talk::Who::Architect && matches!(m.who, work::talk::Who::Line(_)) && Some(m.at) > checked
     };
-    if asking {
-        refuse(
-            "Hand in no mend while a question of yours is open. Name it in `waits_for_questions` once nothing else is \
-             left to repair, or withdraw it.",
-        );
-    } else if failed && parts.failures >= UNTOLD && !work.talked.iter().any(told) {
+    if failed && parts.failures >= UNTOLD && !work.talked.iter().any(told) {
         refuse(
             "Four whole checks failed in a row. First tell the architect with `conversation` what is stuck and how you \
              mean to go on.",
@@ -602,9 +593,10 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
             refuse(&format!(
                 "{name} was checked again before with nothing changed. Mend its cause."
             ));
-        } else if !passed_again(work, &parts.tip, checked) {
+        } else if let Some(name) = not_passed_again(work, &parts.tip, checked, &failed_before) {
             refuse(&format!(
-                "Have `run_tests` run what failed on {}, and say which call passed. None has since the check.",
+                "Have `run_tests` run what failed on {}, and say which call passed. {name} has not passed since the \
+                 check.",
                 parts.tip
             ));
         }
@@ -624,15 +616,37 @@ pub fn again(mend: &str) -> bool {
     mend.split_whitespace().next() == Some(AGAIN)
 }
 
-/// Whether a call of `run_tests` passed on this commit after the whole check.
-fn passed_again(work: &Work, tip: &str, checked: Option<Seq>) -> bool {
-    work.timed.iter().any(|read| {
-        Some(read.at) > checked
-            && read.reading.commit == tip
-            && read.reading.asking.starts_with("call/")
-            && !read.reading.jobs.is_empty()
-            && read.reading.jobs.iter().all(|job| job.passed == Some(true))
-    })
+/// Whether a question of this cell is open: what its return asks or withdraws now stands before what it asked earlier.
+pub fn asking(work: &Work, cell: &decide::CellId, now: &[work::Question]) -> bool {
+    let mut asked: BTreeMap<&str, bool> = decide::questions::unanswered(&work.records, None)
+        .into_iter()
+        .map(|(name, one)| (name, &one.latest.cell == cell))
+        .collect();
+    for question in now {
+        match question {
+            work::Question::Asked { name, .. } => asked.insert(name, true),
+            work::Question::Withdrawn { name, .. } => asked.insert(name, false),
+        };
+    }
+    asked.into_values().any(|open| open)
+}
+
+/// The first of what failed that no call of `run_tests` ran and passed on this commit after the whole check.
+fn not_passed_again<'a>(work: &Work, tip: &str, checked: Option<Seq>, failed: &'a [String]) -> Option<&'a String> {
+    let calls: Vec<_> = (work.timed.iter())
+        .filter(|read| Some(read.at) > checked)
+        .map(|read| &read.reading)
+        .filter(|read| read.commit == tip && read.asking.starts_with("call/"))
+        .collect();
+    let passed = |name: &String| {
+        calls.iter().any(|read| {
+            let jobs = || read.jobs.iter().map(|job| (&job.name, job.passed == Some(true)));
+            read.tests.iter().any(|t| t.passed && t.test.name == name)
+                || jobs().any(|(job, passed)| passed && job == name)
+                || (&read.workflow == name && !read.jobs.is_empty() && jobs().all(|(_, passed)| passed))
+        })
+    };
+    failed.iter().find(|name| !passed(name))
 }
 
 /// Every request and its outcome refer to the same immutable assembly.

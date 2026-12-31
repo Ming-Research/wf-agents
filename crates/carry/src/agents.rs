@@ -4084,8 +4084,8 @@ pub(crate) async fn looks_at_the_end(
                     ),
                 });
             }
-            // A repair that no longer applies may be one that is no longer needed.
-            if parts.tip == tip && parts.lost.is_empty() {
+            // A repair that no longer applies, or that waited for an answer, may be one that is not needed.
+            if parts.tip == tip && parts.lost.is_empty() && !parts.asked {
                 came.found.push(Unmet::Unreadable {
                     why: "Commit the mend first.".into(),
                 });
@@ -4095,14 +4095,18 @@ pub(crate) async fn looks_at_the_end(
                 let wrong = match batch_branch::read(place, &parts, &tip, &batch.works).await? {
                     Err(why) => vec![why],
                     Ok(mended) => {
-                        let mut wrong = Vec::new();
+                        let asking = driver::mq::asking(kept, &cell.id, &came.said.questions);
+                        let mut wrong: Vec<_> = mended.missing.filter(|_| !asking).into_iter().collect();
                         for m in &mended.merges {
                             let found = (m.before.as_str(), m.commit.as_str());
                             wrong.extend(batch_branch::forbidden_merge(place, found, &m.resolved, &guarded).await?);
                         }
                         // default: with no merge, the repairs begin at the tip handed out.
                         let from = mended.merges.last().map_or(&parts.tip, |m| &m.commit);
-                        wrong.extend(batch_branch::forbidden_repair(place, from, &tip, &guarded).await?);
+                        let mut resolved = parts.resolutions();
+                        resolved.extend(mended.merges.iter().map(|m| &m.resolved));
+                        let repaired = (from.as_str(), tip.as_str());
+                        wrong.extend(batch_branch::forbidden_repair(place, repaired, &resolved, &guarded).await?);
                         wrong
                     }
                 };
@@ -6127,6 +6131,17 @@ mod tests {
         crate::acts::ends::write_outside(Arc::make_mut(&mut round.kept), "parts", &mq::encode(&parts));
         let nothing = batch_answer(&repo, &round, "mend", "done").await;
         assert!(!nothing.found.is_empty(), "a mend that is done holds a commit");
+        let waited = mq::Parts {
+            asked: true,
+            ..parts.clone()
+        };
+        crate::acts::ends::write_outside(Arc::make_mut(&mut round.kept), "parts", &mq::encode(&waited));
+        let nothing = batch_answer(&repo, &round, "mend", "done").await;
+        assert!(
+            nothing.found.is_empty(),
+            "an answer may leave nothing to commit: {nothing:?}"
+        );
+        crate::acts::ends::write_outside(Arc::make_mut(&mut round.kept), "parts", &mq::encode(&parts));
         crate::acts::ends::repair(&dir, "other", "Fix.", "W11");
         let fixed = batch_answer(&repo, &round, "mend", "done Fixed.").await;
         assert!(fixed.engine.is_empty() && fixed.found.is_empty(), "{fixed:?}");

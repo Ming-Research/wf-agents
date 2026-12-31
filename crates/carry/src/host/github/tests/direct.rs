@@ -789,33 +789,34 @@ async fn only_the_batch_item_asks_the_machine() {
     assert!(builder.calls.lock().unwrap().is_empty());
 }
 
-// A work is judged by every full workflow, hosted, on its own commit, and gets all their failures at once.
-#[tokio::test]
-async fn a_work_is_checked_whole_on_its_own_commit_and_told_every_failure() {
-    for red in [false, true] {
-        let (hub, builder) = enabled(Hub::new());
-        let head = hub.committed().await;
-        for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate")] {
-            let outcome = match red {
-                true => Outcome::Failed("failure".into()),
-                false => Outcome::Passed,
-            };
-            hub.github().of_workflow(
-                workflow,
-                &head,
-                vec![check(job, outcome)],
-                Some(("test-results", junit_green())),
-            );
-        }
-        let checked = reach(&hub, &head, hub.round()).await;
-        assert!(builder.calls.lock().unwrap().is_empty());
-        assert!(cancelled(&hub).is_empty());
-        for workflow in ["ci.yml", "gate.yml"] {
-            assert!(values_named(&hub, workflow, "commit").iter().any(|all| all[0] == head));
-        }
-        let said = checked.failed.unwrap_or_default();
-        assert_eq!((said.contains("lint"), said.contains("gate")), (red, red), "{said}");
+/// The check of a work alone, where both full workflows end so.
+async fn alone(outcome: Outcome) -> String {
+    let (hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate")] {
+        let runs = vec![check(job, outcome.clone())];
+        let results = Some(("test-results", junit_green()));
+        hub.github().of_workflow(workflow, &head, runs, results);
     }
+    let checked = reach(&hub, &head, hub.round()).await;
+    assert!(builder.calls.lock().unwrap().is_empty());
+    assert!(cancelled(&hub).is_empty());
+    for workflow in ["ci.yml", "gate.yml"] {
+        assert!(values_named(&hub, workflow, "commit").iter().any(|all| all[0] == head));
+    }
+    checked.failed.unwrap_or_default()
+}
+
+// A work is judged by every full workflow, hosted, on its own commit.
+#[tokio::test]
+async fn a_work_is_checked_whole_on_its_own_commit() {
+    assert_eq!(alone(Outcome::Passed).await, "");
+}
+
+#[tokio::test]
+async fn a_work_checked_whole_is_told_every_failure_at_once() {
+    let said = alone(Outcome::Failed("failure".into())).await;
+    assert!(said.contains("lint") && said.contains("gate"), "{said}");
 }
 
 #[tokio::test]
@@ -970,44 +971,40 @@ async fn whole_mends_in_the_same_directory_and_keeps_a_failed_verdict() {
     assert!(hub.dispatched().is_empty());
 }
 
+#[tokio::test]
+async fn whole_waits_for_its_machine_when_away() {
+    let (hub, builder) = batch_hub(false);
+    let head = hub.committed().await;
+    builder.unavailable.store(true, Ordering::Relaxed);
+    let failed = try_whole(&hub, &head, hub.round()).await.err().unwrap();
+    assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
+    assert!(failed.why.contains("could not be reached"), "{}", failed.why);
+    assert!(hub.dispatched().is_empty());
+}
+
 // The workflows of the machine wait for it. The others run hosted beside, and are not asked for twice.
 #[tokio::test]
-async fn whole_waits_for_its_machine_when_away_or_without_a_verdict() {
-    let lacking = WHOLE.replace(
-        "proof.yml\"/>",
-        "proof.yml\"><skipped message=\"no toolchain\"/></testcase>",
+async fn whole_without_a_verdict_waits_and_asks_its_machine_by_a_new_call() {
+    let (hub, builder) = batch_hub(true);
+    let head = hub.committed().await;
+    let lacking = "proof.yml\"><skipped message=\"no toolchain\"/></testcase>";
+    builder.reply(1, &WHOLE.replace("proof.yml\"/>", lacking));
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", junit_green())),
     );
-    for (status, xml, why) in [
-        (None, "", "could not be reached"),
-        (Some(1), lacking.as_str(), "proof.yml (no toolchain)"),
-    ] {
-        let (hub, builder) = batch_hub(true);
-        let head = hub.committed().await;
-        builder.unavailable.store(status.is_none(), Ordering::Relaxed);
-        if let Some(status) = status {
-            builder.reply(status, xml);
-        }
-        hub.github().of_workflow(
-            "ci.yml",
-            &head,
-            vec![passed("lint"), passed("test")],
-            Some(("test-results", junit_green())),
-        );
-        let ask = |n| Asking::Round(RunId(9), n);
-        let failed = try_whole(&hub, &head, ask(1)).await.err().unwrap();
-        assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
-        assert!(failed.why.contains(why), "{}", failed.why);
-        builder.unavailable.store(false, Ordering::Relaxed);
-        advance(61).await;
-        builder.reply(0, WHOLE);
-        assert!(whole(&hub, &head, ask(2)).await.1.is_some());
-        assert_eq!(workflows_asked(&hub), ["ci.yml"]);
-        // A reply without a verdict is asked for again by a new call.
-        let calls = builder.calls.lock().unwrap();
-        if let [first, again] = &calls[..] {
-            assert_ne!(first.1["call"], again.1["call"]);
-        }
-    }
+    let ask = |n| Asking::Round(RunId(9), n);
+    let failed = try_whole(&hub, &head, ask(1)).await.err().unwrap();
+    assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
+    assert!(failed.why.contains("proof.yml (no toolchain)"), "{}", failed.why);
+    advance(61).await;
+    builder.reply(0, WHOLE);
+    assert!(whole(&hub, &head, ask(2)).await.1.is_some());
+    assert_eq!(workflows_asked(&hub), ["ci.yml"]);
+    let calls = builder.calls.lock().unwrap();
+    assert_ne!(calls[0].1["call"], calls[1].1["call"]);
 }
 
 // What failed before the time ran out goes to the mender.
@@ -1021,6 +1018,24 @@ async fn whole_that_runs_out_of_time_keeps_its_failures() {
     assert_eq!(verdict.names, ["proof.yml"]);
     let said = verdict.failed.unwrap();
     assert!(said.contains("time limit") && said.contains("bad proof"), "{said}");
+}
+
+// A machine may be slow once. A commit that runs out of time twice goes to the mender, with what had not finished.
+#[tokio::test]
+async fn whole_that_runs_out_of_time_twice_on_a_commit_failed() {
+    let (hub, builder) = batch_hub(false);
+    let head = hub.committed().await;
+    let ask = |n| Asking::Round(RunId(9), n);
+    builder.reply(124, "");
+    let failed = try_whole(&hub, &head, ask(1)).await.err().unwrap();
+    assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
+    advance(61).await;
+    builder.reply(124, "");
+    let (verdict, record) = whole(&hub, &head, ask(2)).await;
+    assert!(record.is_none());
+    assert_eq!(verdict.names, ["proof.yml"]);
+    let said = verdict.failed.unwrap();
+    assert!(said.contains("ran out of its 2400 s twice on this commit"), "{said}");
 }
 
 #[tokio::test]

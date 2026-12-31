@@ -117,9 +117,7 @@ fn admit(h: &mut H, w: WorkNumber) -> Vec<Todo> {
     let mut offered = handed("offered", Some("yes"));
     offered.content = mq::encode(&Admission {
         member,
-        title: "Title".into(),
         name: "Item".into(),
-        about: "Change".into(),
     });
     h.returns(w, Came::hands_in(vec![offered]))
 }
@@ -418,17 +416,68 @@ fn a_point_refused_twice_goes_to_the_architect_as_a_question() {
     assert_eq!(h.d().work(root).unwrap().work.records.questions.len(), 1);
 }
 
+// The commits handed in beside an open question are gathered, and nothing checks them before the mender acts on the
+// answer. A work that leaves meanwhile does not open the check either.
 #[test]
-fn no_mend_comes_while_a_question_of_the_mender_is_open() {
+fn a_mend_beside_an_open_question_is_gathered_and_checked_after_the_answer() {
     let (mut h, root, m) = waiting();
-    gathered(&mut h, root, &m, "complete");
-    h.hands_in(root, &[("whole", Some("no"))]);
-    let round = h.round(root).0;
+    gathered(&mut h, root, &m, "no");
     h.returns(root, asking(true, vec![done()]));
-    assert_eq!(h.round(root).0, round, "the return is sent back");
-    assert!(h.d().work(root).unwrap().work.records.questions.is_empty());
-    h.returns(root, asking(true, vec![]));
-    assert_eq!(h.d().work(root).unwrap().work.records.questions.len(), 1);
+    let waits = mq::Parts {
+        asked: true,
+        ..Default::default()
+    };
+    let nothing_runs = |h: &H| assert!(h.d().pending().iter().all(|t| t.work != root), "{:?}", h.d().pending());
+    // The mender knows what it handed in.
+    let batch = mq::Batch {
+        number: 1,
+        base: "base".into(),
+        works: vec![m.clone()],
+    };
+    let with = |block, content| work::Handed {
+        content,
+        ..handed(block, None)
+    };
+    let taken = vec![
+        with("batch", mq::encode(&batch)),
+        handed("assembled", Some("no")),
+        with("parts", mq::encode(&waits)),
+        work::Handed {
+            matters: false,
+            ..handed("works", None)
+        },
+    ];
+    at(&h, root, "B1");
+    h.returns(root, Came::hands_in(taken));
+    nothing_runs(&h);
+    // A work that left may settle the question, so the mender looks at it.
+    let mut left = support::wrote("withdrawn", decide::Outsider::Outside, None);
+    if let engine::Event::Wrote { content, .. } = &mut left {
+        *content = mq::encode(&mq::Withdrawn {
+            number: 1,
+            reasons: [(m.work + 1, "Stopped".to_string())].into(),
+        });
+    }
+    h.on(root, left);
+    at(&h, root, "B1");
+    assemble(&mut h, root, &m, "no", 1, waits);
+    at(&h, root, "B3");
+    h.returns(root, Came::hands_in(vec![]));
+    nothing_runs(&h);
+    let answer = engine::Event::Answer {
+        question: "way".into(),
+        version: 1,
+        option: 1,
+        why: None,
+    };
+    h.on(root, answer);
+    at(&h, root, "B3");
+    let round = h.round(root).0;
+    h.returns(root, Came::hands_in(vec![]));
+    assert_eq!(h.round(root).0, round, "an answer is acted on with a mend");
+    mend(&mut h, root, "commit\nNothing is left to do.");
+    gathered(&mut h, root, &m, "complete");
+    at(&h, root, "B2");
 }
 
 #[test]
@@ -479,8 +528,9 @@ fn a_failure_a_repeat_does_not_show_is_checked_again_once() {
             }]),
         );
     };
-    let passes = |h: &mut H| {
-        let mut reading = super::test_times::reading("call/1");
+    let passes = |h: &mut H, test: &str| {
+        let mut reading = super::test_times::reading(&format!("call/{test}"));
+        reading.tests[0].test = work::timed::NamedTest::of("unit", test);
         reading.commit = "tip".into();
         reading.jobs = vec![work::timed::Job {
             name: "direct".into(),
@@ -500,13 +550,16 @@ fn a_failure_a_repeat_does_not_show_is_checked_again_once() {
     red(&mut h, &p);
     h.returns(root, Came::hands_in(vec![again.clone()]));
     at(&h, root, "B3");
-    passes(&mut h);
+    passes(&mut h, "test-b");
+    h.returns(root, Came::hands_in(vec![again.clone()]));
+    at(&h, root, "B3");
+    passes(&mut h, "test-a");
     h.returns(root, Came::hands_in(vec![again.clone()]));
     at(&h, root, "B1");
     // Gather keeps what was checked again.
     p.repeated = vec!["test-a".into()];
     red(&mut h, &p);
-    passes(&mut h);
+    passes(&mut h, "test-a");
     h.returns(root, Came::hands_in(vec![again]));
     at(&h, root, "B3");
 }

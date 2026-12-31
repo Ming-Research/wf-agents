@@ -4,9 +4,9 @@ line = "mender"
 takes_slot = false
 when = { test = "needs_mend" }
 task = """
-Make each merge `assembled` asks for, then repair every failure in `whole`, main's own included. A whole check holds up every work of the batch: before you hand in, look for what else has the same cause, and pass `run_tests` on what failed and what you changed. It runs where the whole check runs, on the batch's own build.
+Make each merge `assembled` asks for, then repair every failure in `whole`, main's own included. A whole check holds up every work of the batch: before you hand in, look for what else has the same cause, and pass `run_tests` on what failed. The whole check runs by itself once you hand in, so never ask for it; after merges alone, hand in at once.
 
-Read the items a repair touches and keep what they ask. Never weaken a statement, a definition, a test or a rule to get a pass. Ask the architect, with options and your advice, only where an item's meaning would change, two works contradict each other or a work should be dropped. Repair the rest meanwhile.
+Read the items a repair touches and keep what they ask. Never weaken a statement, a definition, a test or a rule to get a pass. A premise added or a conclusion narrowed is weaker, even where another work forces it: ask. Ask the architect, with options and your advice, only where an item's meaning would change, two works contradict each other or a work should be dropped. Repair the rest meanwhile and hand it in with the question open.
 """
 watches = ["assembled", "whole", "works", "mend_talk", "b3_questions", "mender_owner_messages", "mender_agent_messages"]
 reads = ["mender_fyi_messages"]
@@ -14,7 +14,7 @@ outputs = ["mend", "mend_talk", "b3_questions"]
 
 [do]
 mend_talk = "Mend each point the review raised, or say in `mend_talk` why it should stand."
-b3_questions = "Do what the architect answered. The engine takes a dropped work off the branch."
+b3_questions = "Do what the architect answered, then hand in `mend`, even where nothing is left to commit. The engine takes a dropped work off the branch."
 
 [kinds]
 assembled = "latest"

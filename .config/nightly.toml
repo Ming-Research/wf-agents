@@ -525,7 +525,7 @@ rust = [
 ]
 
 [group.batches]
-why = "The tests of a batch whose works conflict, on real commits, and three of the exchanges between its agents through a driver. They catch a resolution or a repair lost or made again when main moves or a work is withdrawn, a merge or a repair of a wrong form taken, a merge in a protected file that adds or drops a line, a conflict counted as a failed mend, a work landed twice or without its resolution, a failed promotion that keeps the batch open, a failure checked again more than once, a fourth failed check that the architect is not told of, and a refused point that never becomes a question. The tests run before every merge hold a batch whose works merge cleanly, how the reply of a check is read, and each step of the exchanges alone. Each of these needs three works that conflict, their merges by the mender and an assembly after them, all commits git makes, or three rounds of two cells of the driver: they took 201 to 675 ms in three readings of the full run on GitHub, over the limit for one test, and fewer works or rounds leave out what they check. `paths` holds the crates the carriers are made of, the flows, the store's tables, the declaration and what decides how they are built, as the group `carriers` does."
+why = "The tests of a batch whose works conflict, on real commits, and four of the exchanges between its agents through a driver. They catch a resolution or a repair lost or made again when main moves or a work is withdrawn, a merge or a repair of a wrong form taken, a merge in a protected file that adds or drops a line, a conflict counted as a failed mend, a work landed twice or without its resolution, a failed promotion that keeps the batch open, a failure checked again more than once, a fourth failed check that the architect is not told of, a refused point that never becomes a question, a batch left empty that still asks for a mend, and a report that grows with the files of its works. The tests run before every merge hold a batch whose works merge cleanly, how the reply of a check is read, and each step of the exchanges alone. Each of these needs two to four works that conflict, their merges by the mender and an assembly after them, all commits git makes, or three rounds of two cells of the driver: they took 201 to 675 ms in three readings of the full run on GitHub, over the limit for one test, and fewer works or rounds leave out what they check. `paths` holds the crates the carriers are made of, the flows, the store's tables, the declaration and what decides how they are built, as the group `carriers` does."
 paths = [
   ".cargo/",
   "Cargo.lock",
@@ -554,6 +554,9 @@ paths = [
 ]
 rust = [
   "binary_id(=carry) & test(=acts::ends::batch_gather_asks_for_every_conflict_at_once_and_takes_the_branch_as_the_mender_left_it)",
+  "binary_id(=carry) & test(=acts::ends::batch_gather_takes_commits_beside_an_open_question_and_holds_the_check)",
+  "binary_id(=carry) & test(=acts::ends::a_batch_of_many_works_and_files_gives_the_agents_little)",
+  "binary_id(=carry) & test(=acts::ends::batch_whose_works_all_left_asks_the_mender_for_nothing)",
   "binary_id(=carry) & test(=acts::ends::batch_gather_makes_again_only_what_a_withdrawn_work_touched)",
   "binary_id(=carry) & test(=acts::ends::batch_joins_the_lines_two_works_add_to_a_protected_file)",
   "binary_id(=carry) & test(=acts::ends::batch_closes_with_a_failed_promotion_and_the_next_one_tries_again)",
@@ -564,5 +567,6 @@ rust = [
   "binary_id(=carry) & test(=agents::tests::batch_mender_hands_in_the_branch_in_the_form_of_the_rules)",
   "binary_id(=driver::all) & test(=driver::mq::a_failure_a_repeat_does_not_show_is_checked_again_once)",
   "binary_id(=driver::all) & test(=driver::mq::the_fourth_failed_check_in_a_row_is_told_to_the_architect_before_another_mend)",
+  "binary_id(=driver::all) & test(=driver::mq::a_mend_beside_an_open_question_is_gathered_and_checked_after_the_answer)",
   "binary_id(=driver::all) & test(=driver::mq::a_point_refused_twice_goes_to_the_architect_as_a_question)",
 ]

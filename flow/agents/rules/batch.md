@@ -8,7 +8,7 @@ A batch joins finished works on one branch and lands them on main together. The 
 - After the last merge come the repairs. One commit mends one cause. Its message says what failed, why, and what changed, and has the line `Touches: W<work> ...` naming the works it touches, or `main` for a fault main has too.
 - When main moves by another hand, its new commit is merged into the branch after the works, with the subject `Merge main at <commit>`.
 - A commit that was handed in is never changed. A mistake in it, a merge included, is mended by one more repair commit.
-- No repair changes a protected, temporary or expected file. In a conflict there, keep every line both sides hold and add none that neither has.
+- No repair changes a protected, temporary or expected file. In a conflict there, and in a repair of a file so resolved, keep every line both sides hold and add none that neither has.
 
 To read it:
 - how a merge was resolved: `git show --remerge-diff <merge>`. A merge that needed no resolving shows nothing.

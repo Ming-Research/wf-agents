@@ -22,16 +22,26 @@ struct Outcome {
     report: Option<String>,
 }
 
+/// The workflows a reply gives no verdict on, and why.
+struct Lacking {
+    names: Vec<String>,
+    why: String,
+}
+
 impl Outcome {
     /// A workflow is judged by the case the command gives in its name. A failure is a verdict whatever else is
     /// missing: the check runs whole again once it is mended. With none, a workflow without its pass is no verdict,
     /// and the command's own reason is said.
-    fn read(names: &[String], results: &Result<results::Run, String>, status: Option<i32>) -> Result<Self, String> {
+    fn read(names: &[String], results: &Result<results::Run, String>, status: Option<i32>) -> Result<Self, Lacking> {
         use results::Outcome::{Failed, Passed};
         let run = match results {
             Ok(run) => run,
-            Err(_) if status == Some(124) => return Err("ran out of time and named nothing that failed.".into()),
-            Err(why) => return Err(format!("gave no readable answer. {why}")),
+            Err(why) => {
+                return Err(Lacking {
+                    names: names.to_vec(),
+                    why: format!("gave no readable answer. {why}"),
+                });
+            }
         };
         let mut failed: Vec<String> = run.unbuilt.iter().map(|one| one.unit.clone()).collect();
         failed.extend(
@@ -39,24 +49,32 @@ impl Outcome {
                 .filter(|c| c.outcome == Failed)
                 .map(|c| c.test.name.clone()),
         );
-        let (mut passed, mut missing) = (Vec::new(), Vec::new());
+        let (mut passed, mut missing, mut said) = (Vec::new(), Vec::new(), Vec::new());
         for name in names {
             let case = (run.cases.iter()).find(|c| c.test.unit == "checks" && &c.test.name == name);
             match case {
                 // A pass counts only where the command left no file out.
                 Some(case) if case.outcome == Passed && run.deferred == Some(0) => passed.push(name.clone()),
-                Some(case) => match &case.said {
-                    Some(why) => missing.push(format!("{name} ({why})")),
-                    None => missing.push(name.clone()),
-                },
-                None => missing.push(name.clone()),
+                case => {
+                    said.push(match case.and_then(|case| case.said.as_ref()) {
+                        Some(why) => format!("{name} ({why})"),
+                        None => name.clone(),
+                    });
+                    missing.push(name.clone());
+                }
             }
         }
         if failed.is_empty() && !missing.is_empty() {
-            return Err(format!("gave no verdict on {}.", missing.join(", ")));
+            return Err(Lacking {
+                names: missing,
+                why: format!("gave no verdict on {}.", said.join(", ")),
+            });
         }
         if failed.is_empty() && status != Some(0) {
-            return Err("failed and named nothing that did.".into());
+            return Err(Lacking {
+                names: names.to_vec(),
+                why: "failed and named nothing that did.".into(),
+            });
         }
         Ok(Self {
             passed,
@@ -213,11 +231,30 @@ impl<A: Api> GitHub<A> {
         let results = results::direct(reply.stdout, &call, request.commit);
         let reached = !matches!(reply.status, None | Some(255));
         machines.answered(&label, reached || results.is_ok());
+        let mut late = None;
         let mut outcome = match Outcome::read(names, &results, reply.status) {
             Ok(outcome) => outcome,
             // The command keeps its reply, so a lost connection asks for the same call again.
             Err(_) if !reached => return Err(away(machine)),
-            Err(why) => return self.unjudged(machine, request, &mut record, &why),
+            // A slow machine may finish the next time. What runs out of time twice is the commit's own fault.
+            Err(lacking) if reply.status == Some(124) && record.timed_out.as_deref() == Some(request.commit) => {
+                late = Some(format!(
+                    "The check ran out of its {} s twice on this commit. It {}",
+                    limit.as_secs(),
+                    lacking.why
+                ));
+                Outcome {
+                    passed: Vec::new(),
+                    failed: lacking.names,
+                    report: None,
+                }
+            }
+            Err(lacking) => {
+                if reply.status == Some(124) {
+                    record.timed_out = Some(request.commit.into());
+                }
+                return self.unjudged(machine, request, &mut record, &lacking.why);
+            }
         };
         let finished = Finished {
             kind: Kind::Whole,
@@ -234,7 +271,10 @@ impl<A: Api> GitHub<A> {
         };
         let base = self.base_at(base.into()).await?;
         let (report, reading) = self.direct_report(request, &named, stop, base, limit.as_secs(), finished)?;
-        outcome.report = (!outcome.failed.is_empty()).then_some(report);
+        outcome.report = (!outcome.failed.is_empty()).then(|| match late {
+            Some(late) => format!("{late}\n{report}"),
+            None => report,
+        });
         let repository = input["repository"].as_str().expect("repository");
         let saved = Saved {
             call,
@@ -301,7 +341,7 @@ impl<A: Api> GitHub<A> {
 mod tests {
     use super::*;
 
-    fn read(status: i32, cases: &str) -> Result<Outcome, String> {
+    fn read(status: i32, cases: &str) -> Result<Outcome, Lacking> {
         let names = ["gate.yml".to_string(), "proof.yml".to_string()];
         let document = format!(
             "<testsuites><properties><property name=\"wf.call\" value=\"1\"/>\
@@ -322,19 +362,21 @@ mod tests {
             (1, lacking, "no verdict on proof.yml (no crate)."),
             (124, lacking, "no verdict on proof.yml (no crate)."),
             (1, "", "no readable answer"),
-            (124, "", "ran out of time"),
+            (124, "", "no readable answer"),
             (1, both, "named nothing"),
         ] {
-            let said = read(status, cases).err().unwrap();
+            let said = read(status, cases).err().unwrap().why;
             assert!(said.contains(why), "{said}");
         }
-        assert_eq!(read(0, both).unwrap().passed.len(), 2);
+        assert_eq!(read(0, both).ok().unwrap().passed.len(), 2);
     }
 
     #[test]
     fn a_failure_is_a_verdict_whatever_else_is_missing() {
         for status in [1, 124] {
-            let read = read(status, "<testcase name=\"gate.yml\"><failure>bad</failure></testcase>").unwrap();
+            let read = read(status, "<testcase name=\"gate.yml\"><failure>bad</failure></testcase>")
+                .ok()
+                .unwrap();
             assert_eq!(read.failed, ["gate.yml"]);
         }
     }

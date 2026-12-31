@@ -15,6 +15,9 @@ pub(super) struct Record {
     calls: BTreeMap<String, Call>,
     #[serde(default)]
     pub whole: Option<super::whole::Saved>,
+    /// The commit whose last whole check ran out of time and named no failure.
+    #[serde(default)]
+    pub timed_out: Option<String>,
     pub targets: BTreeMap<String, Target>,
 }
 
@@ -61,6 +64,7 @@ impl Record {
     pub fn ending(&mut self, dir: &Path) -> Result<(), String> {
         self.calls.clear();
         self.whole = None;
+        self.timed_out = None;
         if !self.targets.is_empty() {
             return self.save(dir);
         }
