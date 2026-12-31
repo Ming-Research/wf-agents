@@ -1212,6 +1212,19 @@ pub enum Waited {
     },
 }
 
+impl Waited {
+    /// Whether it is a call that is made, or gone on with, only once the work goes on again.
+    fn for_resume(&self) -> bool {
+        matches!(
+            self,
+            Waited::Halt {
+                waiting_for_resume: true,
+                ..
+            }
+        )
+    }
+}
+
 /// A person who can give what a work waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -5183,8 +5196,11 @@ impl Now {
                         })
                     })
                     .collect::<Result<_, Broken>>()?;
+                // Where every call it waits for is made only once its item runs again, nothing is carried out for it now.
+                let resumes = !on.is_empty() && on.iter().all(Waited::for_resume);
                 match decide::stops_at(&kept.flow.flow, &work.records, at) {
                     Some(value) if value == driver::ON_HOLD => Now::stopped(work, at, &value, others, on)?,
+                    Some(value) if resumes => Now::stopped(work, at, &value, others, on)?,
                     _ => Now::Waits { at: at.to_string(), on },
                 }
             }
