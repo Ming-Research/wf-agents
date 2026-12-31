@@ -395,13 +395,13 @@ impl<H: Host> Inner<H> {
         let mut found = Vec::new();
         let checked = async {
             let identity = self.project.identity.get();
-            let by_others = git::not_by(&branch.place.dir, &batch.base, &parts.tip, &identity).await?;
+            let by_others = git::not_by(&branch.place.dir, &parts.main, &parts.tip, &identity).await?;
             if let Some(why) = git::refused_not_by("the branch", &by_others, &identity) {
                 found.push(("the identity of the commits", why));
             }
             let faults = crate::tree::unformed_on(
                 branch.place,
-                &batch.base,
+                &parts.main,
                 &parts.tip,
                 &policy.tree,
                 &self.words.tree,
@@ -414,7 +414,8 @@ impl<H: Host> Inner<H> {
             if let Some(why) = forbidden_mend(branch.place, &batch.base, &parts, &policy).await? {
                 found.push(("the guarded files", why));
             }
-            stop.set_check_source(&batch.base);
+            // The hosts start the workflows of the main of now, which the branch holds, not of the one the batch began on.
+            stop.set_check_source(&parts.main);
             // One whole verdict, including any checks the host runs on its machine.
             host.verdict(branch, manifest, &host.check_settings(), asking, &self.repository, stop)
                 .await

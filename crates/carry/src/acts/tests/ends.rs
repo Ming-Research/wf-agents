@@ -3786,7 +3786,23 @@ async fn batch_whole_names_a_bounded_list_of_failures_and_keeps_the_output_apart
 #[tokio::test]
 async fn batch_whole_recovers_the_dispatch_and_receipt_before_listing() {
     let (repo, mut round, _) = three_works().await;
+    // Main moved by another hand while the batch was open.
+    let main = &repo.project.repo;
+    let began = run(main, &["rev-parse", "main"]);
+    commit(main, "beside", "more");
+    let other = ["-c", "user.name=Another", "-c", "user.email=another@example.com"];
+    run(
+        main,
+        &[&other[..], &["commit", "--amend", "--no-edit", "--reset-author"]].concat(),
+    );
+    let (parts, report) = assembled(&repo, &mut round).await;
+    assert!(
+        report.contains(&format!("Base {began}.")) && parts.main != began,
+        "{report}"
+    );
     batch_cell(&mut round, "whole");
+    let judged = acts(&repo, Fake::new(&parts.main).judges(Ok(Some(Verdict::default()))));
+    batch_choice(&round, &judged, "review").await;
     let base = run(&repo.project.repo, &["rev-parse", "main"]);
     for attempt in 1..=2 {
         let mut host = Fake::new(&base).judges(Ok(Some(Verdict::default())));
