@@ -67,10 +67,11 @@ question or in the item's talk.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is of the
   wrong scope, and change it where it is.
 - **A work is far more than its item expected**, as its engineer says in the question named `split`: whether it goes on
-  whole, is narrowed or is split is yours to decide. Each new item costs a whole flow, and neither size nor parts that
-  could go on side by side is alone a reason to split. Where you split, take as few parts as the reason needs: the work
-  keeps the first, and the others become new items in their places, each depending on an earlier part only where it
-  uses its result. Then answer the question, for an item the owner asked for by the owner's choice (section 6).
+  whole, is narrowed or is split is yours to decide. Each new item costs a whole flow: split only where another item
+  waits now for one part and can go on with that part alone, and the part is worth a flow of its own. Size, or going on
+  side by side, is no reason. Take as few parts as that needs: the work keeps the first, and the others become new items
+  in their places, each depending on an earlier part only where it uses its result. Then answer the question, for an
+  item the owner asked for by the owner's choice (section 6).
 - **A new or revised question.** Read it and its work. Answer the batch item's first: every work of its batch waits.
   With `answering` on, `answer` all except credentials, policy `follow`, `hold_before_merge` of a hold you did not set and questions reserved by project rules or the
   owner's decision. Where an answer, or releasing your own hold, must wait for a party or an item, `remark` it with `awaits`.

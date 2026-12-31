@@ -9786,7 +9786,11 @@ fn said_lines(
     // Every job of the runs, with how it ended and how long it took, and beneath one whose log was read what it says;
     // only those that did not pass where only what did not pass is said, the others being the note of the check. They
     // come before the tests, since a result too long for a message is cut at its end, and what is cut is tests.
-    let shown = jobs.iter().filter(|j| matches!(role, Role::Fast) || red_job(j));
+    let shown = jobs.iter().filter(|j| match role {
+        // A job that did not run is said only to who asked for it.
+        Role::Fast => j.outcome != Outcome::Skipped || named.checks.contains(&j.name),
+        Role::Full => red_job(j),
+    });
     let mut said_jobs: Vec<String> = shown
         .map(|j| {
             job_said(
@@ -9808,19 +9812,14 @@ fn said_lines(
     }
     if matches!(role, Role::Fast) {
         lines.extend(step_machine_notes(words, ran));
-        // Each step with a budget is said with how it came out against it.
+        // Only a step over its budget is said.
         let budgeted: Vec<String> = (ran.iter().flat_map(|r| &r.steps))
             .filter_map(|step| {
-                let budget = step.budget?;
+                let budget = step.budget.filter(|budget| step.millis > *budget)?;
                 let unit = if step.unit.is_empty() {
                     String::new()
                 } else {
                     fill(&words.step_unit, &[("unit", &step.unit)])
-                };
-                let how = if step.millis > budget {
-                    &words.step_over
-                } else {
-                    &words.step_within
                 };
                 Some(fill(
                     &words.step,
@@ -9830,7 +9829,6 @@ fn said_lines(
                         ("unit", &unit),
                         ("seconds", &seconds(step.millis)),
                         ("budget", &seconds(budget)),
-                        ("how", how),
                     ],
                 ))
             })
