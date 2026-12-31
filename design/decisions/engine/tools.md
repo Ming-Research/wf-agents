@@ -188,7 +188,8 @@ An agent asks `version` in its return for a version of a datum its cell is given
 - rejected: an agent proposed giving every version of each datum in every message; the owner rejected it, because the message would grow with every version, most of them never read.
 
 ### decision the-stores-comments-are-what-agents-are-told
-A session is given the schema's opening and each table's and view's columns; a query reads their descriptions from `table_descriptions`; what the schema marks hidden from agents is left out of both.
+A session is given the columns of the tables `query`'s file lists; a query reads every table's description from `table_descriptions`; what the schema marks hidden is left out of both.
+- replaced: Listing the columns of every table open to agents was on main; the owner changed it, because the list had grown to 7,500 characters in every session and fewer than 30 works had read 74 of its 135 tables in three weeks.
 - rejected: an agent proposed a layer of views for agents, one for each need; the owner rejected it, because a view for each need is a guess, and many views will not fit in the context.
 - rejected: an agent proposed no views and no description, with an agent reading `sqlite_master`; the owner rejected it, because an agent would then not know what the store holds and how, which a short text kept with the tables tells it.
 - replaced: Giving the agents the whole of `db/schema.sql` as a rule was on main; the owner changed it, because it is over 20 KB of context and belongs in the tool.

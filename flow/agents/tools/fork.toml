@@ -6,14 +6,10 @@
 words = '''
 `fork`: asks a fork of a round of a work a question, as `{"work": n, "run": n, "round": n, "into": "block",
   "question": "..."}`; `round` is the run's last that ended where left out. The fork holds what the round saw, not the
-  results of what it asked the engine for, and changes nothing of that work. It writes its answer in the block `into`, a block of the return its session had, and says there
-  why where it has nothing to point out. It gives that block, what the fork cost and how much of the session its first
-  request read from the cache. Set `read_tree` to true to let the fork request files from the original design tree.
-  This works only when both works belong to the same recorded project. Set `preview` to true, without `into` or
-  `question`, to learn first whether the round can be forked, what that may cost and what `into` may name. With
-  `resend: {"run": n, "round": n}` beside `work` alone, a fork begun at the round before in that session is sent the
-  round's message again as it was, and its whole return is given. `replace: [{"block": "...", "version": n, "with": m}]`
-  in `resend` gives the section whose heading shows the block at `version` as version `with` whole instead.'''
+  results of what it asked the engine for, and changes nothing of that work. It answers in `into`, a block of the return
+  its session had. `"read_tree": true` lets it request files from the original design tree, for a work of your project.
+  `"preview": true`, without `into` or `question`, says whether the round can be forked, what that may cost and what
+  `into` may name.'''
 
 # What the tool says in place of a fork's answer, each text filled where it is said.
 # `unreadable`: the request is not of that shape, `{error}` what the reading said. `no_work`: the work asked of is not

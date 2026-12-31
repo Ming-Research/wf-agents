@@ -3501,6 +3501,10 @@ pub struct Tool {
     /// Nothing is filled in for them, as for the settings that `names` in `agents/installation.toml` lists.
     #[serde(default)]
     pub defines: Vec<String>,
+    /// Of `query`, the tables its words list with their columns; every one agents may see where it names none. A query
+    /// finds the others in `table_descriptions`.
+    #[serde(default)]
+    pub lists: Vec<String>,
     /// What the tool says of its own answers, by name, `{name}` places in each filled where it is said.
     #[serde(default)]
     pub texts: BTreeMap<String, String>,
