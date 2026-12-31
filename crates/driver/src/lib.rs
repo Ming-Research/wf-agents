@@ -3116,10 +3116,13 @@ impl Driver {
         self.root_for(project, flow::Root::Architect)
     }
 
+    /// The project's item of this role. The architect keeps it whatever has become of its work; a cancelled batch item
+    /// leaves it to the next one added.
     pub fn root_for(&self, project: &str, role: flow::Root) -> Option<ItemNumber> {
         (self.works.every())
             .filter(|held| held.item.project.as_deref() == Some(project))
             .filter(|held| held.on.root_role() == Some(role))
+            .filter(|held| role == flow::Root::Architect || held.work.records.cancelled().is_none())
             .map(|held| held.item.number)
             .min()
     }
@@ -3443,8 +3446,19 @@ impl Driver {
             .map(|todos| (changed, todos, crowded))
     }
 
-    /// A work that reopens moves from the version it ended on to the installed version.
+    /// A work that reopens moves from the version it ended on to the installed version. A batch item whose place another
+    /// has taken since is refused.
     fn move_for_reopen(&self, held: &mut Held, event: &Event, now: Time) -> Result<(), Failed> {
+        // One came in its place while it was cancelled.
+        if matches!(event, Event::Reopened { .. })
+            && let (Some(flow::Root::Batch), Some(project)) = (held.on.root_role(), &held.item.project)
+            && let Some(root) = self.root_for(project, flow::Root::Batch)
+        {
+            return Err(Failed::NoPlace(Placing::HasRoot {
+                project: project.clone(),
+                root,
+            }));
+        }
         if matches!(event, Event::Reopened { .. })
             && !held.on.installed()
             && let Some(installed) = self.flows.get(&held.head.flow)

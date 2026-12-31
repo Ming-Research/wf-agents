@@ -17,7 +17,7 @@ An act that newly leaves an item with no parent of its own project, or an unende
 - replaced: An item of any project counted as a parent, in the line of `wait` that names the items at a root, was on main; the owner changed it, because a project's own page draws an item that only items of other projects depend on at a root, and nothing stopped such roots or named them.
 
 ### decision a-project-has-one-root
-A project has one root, its architect's, even after a work ends, which orders and keeps every item, and at most one item on a batch flow, which stands under it like any other.
+A project has one root, its architect's, even after a work ends, which orders and keeps every item, and at most one item on a batch flow not cancelled, which stands under it like any other.
 - replaced: A batch item at a root of its own beside the architect's was on main; the owner changed it, because every rule by which items open, close and hold then needed a second case for it.
 - replaced: The architect's root as the only permanent work of a project was on main; the owner changed it, because checking and mending batches needs one of its own without the architect's authority.
 - replaced: A project with several items on flows that say `root = true` was on main; the owner changed it, because every item must hang, directly or indirectly, under the project's architect.

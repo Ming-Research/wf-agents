@@ -924,3 +924,30 @@ fn the_batch_item_stands_under_the_architect_and_a_project_has_one() {
     assert_eq!(h.d().project_order(PROJECT).len(), 2);
     assert!(h.d().parentless_items().is_empty());
 }
+
+// A cancelled batch item leaves its place to a new one, and does not come back beside it.
+#[test]
+fn a_cancelled_batch_item_can_be_replaced_and_then_not_reopened() {
+    let mut batch = repo_flows::home();
+    batch.name = "gather".into();
+    batch.root = Some(flow::Root::Batch);
+    for (_, text) in &mut batch.files {
+        *text = text
+            .replace("root = true", "root = 'batch'")
+            .replace("name = \"home\"", "name = 'gather'");
+    }
+    let mut h = H::with(vec![batch]);
+    let architect = the_root(&mut h, "keep");
+    let make = || NewItem {
+        root: false,
+        under: vec![architect],
+        ..new_item("batches", &[], "gather")
+    };
+    let (first, _) = h.add(make());
+    h.changes(vec![(first, Asked::Cancel)]).expect("the item is cancelled");
+    assert_eq!(h.d().root_for(PROJECT, flow::Root::Batch), None);
+    let (second, _) = h.add(make());
+    assert_eq!(h.d().root_for(PROJECT, flow::Root::Batch), Some(second));
+    let refused = h.changes(vec![(first, Asked::Reopen)]).expect_err("the place is taken");
+    assert_eq!(refused, has_root(second));
+}
