@@ -3122,7 +3122,7 @@ impl Driver {
         (self.works.every())
             .filter(|held| held.item.project.as_deref() == Some(project))
             .filter(|held| held.on.root_role() == Some(role))
-            .filter(|held| role == flow::Root::Architect || held.work.records.cancelled().is_none())
+            .filter(|held| role == flow::Root::Architect || held.standing != Standing::Ended(End::Cancelled))
             .map(|held| held.item.number)
             .min()
     }
