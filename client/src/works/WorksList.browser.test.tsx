@@ -218,7 +218,7 @@ it('shows the queue position and then the open batch on the same work', () => {
     flushSync(() => root.render(<NowLine work={{ ...work, mq: { kind: 'queue', before: 5 } }} />));
     expect(host.querySelector('.now-words')?.textContent).toBe('waits in mq, 5 before it');
     const mq = { kind: 'batch', phase: 'mending', number: 12 } as const;
-    flushSync(() => root.render(<NowLine work={{ ...work, root: false, mq: { ...mq, works: [46] } }} />));
+    flushSync(() => root.render(<NowLine work={{ ...work, mq: { ...mq, works: [46] } }} />));
     expect(host.querySelector('.now-words')?.textContent).toBe('in batch 12, being mended');
   } finally {
     root.unmount();

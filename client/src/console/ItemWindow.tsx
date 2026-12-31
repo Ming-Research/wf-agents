@@ -2180,7 +2180,7 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   const items = (now.kind === 'waits' || now.kind === 'onHold' ? now.on : []).filter((x) => x.kind === 'items');
   const lines = linesOf(w);
   return (
-    <Line tone={tone} word={w.mq === undefined ? <Parts parts={stateParts(w, time)} /> : mqWords(w.mq, w.root)}>
+    <Line tone={tone} word={w.mq === undefined ? <Parts parts={stateParts(w, time)} /> : mqWords(w.mq, w.number)}>
       {tone === 'calling' && <CallsTook work={w} />}
       {cell !== null && <CellName cell={cell} page={page} />}
       {items.map((x, i) => (

@@ -1,2 +1,3 @@
-what = "Where each work went, and the new head of main."
+what = "Where each work went, and the new head of main. unpromoted where the build that passed did not become main's."
+values = ["done", "unpromoted"]
 shown = true

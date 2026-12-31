@@ -1587,7 +1587,7 @@ fn a_head_changed_after_reviews_needs_a_new_reach_pass_before_merge() {
 }
 
 #[test]
-fn a_batch_work_is_reviewed_before_entry_and_recalled_to_its_writer() {
+fn a_batch_work_is_reviewed_before_entry() {
     let mut w = W::planned();
     w.on(wrote("merge_mode", Outsider::Outside, Some("batches")));
     w.commits(
@@ -1596,16 +1596,11 @@ fn a_batch_work_is_reviewed_before_entry_and_recalled_to_its_writer() {
         &[("head", "c1")],
     );
     w.reviews_pass();
-    w.hands_in("E1", &[("admission", Some("conflict")), ("check", None)], vec![]);
-    w.commits("I1", &[], &[("head", "c2")]);
-    w.reviews_pass();
     w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
     assert!(matches!(w.decision(),Decision::Wait{at,..}if at.as_str()=="M7"));
     w.on(wrote("completion_hold", Outsider::Outside, None));
     assert_eq!(w.round().1, "E1");
     w.hands_in("E1", &[("admission", Some("yes"))], vec![]);
-    w.on(wrote("batch_return", Outsider::Outside, None));
-    assert_eq!(w.round().1, "I1");
 }
 
 #[test]

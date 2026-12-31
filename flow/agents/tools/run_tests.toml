@@ -380,9 +380,11 @@ none = ""
 
 # What fills `{named_checks}`, the checks an agent may name, as the project declares its fast workflow (`[ci.fast]` of
 # its declaration): `named`, `{checks}` the checks it runs by name, each between backticks and joined by commas;
-# `none_named`, where it runs none by name; `whole`, where the project declares no workflows, so that nothing is run.
+# `none_named`, where it runs none by name; `whole`, where the project declares no workflows, so that nothing is run;
+# `batch`, for the agents of a batch where the build machine runs whole workflows, `{workflows}` them.
 [places.named_checks]
 named = "{checks}"
+batch = "{checks} and the whole workflows {workflows}"
 none_named = "none, since the project's fast workflow runs no check by name"
 whole = "none, since the project declares no workflows: nothing can be run through run_tests"
 

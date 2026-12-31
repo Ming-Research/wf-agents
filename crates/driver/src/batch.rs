@@ -306,7 +306,7 @@ pub enum OutOfReach {
     /// The item stands at a root, on a flow whose items do: of the acts on it, only a message in its talk and a change
     /// of the items it depends on are taken.
     OnRoot(ItemNumber),
-    /// The item would be added on this flow, whose items stand at a root.
+    /// The item would be added on this flow, of which a project has one item that the owner adds.
     RootFlow(String),
     /// The item, of another project, would be drawn under the architect's item.
     MainOfOther(ItemNumber),

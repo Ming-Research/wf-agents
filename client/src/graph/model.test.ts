@@ -482,7 +482,6 @@ describe('the flowchart of the engineer flow', () => {
       'design_review all watches',
       'testing all watches',
       'check latest watches',
-      'batch_return latest watches',
       'reach_failed latest watches',
       'mergeable_found latest watches',
       'i1_questions openAndAnswered watches',

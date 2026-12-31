@@ -69,7 +69,7 @@ A work main has kept from merging the flow's number of times, its content done, 
 - rejected: an agent proposed telling engineers ahead which works collide in which file; the owner rejected it, because they change what they must anyway, so only tokens would be spent.
 
 ### decision a-project-checks-and-merges-a-lot-at-a-time
-A project merges lots of up to `lot_most` until it enables batches and has a batch root, then finishes the current lot and checks every waiting work at once.
+A project merges lots of up to `lot_most` until it enables batches and has a batch item, then finishes the current lot and checks every waiting work at once.
 - replaced: Taking at most twelve works in a batch was on main; the owner changed it, because one mender repairs what has gathered together, twenty works as well as five, and nothing measured called for a limit.
 - replaced: Merging only in lots was on main; the owner changed it, because the wait and repeated merges cost hours, and a mender can repair the works together.
 - rejected: an agent proposed that a work put on hold leave the check and merge queue at once, while one out of the running scope merges; the owner rejected it, because the two rules would differ, and the other works of its lot would be listed and checked again, one more check of 8 to 9 minutes.
@@ -102,11 +102,18 @@ The driver writes each lot work the list as the datum `lot`; a new list stops th
 - rejected: an agent proposed keeping the lot in a table of the engine's own, a rule of the engine running the check again when its list changes; the owner rejected it, because the rule would be found only by reading the code, a replay would need the table, and the page a path of its own.
 
 ### decision a-failed-lot-lands-the-works-before-its-first-failing-one
-A red lot lands the prefix whose last commit passed, while a red batch lands nothing until mended or checked again without the works left out.
+A red lot lands the prefix whose last commit passed, while a red batch lands nothing until its mender has repaired it.
+- replaced: The mender leaving a work out or giving the batch up was on main; the owner changed it, because it can repair whatever does not fit, and dropping a work is asked of the architect, who withdraws it.
 - replaced: Checking every other work of a failed lot again was on main; the architect changed it for the owner, because works already passing the slowest part waited for another whole check (data: `research/lot-prefix-landing.md`).
 - replaced: Checking the works before again wherever another full workflow was cancelled with no result was on main; the architect changed it for the owner, because a check likely shorter was then never run.
 
 ### decision a-work-that-does-not-merge-onto-its-lot-waits-for-a-list-of-its-own
-A conflict with earlier works takes a work out of a lot but stays for the batch mender, and a conflict with main goes back to its engineer once in batch mode.
+A conflict with earlier works takes a work out of a lot, while in a batch the mender resolves every conflict, with main or another work, all at once after the works that merge cleanly.
+- replaced: Sending a work in conflict with main back to its engineer once in batch mode was on main; the owner changed it, because main moves on meanwhile, and one mender resolves all conflicts of a batch together.
+- replaced: Stopping a batch's assembly at its first conflict for the mender was on main; the owner changed it, because each conflict cost a round of its own and held back the works that merge cleanly.
 - rejected: an agent proposed keeping it in its lot, its check's round open doing nothing until the list changes or the lot lands; the owner rejected it, because the lot would check one work fewer, a restart would have to read from git whether the lot landed, and the page would show it checking.
 - rejected: an agent proposed sending it back to its agent, as a conflict with main is; the owner rejected it, because the agent cannot mend a conflict with changes not yet on main, would most likely spend a round for nothing, and would be sent back again once they land.
+
+### decision a-mend-only-joins-the-lines-of-a-guarded-file
+In a protected or expected file a mender may only resolve a conflict, with every line from one of its two sides and none lost that both hold; any other change there is refused.
+- replaced: Refusing every change of a mend to such a file was on main; the owner changed it, because two works that each add a line to one list could not be joined.

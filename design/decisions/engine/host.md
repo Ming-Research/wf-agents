@@ -38,7 +38,8 @@ The engine merges a work's pull request itself once the check before the merge p
 - rejected: an agent proposed asking the owner to review a work's pull request before it merges; the owner rejected it, because he reviews no pull request, as the process already said, and his questions go where he works.
 
 ### decision the-check-judges-the-commit-that-lands
-Each landing follows main or the previous work, and the whole check judges the exact tip that lands, including any final commit for the batch's mends.
+The whole check judges the exact commit that lands: a lot's last landing, each made on the one before it, or the last commit of a batch's branch, which lands as it stands.
+- replaced: Making a batch's landings anew from its mender's merges, with all repairs in one commit, was on main; the owner changed it, because what was mended and reviewed was then not what landed, and two forms had to be kept in step.
 - rejected: an agent proposed GitHub's merge queue; the owner rejected it, because it cannot be used for every repository and knows only the required checks, and two ways would give two sets of rules.
 - replaced: Judging the engine's merge of main into the work's branch, and making the commit that lands at the merge, was on main; the owner changed it, because in a batch a later work's commit is built on the one before, which cannot be in its branch, and a review reads main to the branch's head.
 - rejected: an agent proposed code that knows a commit an earlier engine's check passed and checks the work again at once; the owner rejected it, because it serves one install alone and needs an item to take it out, and installing while no work waits between its check and merge avoids the case.
@@ -69,6 +70,14 @@ While the tail waits, its listings may start one prefix per lot. All named workf
 ### decision a-passing-lot-records-the-runs-it-was-judged-by-on-its-last-commit
 GitHub records each hosted run and attempt or passing machine call on the checked tip, after reservation for batches and on a pass for lots that declare publication.
 - rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.
+
+### decision a-batch-check-runs-every-workflow-to-its-end
+A batch's check follows every workflow to its end, so that its mender has every failure at once, while a lot's is judged by the first sure failure.
+- replaced: Judging a batch by its first sure failure, as a lot, was on main; the owner changed it, because the mender then learned of each further failure only from another whole check.
+
+### decision a-work-is-checked-whole-before-a-batch-takes-it
+In batch mode the full workflows judge each work's own commit against its own base, hosted, before its first review and again if its head has changed since.
+- replaced: A list of the fast workflow's checks for what a change reaches was on main; the owner changed it, because a second list falls behind the full check, and a batch should find only what comes of joining works.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
 A lot's last commit runs full workflows together (one after its early run), first checks; slow tests, red jobs rerun once (none recurring); red first check or sure fail cancels; search: fails, guards.

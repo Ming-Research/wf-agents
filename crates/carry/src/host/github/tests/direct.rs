@@ -192,25 +192,6 @@ async fn either_half_alone_keeps_the_hosted_workflow() {
     assert!(builder.pushes.lock().unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn a_request_the_command_hands_over_goes_hosted_and_the_machine_stays_in_use() {
-    let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
-    let check = || async { ask(&hub, &named(&["a"], &[]), hub.call(), Stop::never()).await.unwrap() };
-    builder.reply(75, GREEN);
-    let said = check().await;
-    assert!(
-        said.contains("The fast workflow ran") && !said.contains("could not be reached"),
-        "{said}"
-    );
-    builder.reply(0, GREEN);
-    assert!(!check().await.contains("The fast workflow ran"));
-    assert_eq!(builder.pushes.lock().unwrap().len(), 2);
-    assert_eq!(hub.dispatched().len(), 1);
-}
-
 async fn advance(seconds: u64) {
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(seconds)).await;
@@ -839,20 +820,12 @@ async fn losing_the_local_dispatch_record_cannot_reset_the_builders_number() {
     }
 }
 
-async fn reach(hub: &Hub, head: &str, asking: Asking, stop: Stop) -> Verdict {
-    try_reach(hub, head, asking, stop).await.unwrap()
-}
-
-async fn try_reach(hub: &Hub, head: &str, asking: Asking, stop: Stop) -> Result<Verdict, Failed> {
-    let mut fast = hub.host.given().ci.as_ref().unwrap().fast.clone();
-    fast.reach = Some(flow::agents::Reach {
-        checks: vec!["everything".into()],
-        too_long: "30m".into(),
-    });
-    hub.host
-        .reach(&branch(&hub.place()), head, &fast, asking, &stop)
-        .await
-        .map(Option::unwrap)
+async fn reach(hub: &Hub, head: &str, asking: Asking) -> Verdict {
+    let (place, stop) = (hub.place(), Stop::never());
+    let workflows = ["ci.yml".to_string(), "gate.yml".to_string()];
+    let branch = branch(&place);
+    let checked = hub.host.reach(&branch, head, &workflows, asking, &stop);
+    checked.await.unwrap().unwrap()
 }
 
 #[tokio::test]
@@ -861,9 +834,6 @@ async fn only_the_batch_item_asks_the_machine() {
     let head = hub.committed().await;
     let github = hub.github();
     github.fast(&head, vec![passed("everything")], Some(("test-results", junit_green())));
-    let verdict = reach(&hub, &head, hub.round(), Stop::never()).await;
-    assert!(verdict.failed.is_none(), "{:?}", verdict.failed);
-    assert_eq!(values_named(&hub, "fast.yml", "checks"), [vec![r#"["everything"]"#]]);
     let place = hub.place();
     let mut stop = Stop::never();
     let request = named(&["a"], &[]);
@@ -872,188 +842,38 @@ async fn only_the_batch_item_asks_the_machine() {
         .run_tests(&branch(&place), &request, hub.call(), &Mutex::new(()), &mut stop)
         .await;
     assert!(said.unwrap().is_some());
-    assert_eq!(hub.dispatched().len(), 2);
+    assert_eq!(hub.dispatched().len(), 1);
     assert!(builder.pushes.lock().unwrap().is_empty());
     assert!(builder.calls.lock().unwrap().is_empty());
 }
 
+// A work is judged by every full workflow, hosted, on its own commit, and gets all their failures at once.
 #[tokio::test]
-async fn reach_follows_the_hosted_run_after_a_restart() {
-    let (mut hub, _) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github().of_workflow_in_turn(
-        "fast.yml",
-        &head,
-        vec![
-            (vec![passed("other")], Some(("test-results", junit_green()))),
-            (vec![passed("everything")], Some(("test-results", junit_green()))),
-        ],
-    );
-    let asking = hub.round();
-    hub.github().runs_go_on();
-    super::again::cut_off(&hub, reach(&hub, &head, asking, Stop::never())).await;
-    restart(&mut hub);
-    hub.github().finish_runs();
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    // The first hosted run omitted the job. Restart again during the hosted retry.
-    super::again::cut_off(&hub, reach(&hub, &head, Asking::Round(run, 2), Stop::never())).await;
-    restart(&mut hub);
-    hub.github().finish_runs();
-    let again = reach(&hub, &head, Asking::Round(run, 3), Stop::never()).await;
-    assert!(again.failed.is_none());
-    assert_eq!(hub.dispatched().len(), 2);
-}
-
-#[tokio::test]
-async fn a_hosted_job_timeout_retries_reach_on_the_same_head() {
-    let (hub, _) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github().of_workflow_in_turn(
-        "fast.yml",
-        &head,
-        vec![
-            (vec![check("everything", Outcome::Failed("timed_out".into()))], None),
-            (vec![passed("everything")], None),
-        ],
-    );
-    let verdict = reach(&hub, &head, hub.round(), Stop::never()).await;
-    assert!(verdict.failed.is_none(), "{verdict:?}");
-    assert_eq!(hub.dispatched().len(), 2);
-}
-
-#[tokio::test]
-async fn owner_resume_after_two_unknown_verdicts_gets_a_fresh_hosted_run_once() {
-    let (mut hub, _) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github().of_workflow_in_turn(
-        "fast.yml",
-        &head,
-        vec![
-            (vec![passed("other")], None),
-            (vec![passed("other")], None),
-            (vec![passed("everything")], None),
-        ],
-    );
-    let asking = hub.round();
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    let (stop, mut heard) = hosted(hub.call(), &[]);
-    let fault = try_reach(&hub, &head, asking, stop).await.unwrap_err();
-    let mut kept = work::Work::default();
-    for reading in ends::timed(&mut heard) {
-        kept.timed.push(work::Timed {
-            at: kept.tick(),
-            reading,
-        });
-    }
-    kept.records.push_returned(decide::Returned {
-        at: kept.tick(),
-        run,
-        ended: decide::Ending::Failed,
-        calls_line: None,
-        failed: Some(decide::FailedAs {
-            failure: fault.kind.unwrap(),
-            obstacle: None,
-            stopped_after_ms: None,
-        }),
-    });
-    for paused in [true, false] {
-        kept.records.push_pauses(decide::Pause {
-            at: kept.tick(),
-            paused,
-            by: decide::Pauser::Engine,
-            why: paused.then(|| fault.why.clone()),
-            batch: None,
-            waits_for: vec![],
-            waits_on_owner: false,
-        });
-    }
-    let kept = Arc::new(kept);
-    let again = Asking::Round(run, 2);
-    for _ in 0..2 {
-        let stop = Stop::never().reach(again, kept.clone());
-        assert!(reach(&hub, &head, again, stop).await.failed.is_none());
-        restart(&mut hub);
-    }
-    assert_eq!(hub.dispatched().len(), 3);
-}
-
-#[tokio::test]
-async fn reach_holds_only_after_two_unknown_verdicts_and_keeps_both_reasons() {
-    let (hub, _) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("other")], Some(("test-results", junit_green())));
-    let fault = try_reach(&hub, &head, hub.round(), Stop::never()).await.unwrap_err();
-    assert_eq!(fault.kind, Some(decide::run::Failure::Other));
-    assert_eq!(fault.why.matches("No verdict for everything").count(), 2, "{fault:?}");
-    assert_eq!(hub.dispatched().len(), 2);
-}
-
-#[tokio::test]
-async fn reach_does_not_repeat_an_accepted_dispatch_that_is_not_listed_on_restart() {
-    unlisted_on_restart(false).await;
-}
-
-#[tokio::test]
-async fn an_old_cancellation_does_not_ask_twice_for_the_replacement() {
-    unlisted_on_restart(true).await;
-}
-
-async fn unlisted_on_restart(replacing: bool) {
-    let (mut hub, _) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github().fast(&head, vec![passed("everything")], None);
-    hub.github().runs_go_on();
-    let asking = hub.round();
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    if replacing {
-        super::again::cut_off(&hub, reach(&hub, &head, asking, Stop::never())).await;
-        hub.github().cancel_runs();
-    }
-    hub.github().hide_later_runs();
-    let expected = hub.dispatched().len() + 1;
-    let mut kept = work::Work::default();
-    {
-        let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
-        let stop = Stop::never()
-            .hosting(service::RoundReply::new(WORK, run, to).hosting())
-            .reach(asking, Arc::new(kept.clone()));
-        let first = try_reach(&hub, &head, asking, stop);
-        tokio::pin!(first);
-        loop {
-            tokio::select! {
-                _ = &mut first => panic!("the run is still going"),
-                _ = super::again::asked_for(&hub, expected) => break,
-                Some(message) = events.recv() => {
-                    if let service::Message::HappenedAndKept { event: engine::Event::CheckCi {run, round, operation}, kept: reply, .. } = message {
-                        // Stop after GitHub accepts the dispatch, before any receipt reaches the store.
-                        if matches!(operation, work::CheckCiOperation::DispatchReceipt { .. }) {
-                            break;
-                        }
-                        let at = kept.tick();
-                        kept.keep_check_ci(work::CheckCi {at, run, round, operation});
-                        reply.send(true).unwrap();
-                    }
-                }
-            }
+async fn a_work_is_checked_whole_on_its_own_commit_and_told_every_failure() {
+    for red in [false, true] {
+        let (hub, builder) = enabled(Hub::new());
+        let head = hub.committed().await;
+        for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate")] {
+            let outcome = match red {
+                true => Outcome::Failed("failure".into()),
+                false => Outcome::Passed,
+            };
+            hub.github().of_workflow(
+                workflow,
+                &head,
+                vec![check(job, outcome)],
+                Some(("test-results", junit_green())),
+            );
         }
+        let checked = reach(&hub, &head, hub.round()).await;
+        assert!(builder.calls.lock().unwrap().is_empty());
+        assert!(cancelled(&hub).is_empty());
+        for workflow in ["ci.yml", "gate.yml"] {
+            assert!(values_named(&hub, workflow, "commit").iter().any(|all| all[0] == head));
+        }
+        let said = checked.failed.unwrap_or_default();
+        assert_eq!((said.contains("lint"), said.contains("gate")), (red, red), "{said}");
     }
-    restart(&mut hub);
-    hub.github().finish_runs();
-    let again = Asking::Round(run, 2);
-    let stop = Stop::never().reach(again, Arc::new(kept));
-    let checking = try_reach(&hub, &head, again, stop);
-    let before = hub.github().looked().len();
-    let reveal = async {
-        until("a look for the dispatch after restart", || {
-            hub.github().looked().len() > before
-        })
-        .await;
-        hub.github().lists_runs();
-    };
-    let (answer, ()) = tokio::join!(checking, reveal);
-    assert_eq!(hub.dispatched().len(), expected);
-    assert!(answer.unwrap().failed.is_none());
 }
 
 #[tokio::test]
@@ -1452,4 +1272,154 @@ async fn whole_skips_promotion_if_main_moves_while_waiting_for_the_slot() {
     drop(held);
     promote.await.unwrap();
     assert_eq!(builder.calls.lock().unwrap().len(), 1);
+}
+
+/// A hub whose machine runs two of the three full workflows whole.
+fn two_workflows() -> (Hub, Arc<Builder>) {
+    batch_on(
+        Hub::new().with(|config| {
+            let full = &mut config.ci.as_mut().unwrap().full;
+            full.workflows.push("gate.yml".into());
+        }),
+        true,
+    )
+}
+
+/// The workflows asked for, each once, in the order of their names.
+fn workflows_asked(hub: &Hub) -> Vec<String> {
+    let mut names: Vec<String> = (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, .. } => Some(workflow),
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn runs_both(hub: &Hub) {
+    let mut given = (*hub.host.given()).clone();
+    let whole = given.ci.as_mut().unwrap().full.whole.as_mut().unwrap();
+    whole.workflows = vec!["gate.yml".into(), "proof.yml".into()];
+    hub.host.given.set(given);
+}
+
+/// The machine's reply on the workflows `gate.yml` and `proof.yml`, each as what stands in its case.
+fn replied(gate: &str, proof: &str, tests: &str) -> String {
+    WHOLE.replace(
+        "<testcase name=\"proof.yml\"/></testsuite>",
+        &format!(
+            "<testcase name=\"gate.yml\">{gate}</testcase><testcase name=\"proof.yml\">{proof}</testcase></testsuite>\
+             <testsuite name=\"unit\">{tests}</testsuite>"
+        ),
+    )
+}
+
+// One reply holds every workflow's verdict. Only one it gives none on runs hosted, and what the machine found stays.
+#[tokio::test]
+async fn one_reply_judges_each_workflow_and_only_the_missing_one_goes_hosted() {
+    let failed = "<failure>bad gate</failure>";
+    let unknown = "<skipped message=\"not started\"/>";
+    let case = "<testcase name=\"a\"><failure>bad a</failure></testcase>";
+    for (gate, proof, tests, hosted) in [
+        ("", "", "", vec!["ci.yml"]),
+        (failed, "", case, vec!["ci.yml"]),
+        ("", unknown, "", vec!["ci.yml", "proof.yml"]),
+        (failed, unknown, case, vec!["ci.yml", "proof.yml"]),
+    ] {
+        let (hub, builder) = two_workflows();
+        runs_both(&hub);
+        let head = hub.committed().await;
+        for workflow in ["ci.yml", "proof.yml", "gate.yml"] {
+            hub.github().of_workflow(
+                workflow,
+                &head,
+                vec![passed("lint"), passed("test")],
+                Some(("test-results", junit_green())),
+            );
+        }
+        let red = !gate.is_empty();
+        builder.reply(i32::from(red), &replied(gate, proof, tests));
+        let (verdict, record) = whole(&hub, &head, hub.round()).await;
+        let ran = workflows_asked(&hub);
+        assert_eq!(ran, hosted);
+        let calls = builder.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1["checks"], serde_json::json!(["gate.yml", "proof.yml"]));
+        assert_eq!(record.is_none(), red);
+        assert_eq!(verdict.names, if red { vec!["gate.yml", "a"] } else { vec![] });
+        if red {
+            assert!(verdict.failed.unwrap().contains("bad gate"));
+        } else {
+            let made: Value = serde_json::from_str(&record.unwrap()).unwrap();
+            let text: Value = serde_json::from_str(made["text"].as_str().unwrap()).unwrap();
+            let on_machine = (text["runs"].as_array().unwrap().iter()).filter(|run| run["machine"] == "builder");
+            assert_eq!(on_machine.count(), 2 - usize::from(!proof.is_empty()));
+        }
+    }
+}
+
+// A failure of one hosted workflow does not call off the others: the mender gets every failure at once.
+#[tokio::test]
+async fn a_hosted_batch_check_waits_for_every_workflow_and_says_every_failure() {
+    let (hub, _) = two_workflows();
+    hub.host.take(Tuned {
+        direct: None,
+        ..(*hub.host.tuned()).clone()
+    });
+    let head = hub.committed().await;
+    for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate"), ("proof.yml", "proof")] {
+        let jobs = vec![match workflow {
+            "gate.yml" => passed(job),
+            _ => check(job, Outcome::Failed("failure".into())),
+        }];
+        hub.github()
+            .of_workflow(workflow, &head, jobs, Some(("test-results", junit_green())));
+    }
+    let (verdict, record) = whole(&hub, &head, hub.round()).await;
+    assert!(record.is_none());
+    assert!(cancelled(&hub).is_empty());
+    let said = verdict.failed.unwrap();
+    for name in ["lint", "proof"] {
+        assert!(said.contains(name), "{said}");
+    }
+    assert_eq!(verdict.names, ["ci.yml", "proof.yml"]);
+}
+
+// A batch's agent names whole workflows as it names checks. They and its checks have the whole check's time.
+#[tokio::test]
+async fn a_batch_names_whole_workflows_beside_its_checks() {
+    let (hub, builder) = two_workflows();
+    let head = hub.committed().await;
+    let request = named(&[], &["lint", "proof.yml"]);
+    builder.reply(
+        0,
+        &WHOLE.replace(
+            "<testcase name=\"proof",
+            "<testcase name=\"lint\"/><testcase name=\"proof",
+        ),
+    );
+    let said = ask(&hub, &request, hub.call(), Stop::never()).await.unwrap();
+    assert!(said.contains("2 of the 2 checks passed"), "{said}");
+    {
+        let calls = builder.calls.lock().unwrap();
+        assert!(calls[0].0.contains("'bin/check' run 2400"));
+        assert_eq!(calls[0].1["checks"], serde_json::json!(["lint", "proof.yml"]));
+        assert_eq!(calls[0].1["seconds"], 2400);
+    }
+    // One the machine does not run whole is refused as any check the project does not name.
+    let said = ask(&hub, &named(&[], &["gate.yml"]), hub.call(), Stop::never()).await;
+    assert!(said.unwrap().contains("not gate.yml"));
+    // Away, each goes to its own hosted workflow.
+    builder.unavailable.store(true, Ordering::Relaxed);
+    hub.github().fast(&head, vec![passed("lint")], None);
+    hosted_proof(&hub, &head);
+    let said = ask(&hub, &request, hub.call(), Stop::never()).await.unwrap();
+    let ran = workflows_asked(&hub);
+    assert_eq!(ran, ["fast.yml", "proof.yml"]);
+    assert!(
+        said.contains("could not be reached") && said.contains("full workflows"),
+        "{said}"
+    );
 }

@@ -489,8 +489,8 @@ pub struct Summary {
     /// shows as a deliverable rather than as a work.
     #[serde(default)]
     pub delivers: bool,
-    /// Its flow says that its items stand at a root of their project's tree (`root = true` in its `flow.toml`), as the
-    /// version it is on has it: its item needs no item of its project over it.
+    /// It is its project's root, the architect's, as the version it is on has it: its item needs no item of its project
+    /// over it.
     #[serde(default)]
     pub root: bool,
     pub added: u64,
@@ -7296,10 +7296,10 @@ fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<W
     })
 }
 
-/// Whether the work's flow says its items stand at a root, as the version the work is on has it; a work on none kept is
-/// on a flow kept before any flow said so, and its item stands at none.
+/// Whether the work's item is its project's root, as the version the work is on has it; a work on none kept is on a
+/// flow kept before any flow said so, and its item stands at none.
 fn root(kept: Kept<'_>) -> bool {
-    (kept.on.outline()).is_some_and(|outline| outline.root.is_some())
+    kept.on.architect()
 }
 
 /// Whether the work's flow only delivers, no cell of it an agent's, as the version the work is on has it. Of a work on

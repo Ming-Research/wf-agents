@@ -1,17 +1,19 @@
 name = "batch"
 root = "batch"
 order = ["B1", "B2", "B3", "B4", "B5"]
-data = ["running", "merge_mode", "queue", "withdrawn", "departures", "reservation", "whole", "closed", "main", "tree", "head", "test_runs"]
-tools = ["item_text", "query", "run_tests", "version"]
-card = ["works", "assembled", "whole", "mend", "mend_talk", "mend_ok", "closed"]
+data = ["running", "merge_mode", "queue", "withdrawn", "departures", "reservation", "whole", "closed", "main"]
+tools = ["item_text", "query", "run_tests", "version", "conversation"]
+card = ["works", "assembled", "whole", "whole_output", "mend", "mend_talk", "mend_ok", "closed"]
+named_waits = true
 
 [batch]
 action = "mend"
-referral = "dispute"
 approval = "mend_ok"
 
 [limits]
-runs = 6
+# The mender tells the architect what is stuck after four failed checks in a row. After this many the batch waits for
+# the owner.
+runs = 10
 returns = 3
 calls = 40
 leaves = 3

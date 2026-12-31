@@ -253,7 +253,6 @@ pub struct DoneFile {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct BatchRoles {
     pub action: decide::BlockId,
-    pub referral: decide::BlockId,
     pub approval: decide::BlockId,
 }
 
@@ -296,7 +295,7 @@ pub struct FlowFile {
     /// added to.
     #[serde(default)]
     pub earlier_ids: Vec<RenumberingFile>,
-    /// The role the flow gives its root. The project can have one of each.
+    /// The role the flow gives its item. The project can have one of each.
     #[serde(default, deserialize_with = "crate::source::root_role")]
     pub root: Option<crate::Root>,
     pub batch: Option<BatchRoles>,

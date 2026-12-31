@@ -218,8 +218,7 @@ impl Driver {
             return false;
         };
         let over = has_ended(held);
-        !held.on.stands_at_root()
-            && !(self.dependents_in_project(item)).any(|(_, dependent)| over || !has_ended(dependent))
+        !held.on.architect() && !(self.dependents_in_project(item)).any(|(_, dependent)| over || !has_ended(dependent))
     }
 
     /// Takes what the works changed since gained into what is kept of the settled works and of the items at a root.

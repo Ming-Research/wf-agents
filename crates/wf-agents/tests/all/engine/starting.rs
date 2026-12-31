@@ -570,7 +570,8 @@ fn stands_at_a_root(name: &str) -> bool {
     let definition: toml::Table = toml::from_str(&text).expect("the flow's definition is TOML");
     match definition.get("root") {
         Some(toml::Value::Boolean(root)) => *root,
-        Some(root) => matches!(root.as_str(), Some("architect" | "batch")),
+        // The batch's item stands under the architect's.
+        Some(root) => root.as_str() == Some("architect"),
         None => false,
     }
 }

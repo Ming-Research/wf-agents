@@ -1,7 +1,7 @@
 # Direct checks and batches
 
 How finished works are merged many at a time by an item that mends what they break together, and how the machine the
-engine reaches over ssh answers that item's checks. Every work's own checks run on GitHub. The engine runs direct, reach and whole checks.
+engine reaches over ssh answers that item's checks. Every work's own checks run on GitHub. The engine runs the three checks below.
 
 ## Why
 
@@ -18,10 +18,10 @@ So the time goes into waiting, and into merging again after other works merged f
 | Check | When | What it runs | What it finds | Who mends |
 |---|---|---|---|---|
 | Named | while writing, as the engineer asks, on GitHub | the files changed and the tests named | faults where the work is being written | the engineer |
-| Reach | the engine, on GitHub, before the first review and again if needed before lots or `mq` | all that the change reaches | what the work broke elsewhere | the engineer |
+| Alone | the engine, on GitHub, before the first review and again if needed before `mq` | the full workflows on the work's own commit | what the work broke anywhere | the engineer |
 | Whole | the engine, on a batch, on the machine where the project says so | every check a merge needs | what the works break together | the batch's mender |
 
-## Part 1. Direct checks and the reach check
+## Part 1. Direct checks and the check of a work alone
 
 ### What the engine does today
 
@@ -30,7 +30,8 @@ and a slot count for the project, and main declares the executable. Another work
 Only one call per work can ask for a machine slot at a time. The machine takes waiting calls in arrival order.
 The engine applies a new slot count and wakes waiters only when it accepts the settings. It records both waits
 apart from the run. A measurement, a workflow named by hand or a request for a job log keeps the whole call
-hosted. Lots stay hosted. A batch can send named full workflows to the same command.
+hosted. Lots stay hosted. The batch's whole check goes to the same command, and its mender may name the same full
+workflows beside its checks.
 
 [Direct checks](fast-checks.md#direct-checks) gives the settings and the command's input and output. The engine
 sends a small supervisor in the same ssh command. The project's installed program sets up the sandbox and the work
@@ -67,11 +68,10 @@ It clears the work's saved calls even if the machine was down and every call wen
    it returns the saved answer before checking the branch against main.
 3. The command writes one JUnit document in the form of the hosted workflow (`crates/carry/src/host/github/results.rs`),
    so the engine reads both alike.
-4. A direct request stops at 5 minutes or the fast workflow's limit if shorter. The command must report the file
-   it was building before that stop if it can. A hard stop gives the time limit alone. Of 417 builds of proofs,
-   half took 6 seconds or less, 72% took 10 or less and 90% took 38 or less. A command that can tell beforehand
-   that a request is too large for the machine, or cannot finish it in time, hands it over (exit status 75), and the
-   engine sends it to the hosted workflow.
+4. A direct request has as long as the batch's whole check on the machine. The command must report the file it was
+   building before that stop if it can. A hard stop gives the time limit alone. Of 417 builds of proofs, half took 6
+   seconds or less, 72% took 10 or less and 90% took 38 or less. The command answers every request itself. GitHub is
+   asked only where the machine cannot be reached or gives no readable answer.
 5. The result says how many files above the change were not built.
 
 ### Directories
@@ -84,26 +84,24 @@ It clears the work's saved calls even if the machine was down and every call wen
 4. A build is taken as main's only from the batch's own directory, which no program of a work can write while it is
    judged. The project can still build main from scratch at night to check the caches.
 
-### The reach check
+### The check of a work before a batch takes it
 
-1. The same check runs before the first review and, if the head or declaration changed, after the reviews.
-   Between two rounds of a review only named checks run.
-2. A failure goes to the engineer with every error at once. No agent can ask for the check. On lots the
-   engineer waits for a pass on the last commit, or, with reach enabled, a direct build that stopped at
-   its limit without an error. On batches the engineer hands in the change and evidence without that wait.
-3. It took 108 seconds at the median, and up to 20 minutes where a low definition changed, with other builds beside it.
-4. It runs on GitHub. Hosted machines are many and slower, and a slow reach check holds back one work alone.
+1. In a project that merges in batches the engine runs the full workflows of `[ci.full]` on each work's own commit,
+   against the commit of main it stands on. Each workflow picks its checks by the paths the work changed. A batch then
+   finds only what comes of joining works.
+2. It runs before the first review and, if the head has changed, after the reviews. Between two rounds of a review only
+   named checks run.
+3. A failure goes to the engineer with every error at once. No agent can ask for the check. The engineer hands in the
+   change and evidence without waiting for a pass on the last commit.
+4. It runs on GitHub. Hosted machines are many and slower, and a slow check holds back one work alone.
 
-The [contract](fast-checks.md#the-reach-check) gives the declaration and the command. I4 runs before the first
-code review. T6 is the second place, after the reviews and before either E1 or the lot steps. They share the versions
-of `head` and `reach_declaration` dealt with by a finished run. The walk can tell from the records alone whether
-it needs another run. The declaration is the fast table from main, including the hosted jobs and timeout. A change
-to another table does not cost a run. A failure writes `reach_failed` for I1, which must commit a fix to run the
-check again. Since main moves only after the whole check passes, the engine treats a failure as the work's
-until shown otherwise, and three consecutive returns from the same cell bring a mistaken verdict to the owner.
-When the check gives no verdict, the engine tries once more on the same head on GitHub. If that too gives
-no verdict, it holds the work for the owner with both reasons.
-A project without `ci.fast.reach` and a submission without a change skip both places.
+The [contract](fast-checks.md#the-check-of-a-work-before-a-batch-takes-it) gives the details. I4 runs before the first
+code review. T6 is the second place, after the reviews and before E1. They share the versions
+of `head` and `reach_declaration` dealt with by a finished run, so the walk can tell from the records alone whether
+it needs another run. `reach_declaration` is the list of the workflows on main. A change to another part of the
+declaration does not cost a run. A failure writes `reach_failed` for I1, which must commit a fix to run the
+check again. What fails on the commit of main as well passes here, and the batch mends it on the newest main.
+A project that merges in lots and a submission without a change skip both places.
 
 ### When the machine is away
 
@@ -111,13 +109,13 @@ If the machine cannot be reached or the connection breaks before a result, the e
 a minute. If a hosted runner is available the engine announces the switch once and saves the choice before dispatch.
 After a restart it follows that same run. Once GitHub confirms that every run of the call was cancelled,
 the engine can try the machine again. With no runner configured it holds the call without choosing a workflow.
-A command that reported a failure gives a result. A whole check falls back to hosted runs only for a missing verdict or an unavailable machine.
+A command that reported a failure gives a result. Of a whole check, only the workflows the machine gave no verdict on run hosted.
 The hosted workflows and their kept builds therefore stay.
 
 ### Rust
 
 `docs/fast-checks.md` holds. A direct request builds the crate of the named test and nothing above it; lint and the
-crates above are the reach check's. A setting is changed before a crate is split. Whitefoot's compiler, 490,000
+crates above are the full workflows'. A setting is changed before a crate is split. Whitefoot's compiler, 490,000
 lines in one crate, was built again after a change of one function in 13.4 to 14.1 seconds, and in 9.6 to 10.0 with
 `lto = "off"`; the parallel front end took 12.3 to 13.7, and optimisation level 1 with `lto = "off"` 11.5 to 12.9.
 
@@ -125,15 +123,14 @@ lines in one crate, was built again after a change of one function in 13.4 to 14
 
 ### How this version runs
 
-The project sets `batches = true` in `[pull_request]` and the owner adds a root on `batch`. Both are needed.
+The project sets `batches = true` in `[pull_request]` and the owner adds an item on the flow `batch`. Both are needed.
 The driver writes `merge_mode` once the current lot releases its turn. The switch stands for the life of the running queue.
 A flow written with `root = true` still names the architect. The installation can therefore read earlier versions.
 
 The walk needs an unconditional last cell to recognize an ending. E1 does the admission. In batch mode the walk
 skips the lot cells and waits at the disabled merge. The driver's recorded settlement ends the work there. A change to the item's merge hold runs entry again.
-Entry tries main alone. A queued head need not be merged into a second, speculative branch to decide admission,
-since both outcomes against earlier works put it in the same queue. Gather finds those conflicts in the order
-the batch actually uses. The walk applies the shared reach check before E1. A failure sends the work back
+Entry merges nothing. It judges the work's own commit against the commit of main the work holds, since a
+conflict with main or with another work is the batch's to resolve. The walk applies the check of the work's own commit before E1. A failure sends the work back
 to I1. E1 watches both `head` and `reach_declaration`, so a change to either invalidates an offer even
 while it waits. E1 checks the forms of the design tree.
 
@@ -142,17 +139,14 @@ the App must be able to write checks. Check keeps the host's proposed record in 
 it on the checked tip after reservation. The local host has only its check command and keeps the result on the
 work. The mender uses the installed `run_tests` tool. Its direct builds have a separate directory from the whole check.
 
-The engine defines `whole` and `closed` beside the other shared data. The batch's records also hold the landing commits and repair inputs in `parts`, the list for the agents in
-`works`, the last unresolved point in `dispute`, and the tip and outcome in `reservation`. The driver writes
-`batch_return` on the engineer's work. A person settling a dispute sends the ruling to the engineer and lets the
-work on. This uses the existing message and pause controls. The batch's number changes only after `closed`.
+The engine defines `whole` and `closed` beside the other shared data. The batch's records also hold the branch's
+commits, the mender's resolutions and its repairs in `parts`, the list for the agents in `works`, what each failed check
+printed in `whole_output`, and the tip and outcome in `reservation`. The batch's number changes only after `closed`.
 
-Git can report every conflicting path but the mender needs the files as well. Gather commits the tree with
-conflict markers on the disposable batch branch. The mender commits there. Gather takes the resolved tree for
-the work's own landing, so the marker commit never lands. Git reads each work's changed paths for the mender
-and resets the batch checkout to the assembled tip. A moved base requires a three-way merge to carry a separate
-repair forward without bringing back old main. If this conflicts, the old repair cannot safely be applied.
-The next whole check judges the new assembly. A change of membership drops repairs.
+The branch of the batch is what lands. Its form is written once, in `flow/agents/rules/batch.md`, which both agents are
+given, and `crates/carry/src/batch_branch.rs` reads and writes that form. A test holds the fixed words of the two
+together. `parts` keeps each resolution with the two sides and the base it was made for, so it serves again wherever
+the same sides meet.
 
 The driver records each exit in `departures` in the same store step as the change of membership. Each version
 lists the works still waiting, those in the batch and the exits since the preceding version. Each exit names
@@ -161,33 +155,31 @@ next. Reopening the store repeats no exit. A closing report summarizes these rec
 
 ### From writing to waiting
 
-1. A work branches from main, never from `mq`, which may be red. The reach check and the reviews judge the work's branch
-   alone.
-2. While it is written, main's moves are not told to it. It takes main in as its first round of writing starts, where it
-   needs something main has now, or where it is sent back for a conflict or by a batch. The merge of main asked of an
+1. A work branches from main, never from `mq`, which may be red. The full workflows and the reviews judge the work's
+   branch alone.
+2. While it is written, main's moves are not told to it. It takes main in as its first round of writing starts, or where
+   it needs something main has now. The merge of main asked of an
    engineer when the change is done, and the engine's look at each move of main (I2), are taken out; the forms of the
    design tree that I2 checks are checked at entry and on the assembly. In batch mode `run_tests` checks the branch even
    when it conflicts with main. I1 gives evidence for the change without waiting for a pass on its last commit.
 3. **Entering `mq`** is a cell of the engineer's flow in place of M3 to M7. It asks what the check before a merge asks
-   today: the reviews passed on this head, any declared reach check passed on this commit and declaration, the protected and
-   temporary files are answered for, no hold or question is open. Then the engine tries the merge:
-   - It merges: the work waits in `mq`.
-   - It conflicts with main: it goes back to its engineer, once. The reviewers look only at what the resolving changed.
-     The next time the work enters as in the next case.
-   - It conflicts with works in `mq` alone: it stands in the queue unmerged, and the batch's mender resolves it.
+   today: the reviews passed on this head, the full workflows passed on this commit, the protected and
+   temporary files are answered for, no hold or question is open. The work then waits in `mq` as it stands. Nobody
+   merges it with main before a batch does, so no conflict sends it back to its engineer.
 4. A waiting work holds no slot. Works that depend on it wait until it is on main. A work that ends without a change
    goes its own way, as today.
 5. A hold, a cancel, the owner's word or a message that holds the merge takes a work out of the queue or of the open
-   batch until reservation. Lifting a hold lets it enter again. A work that needs writing takes a slot again.
+   batch until reservation. So does closing its item alone. Lifting the hold or opening the item lets it wait again as it
+   is. Closed together with the batch item, as by Stop, it stays in the open batch. A work that needs writing takes a
+   slot again.
    The last work taken out of a batch closes it.
 
 ### The item
 
-Each project may have one item on the flow `batch`, at a root beside the architect's, at the level the installation
-gives it. It runs until cancelled and takes no slot. A flow says what its root is for: `architect` or `batch`, and a project has at
-most one root of each. Only the architect's root gives the project's order, keeps items and speaks as the architect. The
-owner opens, closes and holds the batch item as any item. The architect can help with its waits. Messages
-from its lines name those lines. An empty queue leaves the walk waiting at Gather, with no stall or ending.
+Each project may have one item on the flow `batch`. It stands under the architect's root, as its first dependency, and
+opens, closes and holds by the one rule every item follows. It runs until cancelled and takes no slot, and nothing waits
+for its end. The engine finds it by its flow. Messages from its lines name those lines. An empty queue leaves the walk
+waiting at Gather, with no stall or ending.
 
 ### The records
 
@@ -199,18 +191,19 @@ from its lines name those lines. An empty queue leaves the walk waiting at Gathe
 | `batch` | B1 | the batch's number, main's commit it begins from, its works in order, each with its head |
 | `withdrawn` | the driver, as a work of the open batch is held, cancelled or called back | the works taken out, and why |
 | `departures` | the driver | each change of membership and the outcome, reason and next actor for each exit |
-| `assembled` | B1 | the tip, or the works assembled so far and their landing commits, both conflicting commits and the commit with markers |
-| `whole` | B2 | the result on one assembly, including an incomplete check or a host or machine fault |
+| `assembled` | B1 | the base and the tip; the works still to merge in their order, a commit of main still to merge, the repairs that no longer apply and the commit B4 last judged |
+| `whole` | B2 | the result on one assembly with the name of everything that failed, or an incomplete check or a host or machine fault |
+| `whole_output` | B2 | what each failed part printed |
 | `next` | B5 | the number just closed when another work waits |
-| `mend` | B3 | its commits, what each changes and why, the works it leaves out; or that it gives the batch up |
+| `mend` | B3 | `done` once every merge and repair is committed, or `check_again` for a failure a repeat does not show; the engine puts the tip before it |
 | `mend_talk` | B3 and B4 | their dialogue on the mends: B4's points, B3's answers |
 | `mend_ok` | B4 | its verdict on every mend `assembled` holds |
-| `closed` | B5 | what became of each work: on main, or back in the queue; and main's new head. It ends the batch |
+| `closed` | B5 | what became of each work: on main, or withdrawn; and main's new head. Its value says where the build that passed did not become main's. It ends the batch |
 
 A new version of `batch` or `assembled` makes void what was judged before it. The works of an open batch are kept apart
 from the queue, so that new arrivals change nothing of it.
 
-In `flow.toml`, `[batch]` names the action (`mend`), referral (`dispute`) and approval (`mend_ok`).
+In `flow.toml`, `[batch]` names the action (`mend`) and approval (`mend_ok`).
 The compiler checks who writes each, the dialogue they share and which acts watch them. The order of
 the watches has no meaning.
 
@@ -218,28 +211,29 @@ the watches has no meaning.
 
 | Cell | Who | Runs when | Does |
 |---|---|---|---|
-| B1 Gather | engine | `queue` holds a work and no batch is open; in an open batch, a new `mend` or `withdrawn`, or main moved by another hand | opens a batch of every work in the queue, or goes on with the open one; assembles its works and mends in order on main |
+| B1 Gather | engine | `queue` holds a work and no batch is open; in an open batch, a new `mend` or `withdrawn`, or main moved by another hand | opens a batch of every work in the queue, or goes on with the open one; merges the works that merge cleanly and names the others |
 | B2 Check | engine | `assembled` holds every work | runs the whole check on it |
-| B3 Mend | agent | `assembled` names a conflict, `whole` reports a failure, or `mend_talk` has a point of B4 | resolves, mends, answers, or leaves a work out |
+| B3 Mend | agent | `assembled` names works that conflict, `whole` reports a failure, or `mend_talk` has a point of B4 | merges, mends, answers |
 | B4 Review | agent | a new `assembled` that has every work and holds a mend, or an answer of B3 in `mend_talk` | judges every mend in it |
-| B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where it holds a mend; or the batch has no work left, or is given up | lands or lands nothing, and writes `closed` |
+| B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where it holds a mend; or the batch has no work left | lands or lands nothing, and writes `closed` |
 
-A batch with no conflict and no failure goes B1, B2, B5, and no agent is paid for. After each `mend` B1 assembles again and goes
-on to the next conflict or to the end, so B2 never judges a part. After `closed` the walk is at B1 again: it begins the
+A batch with no conflict and no failure goes B1, B2, B5, and no agent is paid for. After each `mend` B1 assembles again. Works
+that conflict go to B3 without a check, so B2 never judges a part. After `closed` the walk is at B1 again: it begins the
 next batch or, the queue empty, waits for the driver's next `queue`. No timer holds a batch back for more works.
 
 ### B1 Gather
 
-1. Each work is one landing as in a lot today, by the project's way of merging, with its title, item and pull request. A
-   conflict B3 resolved is part of that work's landing.
-2. What B3 mends beyond conflicts is one more commit after them, under the batch item's number. A project whose scripts
-   read the landings, as Whitefoot's `lot_manifest.py` does, is taught this form before its first batch.
-3. Works put first by hand go first, then the project's order. Gather watches `next` as well as `queue`.
-4. Where the batch is assembled again, a conflict resolved before is resolved the same way where the same two sides
-   meet, and is otherwise given to B3 again. The mends are kept where the works are the same, and dropped where a work
-   left, since they may hold a part of it; B3 makes anew what `whole` still needs.
-5. An omission or dispute may name only works still in the batch. If a withdrawal takes a work out
-   after the driver accepts the instruction, gather skips that name and carries out the rest.
+1. The works of a batch are fixed as it opens. Later ones wait for the next. On the newest main Gather merges in order
+   every work that merges cleanly and puts the others aside. It then tries those again in order and gives B3 all that
+   still conflict at once.
+2. Each work is one merge commit whose second parent is the work's head, so GitHub shows each pull request merged as the
+   branch lands. Works put first by hand go first, then the project's order.
+3. Gather takes up what B3 hands in as it stands and adds to it. If main moved by another hand, its new commit is merged
+   after the works. Where that conflicts, B3 makes the merge.
+4. Where a work is withdrawn the branch is written anew on the newest main. A resolution serves again wherever its two
+   sides meet. Each repair is applied again in order, but one whose line `Touches:` names the withdrawn work, or that no
+   longer applies, is given up, and `assembled` names it for B3.
+5. If the build of the last batch did not become main's, Gather asks for it once more as it opens the next.
 
 ### B2 Check
 
@@ -249,15 +243,17 @@ next batch or, the queue empty, waits for the driver's next `queue`. No timer ho
    to 20. The compiler's checks, Windows, macOS and the sanitizers run hosted.
 2. It has passed when each check the declaration lists for these paths reported and passed. A check that is missing, was
    skipped without the declaration's leave, or ran on another commit has not passed.
-3. Hosted checks keep the lot's rules for trying failed tests again. A failure reported by the machine
+3. Every workflow runs to its end, so B3 has every failure at once. No red workflow calls off another, as it does for a
+   lot. Hosted checks keep the lot's rules for trying failed tests again. A failure reported by the machine
    goes straight to the mender. A project that retries unsteady tests there does so in the command.
 4. After a mend every check runs again, on the files built before; only what the mend reaches is built.
 5. A failure main has too is mended by B3 as any other, so a red main never waits for a repair that waits behind it. A
    fault of the machine or of GitHub is recorded as `fault`. A check without a verdict is `incomplete`. Both
    leave the check to retry. Only a failure (`no`) sends the check to the mender. A pass is `yes`, or
    `review` if the assembly contains a mend.
-6. On the assembled commit the engine checks the forms of the changed design tree and the uniqueness of names
-   across its files. It reports any faults as failures before asking the host to build.
+6. On the assembled commit the engine checks the forms of the changed design tree, the uniqueness of names
+   across its files, who made its commits and the files a mend may not change. It says what it finds together with what
+   the host finds.
 7. The host records requests and receipts as for a lot. After a restart the same check can follow a
    run by its receipt even before the host lists it.
 
@@ -279,24 +275,21 @@ lot_input = "lot"
 direct = "bin/check"
 checks_input = "checks"
 
-[ci.fast.reach]
-checks = ["proof"]
-too_long = "30m"
-
 [ci.full.whole]
 workflows = ["proof.yml"]
 too_long = "40m"
 ```
 
 GitHub batches need the first two keys and permission for the App to write checks. They publish
-even if `ci.full.publish_runs` is off for lots. The fast and whole additions are optional. Name each
-whole workflow once, from `ci.full.workflows`. Give a positive limit in whole seconds or longer.
+even if `ci.full.publish_runs` is off for lots. The fast and whole additions are optional. Name as many workflows as
+the machine can run whole, each once, from `ci.full.workflows`. Give a positive limit in whole seconds or longer. The
+limit is for all of them together, and for whatever the mender names.
 Without `ci.full.whole` or without a machine the full check stays hosted. Only a batch uses the table.
 The engine supplies the kind and enforces the time limit.
 
 The engine pushes the assembly and runs the direct executable with the word `whole`. Use the
 [direct request and JUnit format](fast-checks.md#direct-checks), including the work lock, attempt
-counter and replay of a finished call. Here `work` is the batch root's work. Use a separate whole-build
+counter and replay of a finished call. Here `work` is the batch item's work. Use a separate whole-build
 directory keyed by repository, installation and work. Keep it across mends. A new assembly gets a new
 call. A retry of the same check keeps its call even across a restart. Here are the fields with shortened IDs.
 
@@ -304,14 +297,20 @@ call. A retry of the same check keeps its call even across a restart. Here are t
 {"repository":"wf-checks/owner/name.git","installation":"00000000-0000-0000-0000-000000000001","work":8,"attempt":4,"call":"40c082383c485ac1948bc6dc56ed8356","commit":"222…","base":"aaa…","tests":[],"checks":["proof.yml"],"seconds":2400,"test_seconds":null}
 ```
 
-`base` is the commit of main the batch began on. Report a case in the `checks` suite for each workflow
-file. A pass needs exit zero, every named check passed and `wf.deferred` zero. A reported failure or a
-unit that did not build goes to the mender, even if SSH lost the exit status after a complete report
-for this call and commit. A restart keeps the saved verdict and its source across machine settings changes.
-If the command gives no verdict, the engine saves the hosted choice before dispatch. An unreachable
+`base` is the commit of main the batch began on. One request names every workflow of the table and one reply answers all.
+Report a case in the `checks` suite for each workflow file, and each failed test as a case of its own suite. A workflow
+passes by its own case, where `wf.deferred` is zero. A reported failure or a unit that did not build goes to the mender,
+even if SSH lost the exit status after a complete report for this call and commit. A workflow with no case, or one
+skipped or not started, has no verdict: it alone runs hosted, and the others keep theirs. A failed exit with every
+workflow passed counts as no verdict on any. A restart keeps the saved verdicts and their source across machine settings
+changes.
+The engine saves the choice to run hosted before dispatch. An unreachable
 machine shares the direct calls' minute of backoff. With no runner configured the check can try the
 machine again. After dispatch it can do so only once GitHub confirms cancellation for every fallback
 workflow and no replacement awaits listing.
+
+The mender may name the same workflows among the `checks` of `run_tests`. They go with its other checks in one `run`
+request, and the command runs each whole.
 
 After reservation the GitHub App publishes the check run on the exact tip. Its output text is compact
 JSON. All-hosted batches keep [version 1](installing.md). Version 2 keeps the same manifest and SHA-256
@@ -348,74 +347,69 @@ again after taking the machine slot. If the tip still heads main, it asks the sa
 with the same repository, installation, work, commit and call and a new attempt. The installed
 command finds the whole-build directory from the work and invokes Whitefoot's `main <commit> <directory>`.
 Accept only that commit's completed build. Make replay safe. The engine allows one minute, reports a
-failure on the batch item and closes the batch either way. An all-hosted check has no build to promote.
+failure on the batch item, closes the batch either way, and asks once more as the next batch opens. An all-hosted check has no build to promote.
 
 ### B3 Mend
 
 1. A new session for each batch, and none of an earlier one. It goes on until the batch lands.
-2. It is given a list: for each work its item's title, its description of the change and the files it changed. It reads
-   the background, the plan and the diff of those in a conflict or a failure through the tools; the plans whole would
-   fill its context.
+2. It is given names: the works, what conflicts and what failed. It reads the items, the branch and what a check printed
+   itself, through git and `query`. Nothing it is given grows with what a command printed or with the size of a change.
 3. It has direct checks on the batch, in a directory apart from the one B2 judges in.
-4. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. B5 looks at
-   each resolution against its marker commit and the combined repair against the last work’s landing. A change to
-   a protected or temporary file or an expected value goes back to B3. This also applies if the project
-   changes its file rules between checking and landing. No engineer's work is withdrawn for a mend.
-   Each engineer's approvals stay with that work. The mender answers only for the repair.
-5. **Leaving a work out.** It leaves a work out where the mending would change what the item asks, or where the work
-   contradicts main or another work; of two that contradict each other, the later one. The works that depend on it by
-   their items go too. Others that used what it brought are found by the check of what is left.
-6. A work left out goes back to its engineer with the reason, as a send-back that runs I1. The architect is told. At the
-   second time in the work's life it waits for the architect, or the owner where the architect's answers are off, to let
-   it on, change the item or cancel it.
-7. One count holds a batch: after four mends without a pass B3 must leave out the works that still fail. Where it cannot
-   name them it writes in `mend` that it gives the batch up, which runs B5 alone: B5 closes it without a push, puts each of its works back in the queue once and in
-   order, and the item waits for the overseer before it opens another.
+4. It makes every merge asked of it, in the order given, and then the repairs, each a commit, by the rules of the branch.
+   It hands all in at once with `mend`. The engine checks the form as the round ends and says what does not hold.
+5. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. In a
+   conflict in such a file every line must come from one of the two sides, and each line both hold must stay. The engine
+   checks each resolution against its two sides and refuses any other change there.
+6. It repairs everything and leaves no work out. Where an item's meaning would change, two works contradict each other or
+   a work may have to be dropped, it asks the architect, with options and advice, and goes on with the rest meanwhile. It
+   hands in no mend while a question is open. A work leaves an open batch only as the architect or the owner holds or
+   cancels it.
+7. After four failed checks in a row it tells the architect what is stuck and how it means to go on before it may hand
+   in another mend. Merging what conflicts does not count.
+8. For a failure a repeat does not show, it hands in `check_again` once `run_tests` has passed on the same commit. Each
+   failing check or test gets that once. The second time it must be mended.
 
 ### B4 Review
 
-It is another session, new for each batch, at least at B3's level, given what B3 was given. It reads what B3 wrote and
-the works it touches: was a statement, a definition, a test or a rule weakened; does each work still do what its item
-asks; is each conflict resolved for both sides. B3 may answer a point in their dialogue alone if the branch still has the checked tip.
+It is another session, new for each batch, at least at B3's level, and it reads the branch itself, as B3 does. Is
+anything lost that either side of a merge meant; was a statement, a definition, a test or a rule weakened; does each
+repair mend the cause; does each work still do what its item asks. Where much of a work changed, it judges the work
+against the item's conditions. After a later mend it judges only what came since. B3 may answer a point in their
+dialogue alone if the branch still has the checked tip.
 A changed tip must come back as a mend for assembly, checking and review. A conflict or failed check
-always needs a fresh action, even if an earlier mend is on record. Every accepted action runs Gather,
-even when the agent marks its meaning unchanged. The driver discards a rejected action before asking
-for a correction. A later answer in the dialogue cannot put that action back.
-Where they still disagree after two exchanges, the work in question leaves the batch and waits for the architect, or the
-owner where the architect's answers are off. That is not counted as left out. Whoever decides writes how the point is to
-be settled, and the work goes to I1 with it and with B3's mend to read. No mend of one batch is carried into another.
-A dispute that belongs to no work of the batch, as over a failure main had before, gives the batch up, and the same
-person decides how that failure is mended.
+always needs a fresh mend, even if an earlier one is on record. The driver discards a rejected mend before asking
+for a correction. A later answer in the dialogue cannot put it back.
+Where they still disagree after two exchanges, B4 asks the architect, with each side as an option. The answer decides.
 
 ### B5 Land
 
-1. In one step of the store it looks once more that nothing was withdrawn since `assembled`, and at each work (its head
-   the one checked, every file answered for), and records in all of them that the landing is under way. Where one does
-   not hold, none is recorded: the driver writes that work into `withdrawn` with the reason, which runs B1, and the work
-   goes to the cell of its engineer that the reason names. The reservation covers every member and the batch
-   item together. Until it is settled the driver refuses a message that holds a merge, a hold, reopening a
-   dependency, marking a member merged by hand, or cancelling a member or the batch item.
+1. Every question about a single work was settled before the batch took it. In one step of the store it looks only that
+   main has not moved and that no work was held or cancelled since `assembled`, and records in all of them that the
+   landing is under way. Where one does not hold, none is recorded, and B1 brings the branch up to date. The reservation
+   covers every member and the batch item together. Until it is settled the driver refuses a message that holds a merge,
+   a hold, reopening a dependency, marking a member merged by hand, or cancelling a member or the batch item.
 2. It publishes the result on the commit, in a form that names, for each check, the machine or the hosted run that
    passed. The workflows of a push to main read it and do not run again; until a project's scripts read this form, they
    run.
-3. It moves main by one push that holds only where main is still the commit the batch began from. The attempt and what
+3. It moves main to the branch's tip by one push that holds only where main is still the commit the branch holds. GitHub
+   then marks each work's pull request merged by itself. The attempt and what
    became of it are recorded, and each outcome has one way on:
    - It landed. Each work ends as merged once. The timing history counts one whole check on the landed tip,
      even when a final mend follows the works. A restart reconstructs the same count.
-   - Main had moved: the records of 1 are taken back, and B1 assembles the batch again on the new main.
+   - Main had moved: the records of 1 are taken back, and B1 merges the new main into the branch.
    - It, or the publishing before it, was refused with main unmoved: the records of 1 are taken back, and the item says the refusal and waits. It
      tries again once someone lets it on.
-4. After a restart, or an answer that never came, it reads main's history. The landings are there: it landed. They are
-   not, and main is still where the batch began: it goes on from 2 where the records of 1 stand, and else goes on
+4. After a restart, or an answer that never came, it reads main's history. The tip is there: it landed. It is
+   not, and main is still where it was: it goes on from 2 where the records of 1 stand, and else goes on
    waiting. Otherwise main had moved. If Git cannot read the history, the reservation stands until a
    later read settles it. A push can have landed even when a later commit now heads main.
-5. The engine asks the command to promote a passing machine build as described above. If promotion fails
-   or the batch ran entirely hosted, the project is responsible for bringing main's build up to date.
+5. The engine asks the command to promote a passing machine build as described above. If that fails, the batch item says
+   so and Gather tries once more. If the batch ran entirely hosted, the project is responsible for bringing main's build up to date.
 
 ## What the page shows
 
 A waiting work says "waits in mq, 5 before it" or "in batch 12, being mended", and is green only once on main. The batch
-item shows the batch open, its works, what failed, what was mended and who was left out, and the batches before. The
+item shows the batch open, its works, what failed and what was mended, and the batches before. The
 System view counts each work landed, as now, and the time from the last review to main.
 
 ## What it can carry
@@ -423,15 +417,14 @@ System view counts each work landed, as now, and the time from the last review t
 The machine answers one item, the batch's mender, and runs that item's whole check. It once answered every work. On
 2026-12-30 40 works asked at once, six at a time: the processors were full (a load of 110 to 120 on 32 threads), 22 of
 the first 31 requests stopped at their limit, and half waited 9 minutes or more. So every work's own checks run on
-GitHub, where the time of one does not hold back another. The command still estimates each request from the kept module
-times and hands one that is too large to the hosted workflow.
+GitHub, where the time of one does not hold back another.
 
 ## Moving over
 
 1. Install the joined engineer and batch flows. Prepare the workflows, manifest reader and App as in
-   [Using the merge queue](installing.md#using-the-merge-queue). Direct, reach and machine whole checks
+   [Using the merge queue](installing.md#using-the-merge-queue). Direct and machine whole checks
    are separate choices. They can be installed before switching.
-2. Add and open the project's batch root and enable `pull_request.batches` on main. Once both are present,
+2. Add and open the project's batch item and enable `pull_request.batches` on main. Once both are present,
    no new lot begins. The open lot lands or fails. A work paused with an unanswered push can take its
    turn again to settle it. Then waiting works go through entry. The two ways never merge at once.
 3. To return to lots, stop starting works. Finish or cancel all the project's engineer works, including
@@ -447,6 +440,5 @@ a-cancel-meeting-a-merge-under-way-is-refused, tests-run-where-the-host-checks.
 ## How it is judged
 
 For works of like size, against the figures in "Why": seconds from a direct request to its answer; hours from start to
-merge and from the last review to main; checks and dollars for each work; works landed and left out by batch, and why;
-what the reach check found and what only the batch found; what B4 found. If over a quarter of the works entering `mq`
-conflict with main, taking main in before the reviews is weighed again.
+merge and from the last review to main; checks and dollars for each work; works landed and withdrawn by batch, and why;
+what the check of each work alone found and what only the batch found; what B4 found.

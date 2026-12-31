@@ -94,7 +94,6 @@ fn engineer() -> flow::Compiled {
                 "precheck",
                 "lot",
                 "merge_mode",
-                "batch_return",
                 "merge_first",
                 "start",
                 "running",

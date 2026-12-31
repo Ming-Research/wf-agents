@@ -3,4 +3,4 @@ kind = "engine"
 act = "whole"
 when = { assembled = "complete" }
 watches = ["assembled", "batch", "parts"]
-outputs = ["whole", "publication"]
+outputs = ["whole", "publication", "whole_output"]

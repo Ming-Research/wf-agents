@@ -3,7 +3,7 @@
 How a work keeps up with what merged into main while it goes on: its branch takes main in, or, of a work with no branch, its directory follows main.
 
 ### decision a-run-that-changes-the-code-takes-main-in
-In batch mode the first writing run and a recall take main in, while in lot mode each marked cell takes it in on its first run and only tries it on later runs.
+In batch mode only the first writing run takes main in, while in lot mode each marked cell takes it in on its first run and only tries it on later runs.
 - replaced: Taking main in during research and trying it on later runs in all projects was on main; the owner changed it, because repeated merges rebuild the work and keep its reviewers waiting.
 - replaced: Merging main as each run of such a cell starts was on main; the owner changed it, because main came in too often: of 32 checks that rebuilt over 1,000 Lean modules, 22 did so for a merge of main.
 - replaced: Keeping a work on the main it started from until the check before its merge was on main; the owner changed it, because a work kept close to main up to the last moment merges more often and is reworked less.

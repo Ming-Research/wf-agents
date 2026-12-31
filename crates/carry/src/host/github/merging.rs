@@ -227,10 +227,6 @@ impl<A: Api> GitHub<A> {
         }
         let expected;
         if let Some(base) = base {
-            let beneath = lot.len() - usize::from(lot.last().is_some_and(|r| r.checked == landing));
-            if git::standing_on(&self.project.repo, base, landing, beneath).await? != Standing::Next {
-                return Err(Failed::refused("The batch does not start on its recorded base."));
-            }
             expected = format!("--force-with-lease=refs/heads/{}:{base}", self.project.main);
             args.push(&expected);
         }

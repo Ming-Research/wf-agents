@@ -365,6 +365,9 @@ pub struct Verdict {
     /// What failed on the commit and fails on the head of main it was checked against as well, in words: the commit
     /// neither passes nor fails by its own change, and waits for main to pass it. None where nothing does.
     pub held: Option<String>,
+    /// The tests, checks and workflows that failed or are held, by name, where the host names them. A batch gives its
+    /// mender these.
+    pub names: Vec<String>,
     /// What judged the commit, as words that follow "checked by", where the host says it; with none, the check is told
     /// by what it was checked against alone.
     pub by: Option<String>,
@@ -1195,20 +1198,13 @@ pub trait Host: Send + Sync + 'static {
         })
     }
 
-    fn land_batch(&self, lot: &[Ready], _base: &str, tip: &str) -> impl Future<Output = Result<Pushed, Failed>> + Send {
-        async move {
-            let mut landings = lot.to_vec();
-            if let Some(last) = lot.last()
-                && last.checked != tip
-            {
-                landings.push(Ready {
-                    checked: tip.to_owned(),
-                    ..last.clone()
-                });
-            }
-            self.land(&landings).await
-        }
-    }
+    /// Moves main from `base` to `tip`, the last commit of a batch that holds it, or says why main did not move.
+    fn land_batch(
+        &self,
+        branch: &Branch<'_>,
+        base: &str,
+        tip: &str,
+    ) -> impl Future<Output = Result<Pushed, Failed>> + Send;
 
     /// Settles the merge of a work of a lot once the push of the lot answered ([`Host::land`]), telling the `stop` what
     /// came of the request as [`Host::merge`] does: gives the commit landed, or why not.
@@ -1249,12 +1245,12 @@ pub trait Host: Send + Sync + 'static {
         }
     }
 
-    /// The engine alone asks for this check, on the head and the declaration its run was given.
+    /// The engine alone asks for this check of a work on its own base, by the full workflows its run was given.
     fn reach(
         &self,
         _branch: &Branch<'_>,
         _commit: &str,
-        _fast: &flow::agents::CiFast,
+        _workflows: &[String],
         _asking: Asking,
         _stop: &Stop,
     ) -> impl Future<Output = Result<Option<Verdict>, Failed>> + Send {
@@ -1661,8 +1657,8 @@ impl<H: Host> Host for Arc<H> {
     async fn publish_batch(&self, tip: &str, record: &str) -> Result<(), Failed> {
         (**self).publish_batch(tip, record).await
     }
-    async fn land_batch(&self, lot: &[Ready], base: &str, tip: &str) -> Result<Pushed, Failed> {
-        (**self).land_batch(lot, base, tip).await
+    async fn land_batch(&self, branch: &Branch<'_>, base: &str, tip: &str) -> Result<Pushed, Failed> {
+        (**self).land_batch(branch, base, tip).await
     }
     async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
         (**self).land(lot).await
@@ -1703,11 +1699,11 @@ impl<H: Host> Host for Arc<H> {
         &self,
         branch: &Branch<'_>,
         commit: &str,
-        fast: &flow::agents::CiFast,
+        workflows: &[String],
         asking: Asking,
         stop: &Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        (**self).reach(branch, commit, fast, asking, stop).await
+        (**self).reach(branch, commit, workflows, asking, stop).await
     }
 
     async fn run_tests(

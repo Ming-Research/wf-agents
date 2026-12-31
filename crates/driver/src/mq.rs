@@ -19,11 +19,9 @@ pub struct Member {
 pub struct Admission {
     pub member: Member,
     pub title: String,
-    pub item_title: String,
-    pub dependencies: Vec<u64>,
+    /// The title its merge into main takes.
+    pub name: String,
     pub about: String,
-    pub message: String,
-    pub merges: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -136,9 +134,7 @@ pub struct Exit {
 pub enum Next {
     Batch,
     Engineer,
-    Architect,
     Owner,
-    Overseer,
     Dependency,
     Nobody,
 }
@@ -146,8 +142,6 @@ pub enum Next {
 pub enum Outcome {
     Gathered,
     Withdrawn,
-    SentBack,
-    Requeued,
     Landed,
 }
 
@@ -172,68 +166,6 @@ impl Driver {
             "The reviewed head or a condition for entry changed.".into(),
             Next::Engineer,
         )
-    }
-
-    fn mq_pause(&mut self, now: Time, number: WorkNumber, why: String, todos: &mut Vec<Todo>) -> Result<(), Fault> {
-        let event = Event::Paused {
-            by: decide::Pauser::Engine,
-            why: Some(why),
-            waits_for: vec![],
-            batch: None,
-        };
-        self.step_one(now, number, (Source::Carrier, event), false, todos)
-    }
-
-    fn send_back(
-        &mut self,
-        now: Time,
-        project: &str,
-        (batch, number): (u64, WorkNumber),
-        (why, disputed): (&str, bool),
-        todos: &mut Vec<Todo>,
-    ) -> Result<(), Fault> {
-        let Some(h) = self.works.going(&number) else {
-            return Ok(());
-        };
-        let Some(block) = source(&h.flow, "batch_return") else {
-            return Ok(());
-        };
-        let prefix = format!("Batch {batch} ");
-        let mut repeated = false;
-        for at in decide::version_places(&h.work.records, &block, None) {
-            let Some(text) = h.work.content(&block, at).map_err(|why| Fault::RequiredEntryRefused {
-                work: number,
-                why: why.to_string(),
-            })?
-            else {
-                continue;
-            };
-            if text.starts_with(&prefix) {
-                return Ok(());
-            }
-            repeated |= text.lines().next().is_some_and(|line| line.ends_with("left out"));
-        }
-        let what = if disputed { "in dispute" } else { "left out" };
-        let notice = format!("{prefix}{number} {what}\n{why}");
-        if repeated || disputed {
-            self.mq_pause(
-                now,
-                number,
-                format!("{notice}\nTell the engineer how to proceed before resuming."),
-                todos,
-            )?;
-        }
-        self.mq_write(now, number, "batch_return", notice.clone(), None, todos)?;
-        self.write_outside(
-            now,
-            (project, super::entries::HAPPENED),
-            super::Writing::Entry,
-            &|_| notice.clone(),
-            BTreeMap::new(),
-            todos,
-        )
-        .map_err(|(f, _)| f)?;
-        Ok(())
     }
 
     fn mq_write(
@@ -321,6 +253,8 @@ impl Driver {
             self.batches_started.insert(project.clone());
             let fault = |why| Fault::RequiredEntryRefused { work: root, why };
             let Some(held) = self.works.going(&root) else { continue };
+            // Closed with the item over it, as its works are, the open batch stays as it is until that opens again.
+            let closed = !running::runs(&held.flow, &held.work);
             let batch = open(&held.flow, &held.work).map_err(fault)?;
             let landing = reservation(&held.flow, &held.work);
             let mut withdrawn = source(&held.flow, "withdrawn")
@@ -330,27 +264,11 @@ impl Driver {
                 .flatten()
                 // default: before the first withdrawal there are none.
                 .unwrap_or_default();
-            // default: before Gather runs there are no omissions or mends.
+            // default: before Gather runs nothing is assembled.
             let parts = parts(&held.flow, &held.work).map_err(fault)?.unwrap_or_default();
             let moves = source(&held.flow, "departures").ok_or_else(|| fault("Missing queue history".into()))?;
             // default: a new queue has no previous membership.
             let prior = read::<Movement>(&held.work, &moves).map_err(fault)?.unwrap_or_default();
-            let after_close = output(&held.flow, "land").and_then(|b| latest(&held.work, &b))
-                > source(&held.flow, "queue").and_then(|b| latest(&held.work, &b));
-            if after_close && let Some(why) = &parts.gave_up {
-                self.mq_pause(now, root, why.clone(), todos)?;
-            }
-            if let Some(batch) = &batch {
-                for (&n, why) in &parts.omitted {
-                    self.send_back(
-                        now,
-                        &project,
-                        (batch.number, WorkNumber(n)),
-                        (why, parts.disputed.contains(&n)),
-                        todos,
-                    )?;
-                }
-            }
             let places = self.places(&self.standings());
             let mut waiting = Vec::new();
             for h in self.works.unsettled().filter(of_project).filter(|h| waits(h)) {
@@ -390,7 +308,7 @@ impl Driver {
                     };
                 }
                 for m in &batch.works {
-                    if withdrawn.reasons.contains_key(&m.work) || parts.omitted.contains_key(&m.work) {
+                    if withdrawn.reasons.contains_key(&m.work) {
                         continue;
                     }
                     if landing.as_deref() == Some("landed") {
@@ -399,7 +317,7 @@ impl Driver {
                     if let Some(i) = queue.iter().position(|w| w == m) {
                         queue.remove(i);
                         movement.inside.push(m.clone());
-                    } else if landing.as_deref() == Some("reserved") {
+                    } else if closed || landing.as_deref() == Some("reserved") {
                         // The push alone can decide the fate of a reserved work.
                         movement.inside.push(m.clone());
                     } else {
@@ -425,28 +343,6 @@ impl Driver {
                         (Outcome::Gathered, "Gathered for checking.".into(), Next::Batch)
                     } else if from.is_some() && landing.as_deref() == Some("landed") {
                         (Outcome::Landed, format!("On main at {}.", parts.tip), Next::Nobody)
-                    } else if from.is_some()
-                        && let Some(why) = parts.omitted.get(&m.work)
-                    {
-                        let decide = self
-                            .works
-                            .going(&WorkNumber(m.work))
-                            .is_some_and(|h| decide::paused(&h.work.records));
-                        (
-                            Outcome::SentBack,
-                            why.clone(),
-                            if decide && self.architect_answers() {
-                                Next::Architect
-                            } else if decide {
-                                Next::Owner
-                            } else {
-                                Next::Engineer
-                            },
-                        )
-                    } else if from.is_some()
-                        && let Some(why) = &parts.gave_up
-                    {
-                        (Outcome::Requeued, why.clone(), Next::Overseer)
                     } else if from == Some(withdrawn.number)
                         && let Some(why) = withdrawn.reasons.get(&m.work)
                     {
@@ -479,17 +375,41 @@ impl Driver {
     }
 }
 
+/// The branch of the open batch, as the rules in `flow/agents/rules/batch.md` have it. It lands as it stands.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Parts {
     pub date: u64,
+    /// The newest commit of main the branch holds: its base, or one merged into it later.
+    pub main: String,
+    /// The merge of each work, in the order they stand.
     pub steps: Vec<Step>,
+    /// The commits after them, in the order they stand.
+    pub later: Vec<Later>,
     pub tip: String,
-    pub conflict: Option<Member>,
-    pub mends: Vec<Mend>,
-    pub omitted: BTreeMap<u64, String>,
-    pub disputed: Vec<u64>,
-    pub gave_up: Option<String>,
+    /// The works that did not merge, for the mender to merge onto `tip` in this order.
+    pub left: Vec<Member>,
+    /// The commit of main that did not merge, for the mender to merge after them.
+    pub takes: Option<String>,
+    /// How the mender resolved conflicts.
+    pub resolved: Vec<Resolved>,
+    /// Repairs to put on the branch again once every work is on it.
+    pub pending: Vec<String>,
+    /// Repairs that no longer apply, for the mender to make again where they are still needed.
+    pub lost: Vec<String>,
+    /// The tip the review last judged.
+    pub judged: Option<String>,
+    /// The mends handed in since a whole check passed or the architect was told, each after a failed one.
     pub failures: usize,
+    /// What the mender had checked again with nothing changed. It may ask that once of each.
+    pub repeated: Vec<String>,
+}
+
+/// A commit after the works' merges.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Later {
+    pub commit: String,
+    /// The commit of main it merges. A repair merges none.
+    pub main: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -498,62 +418,43 @@ pub struct Step {
     pub commit: String,
 }
 
+/// How the mender left the files of a conflict with this head, a work's or main's. It holds wherever the same sides
+/// meet.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Mend {
-    pub before: String,
-    pub after: String,
-    pub conflict: Option<Member>,
-    pub why: String,
+pub struct Resolved {
+    pub head: String,
+    pub message: String,
+    pub sides: String,
+    pub files: String,
 }
 
 impl Parts {
-    /// A resolution starts at the markers. Later repairs make one commit after
-    /// the works, so judge their combined change from the last landing.
-    pub fn repair_base(&self) -> &str {
-        match (self.conflict.as_ref(), self.steps.last()) {
-            (None, Some(last)) => &last.commit,
-            _ => &self.tip,
-        }
+    pub fn resolved(&self, head: &str) -> Option<&Resolved> {
+        self.resolved.iter().find(|r| r.head == head)
     }
 
-    pub fn bounded(&self) -> bool {
-        self.failures >= 4
+    /// Whether the mender still has something to put on the branch.
+    pub fn unfinished(&self) -> bool {
+        !self.left.is_empty() || self.takes.is_some() || !self.lost.is_empty()
     }
-    pub fn leave(&mut self, works: &[Admission], names: &str, why: &str, dispute: bool) -> Result<(), String> {
-        let mut items = Vec::new();
-        for name in names.split_whitespace() {
-            // default: an invalid number names no member and is refused below.
-            let number = name.strip_prefix('W').and_then(|n| n.parse::<u64>().ok());
-            let found = works
-                .iter()
-                .find(|a| Some(a.member.work) == number)
-                .ok_or_else(|| format!("{name} is not in this batch"))?;
-            items.push(found.member.item);
-        }
-        if items.is_empty() {
-            return Err("Name the work to leave out".into());
-        }
-        loop {
-            let before = items.len();
-            for a in works {
-                if !items.contains(&a.member.item) && a.dependencies.iter().any(|d| items.contains(d)) {
-                    items.push(a.member.item)
-                }
-            }
-            if before == items.len() {
-                break;
-            }
-        }
-        for a in works.iter().filter(|a| items.contains(&a.member.item)) {
-            self.omitted.insert(a.member.work, why.to_owned());
-            if dispute {
-                self.disputed.push(a.member.work);
-            }
-        }
-        self.mends.clear();
-        Ok(())
+
+    /// Whether the branch holds something of the mender's that the review has not judged.
+    pub fn unjudged(&self) -> bool {
+        let works = self.steps.iter().map(|s| (&s.commit, Some(&s.member.head)));
+        let later = self.later.iter().map(|l| (&l.commit, l.main.as_ref()));
+        let made: Vec<_> = works.chain(later).collect();
+        let judged = made
+            .iter()
+            .position(|(commit, _)| Some(*commit) == self.judged.as_ref());
+        // default: with no judged commit on the branch all of it is unjudged.
+        made[judged.map_or(0, |at| at + 1)..]
+            .iter()
+            .any(|(_, head)| head.is_none_or(|head| self.resolved(head).is_some()))
     }
 }
+
+/// How many mends in a row may follow failed checks before the architect must be told what is stuck.
+pub const UNTOLD: usize = 3;
 
 pub(super) fn checked_batch(flow: &flow::Compiled, work: &Work, at: Seq) -> Option<(WorkNumber, String)> {
     let id = field(flow, "gather", 2)?;
@@ -572,40 +473,6 @@ pub fn parts(flow: &flow::Compiled, work: &Work) -> Result<Option<Parts>, String
     read(work, &id)
 }
 
-/// Resolve an action against the original list. A withdrawal can race a
-/// previously accepted action, in which case Gather has nothing left to do for it.
-pub fn remaining<'a>(
-    batch: &'a Batch,
-    parts: &Parts,
-    removed: &Withdrawn,
-    name: &str,
-) -> Result<Option<&'a Member>, String> {
-    let member = batch
-        .works
-        .iter()
-        .find(|m| WorkNumber(m.work).to_string() == name)
-        .ok_or_else(|| format!("{name} is not in this batch"))?;
-    Ok((!parts.omitted.contains_key(&member.work)
-        && !(removed.number == batch.number && removed.reasons.contains_key(&member.work)))
-    .then_some(member))
-}
-
-fn present(flow: &flow::Compiled, work: &Work, name: &str) -> bool {
-    let read = || -> Result<bool, String> {
-        let Some(batch) = open(flow, work)? else {
-            return Ok(false);
-        };
-        let Some(parts) = parts(flow, work)? else {
-            return Ok(false);
-        };
-        let id = source(flow, "withdrawn").ok_or("Missing withdrawals")?;
-        // default: before the first withdrawal no work was recalled.
-        let removed = read::<Withdrawn>(work, &id)?.unwrap_or_default();
-        Ok(remaining(&batch, &parts, &removed, name)?.is_some())
-    };
-    matches!(read(), Ok(true))
-}
-
 pub fn text(work: &Work, block: &BlockId) -> Result<String, String> {
     let at = latest(work, block).ok_or_else(|| format!("Missing {block}"))?;
     Ok(work
@@ -614,8 +481,23 @@ pub fn text(work: &Work, block: &BlockId) -> Result<String, String> {
         .to_string())
 }
 
-/// A point, an answer, a point and another answer leave the next refusal to the architect.
-/// Count only words on the present assembly. The mender's count spans the entire batch.
+/// The lines of a failed whole check that each name one thing that failed.
+pub const FAILED: &str = "- ";
+
+/// What the latest whole check names as failed.
+pub fn failed_names(flow: &flow::Compiled, work: &Work) -> Vec<String> {
+    // default: with no check there is no failure to name.
+    let said = output(flow, "whole").and_then(|block| text(work, &block).ok());
+    // default: as above.
+    said.unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.strip_prefix(FAILED))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What only the records tell of a return in the batch: what the mender may hand in, and that a point refused twice
+/// goes to the architect.
 pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::Came) {
     let (flow, work) = (&held.flow, &held.work);
     // Read the current queue as the close is accepted, including arrivals during the push.
@@ -623,7 +505,6 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
         && came.writes.iter().any(|w| w.block == closed)
         && let Some(queue) = source(flow, "queue")
         && text(work, &queue).is_ok_and(|q| q != "[]" && !q.is_empty())
-        && parts(flow, work).is_ok_and(|p| p.is_some_and(|p| p.gave_up.is_none()))
         && let Some(next) = field(flow, "land", 1)
         // default: an unreadable batch cannot start a successor. Queue sync refuses it.
         && let Ok(Some(batch)) = open(flow, work)
@@ -636,91 +517,122 @@ pub(super) fn judge_return(held: &Held, run: decide::RunId, came: &mut engine::C
         });
     }
     let Some(roles) = &flow.batch else { return };
-    let (mend, dispute, verdict) = (&roles.action, &roles.referral, &roles.approval);
-    let Some(talk) = flow
-        .flow
-        .cells()
+    let (mend, verdict) = (&roles.action, &roles.approval);
+    let cells = flow.flow.cells();
+    let Some((judge, talk)) = cells
         .iter()
-        .find_map(|c| c.verdicts.get(verdict).map(|v| v.dialogue.clone()))
+        .find_map(|c| Some((&c.id, &c.verdicts.get(verdict)?.dialogue)))
     else {
         return;
     };
+    let Some(cell) = work.records.started_of(run).map(|started| &started.cell) else {
+        return;
+    };
+    let mut refuse = |why: &str| came.found.push(decide::run::Unmet::Unreadable { why: why.into() });
     let assembly = output(flow, "gather").and_then(|b| latest(work, &b));
-    came.writes.retain(|w| &w.block != dispute);
-    if came
-        .writes
-        .iter()
-        .any(|w| &w.block == verdict && w.value.as_deref() == Some("no"))
-        && decide::version_from_end(&flow.flow, &work.records, &talk, 4, None) > assembly
-        && let Some(point) = came.writes.iter().find(|w| w.block == talk)
-    {
-        let name = point
-            .content
-            .split_whitespace()
-            .next()
-            // default: an empty point names no work and is sent back.
-            .unwrap_or("")
-            .trim_end_matches(':');
-        if name != "main" && !present(flow, work, name) {
-            came.found.push(decide::run::Unmet::Unreadable {
-                why: "Name the disputed work or main first.".into(),
-            });
-            return;
-        }
-        came.writes.push(work::Handed {
-            block: dispute.clone(),
-            content: point.content.clone(),
-            matters: true,
-            value: None,
-        });
-    }
-    let Some(write) = came.writes.iter_mut().find(|w| &w.block == mend) else {
-        let maker = work
+    if cell == judge
+        && came
+            .writes
+            .iter()
+            .any(|w| &w.block == verdict && w.value.as_deref() == Some("no"))
+        && decide::version_from_end(&flow.flow, &work.records, talk, 4, None) > assembly
+        && !came.said.waits()
+        && !work
             .records
-            .started_of(run)
-            .and_then(|started| flow.flow.place(&started.cell))
-            .is_some_and(|i| flow.flow.cells()[i].outputs.contains(mend));
-        let red = |block: &BlockId| latest(work, block) >= assembly && value(work, block).as_deref() == Some("no");
-        if maker
-            && came.asks.is_empty()
-            && !came.stopped
-            && (field(flow, "gather", 1).as_ref().is_some_and(red) || output(flow, "whole").as_ref().is_some_and(red))
-        {
-            came.found.push(decide::run::Unmet::Unreadable {
-                why: "Resolve the conflict or failure, leave out a work or give up.".into(),
-            });
+            .questions
+            .iter()
+            .any(|q| &q.cell == judge && Some(q.at) > assembly)
+    {
+        refuse(
+            "The mender disputed this point twice. Ask the architect to settle it, with a question that waits and each \
+             side as an option.",
+        );
+        return;
+    }
+    if !flow.flow.place(cell).is_some_and(|i| cells[i].outputs.contains(mend)) {
+        return;
+    }
+    let whole = output(flow, "whole");
+    let checked = whole.as_ref().and_then(|b| latest(work, b));
+    let red = |block: &BlockId| latest(work, block) >= assembly && value(work, block).as_deref() == Some("no");
+    let failed = whole.as_ref().is_some_and(red);
+    // default: Gather refuses a missing assembly before it can use a mend.
+    let parts = parts(flow, work).ok().flatten().unwrap_or_default();
+    // What it asks or withdraws now stands before what it asked earlier.
+    let mut asked: BTreeMap<&str, bool> = decide::questions::unanswered(&work.records, None)
+        .into_iter()
+        .map(|(name, one)| (name, &one.latest.cell == cell))
+        .collect();
+    for question in &came.said.questions {
+        match question {
+            work::Question::Asked { name, .. } => asked.insert(name, true),
+            work::Question::Withdrawn { name, .. } => asked.insert(name, false),
+        };
+    }
+    let asking = asked.values().any(|open| *open);
+    let Some(write) = came.writes.iter_mut().find(|w| &w.block == mend) else {
+        let due = failed || field(flow, "gather", 1).as_ref().is_some_and(red);
+        if due && !asking && came.asks.is_empty() && !came.stopped {
+            refuse(&format!(
+                "Hand in `{mend}` once every conflict and failure is mended, or ask the architect a question."
+            ));
         }
         return;
     };
-    // An action always calls for a new assembly, even if the explanation has not changed.
+    // A mend always calls for a new assembly, even in the same words.
     write.matters = true;
-    // default: an empty answer has no valid action.
-    let first = write.content.lines().next().unwrap_or("").trim();
-    let fixed = first.starts_with("fixed ");
-    let bad = |why: &str| decide::run::Unmet::Unreadable { why: why.into() };
-    if write.content.lines().skip(1).all(|s| s.trim().is_empty()) {
-        came.found.push(bad("Give the reason below the first line."));
-    }
-    // default: Gather refuses a missing assembly before it can use a mend.
-    let bounded = parts(flow, work).ok().flatten().is_some_and(|p| p.bounded());
-    let passed = output(flow, "whole")
-        .is_some_and(|b| latest(work, &b) > assembly && value(work, &b).as_deref() == Some("review"));
-    if fixed && bounded && !passed {
-        came.found
-            .push(bad("Four mends failed. Leave out the failing works or give up."));
-    } else if let Some(names) = first.strip_prefix("leave ") {
-        if names.trim().is_empty() || names.split_whitespace().any(|name| !present(flow, work, name)) {
-            came.found.push(bad("Name only works still in this batch."));
+    let told = |m: &work::talk::Talked| {
+        m.to == work::talk::Who::Architect && matches!(m.who, work::talk::Who::Line(_)) && Some(m.at) > checked
+    };
+    if asking {
+        refuse(
+            "Hand in no mend while a question of yours is open. Name it in `waits_for_questions` once nothing else is \
+             left to repair, or withdraw it.",
+        );
+    } else if failed && parts.failures >= UNTOLD && !work.talked.iter().any(told) {
+        refuse(
+            "Four whole checks failed in a row. First tell the architect with `conversation` what is stuck and how you \
+             mean to go on.",
+        );
+    } else if again(&write.content) {
+        let failed_before = failed_names(flow, work);
+        if !failed || parts.unfinished() {
+            refuse("Only a failed whole check can run again with nothing changed.");
+        } else if let Some(name) = failed_before.iter().find(|name| parts.repeated.contains(name)) {
+            refuse(&format!(
+                "{name} was checked again before with nothing changed. Mend its cause."
+            ));
+        } else if !passed_again(work, &parts.tip, checked) {
+            refuse(&format!(
+                "Have `run_tests` run what failed on {}, and say which call passed. None has since the check.",
+                parts.tip
+            ));
         }
-    } else if !fixed && first != "give_up" {
-        came.found.push(bad(
-            "Begin the mend with fixed, leave and the work numbers, or give_up.",
-        ));
     }
-    // Unreadable has no block. A rejected action must not survive into a corrected answer.
+    // Unreadable has no block. A rejected mend must not survive into a corrected answer.
     if !came.found.is_empty() {
         came.writes.retain(|w| &w.block != mend);
     }
+}
+
+/// What a mend says that changes nothing and has the whole check run again, and what any other begins with. They are no
+/// values of a choice, as the same choice made twice runs no cell again.
+pub const AGAIN: &str = "check_again";
+pub const DONE: &str = "done";
+
+pub fn again(mend: &str) -> bool {
+    mend.split_whitespace().next() == Some(AGAIN)
+}
+
+/// Whether a call of `run_tests` passed on this commit after the whole check.
+fn passed_again(work: &Work, tip: &str, checked: Option<Seq>) -> bool {
+    work.timed.iter().any(|read| {
+        Some(read.at) > checked
+            && read.reading.commit == tip
+            && read.reading.asking.starts_with("call/")
+            && !read.reading.jobs.is_empty()
+            && read.reading.jobs.iter().all(|job| job.passed == Some(true))
+    })
 }
 
 /// Every request and its outcome refer to the same immutable assembly.
@@ -729,7 +641,6 @@ pub enum Landing {
     Reserve,
     Released,
     Landed,
-    Recall(WorkNumber, String),
 }
 
 pub fn reservation(flow: &flow::Compiled, work: &Work) -> Option<String> {
@@ -839,9 +750,10 @@ impl Driver {
             let expected: Vec<_> = batch
                 .works
                 .iter()
-                .filter(|m| !parts.omitted.contains_key(&m.work) && !withdrawn.reasons.contains_key(&m.work))
+                .filter(|m| !withdrawn.reasons.contains_key(&m.work))
                 .collect();
-            if !expected.into_iter().eq(parts.steps.iter().map(|s| &s.member)) {
+            let landing: Vec<_> = parts.steps.iter().map(|s| &s.member).collect();
+            if expected.len() != landing.len() || expected.iter().any(|m| !landing.contains(m)) {
                 return Ok((false, todos));
             }
             for step in &parts.steps {
@@ -855,24 +767,11 @@ impl Driver {
                     .transpose()
                     .map_err(fault)?
                     .flatten();
-                let reason = match &action {
-                    Landing::Recall(work, why) if *work == n => Some(why.clone()),
-                    _ if current.as_ref().is_none_or(|a| a.member != step.member) => {
-                        Some("The work or its reviewed head changed.".into())
-                    }
-                    _ => None,
-                };
-                if let Some(why) = reason {
-                    withdrawn.reasons.insert(n.0, why.clone());
+                if current.as_ref().is_none_or(|a| a.member != step.member) {
+                    withdrawn
+                        .reasons
+                        .insert(n.0, "The work or its reviewed head changed.".into());
                     self.mq_write(now, root, "withdrawn", encode(&withdrawn), None, &mut todos)?;
-                    self.mq_write(
-                        now,
-                        n,
-                        "batch_return",
-                        format!("Batch {} recalled {n}\n{why}", batch.number),
-                        None,
-                        &mut todos,
-                    )?;
                     return Ok((false, self.filled(now, todos)?));
                 }
             }
@@ -883,8 +782,6 @@ impl Driver {
             if !self.works.going(&root).is_some_and(reserved) {
                 return Err(fault("The reservation was refused.".into()));
             }
-        } else if matches!(action, Landing::Recall(..)) {
-            return Ok((false, todos));
         }
         let landed = action == Landing::Landed;
         for s in parts.steps {
@@ -982,8 +879,6 @@ impl Driver {
         let (flow, work) = (&h.flow, &h.work);
         // default: an unreadable queue has no position to show.
         if let Some(batch) = open(flow, work).ok()? {
-            // default: an unreadable assembly has no members to show.
-            let parts = parts(flow, work).ok()??;
             let removed = read::<Withdrawn>(work, &source(flow, "withdrawn")?)
                 // default: a read fault hides the position.
                 .ok()?
@@ -994,7 +889,7 @@ impl Driver {
                 .works
                 .iter()
                 .map(|m| m.work)
-                .filter(|w| !parts.omitted.contains_key(w) && !removed.reasons.contains_key(w))
+                .filter(|w| !removed.reasons.contains_key(w))
                 .collect();
             if own || works.contains(&number.0) {
                 let running = flow.cells.iter().find(|c| work.run_under_way(&c.id).is_some());

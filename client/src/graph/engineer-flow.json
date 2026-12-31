@@ -52,8 +52,7 @@
         },
         "values": [
           "yes",
-          "no",
-          "conflict"
+          "no"
         ],
         "what": "The reviewed head offered to mq, or why it went back.",
         "writes": [],
@@ -241,26 +240,6 @@
           "cells": [],
           "outside": null,
           "people": true
-        }
-      },
-      {
-        "default": null,
-        "name": "batch_return",
-        "readBy": {
-          "cells": [
-            "I1"
-          ],
-          "conditions": [],
-          "shown": true,
-          "tests": []
-        },
-        "values": null,
-        "what": "Why the batch returned this change and what needs to change.",
-        "writes": [],
-        "writtenBy": {
-          "cells": [],
-          "outside": "batch_return",
-          "people": false
         }
       },
       {
@@ -3951,7 +3930,7 @@
           ]
         },
         "values": null,
-        "what": "The project's reach check on main. Empty where the project has none.",
+        "what": "The workflows on main that check a work whole on its own base before a batch takes it. Empty where the project merges no batches.",
         "writes": [],
         "writtenBy": {
           "cells": [],
@@ -3971,7 +3950,7 @@
           "tests": []
         },
         "values": null,
-        "what": "What the reach check found on the work's branch.",
+        "what": "What the project's whole check found on the work's own branch.",
         "writes": [],
         "writtenBy": {
           "cells": [
@@ -4045,9 +4024,7 @@
         "default": "running",
         "name": "running",
         "readBy": {
-          "cells": [
-            "E1"
-          ],
+          "cells": [],
           "conditions": [
             "E1"
           ],
@@ -6811,11 +6788,6 @@
             "list": "watches"
           },
           {
-            "block": "batch_return",
-            "kind": "latest",
-            "list": "watches"
-          },
-          {
             "block": "reach_failed",
             "kind": "latest",
             "list": "watches"
@@ -6938,7 +6910,7 @@
         "requires": [],
         "takesMain": true,
         "takesTurn": false,
-        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option taken, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.\n\nIf the plan holds but the work turns out far more than it expects, commit what is done and ask the owner how to go on,\nin a question named `split` that waits: say what makes it more, how much is done and left, and which parts do not need\neach other.\n\nSend `run_tests` for a finished batch of changes, not after each small one.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` together.\nOnly for lots, wait for `run_tests` to pass on the last commit. With a reach check, a direct build that\nstopped at its limit without an error also suffices. Hand in `title` with your first `code` and whenever\nwhat the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nTake in main if you need a change it has or must resolve a conflict. Unless `merge_mode` says batches, also merge main before the last tests of your first submission. Fix a point the check's judge insists on, or have the owner rule on it. For an ordinary\nsubmission, if what the item asks needs no change, ask the owner.\n",
+        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option taken, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.\n\nIf the plan holds but the work turns out far more than it expects, commit what is done and ask the owner how to go on,\nin a question named `split` that waits: say what makes it more, how much is done and left, and which parts do not need\neach other.\n\nSend `run_tests` for a finished batch of changes, not after each small one.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` together.\nOnly for lots, wait for `run_tests` to pass on the last commit. Hand in `title` with your first `code` and whenever what\nthe change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nTake in main if you need a change it has or must resolve a conflict. Unless `merge_mode` says batches, also merge main before the last tests of your first submission. Fix a point the check's judge insists on, or have the owner rule on it. For an ordinary\nsubmission, if what the item asks needs no change, ask the owner.\n",
         "taskFile": null,
         "title": "Implement",
         "tools": [
@@ -7000,13 +6972,6 @@
             ],
             "do": "For a no-change submission, refresh stale evidence or account for pending work. For an ordinary change: Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner.",
             "name": "check"
-          },
-          {
-            "blocks": [
-              "batch_return"
-            ],
-            "do": "Address the reason in `batch_return`.",
-            "name": "batch_return"
           },
           {
             "blocks": [
@@ -7260,7 +7225,7 @@
                 "head",
                 "reach_declaration"
               ],
-              "words": "The work has a head and its project asks for a reach check"
+              "words": "The work has a head and its project merges in batches"
             }
           }
         ]
@@ -8451,7 +8416,7 @@
                 "head",
                 "reach_declaration"
               ],
-              "words": "The work has a head and its project asks for a reach check"
+              "words": "The work has a head and its project merges in batches"
             }
           }
         ]
@@ -8894,13 +8859,6 @@
             ],
             "do": null,
             "name": "merge_mode"
-          },
-          {
-            "blocks": [
-              "running"
-            ],
-            "do": null,
-            "name": "running"
           },
           {
             "blocks": [
@@ -9498,7 +9456,7 @@
           "head",
           "reach_declaration"
         ],
-        "words": "The work has a head and its project asks for a reach check"
+        "words": "The work has a head and its project merges in batches"
       },
       {
         "file": "tests/settled.toml",

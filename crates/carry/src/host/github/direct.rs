@@ -48,9 +48,6 @@ const OPTIONS: &str = "-T -a -x -oBatchMode=yes -oStrictHostKeyChecking=yes -oCl
     -oControlMaster=auto -oControlPersist=10m -oControlPath=~/.ssh/wf-%C \
     -oConnectTimeout=5 -oServerAliveInterval=5 -oServerAliveCountMax=6";
 
-/// The status by which the command gives a request over to the hosted workflow: `EX_TEMPFAIL` of sysexits.h.
-const HANDED_OVER: i32 = 75;
-
 impl OpenSsh {
     /// Where the owner's ssh agent answers. A host may take only a key the agent holds.
     fn agent() -> Option<(String, String)> {
@@ -240,11 +237,12 @@ impl<A: Api> GitHub<A> {
         tell: impl FnOnce(Vec<String>) -> String,
     ) -> Result<Answer, Failed> {
         let (machine, fast) = destination;
-        let limit = flow::agents::span(&fast.too_long)?.min(Duration::from_secs(300));
-        let budget = self
-            .budget(request.given, request.asking)?
-            .ok_or("only a call of the tests goes to the machine")?
-            .min(limit.as_secs());
+        // Only a batch comes here, and what it names may take as long as its whole check: a check that is cut early
+        // gives no verdict, and all of it runs once more.
+        let whole = request.given.ci.as_ref().and_then(|ci| ci.full.whole.as_ref());
+        // default: where nothing runs whole there, the fast workflow's own limit holds.
+        let limit = flow::agents::span(whole.map_or(&fast.too_long, |whole| &whole.too_long))?;
+        let budget = limit.as_secs();
         let waiting = Instant::now();
         let created = self.config.machines.now()?.0;
         let _writer = self.config.machines.writer(request.work).await;
@@ -306,9 +304,6 @@ impl<A: Api> GitHub<A> {
             return hosted(record, placed.answered(false));
         }
         placed.answered(true);
-        if reply.status == Some(HANDED_OVER) {
-            return hosted(record, false);
-        }
         let finished = Finished {
             kind: Kind::Run,
             machine: placed.machine().into(),
@@ -327,86 +322,37 @@ impl<A: Api> GitHub<A> {
         Ok(Answer::Done(answer))
     }
 
-    /// The work's recorded head is the input. No trial merge or agent selection.
+    /// The full workflows on the work's own commit, against its own base. Each picks what it checks by the paths the work
+    /// changed. What fails on the base as well is not the work's, and the batch checks it again on the newest main.
     pub(super) async fn check_reach(
         &self,
         branch: &Branch<'_>,
         commit: &str,
-        fast: &CiFast,
+        workflows: &[String],
         asking: Asking,
         stop: &Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        let work = branch.work;
-        let reach = fast.reach.as_ref().ok_or("no reach check declared")?;
-        let verdict = |said: String, passed: bool| {
-            Ok(Some(Verdict {
-                failed: (!passed).then_some(said),
-                ..Verdict::default()
-            }))
-        };
         git::configuration(&self.project, branch.place).await?;
         let given = self.given();
-        let mut request = Request {
-            work,
+        let base = self.base_read(commit).await?;
+        let request = Request {
+            work: branch.work,
             commit,
             asking,
             again: 0,
-            runs: fast::Runs::Own,
+            runs: fast::Runs::Precheck,
             given: &given,
             lot_input: None,
             reads: None,
         };
-        let missing = self.runner_missing(&fast.runners)?;
-        let mut hosted = fast.clone();
-        hosted.too_long.clone_from(&reach.too_long);
-        let checks = Named {
-            checks: reach.checks.clone(),
-            ..Named::default()
-        };
-        let previous = self.earlier_direct(work, asking)?.filter(|call| call.commit == commit);
-        let mut first = None;
-        if let Some(call) = previous {
-            first = call.unjudged;
-            if first.is_some() {
-                request.again = stop.reach_retry();
-            }
-            if let Some(workflow) = call.hosted {
-                hosted.workflow = workflow;
-            }
-        }
         let trying = trial_branch(branch, asking);
-        let mut pushed = false;
-        let result = loop {
-            if let Some(why) = &first
-                && request.again == 0
-            {
-                self.retry_reach(request, &hosted.workflow, why).await?;
-                request.again = 1;
-            }
-            if let Some(why) = missing {
-                return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
-            }
-            if !pushed {
-                self.push_to(commit, &format!("refs/heads/{trying}"), Push::Advance)
-                    .await?;
-                pushed = true;
-            }
-            let Some((said, passed)) = self.hosted_reach(&hosted, request, &checks, stop).await? else {
-                return Ok(None);
-            };
-            if let Some(passed) = passed {
-                break verdict(said, passed);
-            }
-            if let Some(why) = first {
-                break Err(Failed::refused(format!(
-                    "The reach check gave no verdict twice on {commit}.\n\nFirst attempt\n{why}\n\nHosted retry\n{said}"
-                )));
-            }
-            first = Some(said);
-        };
+        self.push_to(commit, &format!("refs/heads/{trying}"), Push::Advance)
+            .await?;
+        let judged = self.judge_to_the_end(workflows.to_vec(), request, &base.commit, stop);
+        let Some(judged) = judged.await? else { return Ok(None) };
         // default: the work sweeps any trial branch left behind when it ends.
         let _ = self.api.delete(&trying).await;
-        result
+        Ok(Some(judged.verdict))
     }
 
     pub(super) async fn remove_direct(&self, work: WorkNumber) -> Result<(), String> {

@@ -29,9 +29,6 @@ pub(super) struct Target {
 pub(in crate::host::github) struct Call {
     pub commit: String,
     pub hosted: Option<String>,
-    /// Why the first reach attempt gave no verdict on this commit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unjudged: Option<String>,
 }
 
 impl Record {
@@ -56,7 +53,6 @@ impl Record {
         self.calls.entry(asking.call_name()).or_insert_with(|| Call {
             commit: commit.into(),
             hosted: None,
-            unjudged: None,
         })
     }
 
@@ -89,22 +85,6 @@ pub(super) fn replace(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String
 impl<A: Api> GitHub<A> {
     pub(super) fn direct_dir(&self, work: WorkNumber) -> PathBuf {
         self.config.direct_dir.join(work.0.to_string())
-    }
-
-    /// Save the first reason before dispatch, so a restart follows the same second attempt.
-    pub(super) async fn retry_reach(
-        &self,
-        request: super::Request<'_>,
-        workflow: &str,
-        why: &str,
-    ) -> Result<(), String> {
-        let _writer = self.config.machines.writer(request.work).await;
-        let dir = self.direct_dir(request.work);
-        let mut record = Record::read(&dir)?;
-        let call = record.call(request.asking, request.commit);
-        call.hosted = Some(workflow.into());
-        call.unjudged = Some(why.into());
-        record.save(&dir)
     }
 
     pub(in crate::host::github) fn earlier_direct(

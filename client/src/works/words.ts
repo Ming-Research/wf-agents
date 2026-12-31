@@ -1743,7 +1743,8 @@ export function stateWords(s: Pick<Summary, 'item' | 'state' | 'now' | 'cells' |
   return [stateWord(s, state), took, cell].filter((x) => x !== null && x !== '').join(' · ');
 }
 
-export function mqWords(mq: NonNullable<Summary['mq']>, list = false): string {
+/// Of a work of the batch, or of the batch's own work `n`, which says the works it holds.
+export function mqWords(mq: NonNullable<Summary['mq']>, n: number): string {
   if (mq.kind === 'queue') return `waits in mq, ${mq.before} before it`;
   const phase = {
     gathering: 'being assembled',
@@ -1753,7 +1754,7 @@ export function mqWords(mq: NonNullable<Summary['mq']>, list = false): string {
     landing: 'landing',
     waiting: 'waiting',
   }[mq.phase];
-  const works = list ? mq.works.map((n) => `W${n}`).join(', ') : '';
+  const works = !mq.works.includes(n) ? mq.works.map((n) => `W${n}`).join(', ') : '';
   return [`in batch ${mq.number}, ${phase}`, works].filter(Boolean).join(' · ');
 }
 

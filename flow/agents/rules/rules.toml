@@ -10,3 +10,7 @@ file = "engineering.md"
 # How the architect of a project keeps its items.
 [architect]
 file = "architect.md"
+
+# How the branch of a batch is written and read. The engine writes and checks it by the same form.
+[batch]
+file = "batch.md"

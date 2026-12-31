@@ -817,7 +817,7 @@ fn an_item_only_an_item_at_fault_depends_on_has_a_parent() {
     let nodes: Vec<driver::Node<'_, ItemNumber, Option<&str>>> = (h.d().works())
         .map(|kept| {
             let item = kept.item;
-            let root = kept.on.stands_at_root();
+            let root = kept.on.architect();
             (
                 item.number,
                 item.project.as_deref(),
@@ -888,8 +888,10 @@ fn an_item_at_fault_whose_only_parent_has_ended_is_at_a_root() {
     assert_eq!(parentless, [item]);
 }
 
+// The batch item is an item under the architect's root like any other. A project has one, which the engine finds by its
+// flow.
 #[test]
-fn each_role_has_one_root_and_only_the_architect_orders_the_project() {
+fn the_batch_item_stands_under_the_architect_and_a_project_has_one() {
     let mut batch = repo_flows::home();
     batch.name = "gather".into();
     batch.root = Some(flow::Root::Batch);
@@ -899,21 +901,26 @@ fn each_role_has_one_root_and_only_the_architect_orders_the_project() {
             .replace("name = \"home\"", "name = 'gather'");
     }
     let mut h = H::with(vec![batch]);
-    let make = || NewItem {
-        root: true,
+    let architect = the_root(&mut h, "keep");
+    let make = |root| NewItem {
+        root,
+        under: if root { vec![] } else { vec![architect] },
         ..new_item("batches", &[], "gather")
     };
-    let (gather, work) = h.add(make());
-    assert_eq!(h.d().root_of(PROJECT), None);
+    assert_eq!(
+        refused_add(&mut h, make(true)),
+        Failed::NoPlace(Placing::NotARoot("gather".into()))
+    );
+    let (gather, work) = h.add(make(false));
     assert!(!h.d().work(work).unwrap().on.architect());
-    let architect = the_root(&mut h, "keep");
     assert_eq!(h.d().root_of(PROJECT), Some(architect));
     assert_eq!(h.d().root_for(PROJECT, flow::Root::Batch), Some(gather));
-    assert_eq!(refused_add(&mut h, make()), has_root(gather));
+    assert_eq!(refused_add(&mut h, make(false)), has_root(gather));
     let (child, _) = h.add(NewItem {
         under: vec![architect],
         ..new_item("child", &[], "deliver")
     });
-    assert_eq!(h.d().project_order(PROJECT).len(), 1);
-    assert_eq!(depends_on(&h, architect), [child]);
+    assert_eq!(depends_on(&h, architect), [gather, child]);
+    assert_eq!(h.d().project_order(PROJECT).len(), 2);
+    assert!(h.d().parentless_items().is_empty());
 }
