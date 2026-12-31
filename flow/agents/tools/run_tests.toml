@@ -296,6 +296,7 @@ nothing_pushed = "Nothing was pushed."
 not_on_branch = "Nothing was run: the worktree {dir} is on {at}, not on the work's branch {branch}, and run_tests runs from the worktree of that branch. Nothing was pushed."
 none_named = "Nothing was run: you named no test and no check, and only what is named is run. Name what to run, and ask again. Nothing was pushed.{measure}"
 no_fast = "Nothing was run: the project declares no workflows, so nothing can be run through run_tests."
+apart = "Nothing was run: ask for tests and checks apart from `measure`, `workflows` and `log`, which run elsewhere."
 # Said after a refusal that comes of the project's declaration, which reading of the declaration the engine made it
 # from: `{commit}` the commit of main it was read at, `{at}` when; and, where main holds a newer one the engine cannot use,
 # `{commit}` the commit it is at and `{why}` why.
@@ -380,9 +381,11 @@ none = ""
 
 # What fills `{named_checks}`, the checks an agent may name, as the project declares its fast workflow (`[ci.fast]` of
 # its declaration): `named`, `{checks}` the checks it runs by name, each between backticks and joined by commas;
-# `none_named`, where it runs none by name; `whole`, where the project declares no workflows, so that nothing is run.
+# `none_named`, where it runs none by name; `whole`, where the project declares no workflows, so that nothing is run;
+# `batch`, for the agents of a batch where the build machine runs whole workflows, `{workflows}` them.
 [places.named_checks]
 named = "{checks}"
+batch = "{checks} and the whole workflows {workflows}"
 none_named = "none, since the project's fast workflow runs no check by name"
 whole = "none, since the project declares no workflows: nothing can be run through run_tests"
 

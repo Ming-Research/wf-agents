@@ -79,9 +79,11 @@ Before each start of an isolated read, the installed program is run on a copy of
 - replaced: Accepting one fixed CLI version was on main; the architect changed it for the owner, because every upgrade of the CLI stopped isolated reading, and naming the new version would only last until the next.
 
 ### decision tests-run-where-the-host-checks
-`run_tests` allows conflicts with main in batch mode, runs locally on a local host and sends named checks direct when set up, using GitHub for mixed calls or a lost connection.
+`run_tests` allows conflicts with main in batch mode, runs locally on a local host and sends only what the batch item names to the machine reached over ssh, all else to GitHub.
+- replaced: The machine stopping a request at five minutes and handing one it found too large to GitHub was on main; the owner changed it, because only the batch asks it, and its whole check there would do the same work again.
+- replaced: Sending every work's named and reach checks to that machine was on main; the owner changed it, because one machine cannot carry dozens of works at once, and an answer in a minute or two from GitHub lets more run side by side.
 - replaced: Refusing to test a branch in conflict with main was on main; the overseer changed it for the owner, because a batch can resolve the conflict after the engineer has tested the branch.
-- replaced: Sending every fast request through GitHub was on main; the owner changed it, because on 73 works answers took about 13 minutes at the mean and the same builds 6 seconds at the median directly. GitHub covers an unreachable machine (data: `docs/direct-checks-and-batches.md`).
+- replaced: Sending every fast request through GitHub was on main; the owner changed it, because on 73 works answers took about 13 minutes at the mean and the same builds 6 seconds at the median directly (data: `docs/direct-checks-and-batches.md`).
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
 - rejected: an agent proposed that agents build and test on a machine of their own; the owner rejected it, because a run in CI and a local one differ in nothing essential, and tests run locally fight the owner for the processor.
 - rejected: an agent proposed running a work's named tests directly on the owner's build machine over SSH; the owner rejected it, because his computer is not always on the local network.
@@ -186,7 +188,8 @@ An agent asks `version` in its return for a version of a datum its cell is given
 - rejected: an agent proposed giving every version of each datum in every message; the owner rejected it, because the message would grow with every version, most of them never read.
 
 ### decision the-stores-comments-are-what-agents-are-told
-A session is given the schema's opening and each table's and view's columns; a query reads their descriptions from `table_descriptions`; what the schema marks hidden from agents is left out of both.
+A session is given the columns of the tables `query`'s file lists; a query reads every table's description from `table_descriptions`; what the schema marks hidden is left out of both.
+- replaced: Listing the columns of every table open to agents was on main; the owner changed it, because the list had grown to 7,500 characters in every session and fewer than 30 works had read 74 of its 135 tables in three weeks.
 - rejected: an agent proposed a layer of views for agents, one for each need; the owner rejected it, because a view for each need is a guess, and many views will not fit in the context.
 - rejected: an agent proposed no views and no description, with an agent reading `sqlite_master`; the owner rejected it, because an agent would then not know what the store holds and how, which a short text kept with the tables tells it.
 - replaced: Giving the agents the whole of `db/schema.sql` as a rule was on main; the owner changed it, because it is over 20 KB of context and belongs in the tool.

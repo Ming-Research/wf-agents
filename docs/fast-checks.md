@@ -23,20 +23,20 @@ number the whole rebuild.
 
 ## Direct checks
 
-A project on GitHub can answer `run_tests` over ssh. In the installation's `install.toml`, write `ssh` and `slots` together.
+The machine an installation reaches over ssh answers `run_tests` for a project's batch item alone. Every other work's
+named checks run on GitHub: one machine cannot carry dozens of works at once. In the installation's `install.toml`, write `ssh` and `slots` together.
 Replace `example` with the installation's project name.
 
 ```toml
 [projects.example.github.direct]
 ssh = "builder"
 slots = 2
-reach_slots = 2 # optional, defaults to two
 ```
 
 Use an ssh host name or alias made of ASCII letters, digits, dots, underscores and hyphens. It cannot start with a
 hyphen or be `.` or `..`. Put the user, port and key in OpenSSH's configuration. A key only the ssh agent holds works
 too, if the engine was started where the agent is. The engine uses noninteractive authentication and requires a known
-host key. Give every project sharing a machine the same alias and the same positive counts for both kinds of slot.
+host key. Give every project sharing a machine the same alias and the same positive count of slots.
 Give the builder a separate account with no credentials or owner's files. Allow enough ssh sessions for the slots. Use
 a Linux builder with Git, Python 3.9 or later, `pidfd_open`, `memfd_create` and `/proc`. For the GitHub repository
 `owner/name`, prepare a bare repository at `wf-checks/owner/name.git` under that account's home. The engine runs from
@@ -54,10 +54,13 @@ direct = "bin/check"
 ```
 
 The value is one executable name or path on the builder. Install it outside the checkout under test.
-If either side is absent the engine uses the fast workflow as before. A request naming a measurement, a workflow
-or a job log stays hosted in full. Lot checks stay hosted. A batch can use [whole checks](direct-checks-and-batches.md#the-machine-command-and-the-published-record).
+A batch's machine also needs `[ci.full.whole]`, whose `too_long` is its limit. If any of the three is absent the engine
+uses the fast workflow as before. The batch's agent asks for a measurement, a workflow or a job log in a request apart,
+which stays hosted. Lot checks stay hosted. The batch's own check uses
+[whole checks](direct-checks-and-batches.md#the-machine-command-and-the-published-record).
 
-The engine checks the commit and budget as for a hosted request. Calls for one work take turns before
+Beside `ci.fast.checks` the batch's agent may name the workflows of `ci.full.whole`, each by its file, in the same list
+`checks`. The command runs each whole. The engine checks the commit as for a hosted request. Calls for one work take turns before
 joining the machine queue. Once the engine accepts new settings, a change to the slot count wakes waiters
 and applies to them too.
 The engine takes a slot in arrival order, pushes the
@@ -66,7 +69,7 @@ command share an OpenSSH control socket. The connection stays open for ten idle 
 one line of UTF-8 JSON on standard input. This example shortens the commit IDs.
 
 ```json
-{"repository":"wf-checks/owner/name.git","installation":"00000000-0000-0000-0000-000000000001","work":7,"attempt":4,"call":"40c082383c485ac1948bc6dc56ed8356","commit":"abc…","base":"def…","tests":["unit::reads"],"checks":["lint"],"seconds":300,"test_seconds":13}
+{"repository":"wf-checks/owner/name.git","installation":"00000000-0000-0000-0000-000000000001","work":7,"attempt":4,"call":"40c082383c485ac1948bc6dc56ed8356","commit":"abc…","base":"def…","tests":["unit::reads"],"checks":["lint","proof.yml"],"seconds":2400,"test_seconds":13}
 ```
 
 `work` is a number. `installation` is a UUID. The 32 hex digits of `call` identify the installation, work,
@@ -74,7 +77,8 @@ tool call and commit. A workflow rename does not change it. The supervisor takes
 `attempt` from a counter in the bare repository for this installation and work. It starts at one and advances
 on every run and removal. A retry gets a fresh number even after a restart. Use `call` to find a saved result.
 `base` is the merge base of the requested commit and the engine's copy of the remote main.
-`seconds` is the total test budget from `ci.fast.budget` or the tool, capped at the command limit in whole seconds.
+`seconds` is the command's limit, `ci.full.whole.too_long`.
+The budget of a hosted request, `ci.fast.budget`, does not apply: a check cut early would run once more.
 `test_seconds` is the stop for one test from history, or `null` when there is none. Either list may be empty.
 Treat names as data, including quotes and shell characters. The engine never puts them in a command line.
 
@@ -111,15 +115,12 @@ if any of these are missing, repeated or wrong. The example shortens the commit 
 ```
 
 The engine records one fast job named `direct` on `ssh/<alias>`. Its queue time is separate from the push and run.
-There is no GitHub run number or step archive. The wrapper stops the command and its descendants at five minutes, at
-`ci.fast.too_long` if shorter, or when the engine closes the request pipe. Allow time within that limit to report
-where the build stopped. A command failure, timeout or unreadable result is reported to the caller. A command that
-finds a request too large for the machine, or cannot finish it in time, exits with status 75: the engine then sends
-the request to the hosted workflow, and the machine stays in use. If the push cannot reach the machine or ssh
-disconnects before a result, the engine uses the hosted workflow if a runner is available. It records that choice
-before dispatch so a restart follows the same workflow. If GitHub confirms that all runs of the call were cancelled,
-the engine can retry it directly. With no runner configured it holds the request without choosing a workflow. It
-announces the switch to hosted once and tries the machine again on the next request after a minute. If the connection
+There is no GitHub run number or step archive. The wrapper stops the command and its descendants at `seconds` or when
+the engine closes the request pipe. Allow time within that limit to report
+where the build stopped. A command failure or timeout is reported to the caller. If the push cannot reach the machine,
+if ssh disconnects before a result or if the document cannot be read, the engine holds the request and tries the machine
+again after pauses that grow, never within a minute of a lost connection. It never asks GitHub instead. A lost
+connection asks again with the same `call`. A document that cannot be read gets a new one. If the connection
 breaks after a verified document arrives, the test results stand but the command's verdict and completed run time are
 unknown.
 
@@ -130,42 +131,17 @@ lock and last attempt number in the bare repository. Succeed if already absent. 
 status and allows one minute for all removals, including the wait for slots. It logs a failed removal and
 continues closing the work.
 
-### The reach check
+### The check of a work before a batch takes it
 
-To ask the engine to check everything a change reaches, add this table on main. Leave it out to skip the check.
+A project that merges in batches has each work checked whole before others see it. The engine runs the workflows of
+`[ci.full]`, hosted, on the work's own `head` against the commit of main it stands on. Each workflow picks its checks by
+the paths the work changed. Nothing is declared for it, and no agent can ask for it. The runs are of the kind
+`precheck` (`ci.full.kind_input`).
 
-```toml
-[ci.fast.reach]
-checks = ["build-dependents", "test-dependents"]
-too_long = "30m"
-```
-
-The engine checks the work's own `head` before its first review. It checks again after the reviews if the
-head or the fast declaration has changed. A move of main alone does not count. The engine keeps the declaration
-with the work. After a restart it uses the head and declaration the round began with.
-
-Provide `bin/check reach` beside `bin/check run`. Use the same push, input, lock, saved reply and JUnit format.
-The run of the engine's check takes the place of the tool call in `call`. The lists `tests` and `checks` are
-empty. Start from `base` and `commit` and cover the whole change, including files a previous `run` left out.
-Report all errors together. A pass needs exit status zero, a verified result with no failures or unbuilt units,
-and `wf.deferred` equal to zero. The fast reading names the job `reach`. The command limit and `seconds` come
-from `ci.fast.reach.too_long`. The five-minute limit of `run` does not apply.
-
-Direct requests take priority. If any are waiting, or all `reach_slots` on the ssh alias are taken, the engine
-tries the hosted workflow immediately. It also tries it where either side of the ssh setup is missing or the
-connection fails. With no runner the engine can try the builder again. Once it dispatches, it follows the same
-run across restarts, even while GitHub has yet to list it. A command that returns a failure gets no hosted retry.
-
-An unreadable result, a lost exit status, a timeout, a missing hosted job or a check that never started
-gives no verdict. The engine asks the hosted workflow once more on the same head, even if the first attempt
-was hosted. A restart follows that retry. If neither attempt gives a verdict, the engine holds the work for
-the owner and gives both reasons. When the owner lets the work go on, the engine asks for a fresh hosted
-run. Only a failure goes to I1.
-
-On GitHub the engine dispatches `ci.fast.workflow` on main for the same commit, with no named tests and
-`ci.fast.reach.checks` as the checks input. Give one or more distinct job names. Every named job must pass.
-The workflow has the same reach time limit. The list grants no names to `run_tests`. Only `ci.fast.checks`
-does that. No tool selects the `reach` command.
+It runs before the first review, and after the reviews if the head has changed since. A move of main alone does not
+count, but a change of the list of workflows does. All workflows run to their end, and a failure goes to the engineer
+with every error at once. What fails in the same way on the commit of main the work stands on is not the work's: it
+passes here, and the batch checks it again on the newest main. A restart follows the same runs.
 
 ## How time is counted
 

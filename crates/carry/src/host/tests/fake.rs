@@ -26,7 +26,6 @@ type Pulling = Result<BTreeMap<String, Vec<u64>>, String>;
 
 /// The host's answers, and what it was asked.
 pub(crate) struct Fake {
-    pub(crate) batch_heads: BTreeMap<u64, String>,
     pub(crate) recover_dispatch: bool,
     pub(crate) lose_push_reply: bool,
     pub(crate) removing: Option<Box<dyn Fn() + Send + Sync>>,
@@ -207,7 +206,6 @@ impl Fake {
     /// A host whose main is at this commit, with no verdict to give.
     pub(crate) fn new(main: &str) -> Fake {
         Fake {
-            batch_heads: BTreeMap::new(),
             recover_dispatch: false,
             lose_push_reply: false,
             removing: None,
@@ -538,6 +536,23 @@ impl Fake {
     }
 }
 
+impl Fake {
+    /// Main moves to the last commit, unless it was told to answer otherwise.
+    fn move_main(&self, commits: Vec<String>) -> Result<Pushed, Failed> {
+        lock(&self.asked).push(Asked::Land(commits.clone()));
+        if let Some(answer) = lock(&self.pushes).pop_front() {
+            return answer;
+        }
+        if let Some(last) = commits.last() {
+            *lock(&self.main) = last.clone();
+            if self.lose_push_reply {
+                return Err(Failed::passing("Lost the push reply."));
+            }
+        }
+        Ok(Pushed::Landed)
+    }
+}
+
 impl Host for Fake {
     fn recovers_check_dispatches(&self) -> bool {
         self.recover_dispatch
@@ -630,7 +645,12 @@ impl Host for Fake {
         self.given(branch);
         let commit = manifest.tail();
         if self.recover_dispatch {
-            assert_eq!(stop.check_source(), Some(manifest.base));
+            let main = lock(&self.main).clone();
+            assert_eq!(
+                stop.check_source(),
+                Some(main.as_str()),
+                "the workflows run as main has them"
+            );
             let (owner, _, records) = stop.formal_check().expect("indexed dispatch recovery");
             let workflow = "proof.yml".to_string();
             let call = "dispatch".to_string();
@@ -655,7 +675,7 @@ impl Host for Fake {
                         reference: "main".into(),
                         input_digest: "inputs".into(),
                         request: Some(work::CheckCiRequest {
-                            source: manifest.base.into(),
+                            source: main,
                             call: call.clone(),
                             role: work::timed::Source::Full,
                             again: 0,
@@ -787,11 +807,7 @@ impl Host for Fake {
         let number = branch.work.0;
         Ok(Readied::Ready(Ready {
             checked: checked.to_string(),
-            head: self
-                .batch_heads
-                .get(&number)
-                .cloned()
-                .unwrap_or_else(|| format!("head of {}", branch.place.branch)),
+            head: format!("head of {}", branch.place.branch),
             reference: branch.place.reference(),
             pull: Some((number, format!("https://example.test/pull/{number}"))),
         }))
@@ -810,17 +826,11 @@ impl Host for Fake {
     /// Main moves to the last commit, unless it was told to answer otherwise.
     async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
         let commits: Vec<String> = lot.iter().map(|ready| ready.checked.clone()).collect();
-        lock(&self.asked).push(Asked::Land(commits.clone()));
-        if let Some(answer) = lock(&self.pushes).pop_front() {
-            return answer;
-        }
-        if let Some(last) = commits.last() {
-            *lock(&self.main) = last.clone();
-            if self.lose_push_reply {
-                return Err(Failed::passing("Lost the push reply."));
-            }
-        }
-        Ok(Pushed::Landed)
+        self.move_main(commits)
+    }
+
+    async fn land_batch(&self, _: &Branch<'_>, _: &str, tip: &str) -> Result<Pushed, Failed> {
+        self.move_main(vec![tip.to_owned()])
     }
 
     /// The request is settled as the push answered, as GitHub's merge settles it.

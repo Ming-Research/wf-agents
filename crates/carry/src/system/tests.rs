@@ -64,7 +64,6 @@ fn compiled(source: &flow::Source) -> Compiled {
             "precheck",
             "lot",
             "merge_mode",
-            "batch_return",
             "merge_first",
             "fork_runs",
             "test_runs",
@@ -1056,8 +1055,11 @@ fn the_real_store_opened_to_agents_is_listed_in_the_system_prompt_by_its_tables_
         "{listed}"
     );
     let all = crate::tools::tables(store::SCHEMA);
-    let visible: Vec<_> = all.iter().filter(|t| !t.hidden()).collect();
-    for table in &visible {
+    let lists = &beside.tools["query"].lists;
+    assert!(!lists.is_empty());
+    for name in lists {
+        // A name the store does not have, or hides, would list nothing.
+        let table = (all.iter().find(|t| t.name == *name && !t.hidden())).unwrap_or_else(|| panic!("no table {name}"));
         let line = listed
             .lines()
             .find(|l| l.starts_with(&format!("`{}`: ", table.name)))
@@ -1071,10 +1073,18 @@ fn the_real_store_opened_to_agents_is_listed_in_the_system_prompt_by_its_tables_
         let comment: String = table.comment.chars().take(40).collect();
         assert!(!comment.is_empty() && !listed.contains(&comment), "{}", table.name);
     }
+    assert_eq!(
+        listed.lines().filter(|l| l.starts_with('`')).count(),
+        lists.len(),
+        "{listed}"
+    );
     for hidden in ["item_talk", "remarks"] {
         assert!(!listed.contains(hidden), "{listed}");
     }
     for (table, hidden) in HIDDEN_COLUMNS {
+        if !lists.iter().any(|name| name == table) {
+            continue;
+        }
         let line = listed
             .lines()
             .find(|l| l.starts_with(&format!("`{table}`: ")))

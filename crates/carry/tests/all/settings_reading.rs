@@ -283,7 +283,7 @@ fn every_key() -> String {
         "{}{}\n{}\n\
          [projects.example.github]\nrepository = \"owner/name\"\nremote = \"origin\"\nstart_minutes = 10\ngh = \"gh\"\n\
          runners = [\"github\", \"nuc\"]\n\n\
-         [projects.example.github.direct]\nssh = \"builder\"\nslots = 2\nreach_slots = 2\n\n\
+         [projects.example.github.direct]\nssh = \"builder\"\nslots = 2\n\n\
          [github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"/path/to/app.pem\"\n\n\
          [backup]\nrepository = \"owner/backups\"\nkeep = 7\ngh = \"gh\"\n\n\
          [machines]\nengine_only = [\"nuc\"]\n",
@@ -307,12 +307,6 @@ fn direct_checks_need_an_ssh_alias_and_a_positive_slot_count_shared_by_projects(
         .as_ref()
         .unwrap();
     assert_eq!((direct.ssh.as_str(), direct.slots), ("builder", 2));
-    assert_eq!(direct.reach_slots, 2);
-    assert!(
-        read(&text.replace("reach_slots = 2", "reach_slots = 0"))
-            .unwrap_err()
-            .contains("reach_slots")
-    );
     for name in ["", "-V", "host:path", "host;echo", "host name"] {
         assert!(read(&text.replace("builder", name)).unwrap_err().contains("direct.ssh"));
     }
@@ -325,11 +319,6 @@ fn direct_checks_need_an_ssh_alias_and_a_positive_slot_count_shared_by_projects(
     assert!(read(&shared).unwrap_err().contains("direct.slots"));
     let shared = shared.replace("slots = 3", "slots = 2");
     assert!(read(&shared).is_ok());
-    assert!(
-        read(&shared.replace("reach_slots = 2", "reach_slots = 1"))
-            .unwrap_err()
-            .contains("reach_slots")
-    );
 }
 
 /// The agents' programs the engine's binary registers: the two whose tables the file with every key holds.
@@ -665,7 +654,6 @@ fn the_page_is_handed_every_key_of_the_table_but_those_the_file_alone_changes() 
             "projects._.allowed_config",
             "projects._.github.direct.ssh",
             "projects._.github.direct.slots",
-            "projects._.github.direct.reach_slots",
             "projects._.github.remote",
             "projects._.github.start_minutes",
             "projects._.github.gh",

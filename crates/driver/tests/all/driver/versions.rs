@@ -1348,7 +1348,7 @@ fn an_upgrade_at_the_first_review_installs_reach_before_the_first_walk() {
         unusable: None,
         text: Some(format!(
             "{}\n[ci.fast]\nworkflow = 'fast.yml'\nrunners = ['github']\ntoo_long = '5m'\n\
-        [ci.fast.reach]\nchecks = ['all']\ntoo_long = '30m'\n\
+        [pull_request]\nmerge_method = 'merge'\ndelete_branch = true\nbatches = true\n\
         [ci.full]\nworkflows = ['ci.yml']\nrunners = ['github']\ntoo_long = '2h'",
             include_str!("../../../../flow/tests/declaration/wf-agents.toml")
         )),

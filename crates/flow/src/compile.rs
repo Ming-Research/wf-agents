@@ -62,7 +62,8 @@ pub struct Compiled {
     pub waits: Waits,
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
     pub card: Vec<CardEntry>,
-    /// The role of an item added with `--root`. A project may have one root of each role.
+    /// The role of its item in its project, which has at most one of each. The architect's is the root of the tree. The
+    /// batch's stands under it as any item.
     pub root: Option<crate::Root>,
     pub batch: Option<crate::source::BatchRoles>,
     /// A return of the flow may name questions its cell waits for, as `flow.toml` says (`named_waits = true`).
@@ -3922,7 +3923,7 @@ struct Takes {
     reads: Vec<Taken>,
 }
 
-/// The writer of the action and the judge who can refer a dispute share one dialogue.
+/// The writer of the action and its judge share one dialogue.
 fn check_batch(
     root: Option<crate::Root>,
     roles: Option<&crate::source::BatchRoles>,
@@ -3930,7 +3931,7 @@ fn check_batch(
     specs: &[CellSpec],
 ) -> Result<(), &'static str> {
     let Some(r) = roles.filter(|_| root == Some(crate::Root::Batch)) else {
-        return Err("Batch acts need a batch root and its action, referral and approval blocks.");
+        return Err("Batch acts need a batch root and its action and approval blocks.");
     };
     let cells = flow.cells();
     let act = |name: &str| {
@@ -3941,26 +3942,19 @@ fn check_batch(
     };
     let gather = act("gather").ok_or("Missing gather act.")?;
     let land = act("land").ok_or("Missing land act.")?;
-    if !gather.runs_on.contains(&r.action)
-        || !gather.runs_on.contains(&r.referral)
-        || !land.runs_on.contains(&r.approval)
-    {
-        return Err("Gather must watch the action and referral. Land must watch the approval.");
+    if !gather.runs_on.contains(&r.action) || !land.runs_on.contains(&r.approval) {
+        return Err("Gather must watch the action. Land must watch the approval.");
     }
     let writer = |b: &BlockId| cells.iter().find(|c| c.agent && c.outputs.contains(b));
     let maker = writer(&r.action).ok_or("An agent must write the action.")?;
     let judge = writer(&r.approval).ok_or("An agent must write the approval.")?;
     if maker.id == judge.id
-        || !judge.outputs.contains(&r.referral)
-        || r.referral == r.approval
         || !judge
             .verdicts
             .get(&r.approval)
-            .is_some_and(|v| maker.outputs.contains(&v.dialogue) && v.dialogue != r.action && v.dialogue != r.referral)
+            .is_some_and(|v| maker.outputs.contains(&v.dialogue) && v.dialogue != r.action)
     {
-        return Err(
-            "The judge of the action must write the referral and approval and share a dialogue with the maker.",
-        );
+        return Err("The judge of the action must write the approval and share a dialogue with the maker.");
     }
     Ok(())
 }

@@ -1401,8 +1401,10 @@ impl<A: Api> Host for GitHub<A> {
         record::publish_record(&self.api, words, self.tuned().app_id, &made).await?;
         Ok(())
     }
-    async fn land_batch(&self, lot: &[Ready], base: &str, tip: &str) -> Result<Pushed, Failed> {
-        self.push_landing(self.method()?, lot, tip, Some(base)).await
+    async fn land_batch(&self, _: &Branch<'_>, base: &str, tip: &str) -> Result<Pushed, Failed> {
+        // The branch lands as it was checked, by its merges, whatever the project's way of merging one work is. GitHub
+        // shows each work's pull request merged, as main then holds its head.
+        self.push_landing(merging::Method::Merge, &[], tip, Some(base)).await
     }
     async fn land(&self, lot: &[Ready]) -> Result<Pushed, Failed> {
         self.land_lot(lot).await
@@ -1439,11 +1441,11 @@ impl<A: Api> Host for GitHub<A> {
         &self,
         branch: &Branch<'_>,
         commit: &str,
-        fast: &flow::agents::CiFast,
+        workflows: &[String],
         asking: Asking,
         stop: &Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        self.check_reach(branch, commit, fast, asking, stop)
+        self.check_reach(branch, commit, workflows, asking, stop)
             .await
             .map_err(crate::acts::failing::told)
     }
@@ -1799,7 +1801,7 @@ impl<A: Api> GitHub<A> {
         asking: Asking,
         stop: &mut Stop,
     ) -> Result<Option<String>, Failed> {
-        if let Some((answer, _)) = self.recorded_answer(branch.work, asking, stop) {
+        if let Some(answer) = self.recorded_answer(branch.work, asking, stop) {
             return Ok(Some(answer));
         }
         // What the check before the merge refuses, this refuses the same way: the repository's configuration and a
@@ -1822,26 +1824,36 @@ impl<A: Api> GitHub<A> {
                 .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [places.measure]")?;
             return Ok(Some(fill(&words.none_named, &[("measure", &measure)])));
         }
-        let eligible = matches!(asking, Asking::Call(_))
-            && named.measure.is_empty()
-            && named.workflows.is_empty()
-            && named.log.is_empty();
-        let previous = if eligible {
-            self.earlier_direct(branch.work, asking)?
-        } else {
-            None
+        let ci = given.ci.as_ref();
+        let whole = ci.and_then(|ci| ci.full.whole.as_ref()).filter(|_| branch.batch);
+        // The machine that judges a batch also runs what its agent names, and nothing else does.
+        let machine = (self.tuned().direct.clone())
+            .filter(|_| whole.is_some() && !(named.tests.is_empty() && named.checks.is_empty()));
+        if machine.is_some() && !(named.measure.is_empty() && named.workflows.is_empty() && named.log.is_empty()) {
+            return Ok(Some(words.apart.clone()));
+        }
+        let previous = match machine {
+            Some(_) => self.earlier_direct(branch.work, asking)?,
+            None => None,
         };
         // Each workflow the request needs is asked for before anything is pushed, so that one the project cannot run
         // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
         // workflow for the measurements.
-        let ci = given.ci.as_ref();
         // A machine this installation lacks holds the request, but only where nothing else refuses it.
         let mut missing = Vec::new();
-        let fast = match named.tests.is_empty() && named.checks.is_empty() {
+        // The machine runs a batch's named workflows whole beside its checks. Hosted, each is a run of its own.
+        let (workflows, checks): (Vec<_>, Vec<_>) = (named.checks.iter().cloned())
+            .partition(|check| whole.is_some_and(|whole| whole.workflows.contains(check)));
+        let fast_named = Named {
+            checks,
+            ..named.clone()
+        };
+        let fast = match named.tests.is_empty() && fast_named.checks.is_empty() {
             true => None,
-            false => match self.fast_role(ci, named)? {
+            false => match self.fast_role(ci, &fast_named)? {
                 Ok(fast) => Some(fast),
                 Err(fast::Unrunnable::Why(refused)) => return Ok(Some(self.says_which_reading(refused, &given)?)),
+                Err(fast::Unrunnable::NoRunner(_)) if machine.is_some() => None,
                 Err(fast::Unrunnable::NoRunner(why)) => {
                     missing.push(why);
                     None
@@ -1872,7 +1884,8 @@ impl<A: Api> GitHub<A> {
         }
         // Tests known by the project's earlier fast runs to take longer than the budget refuse the whole request
         // before anything is pushed or run, measurements included.
-        if !(named.tests.is_empty() && named.checks.is_empty())
+        if machine.is_none()
+            && !(named.tests.is_empty() && fast_named.checks.is_empty())
             && let Some(refused) = self.refused_for_time(&given, named, asking, stop)?
         {
             return Ok(Some(refused));
@@ -1885,7 +1898,7 @@ impl<A: Api> GitHub<A> {
         let kept = if pushed_by.is_some() {
             self.trial_head(&reference).await?
         } else {
-            previous.as_ref().map(|call| call.commit.clone())
+            previous
         };
         if let (Some(kept), Some(selected)) = (&kept, &named.lock_commit)
             && kept != selected
@@ -1929,53 +1942,22 @@ impl<A: Api> GitHub<A> {
             lot_input: None,
             reads: None,
         };
-        let mut said = Vec::new();
-
-        let resumed = previous.and_then(|call| call.hosted);
-        let mut fast = fast.cloned();
-        // A cancellation request alone does not mean the run ended. Reuse the hosted lookup
-        // below unless GitHub confirms that every run of this call was cancelled.
-        let mut listed = None;
-        let try_direct = match (resumed, &mut fast) {
-            (None, _) => eligible,
-            (Some(_), None) => false,
-            (Some(workflow), Some(fast)) => {
-                fast.workflow = workflow;
-                let Some(runs) = self.fast_runs(fast, request, named, stop).await? else {
-                    return Ok(None);
-                };
-                let cancelled = runs.all_cancelled(&fast.workflow, stop);
-                listed = Some(runs);
-                cancelled
-            }
-        };
-        if try_direct
-            && let Some(ci) = ci
-            && ci.fast.direct.is_some()
-            && let Some(machine) = &self.tuned().direct
-        {
-            let workflow = fast.as_ref().map(|fast| fast.workflow.as_str());
-            let direct = self.direct((Some(machine), &ci.fast), workflow, request, named, stop, tell);
-            let answer = tokio::select! {
+        if let Some(machine) = machine {
+            let answer = self.direct(&machine, request, named, stop, tell);
+            return tokio::select! {
                 biased;
-                () = stop.told() => return Ok(None),
-                answer = direct => answer?,
+                () = stop.told() => Ok(None),
+                answer = answer => answer.map(Some),
             };
-            match answer {
-                direct::Answer::Done(result, _) => return Ok(Some(result)),
-                direct::Answer::Hosted(Some(note)) => said.push(note),
-                direct::Answer::Hosted(None) => {}
-            }
         }
+        let mut said = Vec::new();
         // Every refusal has been made by now: what only a runner stands in the way of is held, with nothing pushed.
         if !missing.is_empty() {
             missing.dedup();
-            missing.extend(said);
             let why = self.says_which_reading(missing.join("\n"), &given)?;
             return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
         }
-        let fast = fast.as_ref();
-        if fast.is_some() || !measure.is_empty() || pushed_by.is_some() {
+        if fast.is_some() || !workflows.is_empty() || !measure.is_empty() || pushed_by.is_some() {
             // The commit is pushed to a branch of its own for this call, never to the work's branch, which the check
             // before the merge pushes: a commit named only to be run, such as one that shows a new test red on the code
             // before the change, must not land on the work's branch.
@@ -2009,16 +1991,15 @@ impl<A: Api> GitHub<A> {
                     let words = words.ok_or("the words of run_tests have no [result]")?;
                     said.extend(named.log.iter().map(|job| fill(&words.no_job, &[("job", job)])));
                 }
-                if fast.is_none() && measure.is_empty() {
+                if fast.is_none() && workflows.is_empty() && measure.is_empty() {
                     return Ok(Some(said));
                 }
                 // Ordinary checks can read the base and earlier fast runs while the push is in flight. A request
                 // with a named push workflow has already checked which commit reached its trial branch.
                 let ((), base, earlier) = tokio::join!(pushed.notified(), self.base_read(&commit), async {
-                    match (listed, fast) {
-                        (Some(runs), _) => Ok(Some(runs)),
-                        (None, Some(fast)) => self.fast_runs(fast, request, named, stop).await,
-                        (None, None) => Ok(None),
+                    match fast {
+                        Some(fast) => self.fast_runs(fast, request, &fast_named, stop).await,
+                        None => Ok(None),
                     }
                 });
                 let base = match measure.is_empty() {
@@ -2029,7 +2010,15 @@ impl<A: Api> GitHub<A> {
                 };
                 if let Some(fast) = fast {
                     let Some(runs) = earlier? else { return Ok(None) };
-                    let Some(one) = self.run_role(fast, request, named, base.clone(), runs, stop).await? else {
+                    let one = self.run_role(fast, request, &fast_named, base.clone(), runs, stop);
+                    let Some(one) = one.await? else {
+                        return Ok(None);
+                    };
+                    said.push(one);
+                }
+                if !workflows.is_empty() {
+                    let base = base.as_ref().ok_or("the branch stands on no known commit of main")?;
+                    let Some(one) = self.run_whole(request, &base.commit, workflows, stop).await? else {
                         return Ok(None);
                     };
                     said.push(one);

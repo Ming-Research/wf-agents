@@ -845,7 +845,7 @@ export function stateItems(start = Date.now()): {
       now: {
         kind: 'waits',
         at: 'implement',
-        on: [{ kind: 'halt', halt: 9, who: null, what: { kind: 'wait', until: start + 3 * MINUTE, failed: 1, obstacle: null } }],
+        on: [{ kind: 'halt', halt: 9, who: null, what: { kind: 'wait', until: start + 3 * MINUTE, failed: 1, obstacle: null, why: null } }],
       },
       cells: cellsAt('implement', 'failed'),
     },

@@ -571,10 +571,9 @@ the same push, so that GitHub shows the pull request merged. A pull request stil
 closed, saying the commit. A project merges by `squash` or `merge` (`wf-agents.toml`, `[pull_request]`); `rebase` is
 refused.
 
-A GitHub project can run named tests and checks on a machine the installation reaches over ssh.
+A GitHub project can run the checks of its batch item on a machine the installation reaches over ssh.
 Set `ssh` and `slots` in `[projects.<name>.github.direct]` and declare `ci.fast.direct` on main.
-For the check before review, add `[ci.fast.reach]` on main. The machine has two places for it by default.
-Set `reach_slots` beside `slots` to change that count.
+Name the full workflows the machine can run whole in `[ci.full.whole]`. Every work's own checks run on GitHub.
 [Direct checks](fast-checks.md#direct-checks) gives the setup, the command and its result.
 Keep the fast workflow available for mixed requests, connection failures and the checks before a merge.
 
@@ -605,6 +604,11 @@ with no trailing newline, in the following order, and calculate the lowercase he
   the engine made to land. Each synthetic commit's first parent is `base` or the preceding entry's `commit`.
 - `tail` is the last entry's `commit` and must match the checked out commit.
 
+In a batch each work's `commit` is its merge commit on the batch's branch, with parents the entry before and `head`. After
+the works come the repairs, each an entry with the batch item's number whose `commit` has one parent, the entry before,
+which is also its `head`. There can be several. A merge of main made after the works is an entry of the same number
+whose `head` is the commit of main merged, the second parent.
+
 Commit IDs are full lowercase hexadecimal strings. A search of an earlier commit gets only the entries through
 that commit, with their own `tail` and digest. The check uses one declaration for the tail and its searches. GitHub
 loads the workflow files from main at dispatch. Main comparisons, tool requests and measurements omit the input.
@@ -613,13 +617,14 @@ within 25 keys and 65,535 characters in compact JSON.
 
 ### Using the merge queue
 
-Install the `batch` flow alongside `engineer`. Add one item with `--root --flow batch` in the project and set
-`batches = true` in the project's existing `[pull_request]` table. The setting defaults to false. The owner opens
-the batch item and may hold it separately from the architect. Both roots take the installation's root level.
-The engine reads old flows that say `root = true` as architect roots. New flows name the role explicitly.
+Install the `batch` flow alongside `engineer`. Add one item on it, first under the project's architect item
+(`wf-agents add --under <item> --flow batch`, then `wf-agents order <batch item> --under <item> --first`), and set
+`batches = true` in the project's existing `[pull_request]` table. The setting defaults to false. The item opens,
+closes and holds as every item under the architect's does. It never ends, and nothing waits for its end.
+The engine reads old flows that say `root = true` as the architect's. New flows name the role explicitly.
 
 Before switching a GitHub project, provide the lot manifest input and allow the App to publish check runs. Teach
-the project's manifest reader to accept a final repair commit under the batch item's number. Until the project's
+the project's manifest reader the form below. Until the project's
 push workflow verifies the published record it must keep checking main. Local projects use the local whole check.
 The switch drains the lot in progress. It is one way for a running queue. Holding the batch item stops new
 batches while works can still queue. Without a batch item the project continues to use lots.

@@ -242,7 +242,7 @@ fn notice_flows() -> [Compiled; 2] {
     let names = |words: &str| words.split_whitespace().map(str::to_string).collect();
     let has = flow::Has {
         sources: names(
-            "completion_hold reach_declaration answer asked dependencies handed_in main start running head test_times                         expected_files protected_reasons ahead precheck lot merge_mode batch_return merge_first fork_runs test_runs tree conversation",
+            "completion_hold reach_declaration answer asked dependencies handed_in main start running head test_times                         expected_files protected_reasons ahead precheck lot merge_mode merge_first fork_runs test_runs tree conversation",
         ),
         acts: names(
             "start check mergeable reach enter ahead precheck landable merge conclude prepare_completion check_completion complete_unchanged",

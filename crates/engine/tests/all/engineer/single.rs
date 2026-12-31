@@ -583,9 +583,7 @@ fn the_research_can_answer_the_implementations_doubt_and_hand_over_to_deep_resea
         w.sent_back_for("R1", &answer[..2], &[]),
         [Unmet::WordOwed {
             name: "plan_doubts".into(),
-            watched: ["plan_owner", "plan_agent", "acceptance", "batch_return"]
-                .map(BlockId::from)
-                .to_vec(),
+            watched: ["plan_owner", "plan_agent", "acceptance"].map(BlockId::from).to_vec(),
         }]
     );
     assert_eq!(w.round(), research);

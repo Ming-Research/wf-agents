@@ -142,6 +142,7 @@ fn branch(place: &Place) -> Branch<'_> {
         about: "",
         place,
         continues: None,
+        batch: false,
     }
 }
 

@@ -227,15 +227,16 @@ pub fn opening(schema: &str) -> String {
     said.join(" ")
 }
 
-/// What fills `{store}` where the store is open: the schema's opening and each table agents may read, with the names of
-/// the columns they may read, as the tool's file lays it out (`store`, with `{opening}` and `{tables}`, which are each
+/// What fills `{store}` where the store is open: the schema's opening and each table agents may read that `lists` names,
+/// every one where it names none, with the names of the columns they may read, as the tool's file lays it out (`store`, with `{opening}` and `{tables}`, which are each
 /// `store_table`, with `{table}` and `{columns}`). What a table and its columns are is not told here but is read from
 /// [`DESCRIPTIONS`].
-pub fn listed(schema: &str, texts: &BTreeMap<String, String>) -> String {
+pub fn listed(schema: &str, texts: &BTreeMap<String, String>, lists: &[String]) -> String {
     // default: the texts the tool's file must hold are required by `TOOL_TEXTS`, and with no file nothing is told, as
     // the doc says.
     let text = |name: &str| texts.get(name).map_or("", String::as_str);
-    let lines: Vec<String> = (tables(schema).iter().filter(|t| !t.hidden()))
+    let lines: Vec<String> = (tables(schema).iter())
+        .filter(|t| !t.hidden() && (lists.is_empty() || lists.contains(&t.name)))
         .map(|table| {
             let columns: Vec<&str> = (table.columns.iter().filter(|c| !c.hidden()))
                 .map(|c| c.name.as_str())
@@ -365,6 +366,8 @@ struct Open {
 pub struct Querying {
     words: String,
     texts: BTreeMap<String, String>,
+    /// The tables its words list, as [`Tool::lists`] says.
+    lists: Vec<String>,
     schema: String,
     open: Open,
 }
@@ -391,6 +394,8 @@ impl Querying {
             // default: with no file for the tool no texts or words are told, which is the documented meaning of none.
             words: tool.map(|t| t.words.clone()).unwrap_or_default(),
             texts,
+            // default: with no file for the tool nothing is told, so no table is named.
+            lists: tool.map(|t| t.lists.clone()).unwrap_or_default(),
             schema: schema.to_string(),
             open: Open {
                 store: data.join(store::FILE),
@@ -407,7 +412,7 @@ impl Querying {
     /// What fills `{store}` in the tool's words: the schema's opening and each table with its columns' names, as the
     /// schema's comments say of the store. What a table is is read by a query of [`DESCRIPTIONS`].
     pub fn store(&self) -> String {
-        listed(&self.schema, &self.texts)
+        listed(&self.schema, &self.texts, &self.lists)
     }
 
     /// The tool's words, `{store}` filled.

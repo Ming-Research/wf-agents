@@ -69,7 +69,6 @@ fn machine(slots: usize) -> Direct {
     Direct {
         ssh: "builder".into(),
         slots,
-        reach_slots: 2,
     }
 }
 
@@ -77,7 +76,12 @@ fn enabled(mut hub: Hub) -> (Hub, Arc<Builder>) {
     let builder = Arc::new(Builder::default());
     let host = Arc::get_mut(&mut hub.host).unwrap();
     let mut given = (*host.given()).clone();
-    given.ci.as_mut().unwrap().fast.direct = Some("bin/check".into());
+    let ci = given.ci.as_mut().unwrap();
+    ci.fast.direct = Some("bin/check".into());
+    ci.full.whole.get_or_insert_with(|| flow::agents::Whole {
+        workflows: vec!["ci.yml".into()],
+        too_long: "1m".into(),
+    });
     host.given.set(given);
     host.project.github = Some(toml::from_str("repository = 'owner/name'").unwrap());
     host.take(Tuned {
@@ -92,11 +96,30 @@ pub(super) fn hosted_only(hub: Hub) -> Hub {
     enabled(hub).0
 }
 
+/// The branch of the batch item, whose calls the machine answers.
+fn batch_branch(place: &Place) -> Branch<'_> {
+    Branch {
+        batch: true,
+        ..branch(place)
+    }
+}
+
 async fn ask(hub: &Hub, named: &Named, call: Asking, mut stop: Stop) -> Option<String> {
     hub.host
-        .run_tests(&branch(&hub.place()), named, call, &Mutex::new(()), &mut stop)
+        .run_tests(&batch_branch(&hub.place()), named, call, &Mutex::new(()), &mut stop)
         .await
         .unwrap()
+}
+
+/// What the check waits for, where no machine took it.
+async fn waits(hub: &Hub, named: &Named, call: Asking) -> String {
+    let (place, repository, mut stop) = (hub.place(), Mutex::new(()), Stop::never());
+    let failed = (hub.host)
+        .run_tests(&batch_branch(&place), named, call, &repository, &mut stop)
+        .await
+        .unwrap_err();
+    assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
+    failed.why
 }
 
 const GREEN: &str = r#"<testsuites><properties>
@@ -168,50 +191,32 @@ async fn either_half_alone_keeps_the_hosted_workflow() {
     let head = hub.committed().await;
     hub.github()
         .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
-    for has_command in [true, false] {
+    for has_machine in [true, false] {
         let mut given = (*hub.host.given()).clone();
-        given.ci.as_mut().unwrap().fast.direct = has_command.then(|| "check".into());
+        let whole = &mut given.ci.as_mut().unwrap().full.whole;
+        *whole = whole.take().filter(|_| !has_machine);
         hub.host.given.set(given);
         hub.host.take(Tuned {
-            direct: (!has_command).then(|| machine(1)),
+            direct: has_machine.then(|| machine(1)),
             ..(*hub.host.tuned()).clone()
         });
-        let said = hub
-            .named_check(&named(&["tools::tests::a"], &[]))
+        let said = ask(&hub, &named(&["tools::tests::a"], &[]), hub.call(), Stop::never())
             .await
-            .unwrap()
             .unwrap();
         assert!(said.contains("The fast workflow ran"), "{said}");
+        enabled_whole(&hub);
     }
     assert_eq!(hub.dispatched().len(), 2);
     assert!(builder.pushes.lock().unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn a_request_the_command_hands_over_goes_hosted_and_the_machine_stays_in_use() {
-    let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
-    let ask = || async { hub.named_check(&named(&["a"], &[])).await.unwrap().unwrap() };
-    let history = &hub.host.config.machines.history;
-    history.configure(&["builder".to_string()].into());
-    let (_, mut events) = history.subscribe().unwrap();
-    builder.reply(75, GREEN);
-    let said = ask().await;
-    let Some(service::machine::Update::Answer { check, .. }) = events.try_recv().unwrap() else {
-        panic!()
-    };
-    assert!(check.hosted);
-    assert_eq!(check.kind, "fast");
-    assert!(
-        said.contains("The fast workflow ran") && !said.contains("could not be reached"),
-        "{said}"
-    );
-    builder.reply(0, GREEN);
-    assert!(!ask().await.contains("The fast workflow ran"));
-    assert_eq!(builder.pushes.lock().unwrap().len(), 2);
-    assert_eq!(hub.dispatched().len(), 1);
+fn enabled_whole(hub: &Hub) {
+    let mut given = (*hub.host.given()).clone();
+    given.ci.as_mut().unwrap().full.whole = Some(flow::agents::Whole {
+        workflows: vec!["ci.yml".into()],
+        too_long: "1m".into(),
+    });
+    hub.host.given.set(given);
 }
 
 async fn advance(seconds: u64) {
@@ -220,36 +225,45 @@ async fn advance(seconds: u64) {
     tokio::time::resume();
 }
 
+// A machine that is away, or that answers with nothing to read, holds the call. Nothing goes hosted, whether a runner
+// stands ready or not.
 #[tokio::test]
-async fn a_lost_connection_goes_hosted_once_per_call_and_is_said_once_until_recovery() {
+async fn a_call_waits_for_its_machine_and_goes_nowhere_else() {
     let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
-    let ask = || async { hub.named_check(&named(&["a"], &[])).await.unwrap().unwrap() };
+    hub.committed().await;
+    let (request, call) = (named(&["a"], &[]), hub.call());
     builder.unavailable.store(true, Ordering::Relaxed);
-    let first = ask().await;
-    assert_eq!(first.matches("could not be reached").count(), 1);
-    assert!(first.contains("The fast workflow ran"));
+    let why = waits(&hub, &request, call).await;
+    assert!(why.contains("builder could not be reached"), "{why}");
     builder.unavailable.store(false, Ordering::Relaxed);
+    // Within the minute the machine is not tried.
     advance(55).await;
-    assert!(!ask().await.contains("could not be reached"));
+    waits(&hub, &request, call).await;
     assert_eq!(builder.pushes.lock().unwrap().len(), 1);
     advance(5).await;
     builder.reply(255, "<testsuite");
-    let broken = ask().await;
-    assert!(broken.contains("The fast workflow ran") && !broken.contains("could not be reached"));
+    waits(&hub, &request, call).await;
     advance(60).await;
-    builder.reply(0, GREEN);
-    assert!(ask().await.contains("a: passed"));
     builder.reply(1, "bad");
-    assert!(ask().await.contains("direct command failed"));
+    let why = waits(&hub, &request, call).await;
+    assert!(why.contains("no readable answer"), "{why}");
+    builder.reply(0, GREEN);
+    let said = ask(&hub, &request, call, Stop::never()).await.unwrap();
+    assert!(said.contains("a: passed"), "{said}");
+    {
+        // The command keeps its replies. A lost one is asked for again, one with nothing to read is not.
+        let calls = builder.calls.lock().unwrap();
+        let ids: Vec<_> = calls.iter().map(|(_, input)| &input["call"]).collect();
+        assert_eq!(ids[0], ids[1]);
+        assert_ne!(ids[1], ids[2]);
+    }
     builder.reply(124, "");
-    assert!(ask().await.contains("time limit"));
+    let said = ask(&hub, &request, hub.call(), Stop::never()).await.unwrap();
+    assert!(said.contains("time limit"), "{said}");
     builder.reply(255, GREEN);
     let call = hub.call();
     let (stop, mut heard) = hosted(call, &[]);
-    let said = self::ask(&hub, &named(&["a"], &[]), call, stop).await.unwrap();
+    let said = ask(&hub, &request, call, stop).await.unwrap();
     assert!(
         said.contains("a: passed") && said.contains("exit status is unknown"),
         "{said}"
@@ -262,9 +276,7 @@ async fn a_lost_connection_goes_hosted_once_per_call_and_is_said_once_until_reco
         driver::requests::Request::of(WORK, &readings[0], None).unwrap().ran,
         None
     );
-    builder.reply(255, "");
-    assert!(ask().await.contains("could not be reached"));
-    assert_eq!(hub.dispatched().len(), 4);
+    assert!(hub.dispatched().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -281,7 +293,6 @@ async fn slots_are_shared_in_arrival_order_and_a_dropped_wait_leaves_the_queue()
     assert!(third.as_mut().now_or_never().is_none());
     assert!(fourth.as_mut().now_or_never().is_none());
     assert!(fifth.as_mut().now_or_never().is_none());
-    assert!(machines.reach(&dest).is_none(), "waiting direct checks come first");
     drop(fourth);
     drop(first);
     assert!(fifth.as_mut().now_or_never().is_none());
@@ -365,13 +376,20 @@ async fn a_direct_wait_and_run_have_separate_times_in_the_fast_reading() {
     assert!(answer.unwrap().contains("a: passed"));
     let readings = ends::timed(&mut events);
     let this = driver::requests::Request::of(WORK, &readings[0], None).unwrap();
+    for running in [true, false] {
+        let Some(service::machine::Update::Span { active, .. }) = history.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(active, running);
+    }
     let Some(service::machine::Update::Answer { check, .. }) = history.try_recv().unwrap() else {
         panic!()
     };
     assert_eq!(check.asked, this.created);
     assert_eq!(check.waited, this.queued);
     assert_eq!(Some(check.ran), this.ran);
-    assert!(!check.hosted);
+    assert_eq!(check.kind, service::machine::Kind::Named);
+    assert_eq!(check.passed, Some(true));
     assert!(this.queued >= 500_000);
     assert!(this.ran.unwrap() < this.queued);
     assert_eq!(this.machine.as_deref(), Some("ssh/builder"));
@@ -391,8 +409,6 @@ async fn closing_the_channel_stops_the_remote_command_and_a_child_in_another_ses
 import os, signal, sys
 if sys.argv[1] == "remove":
     sys.exit(255)
-if sys.argv[1] == "reach":
-    sys.exit(75)
 if os.fork() == 0:
     os.setsid()
     print(os.getppid(), os.getpid(), flush=True)
@@ -428,10 +444,6 @@ signal.pause()
         "a program exiting 255 cannot mean a lost connection"
     );
     assert_eq!(std::fs::read_to_string(counter).unwrap(), "11");
-    let handed = crate::process::output_open(command("reach", bound), line.as_bytes(), bound)
-        .await
-        .unwrap();
-    assert_eq!(handed.status.code(), Some(75));
 }
 
 #[tokio::test(start_paused = true)]
@@ -441,7 +453,7 @@ async fn a_late_answer_from_another_slot_cannot_end_the_minute_early() {
     let take = || machines.direct(&dest, &stop);
     let (first, _) = take().await.unwrap().unwrap();
     let (second, _) = take().await.unwrap().unwrap();
-    assert!(first.answered(false));
+    first.answered(false);
     drop(first);
     tokio::time::advance(Duration::from_secs(59)).await;
     second.answered(true);
@@ -505,41 +517,14 @@ async fn a_second_call_for_the_work_waits_before_taking_a_slot() {
     };
     let stop = Stop::never();
     let names = named(&["a"], &[]);
-    let mut next = std::pin::pin!(hub.host.direct(
-        (Some(&dest), &given.ci.as_ref().unwrap().fast),
-        Some("fast.yml"),
-        request,
-        &names,
-        &stop,
-        |lines| lines.join("\n\n")
-    ));
+    let mut next = std::pin::pin!(
+        hub.host
+            .direct(&dest, request, &names, &stop, |lines| lines.join("\n\n"))
+    );
     assert!(next.as_mut().now_or_never().is_none());
     assert_eq!(machines.placed("ssh/builder"), 1);
     let _other = machines.writer(WorkNumber(2)).await;
     assert!(machines.direct(&dest, &stop).now_or_never().unwrap().unwrap().is_some());
-}
-
-#[tokio::test]
-async fn restart_after_fallback_reads_the_existing_workflow_without_another_push_to_the_builder() {
-    let (mut hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
-    builder.unavailable.store(true, Ordering::Relaxed);
-    let call = hub.call();
-    let names = named(&["tools::tests::a"], &[]);
-    hub.github().runs_go_on();
-    super::again::cut_off(&hub, ask(&hub, &names, call, Stop::never())).await;
-    restart(&mut hub);
-    hub.github().finish_runs();
-    builder.unavailable.store(false, Ordering::Relaxed);
-    let mut given = (*hub.host.given()).clone();
-    given.ci.as_mut().unwrap().fast.workflow = "renamed.yml".into();
-    hub.host.given.set(given);
-    let again = ask(&hub, &names, call, Stop::never()).await.unwrap();
-    assert!(again.contains("The fast workflow ran"), "{again}");
-    assert_eq!(hub.dispatched().len(), 1);
-    assert_eq!(builder.pushes.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -571,7 +556,7 @@ async fn removal_times_out_while_waiting_for_a_slot() {
     let (hub, builder) = enabled(Hub::new());
     hub.committed().await;
     builder.reply(0, GREEN);
-    hub.named_check(&named(&["a"], &[])).await.unwrap();
+    ask(&hub, &named(&["a"], &[]), hub.call(), Stop::never()).await;
     tokio::time::pause();
     let machines = &hub.host.config.machines;
     let _hold = machines.direct(&machine(1), &Stop::never()).await.unwrap().unwrap();
@@ -623,7 +608,7 @@ async fn removal_after_a_restart_remembers_every_destination_even_when_disabled(
             ..(*hub.host.tuned()).clone()
         });
         builder.reply(0, GREEN);
-        hub.named_check(&named(&["a"], &[])).await.unwrap();
+        ask(&hub, &named(&["a"], &[]), hub.call(), Stop::never()).await;
     }
     hub.host.take(Tuned {
         direct: None,
@@ -655,47 +640,10 @@ async fn a_passing_document_needs_the_right_call_commit_and_deferred_count() {
         let property = format!(r#"<property name="{key}" value="{value}"/>"#);
         for replacement in [String::new(), property.replace(value, "invalid"), property.repeat(2)] {
             builder.reply(0, &GREEN.replace(&property, &replacement));
-            let call = hub.call();
-            let (stop, mut heard) = hosted(call, &[]);
-            let said = ask(&hub, &named(&["a"], &[]), call, stop).await.unwrap();
-            assert!(said.contains(key) && !said.contains("a: passed"), "{said}");
-            let readings = ends::timed(&mut heard);
-            assert_eq!(readings[0].jobs[0].passed, Some(false));
-            assert!(readings[0].tests.is_empty());
+            let why = waits(&hub, &named(&["a"], &[]), hub.call()).await;
+            assert!(why.contains(key), "{why}");
         }
     }
-    assert!(hub.dispatched().is_empty());
-}
-
-#[tokio::test]
-async fn a_missing_hosted_runner_leaves_the_call_free_to_retry_direct() {
-    let (hub, builder) = enabled(Hub::new().with(|config| {
-        config.ci.as_mut().unwrap().fast.runners = vec!["absent".into()];
-    }));
-    hub.committed().await;
-    let call = hub.call();
-    let request = named(&["a"], &[]);
-    builder.unavailable.store(true, Ordering::Relaxed);
-    for _ in 0..2 {
-        let failed = hub
-            .host
-            .run_tests(
-                &branch(&hub.place()),
-                &request,
-                call,
-                &Mutex::new(()),
-                &mut Stop::never(),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
-        assert!(!failed.why.contains("goes to the hosted workflow"));
-    }
-    advance(60).await;
-    builder.unavailable.store(false, Ordering::Relaxed);
-    builder.reply(0, GREEN);
-    let said = ask(&hub, &request, call, Stop::never()).await.unwrap();
-    assert!(said.contains("a: passed"), "{said}");
     assert!(hub.dispatched().is_empty());
 }
 
@@ -719,7 +667,7 @@ async fn replay_precedes_a_new_conflict_with_main_and_a_changed_worktree() {
     let main = commit(repo, "farewell.txt", "A conflicting change.\n");
     run(repo, &["update-ref", &hub.host.kept_main(), &main]);
     let place = hub.place();
-    let branch = branch(&place);
+    let branch = batch_branch(&place);
     let repository = Mutex::new(());
     let check = |asking, stop| {
         crate::tools::run_tests(
@@ -765,34 +713,6 @@ async fn a_prepared_host_changes_no_live_limit_until_activation() {
     assert!(next.as_mut().now_or_never().is_none());
     GitHub::activate(&prepared);
     assert!(next.as_mut().now_or_never().unwrap().unwrap().is_some());
-}
-
-#[tokio::test]
-async fn a_work_that_only_saw_the_cooldown_leaves_no_record() {
-    let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
-    let (slot, _) = hub
-        .host
-        .config
-        .machines
-        .direct(&machine(1), &Stop::never())
-        .await
-        .unwrap()
-        .unwrap();
-    slot.answered(false);
-    drop(slot);
-    let call = hub.call();
-    let said = ask(&hub, &named(&["tools::tests::a"], &[]), call, Stop::never())
-        .await
-        .unwrap();
-    assert!(said.contains("The fast workflow ran"), "{said}");
-    assert!(hub.host.earlier_direct(WORK, call).unwrap().is_some());
-    hub.host.remove_direct(WORK).await.unwrap();
-    assert!(hub.host.earlier_direct(WORK, call).unwrap().is_none());
-    assert!(!hub.host.config.direct_dir.join(WORK.0.to_string()).exists());
-    assert!(builder.pushes.lock().unwrap().is_empty() && builder.calls.lock().unwrap().is_empty());
 }
 
 // Exercise the actual supervisor without ssh. The project's command returns the line it got.
@@ -848,7 +768,7 @@ async fn losing_the_local_dispatch_record_cannot_reset_the_builders_number() {
         .join("requests.json");
     for expected in [1, 2] {
         builder.reply(0, GREEN);
-        hub.named_check(&named(&["a"], &[])).await.unwrap();
+        ask(&hub, &named(&["a"], &[]), hub.call(), Stop::never()).await;
         let input = builder.calls.lock().unwrap().last().unwrap().1.clone();
         let received = numbered(dir.path(), &input).await;
         assert_eq!(received["attempt"], expected);
@@ -858,376 +778,61 @@ async fn losing_the_local_dispatch_record_cannot_reset_the_builders_number() {
     }
 }
 
-async fn reach(hub: &Hub, head: &str, asking: Asking, stop: Stop) -> Verdict {
-    try_reach(hub, head, asking, stop).await.unwrap()
-}
-
-async fn try_reach(hub: &Hub, head: &str, asking: Asking, stop: Stop) -> Result<Verdict, Failed> {
-    let mut fast = hub.host.given().ci.as_ref().unwrap().fast.clone();
-    fast.reach = Some(flow::agents::Reach {
-        checks: vec!["everything".into()],
-        too_long: "30m".into(),
-    });
-    hub.host
-        .reach(&branch(&hub.place()), head, &fast, asking, &stop)
-        .await
-        .map(Option::unwrap)
-}
-
-#[tokio::test]
-async fn reach_checks_the_work_with_its_own_limit_and_keeps_the_whole_failure() {
-    let (mut hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    builder.reply(0, GREEN);
-    assert!(reach(&hub, &head, hub.round(), Stop::never()).await.failed.is_none());
-    let (command, input) = builder.calls.lock().unwrap()[0].clone();
-    assert!(command.ends_with(" reach 1800"), "{command}");
-    assert_eq!(input["seconds"], 1800);
-    assert_eq!(input["commit"], head);
-    assert_eq!(input["checks"], serde_json::json!([]));
-    let asking = hub.round();
-    let (stop, mut heard) = hosted(hub.call(), &[]);
-    builder.reply(1, &GREEN.replace(r#"<testcase name="a" time="0.25"/>"#, r#"<testcase name="a"><failure>first error</failure></testcase><testcase name="b"><failure>second error</failure></testcase>"#));
-    let failed = reach(&hub, &head, asking, stop).await.failed.unwrap();
-    assert!(
-        failed.contains("first error") && failed.contains("second error"),
-        "{failed}"
-    );
-    let reading = ends::timed(&mut heard).pop().unwrap();
-    assert_eq!(reading.jobs[0].name, "reach");
-    let mut kept = work::Work::default();
-    kept.timed.push(work::Timed {
-        at: decide::Seq(1),
-        reading,
-    });
-    restart(&mut hub);
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    let again = Asking::Round(run, 2);
-    let stop = Stop::never().reach(again, Arc::new(kept));
-    assert_eq!(reach(&hub, &head, again, stop).await.failed.unwrap(), failed);
-    assert_eq!(builder.calls.lock().unwrap().len(), 2);
-    assert!(hub.dispatched().is_empty());
-}
-
-#[tokio::test]
-async fn reach_goes_hosted_at_once_when_both_places_are_taken() {
-    let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    let machines = &hub.host.config.machines;
-    let _one = machines.reach(&machine(1)).unwrap();
-    let _two = machines.reach(&machine(1)).unwrap();
-    let _direct = machines.direct(&machine(1), &Stop::never()).await.unwrap().unwrap();
-    hub.github()
-        .fast(&head, vec![passed("everything")], Some(("test-results", junit_green())));
-    let verdict = reach(&hub, &head, hub.round(), Stop::never()).await;
-    assert!(verdict.failed.is_none(), "{:?}", verdict.failed);
-    assert_eq!(values_named(&hub, "fast.yml", "checks"), [vec![r#"["everything"]"#]]);
-    assert!(builder.pushes.lock().unwrap().is_empty());
-    hub.host.remove_direct(WORK).await.unwrap();
-    assert!(!hub.host.config.direct_dir.join(WORK.0.to_string()).exists());
-}
-
-#[tokio::test]
-async fn reach_follows_the_hosted_run_after_a_restart_even_when_the_machine_is_back() {
-    let (mut hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github().of_workflow_in_turn(
-        "fast.yml",
-        &head,
-        vec![
-            (vec![passed("other")], Some(("test-results", junit_green()))),
-            (vec![passed("everything")], Some(("test-results", junit_green()))),
-        ],
-    );
-    builder.unavailable.store(true, Ordering::Relaxed);
-    let asking = hub.round();
-    hub.github().runs_go_on();
-    super::again::cut_off(&hub, reach(&hub, &head, asking, Stop::never())).await;
-    restart(&mut hub);
-    hub.github().finish_runs();
-    builder.unavailable.store(false, Ordering::Relaxed);
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    // The first hosted run omitted the job. Restart again during the hosted retry.
-    super::again::cut_off(&hub, reach(&hub, &head, Asking::Round(run, 2), Stop::never())).await;
-    restart(&mut hub);
-    hub.github().finish_runs();
-    let again = reach(&hub, &head, Asking::Round(run, 3), Stop::never()).await;
-    assert!(again.failed.is_none());
-    assert_eq!(hub.dispatched().len(), 2);
-    assert_eq!(builder.pushes.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn a_reach_interrupted_on_the_machine_uses_the_same_call_on_restart() {
-    let (mut hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    let asking = hub.round();
-    builder.replies.lock().unwrap().push_back(Reply {
-        status: None,
-        stdout: vec![],
-    });
-    tokio::select! {
-        _ = reach(&hub, &head, asking, Stop::never()) => panic!("the builder is still running"),
-        () = builder.began.notified() => {}
-    }
-    restart(&mut hub);
-    builder.reply(124, GREEN);
-    hub.github().fast(&head, vec![passed("everything")], None);
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    let stopped = try_reach(&hub, &head, Asking::Round(run, 2), Stop::never()).await;
-    assert!(stopped.unwrap().failed.is_none());
-    let calls = builder.calls.lock().unwrap();
-    assert_eq!(calls[0], calls[1]);
-    assert_eq!(hub.dispatched().len(), 1);
-}
-
-#[tokio::test]
-async fn a_hosted_job_timeout_retries_reach_on_the_same_head() {
-    let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    builder.unavailable.store(true, Ordering::Relaxed);
-    hub.github().of_workflow_in_turn(
-        "fast.yml",
-        &head,
-        vec![
-            (vec![check("everything", Outcome::Failed("timed_out".into()))], None),
-            (vec![passed("everything")], None),
-        ],
-    );
-    let verdict = reach(&hub, &head, hub.round(), Stop::never()).await;
-    assert!(verdict.failed.is_none(), "{verdict:?}");
-    assert_eq!(hub.dispatched().len(), 2);
-}
-
-#[tokio::test]
-async fn owner_resume_after_two_unknown_verdicts_gets_a_fresh_hosted_run_once() {
-    let (mut hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    builder.reply(124, GREEN);
-    hub.github().of_workflow_in_turn(
-        "fast.yml",
-        &head,
-        vec![(vec![passed("other")], None), (vec![passed("everything")], None)],
-    );
-    let asking = hub.round();
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    let (stop, mut heard) = hosted(hub.call(), &[]);
-    let fault = try_reach(&hub, &head, asking, stop).await.unwrap_err();
-    let mut kept = work::Work::default();
-    for reading in ends::timed(&mut heard) {
-        kept.timed.push(work::Timed {
-            at: kept.tick(),
-            reading,
-        });
-    }
-    kept.records.push_returned(decide::Returned {
-        at: kept.tick(),
-        run,
-        ended: decide::Ending::Failed,
-        calls_line: None,
-        failed: Some(decide::FailedAs {
-            failure: fault.kind.unwrap(),
-            obstacle: None,
-            stopped_after_ms: None,
-        }),
-    });
-    for paused in [true, false] {
-        kept.records.push_pauses(decide::Pause {
-            at: kept.tick(),
-            paused,
-            by: decide::Pauser::Engine,
-            why: paused.then(|| fault.why.clone()),
-            batch: None,
-            waits_for: vec![],
-            waits_on_owner: false,
-        });
-    }
-    let kept = Arc::new(kept);
-    let again = Asking::Round(run, 2);
-    for _ in 0..2 {
-        let stop = Stop::never().reach(again, kept.clone());
-        assert!(reach(&hub, &head, again, stop).await.failed.is_none());
-        restart(&mut hub);
-    }
-    assert_eq!(builder.calls.lock().unwrap().len(), 1);
-    assert_eq!(hub.dispatched().len(), 2);
-}
-
-#[tokio::test]
-async fn reach_holds_only_after_two_unknown_verdicts_and_keeps_both_reasons() {
-    let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github()
-        .fast(&head, vec![passed("other")], Some(("test-results", junit_green())));
-    for (code, xml, why) in [(1, "broken", "not XML"), (255, GREEN, "exit status is unknown")] {
-        builder.reply(code, xml);
-        let (stop, mut heard) = hosted(hub.call(), &[]);
-        let asking = hub.round();
-        let fault = try_reach(&hub, &head, asking, stop).await.unwrap_err();
-        assert_eq!(fault.kind, Some(decide::run::Failure::Other));
-        assert!(
-            fault.why.contains(why) && fault.why.contains("No verdict for everything"),
-            "{fault:?}"
-        );
-        let reading = ends::timed(&mut heard)
-            .into_iter()
-            .find(|r| r.workflow.is_empty())
-            .unwrap();
-        assert_eq!(reading.jobs[0].passed, None);
-        let mut kept = work::Work::default();
-        kept.timed.push(work::Timed {
-            at: decide::Seq(1),
-            reading,
-        });
-        let stop = Stop::never().reach(asking, Arc::new(kept));
-        assert_eq!(try_reach(&hub, &head, asking, stop).await.unwrap_err(), fault);
-    }
-    assert_eq!(hub.dispatched().len(), 2);
-    assert_eq!(builder.calls.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn reach_cannot_pass_a_check_that_never_started() {
-    let (hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    builder.reply(
-        0,
-        &GREEN.replace("unit", "checks").replace(
-            "time=\"0.25\"/>",
-            r#"><skipped message="not run: the fast check's time was used up"/></testcase>"#,
-        ),
-    );
-    let (stop, mut heard) = hosted(hub.call(), &[]);
-    hub.github().fast(
-        &head,
-        vec![check("everything", Outcome::Failed("failure".into()))],
-        Some(("test-results", junit_green())),
-    );
-    let failed = reach(&hub, &head, hub.round(), stop).await.failed.unwrap();
-    assert!(failed.contains("everything"), "{failed}");
-    assert_eq!(hub.dispatched().len(), 1);
-    assert_eq!(ends::timed(&mut heard)[0].jobs[0].passed, None);
-}
-
-#[tokio::test]
-async fn reach_can_retry_on_the_builder_after_a_full_machine_and_no_runner() {
-    let (hub, builder) = enabled(Hub::new().with(|config| {
-        config.ci.as_mut().unwrap().fast.runners = vec!["absent".into()];
-    }));
-    let head = hub.committed().await;
-    let asking = hub.round();
-    let machines = &hub.host.config.machines;
-    let first = machines.reach(&machine(1)).unwrap();
-    let _second = machines.reach(&machine(1)).unwrap();
-    let held = try_reach(&hub, &head, asking, Stop::never()).await.unwrap_err();
-    assert_eq!(held.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
-    assert!(hub.host.earlier_direct(WORK, asking).unwrap().is_none());
-    drop(first);
-    builder.reply(0, GREEN);
-    assert!(reach(&hub, &head, asking, Stop::never()).await.failed.is_none());
-    assert!(hub.dispatched().is_empty());
-}
-
-#[tokio::test]
-async fn reach_does_not_repeat_an_accepted_dispatch_that_is_not_listed_on_restart() {
-    unlisted_on_restart(false).await;
-}
-
-#[tokio::test]
-async fn an_old_cancellation_does_not_send_reach_back_to_the_builder_during_a_replacement() {
-    unlisted_on_restart(true).await;
-}
-
-async fn unlisted_on_restart(replacing: bool) {
-    let (mut hub, builder) = enabled(Hub::new());
-    let head = hub.committed().await;
-    hub.github().fast(&head, vec![passed("everything")], None);
-    builder.unavailable.store(true, Ordering::Relaxed);
-    hub.github().runs_go_on();
-    let asking = hub.round();
-    let Asking::Round(run, _) = asking else { unreachable!() };
-    if replacing {
-        super::again::cut_off(&hub, reach(&hub, &head, asking, Stop::never())).await;
-        hub.github().cancel_runs();
-    }
-    hub.github().hide_later_runs();
-    let expected = hub.dispatched().len() + 1;
-    let mut kept = work::Work::default();
-    {
-        let (to, mut events) = tokio::sync::mpsc::unbounded_channel();
-        let stop = Stop::never()
-            .hosting(service::RoundReply::new(WORK, run, to).hosting())
-            .reach(asking, Arc::new(kept.clone()));
-        let first = try_reach(&hub, &head, asking, stop);
-        tokio::pin!(first);
-        loop {
-            tokio::select! {
-                _ = &mut first => panic!("the run is still going"),
-                _ = super::again::asked_for(&hub, expected) => break,
-                Some(message) = events.recv() => {
-                    if let service::Message::HappenedAndKept { event: engine::Event::CheckCi {run, round, operation}, kept: reply, .. } = message {
-                        // Stop after GitHub accepts the dispatch, before any receipt reaches the store.
-                        if matches!(operation, work::CheckCiOperation::DispatchReceipt { .. }) {
-                            break;
-                        }
-                        let at = kept.tick();
-                        kept.keep_check_ci(work::CheckCi {at, run, round, operation});
-                        reply.send(true).unwrap();
-                    }
-                }
-            }
-        }
-    }
-    restart(&mut hub);
-    hub.github().finish_runs();
-    builder.unavailable.store(false, Ordering::Relaxed);
-    builder.reply(0, GREEN);
-    let again = Asking::Round(run, 2);
-    let stop = Stop::never().reach(again, Arc::new(kept));
-    let checking = try_reach(&hub, &head, again, stop);
-    let before = hub.github().looked().len();
-    let reveal = async {
-        until("a look for the dispatch after restart", || {
-            hub.github().looked().len() > before
-        })
-        .await;
-        hub.github().lists_runs();
-    };
-    let (answer, ()) = tokio::join!(checking, reveal);
-    assert_eq!(hub.dispatched().len(), expected);
-    assert!(builder.calls.lock().unwrap().is_empty());
-    assert!(answer.unwrap().failed.is_none());
-}
-
-#[tokio::test]
-async fn a_cancelled_fallback_can_retry_direct_while_the_runner_is_offline() {
-    let (hub, builder) = enabled(super::queued::on_14900k(Hub::new()));
-    hub.committed().await;
-    hub.github().queue_runs();
-    builder.unavailable.store(true, Ordering::Relaxed);
-    let call = hub.call();
-    let request = named(&["a"], &[]);
-    let place = hub.place();
+async fn reach(hub: &Hub, head: &str, asking: Asking) -> Verdict {
+    let (place, stop) = (hub.place(), Stop::never());
+    let workflows = ["ci.yml".to_string(), "gate.yml".to_string()];
     let branch = branch(&place);
-    let repository = Mutex::new(());
-    let mut stop = Stop::never();
-    let first = hub.host.run_tests(&branch, &request, call, &repository, &mut stop);
-    let (held, ()) = tokio::join!(first, stopped_once_asked(&hub, 1));
-    tokio::time::resume();
-    assert_eq!(
-        held.unwrap_err().hindrance.unwrap().obstacle,
-        decide::Obstacle::NoRunner
-    );
-    assert_eq!(cancelled(&hub), [1000]);
-    assert!(hub.host.earlier_direct(WORK, call).unwrap().unwrap().hosted.is_some());
+    let checked = hub.host.reach(&branch, head, &workflows, asking, &stop);
+    checked.await.unwrap().unwrap()
+}
 
-    advance(60).await;
-    builder.unavailable.store(false, Ordering::Relaxed);
-    builder.reply(0, GREEN);
-    let said = ask(&hub, &request, call, Stop::never()).await.unwrap();
-    assert!(said.contains("a: passed"), "{said}");
-    assert!(hub.host.earlier_direct(WORK, call).unwrap().unwrap().hosted.is_none());
+#[tokio::test]
+async fn only_the_batch_item_asks_the_machine() {
+    let (hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    let github = hub.github();
+    github.fast(&head, vec![passed("everything")], Some(("test-results", junit_green())));
+    let place = hub.place();
+    let mut stop = Stop::never();
+    let request = named(&["a"], &[]);
+    let said = hub
+        .host
+        .run_tests(&branch(&place), &request, hub.call(), &Mutex::new(()), &mut stop)
+        .await;
+    assert!(said.unwrap().is_some());
     assert_eq!(hub.dispatched().len(), 1);
+    assert!(builder.pushes.lock().unwrap().is_empty());
+    assert!(builder.calls.lock().unwrap().is_empty());
+}
+
+/// The check of a work alone, where both full workflows end so.
+async fn alone(outcome: Outcome) -> String {
+    let (hub, builder) = enabled(Hub::new());
+    let head = hub.committed().await;
+    for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate")] {
+        let runs = vec![check(job, outcome.clone())];
+        let results = Some(("test-results", junit_green()));
+        hub.github().of_workflow(workflow, &head, runs, results);
+    }
+    let checked = reach(&hub, &head, hub.round()).await;
+    assert!(builder.calls.lock().unwrap().is_empty());
+    assert!(cancelled(&hub).is_empty());
+    for workflow in ["ci.yml", "gate.yml"] {
+        assert!(values_named(&hub, workflow, "commit").iter().any(|all| all[0] == head));
+    }
+    checked.failed.unwrap_or_default()
+}
+
+// A work is judged by every full workflow, hosted, on its own commit.
+#[tokio::test]
+async fn a_work_is_checked_whole_on_its_own_commit() {
+    assert_eq!(alone(Outcome::Passed).await, "");
+}
+
+#[tokio::test]
+async fn a_work_checked_whole_is_told_every_failure_at_once() {
+    let said = alone(Outcome::Failed("failure".into())).await;
+    assert!(said.contains("lint") && said.contains("gate"), "{said}");
 }
 
 #[tokio::test]
@@ -1383,33 +988,70 @@ async fn whole_mends_in_the_same_directory_and_keeps_a_failed_verdict() {
 }
 
 #[tokio::test]
-async fn whole_goes_hosted_when_away_or_without_a_verdict() {
-    for away in [true, false] {
-        let (hub, builder) = batch_hub(true);
-        let head = hub.committed().await;
-        builder.unavailable.store(away, Ordering::Relaxed);
-        if !away {
-            builder.reply(0, GREEN);
-        }
-        for workflow in ["ci.yml", "proof.yml"] {
-            hub.github().of_workflow(
-                workflow,
-                &head,
-                vec![passed("lint"), passed("test")],
-                Some(("test-results", junit_green())),
-            );
-        }
-        let (_, saved) = whole(&hub, &head, hub.round()).await;
-        let saved = saved.unwrap();
-        hub.host.publish_batch(&head, &saved).await.unwrap();
-        let made = hub.github().check_runs_made();
-        let text: Value = serde_json::from_str(&made[0].1.text).unwrap();
-        assert_eq!(text["version"], 1);
-        assert_eq!(text["runs"].as_array().unwrap().len(), 2);
-        assert_eq!(hub.dispatched().len(), 2);
-        hub.host.promote_batch(WORK, &head, &saved).await.unwrap();
-        assert_eq!(builder.calls.lock().unwrap().len(), usize::from(!away));
-    }
+async fn whole_waits_for_its_machine_when_away() {
+    let (hub, builder) = batch_hub(false);
+    let head = hub.committed().await;
+    builder.unavailable.store(true, Ordering::Relaxed);
+    let failed = try_whole(&hub, &head, hub.round()).await.err().unwrap();
+    assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
+    assert!(failed.why.contains("could not be reached"), "{}", failed.why);
+    assert!(hub.dispatched().is_empty());
+}
+
+// The workflows of the machine wait for it. The others run hosted beside, and are not asked for twice.
+#[tokio::test]
+async fn whole_without_a_verdict_waits_and_asks_its_machine_by_a_new_call() {
+    let (hub, builder) = batch_hub(true);
+    let head = hub.committed().await;
+    let lacking = "proof.yml\"><skipped message=\"no toolchain\"/></testcase>";
+    builder.reply(1, &WHOLE.replace("proof.yml\"/>", lacking));
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", junit_green())),
+    );
+    let ask = |n| Asking::Round(RunId(9), n);
+    let failed = try_whole(&hub, &head, ask(1)).await.err().unwrap();
+    assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
+    assert!(failed.why.contains("proof.yml (no toolchain)"), "{}", failed.why);
+    advance(61).await;
+    builder.reply(0, WHOLE);
+    assert!(whole(&hub, &head, ask(2)).await.1.is_some());
+    assert_eq!(workflows_asked(&hub), ["ci.yml"]);
+    let calls = builder.calls.lock().unwrap();
+    assert_ne!(calls[0].1["call"], calls[1].1["call"]);
+}
+
+// What failed before the time ran out goes to the mender.
+#[tokio::test]
+async fn whole_that_runs_out_of_time_keeps_its_failures() {
+    let (hub, builder) = batch_hub(false);
+    let head = hub.committed().await;
+    builder.reply(124, &bad_proof());
+    let (verdict, record) = whole(&hub, &head, hub.round()).await;
+    assert!(record.is_none());
+    assert_eq!(verdict.names, ["proof.yml"]);
+    let said = verdict.failed.unwrap();
+    assert!(said.contains("time limit") && said.contains("bad proof"), "{said}");
+}
+
+// A machine may be slow once. A commit that runs out of time twice goes to the mender, with what had not finished.
+#[tokio::test]
+async fn whole_that_runs_out_of_time_twice_on_a_commit_failed() {
+    let (hub, builder) = batch_hub(false);
+    let head = hub.committed().await;
+    let ask = |n| Asking::Round(RunId(9), n);
+    builder.reply(124, "");
+    let failed = try_whole(&hub, &head, ask(1)).await.err().unwrap();
+    assert_eq!(failed.hindrance.unwrap().obstacle, decide::Obstacle::NoRunner);
+    advance(61).await;
+    builder.reply(124, "");
+    let (verdict, record) = whole(&hub, &head, ask(2)).await;
+    assert!(record.is_none());
+    assert_eq!(verdict.names, ["proof.yml"]);
+    let said = verdict.failed.unwrap();
+    assert!(said.contains("ran out of its 2400 s twice on this commit"), "{said}");
 }
 
 #[tokio::test]
@@ -1448,11 +1090,8 @@ async fn whole_shares_one_slot_per_destination_and_the_direct_backoff() {
             .is_pending()
     );
     let _other = machines.whole("ssh/other").await;
-    let _first = machines.reach(&machine(1)).unwrap();
-    let _second = machines.reach(&machine(1)).unwrap();
-    assert!(machines.reach(&machine(1)).is_none());
     let (direct, _) = machines.direct(&machine(1), &Stop::never()).await.unwrap().unwrap();
-    assert!(direct.answered(false));
+    direct.answered(false);
     assert!(machines.away(label));
     drop(held);
     let _next = another.await;
@@ -1469,14 +1108,8 @@ async fn whole_without_a_machine_uses_the_full_hosted_check() {
     });
     let head = hub.committed().await;
     hosted_proof(&hub, &head);
-    let ask = hub.round();
-    let (_, payload) = whole(&hub, &head, ask).await;
+    let (_, payload) = whole(&hub, &head, hub.round()).await;
     assert!(payload.is_some());
-    hub.host.take(Tuned {
-        direct: Some(machine(1)),
-        ..(*hub.host.tuned()).clone()
-    });
-    assert_eq!(whole(&hub, &head, ask).await.1, payload);
     assert_eq!(hub.dispatched().len(), 1);
     assert!(builder.calls.lock().unwrap().is_empty());
 }
@@ -1511,69 +1144,40 @@ async fn whole_keeps_a_reported_failure_after_ssh_disconnects() {
 
 #[tokio::test]
 async fn whole_replays_the_first_verdict_after_a_machine_change() {
-    for direct in [
-        None,
-        Some(Direct {
+    let (mut hub, builder) = batch_hub(true);
+    let head = hub.committed().await;
+    builder.reply(1, &bad_proof());
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", junit_green())),
+    );
+    let ask = |n| Asking::Round(RunId(9), n);
+    // Stop after the machine saved its verdict, while the other workflow is still being read.
+    let (reading, _release) = hub.github().hold_next_jobs();
+    tokio::select! {
+        _ = whole(&hub, &head, ask(1)) => panic!("still reading ci.yml"),
+        () = async {
+            reading.await.unwrap();
+            builder.began.notified().await;
+            drop(hub.host.config.machines.writer(WORK).await);
+        } => {}
+    }
+    restart(&mut hub);
+    hub.host.take(Tuned {
+        direct: Some(Direct {
             ssh: "other".into(),
             ..machine(1)
         }),
-    ] {
-        let (mut hub, builder) = batch_hub(true);
-        let head = hub.committed().await;
-        builder.reply(1, &bad_proof());
-        hub.github().of_workflow(
-            "ci.yml",
-            &head,
-            vec![passed("lint"), passed("test")],
-            Some(("test-results", junit_green())),
-        );
-        let ask = |n| Asking::Round(RunId(9), n);
-        // Stop after the machine saved its verdict, while the other workflow is still being read.
-        let (reading, _release) = hub.github().hold_next_jobs();
-        tokio::select! {
-            _ = whole(&hub, &head, ask(1)) => panic!("still reading ci.yml"),
-            () = async {
-                reading.await.unwrap();
-                builder.began.notified().await;
-                drop(hub.host.config.machines.writer(WORK).await);
-            } => {}
-        }
-        restart(&mut hub);
-        hub.host.take(Tuned {
-            direct,
-            ..(*hub.host.tuned()).clone()
-        });
-        hosted_proof(&hub, &head);
-        builder.reply(0, WHOLE);
-        let (verdict, record) = whole(&hub, &head, ask(2)).await;
-        assert!(verdict.failed.unwrap().contains("bad proof"));
-        assert!(record.is_none());
-        assert_eq!(builder.calls.lock().unwrap().len(), 1);
-        assert_eq!(hub.dispatched().len(), 1);
-    }
-}
-
-#[tokio::test]
-async fn whole_can_return_to_the_machine_after_confirmed_cancellation() {
-    let (hub, builder) = batch_on(super::queued::on_14900k(Hub::new()), false);
-    let head = hub.committed().await;
-    hub.github().queue_runs();
-    builder.unavailable.store(true, Ordering::Relaxed);
-    let ask = |n| Asking::Round(RunId(9), n);
-    let (held, ()) = tokio::join!(try_whole(&hub, &head, ask(1)), stopped_once_asked(&hub, 1));
-    tokio::time::resume();
-    assert_eq!(
-        held.err().unwrap().hindrance.unwrap().obstacle,
-        decide::Obstacle::NoRunner
-    );
-    assert_eq!(cancelled(&hub), [1000]);
-    assert_eq!(builder.pushes.lock().unwrap().len(), 1);
-    advance(61).await;
-    builder.unavailable.store(false, Ordering::Relaxed);
+        ..(*hub.host.tuned()).clone()
+    });
     builder.reply(0, WHOLE);
-    assert!(whole(&hub, &head, ask(2)).await.1.is_some());
-    assert_eq!(hub.dispatched().len(), 1);
+    let (verdict, record) = whole(&hub, &head, ask(2)).await;
+    assert!(verdict.failed.unwrap().contains("bad proof"));
+    assert!(record.is_none());
     assert_eq!(builder.calls.lock().unwrap().len(), 1);
+    assert_eq!(hub.dispatched().len(), 1);
 }
 
 #[tokio::test]
@@ -1598,4 +1202,159 @@ async fn whole_skips_promotion_if_main_moves_while_waiting_for_the_slot() {
     drop(held);
     promote.await.unwrap();
     assert_eq!(builder.calls.lock().unwrap().len(), 1);
+}
+
+/// A hub whose machine runs two of the three full workflows whole.
+fn two_workflows() -> (Hub, Arc<Builder>) {
+    batch_on(
+        Hub::new().with(|config| {
+            let full = &mut config.ci.as_mut().unwrap().full;
+            full.workflows.push("gate.yml".into());
+        }),
+        true,
+    )
+}
+
+/// The workflows asked for, each once, in the order of their names.
+fn workflows_asked(hub: &Hub) -> Vec<String> {
+    let mut names: Vec<String> = (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { workflow, .. } => Some(workflow),
+            _ => None,
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn runs_both(hub: &Hub) {
+    let mut given = (*hub.host.given()).clone();
+    let whole = given.ci.as_mut().unwrap().full.whole.as_mut().unwrap();
+    whole.workflows = vec!["gate.yml".into(), "proof.yml".into()];
+    hub.host.given.set(given);
+}
+
+/// The machine's reply on the workflows `gate.yml` and `proof.yml`, each as what stands in its case.
+fn replied(gate: &str, proof: &str, tests: &str) -> String {
+    WHOLE.replace(
+        "<testcase name=\"proof.yml\"/></testsuite>",
+        &format!(
+            "<testcase name=\"gate.yml\">{gate}</testcase><testcase name=\"proof.yml\">{proof}</testcase></testsuite>\
+             <testsuite name=\"unit\">{tests}</testsuite>"
+        ),
+    )
+}
+
+// One reply holds every workflow's verdict. A failure is a verdict though another workflow has none.
+#[tokio::test]
+async fn one_reply_judges_each_workflow() {
+    let failed = "<failure>bad gate</failure>";
+    let unknown = "<skipped message=\"not started\"/>";
+    let case = "<testcase name=\"a\"><failure>bad a</failure></testcase>";
+    for (gate, proof, tests) in [("", "", ""), (failed, unknown, case)] {
+        let (hub, builder) = two_workflows();
+        runs_both(&hub);
+        let head = hub.committed().await;
+        hub.github().of_workflow(
+            "ci.yml",
+            &head,
+            vec![passed("lint"), passed("test")],
+            Some(("test-results", junit_green())),
+        );
+        let red = !gate.is_empty();
+        builder.reply(i32::from(red), &replied(gate, proof, tests));
+        let (verdict, record) = whole(&hub, &head, hub.round()).await;
+        assert_eq!(workflows_asked(&hub), ["ci.yml"]);
+        let calls = builder.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1["checks"], serde_json::json!(["gate.yml", "proof.yml"]));
+        assert_eq!(record.is_none(), red);
+        assert_eq!(verdict.names, if red { vec!["gate.yml", "a"] } else { vec![] });
+        if red {
+            assert!(verdict.failed.unwrap().contains("bad gate"));
+        } else {
+            let made: Value = serde_json::from_str(&record.unwrap()).unwrap();
+            let text: Value = serde_json::from_str(made["text"].as_str().unwrap()).unwrap();
+            let on_machine = (text["runs"].as_array().unwrap().iter()).filter(|run| run["machine"] == "builder");
+            assert_eq!(on_machine.count(), 2);
+        }
+    }
+}
+
+// The machine runs none of the hosted workflows for the mender.
+#[tokio::test]
+async fn a_batch_names_a_failed_hosted_workflow_as_one_no_call_can_run() {
+    let (hub, builder) = two_workflows();
+    let head = hub.committed().await;
+    builder.reply(0, WHOLE);
+    for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate")] {
+        let failed = vec![check(job, Outcome::Failed("failure".into()))];
+        let results = Some(("test-results", junit_green()));
+        hub.github().of_workflow(workflow, &head, failed, results);
+    }
+    let (verdict, _) = whole(&hub, &head, hub.round()).await;
+    assert_eq!(
+        verdict.names,
+        ["ci.yml", "gate.yml"].map(|name| format!("{name}{}", driver::mq::UNRUN))
+    );
+}
+
+// A failure of one hosted workflow does not call off the others: the mender gets every failure at once.
+#[tokio::test]
+async fn a_hosted_batch_check_waits_for_every_workflow_and_says_every_failure() {
+    let (hub, _) = two_workflows();
+    hub.host.take(Tuned {
+        direct: None,
+        ..(*hub.host.tuned()).clone()
+    });
+    let head = hub.committed().await;
+    for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate"), ("proof.yml", "proof")] {
+        let jobs = vec![match workflow {
+            "gate.yml" => passed(job),
+            _ => check(job, Outcome::Failed("failure".into())),
+        }];
+        hub.github()
+            .of_workflow(workflow, &head, jobs, Some(("test-results", junit_green())));
+    }
+    let (verdict, record) = whole(&hub, &head, hub.round()).await;
+    assert!(record.is_none());
+    assert!(cancelled(&hub).is_empty());
+    let said = verdict.failed.unwrap();
+    for name in ["lint", "proof"] {
+        assert!(said.contains(name), "{said}");
+    }
+    assert_eq!(verdict.names, ["ci.yml", "proof.yml"]);
+}
+
+// A batch's agent names whole workflows as it names checks. They and its checks have the whole check's time.
+#[tokio::test]
+async fn a_batch_names_whole_workflows_beside_its_checks() {
+    let (hub, builder) = two_workflows();
+    hub.committed().await;
+    let request = named(&[], &["lint", "proof.yml"]);
+    builder.reply(
+        0,
+        &WHOLE.replace(
+            "<testcase name=\"proof",
+            "<testcase name=\"lint\"/><testcase name=\"proof",
+        ),
+    );
+    let said = ask(&hub, &request, hub.call(), Stop::never()).await.unwrap();
+    assert!(said.contains("2 of the 2 checks passed"), "{said}");
+    {
+        let calls = builder.calls.lock().unwrap();
+        assert!(calls[0].0.contains("'bin/check' run 2400"));
+        assert_eq!(calls[0].1["checks"], serde_json::json!(["lint", "proof.yml"]));
+        assert_eq!(calls[0].1["seconds"], 2400);
+    }
+    // One the machine does not run whole is refused as any check the project does not name.
+    let said = ask(&hub, &named(&[], &["gate.yml"]), hub.call(), Stop::never()).await;
+    assert!(said.unwrap().contains("not gate.yml"));
+    // What only the host runs is asked for apart.
+    let mut mixed = request.clone();
+    mixed.log.push("lint".into());
+    let said = ask(&hub, &mixed, hub.call(), Stop::never()).await.unwrap();
+    assert!(said.contains("apart from"), "{said}");
+    assert!(hub.dispatched().is_empty());
 }

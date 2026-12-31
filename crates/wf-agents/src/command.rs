@@ -92,8 +92,8 @@ pub(super) enum Command {
         /// projects depend on stands at a root of its own project, and is refused.
         #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
         under: Vec<u64>,
-        /// Adds it as the root of its project's tree: only an item whose flow says its items stand at a root (`root =
-        /// true` in its `flow.toml`) may be one, only where the project has none, and no other may stand with no item
+        /// Adds it as the root of its project's tree: only an item on the architect's flow (`root = "architect"` in its
+        /// `flow.toml`) may be one, only where the project has none, and no other may stand with no item
         /// of its own project that depends on it.
         #[arg(long)]
         root: bool,

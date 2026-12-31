@@ -1,5 +1,4 @@
-what = "The checks of this assembly and their results."
+what = "The checked commit, and the names of what failed."
 from = "whole"
 values = ["yes", "no", "review", "incomplete", "fault"]
 shown = true
-holds_test_results = true

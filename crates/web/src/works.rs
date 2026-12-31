@@ -489,8 +489,8 @@ pub struct Summary {
     /// shows as a deliverable rather than as a work.
     #[serde(default)]
     pub delivers: bool,
-    /// Its flow says that its items stand at a root of their project's tree (`root = true` in its `flow.toml`), as the
-    /// version it is on has it: its item needs no item of its project over it.
+    /// It is its project's root, the architect's, as the version it is on has it: its item needs no item of its project
+    /// over it.
     #[serde(default)]
     pub root: bool,
     pub added: u64,
@@ -1212,6 +1212,19 @@ pub enum Waited {
     },
 }
 
+impl Waited {
+    /// Whether it is a call that is made, or gone on with, only once the work goes on again.
+    fn for_resume(&self) -> bool {
+        matches!(
+            self,
+            Waited::Halt {
+                waiting_for_resume: true,
+                ..
+            }
+        )
+    }
+}
+
 /// A person who can give what a work waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1252,11 +1265,13 @@ pub enum Halt {
     /// The run reached a limit: the owner lets it go on or cancels the work.
     AtLimit { limit: Limit },
     /// The engine waits until this time before the run's last round, which failed in passing or which the host only
-    /// kept from running for now, the `failed`th time in a row, is tried again; in the second case, what kept it.
+    /// kept from running for now, the `failed`th time in a row, is tried again; in the second case, what kept it and why, in the host's words.
     Wait {
         until: u64,
         failed: u32,
         obstacle: Option<Obstacle>,
+        #[serde(default)]
+        why: Option<String>,
     },
 }
 
@@ -5183,8 +5198,11 @@ impl Now {
                         })
                     })
                     .collect::<Result<_, Broken>>()?;
+                // Where every call it waits for is made only once its item runs again, nothing is carried out for it now.
+                let resumes = !on.is_empty() && on.iter().all(Waited::for_resume);
                 match decide::stops_at(&kept.flow.flow, &work.records, at) {
                     Some(value) if value == driver::ON_HOLD => Now::stopped(work, at, &value, others, on)?,
+                    Some(value) if resumes => Now::stopped(work, at, &value, others, on)?,
                     _ => Now::Waits { at: at.to_string(), on },
                 }
             }
@@ -7280,10 +7298,10 @@ fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<W
     })
 }
 
-/// Whether the work's flow says its items stand at a root, as the version the work is on has it; a work on none kept is
-/// on a flow kept before any flow said so, and its item stands at none.
+/// Whether the work's item is its project's root, as the version the work is on has it; a work on none kept is on a
+/// flow kept before any flow said so, and its item stands at none.
 fn root(kept: Kept<'_>) -> bool {
-    (kept.on.outline()).is_some_and(|outline| outline.root.is_some())
+    kept.on.architect()
 }
 
 /// Whether the work's flow only delivers, no cell of it an agent's, as the version the work is on has it. Of a work on
@@ -7385,8 +7403,8 @@ fn held_call(work: &Work, call: HaltId) -> Result<Option<HeldCall>, Broken> {
     }))
 }
 
-/// What kept the host from running the act's round that the engine's wait is for, read by the halt's run and place.
-fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
+/// What kept the host from running the act's round that the engine's wait is for, and why, read by the halt's run and place.
+fn wait_obstacle(work: &Work, wait: HaltId) -> Option<(Obstacle, String)> {
     let called = work.records.halted_of(wait)?;
     let ended = work.records.returns_before(called.run, called.at);
     obstacle_after(work, called.run, ended)
@@ -7394,19 +7412,20 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
 
 /// What kept the host from running the act's round that a wait made after the run's round of this number came back is
 /// for, where that round was one it only kept from running for now.
-fn obstacle_after(work: &Work, run: RunId, ended: usize) -> Option<Obstacle> {
+fn obstacle_after(work: &Work, run: RunId, ended: usize) -> Option<(Obstacle, String)> {
     match work.back.get(&(run, ended)).map(|back| &**back) {
         Some(BackOf::Failed {
             failure: FailureOf::Held,
             hindrance: Some(hindrance),
+            why,
             ..
-        }) => Some(Obstacle::of(hindrance.obstacle)),
+        }) => Some((Obstacle::of(hindrance.obstacle), why.clone())),
         _ => None,
     }
 }
 
 /// What the halt is; of a wait, with what kept the host from running the act's round it is for, as `obstacle` finds it.
-fn halt_of(work: &Work, halt: HaltId, obstacle: impl FnOnce() -> Option<Obstacle>) -> Result<Halt, Broken> {
+fn halt_of(work: &Work, halt: HaltId, obstacle: impl FnOnce() -> Option<(Obstacle, String)>) -> Result<Halt, Broken> {
     Ok(match work.halts.get(&halt) {
         Some(HaltOf::Asked(ask)) => match Ask::of(ask) {
             Ask::Tool { name, input } => Halt::Tool { name, input },
@@ -7418,11 +7437,15 @@ fn halt_of(work: &Work, halt: HaltId, obstacle: impl FnOnce() -> Option<Obstacle
                 LimitOf::Calls { made } => Limit::Calls { made: *made },
             },
         },
-        Some(HaltOf::Wait { until, failed }) => Halt::Wait {
-            until: until.0,
-            failed: *failed,
-            obstacle: obstacle(),
-        },
+        Some(HaltOf::Wait { until, failed }) => {
+            let (obstacle, why) = obstacle().unzip();
+            Halt::Wait {
+                until: until.0,
+                failed: *failed,
+                obstacle,
+                why,
+            }
+        }
         None => return Err(Broken(format!("halt {} is not held", halt.0))),
     })
 }
@@ -12427,7 +12450,7 @@ pub(crate) mod tests {
         }
         work.records.change_in_place(|lists| lists.returned.reverse());
         assert_eq!(
-            wait_obstacle(&work, first.expect("the first wait")),
+            wait_obstacle(&work, first.expect("the first wait")).map(|(obstacle, _)| obstacle),
             Some(Obstacle::Limit)
         );
     }

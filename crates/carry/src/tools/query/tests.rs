@@ -833,7 +833,7 @@ fn a_request_that_is_not_a_query_is_said_so() {
 
 #[test]
 fn the_store_is_listed_with_the_schemas_opening_and_each_tables_columns_and_nothing_hidden() {
-    let listed = listed(SCHEMA, &texts());
+    let listed = listed(SCHEMA, &texts(), &[]);
     assert_eq!(
         listed,
         "The test store: a time is a count of milliseconds.\n### things: id, name, size"
@@ -851,6 +851,23 @@ fn the_store_is_listed_with_the_schemas_opening_and_each_tables_columns_and_noth
     let kept = kept(0, on());
     assert_eq!(kept.querying.store(), listed);
     assert_eq!(kept.querying.words(), format!("Words. {listed}"));
+}
+
+#[test]
+fn the_tables_the_file_lists_are_the_ones_the_words_name_and_one_hidden_is_never_named() {
+    let more = format!("{SCHEMA}\n-- Rarely read.\nCREATE TABLE rare (\n    id INTEGER\n);\n");
+    let lists = ["things".to_string(), "secrets".to_string()];
+    let named = listed(&more, &texts(), &lists);
+    assert_eq!(named, listed(SCHEMA, &texts(), &[]));
+    assert!(listed(&more, &texts(), &[]).contains("### rare: id"));
+    // A query still finds the table that is not named.
+    let mut listing = tool("Words. {store}");
+    listing.lists = lists.to_vec();
+    let kept = kept(0, on());
+    let querying = Querying::new(on(), Some(&listing), kept.dir.path(), &more);
+    assert_eq!(querying.store(), named);
+    let found = ask(&querying, "SELECT name FROM table_descriptions WHERE name = 'rare'");
+    assert_eq!(rows(&found), [json!({"name": "rare"})]);
 }
 
 #[test]
@@ -881,7 +898,7 @@ fn a_tables_comment_changed_leaves_the_prompt_as_it_was_and_changes_its_descript
     let changed = SCHEMA
         .replace("The things.", "What there is.")
         .replace("Plain text.", "Its words.");
-    assert_eq!(listed(&changed, &texts()), listed(SCHEMA, &texts()));
+    assert_eq!(listed(&changed, &texts(), &[]), listed(SCHEMA, &texts(), &[]));
     let other = Querying::new(on(), Some(&tool("Words. {store}")), kept.dir.path(), &changed);
     assert_eq!(other.store(), kept.querying.store());
     assert_eq!(other.words(), kept.querying.words());

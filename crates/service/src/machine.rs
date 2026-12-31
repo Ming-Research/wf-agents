@@ -24,17 +24,25 @@ pub struct Sample {
     pub read: u64,
     pub written: u64,
     pub free: u64,
-    pub warm: Option<bool>,
+}
+
+/// What a check on the machine runs: what a batch's agent names while it mends, or the batch's whole check.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Named,
+    Whole,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Check {
     pub work: u64,
-    pub kind: &'static str,
+    pub kind: Kind,
     pub asked: u64,
     pub waited: u64,
     pub ran: u64,
-    pub hosted: bool,
+    /// None while it runs, and where the machine gave no verdict.
+    pub passed: Option<bool>,
 }
 
 impl Check {
@@ -202,21 +210,14 @@ impl History {
         }));
     }
 
-    pub fn running<'a>(
-        &'a self,
-        name: &'a str,
-        kind: &'static str,
-        work: WorkNumber,
-        asked: u64,
-        waited: u64,
-    ) -> Running<'a> {
+    pub fn running<'a>(&'a self, name: &'a str, kind: Kind, work: WorkNumber, asked: u64, waited: u64) -> Running<'a> {
         let span = Check {
             work: work.0,
             kind,
             asked,
             waited,
             ran: 0,
-            hosted: false,
+            passed: None,
         };
         self.span(name, &span, true);
         Running {
@@ -235,9 +236,8 @@ impl History {
             return;
         };
         let kind = match job.name.as_str() {
-            "direct" => "fast",
-            "reach" => "reach",
-            "whole" => "whole",
+            "direct" => Kind::Named,
+            "whole" => Kind::Whole,
             _ => return,
         };
         if let (Some(asked), Some(waited), Some(ran)) = (job.created_at, job.queued_millis, job.millis) {
@@ -249,7 +249,7 @@ impl History {
                     asked,
                     waited,
                     ran,
-                    hosted: kind == "whole" && job.passed.is_none(),
+                    passed: job.passed,
                 },
             );
         }
@@ -293,7 +293,6 @@ mod tests {
                     read: 0,
                     written: 0,
                     free: free as u64,
-                    warm: None,
                 },
             );
         }

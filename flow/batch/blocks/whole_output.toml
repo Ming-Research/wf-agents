@@ -1,0 +1,2 @@
+what = "What each failed part of the whole check printed. An agent reads the part it wants with `query`."
+shown = true

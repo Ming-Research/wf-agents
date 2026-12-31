@@ -1634,12 +1634,16 @@ impl Declaration {
         declaration.is_some_and(|declaration| declaration.ci.is_some_and(|ci| !ci.full.ahead.is_empty()))
     }
 
-    /// The reach check from main, including how to dispatch it if the machine is away.
-    /// Keep the inputs with the work so that a restart reads the same request.
+    /// The workflows a work is checked by on its own base before a batch takes it, from a declaration of main that has
+    /// its works merged in batches. They are kept with the work, so that a restart reads the same request.
     pub fn reach_of(text: &str) -> Option<String> {
-        let fast = crate::strict::text::<Declaration>(text).value?.ci?.fast;
-        fast.reach.as_ref()?;
-        Some(serde_json::to_string(&fast).expect("a fast workflow has a JSON form"))
+        let declaration = crate::strict::text::<Declaration>(text).value?;
+        let full = declaration
+            .pull_request
+            .filter(|pull| pull.batches)
+            .and(declaration.ci)?
+            .full;
+        Some(serde_json::to_string(&full.workflows).expect("names have a JSON form"))
     }
 
     /// How many waiting works the text of a declaration the engine could use has checked before their turn at once: none
@@ -1743,19 +1747,6 @@ impl Declaration {
                 && (command.trim().is_empty() || command.contains(char::is_control))
             {
                 faults.push("ci.fast.direct: give the name or path of the executable".to_string());
-            }
-            if let Some(reach) = &ci.fast.reach {
-                if let Err(why) = budget_of(&reach.too_long) {
-                    faults.push(format!("ci.fast.reach.too_long: {why}"));
-                }
-                if reach.checks.is_empty() || ci.fast.checks_input.trim().is_empty() {
-                    faults.push("ci.fast.reach needs hosted checks and ci.fast.checks_input".into());
-                }
-                for (i, name) in reach.checks.iter().enumerate() {
-                    if name.trim().is_empty() || reach.checks[..i].contains(name) {
-                        faults.push(format!("ci.fast.reach.checks: empty or repeated name {name:?}"));
-                    }
-                }
             }
             faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
             faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
@@ -2713,17 +2704,9 @@ pub fn is_a_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
-/// The check the engine asks for on the work's head. Its hosted jobs are separate from an agent's menu.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
-pub struct Reach {
-    pub checks: Vec<String>,
-    pub too_long: String,
-}
-
 /// The fast workflow: dispatched by hand on a commit with the tests and checks to run, builds and runs only those.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 pub struct CiFast {
-    pub reach: Option<Reach>,
     /// The executable on the build machine, read from main. Its arguments and input come from the engine.
     pub direct: Option<String>,
     /// The workflow, by its file's name, always run by its file on the main branch.
@@ -3227,8 +3210,12 @@ pub struct Form {
 pub struct Told {
     pub heading: String,
     pub first: String,
-    /// The two kinds of return.
+    /// The two kinds of return, `{beside}` in it what the kind that asks for tools may hold beside its requests.
     pub kinds: String,
+    /// What fills `{beside}`, where the returns of the flow hold a field of the form's `tools`.
+    // default: a flow kept from before says it in `kinds`, which then has no `{beside}`.
+    #[serde(default)]
+    pub beside: String,
     /// An item of a list of fields or tools, `{text}` its words.
     pub item: String,
     /// The fields told `listed`, in order.
@@ -3303,13 +3290,16 @@ pub struct Field {
     /// Only the returns of a flow that says `named_waits` hold it.
     #[serde(default)]
     pub named_waits: bool,
+    /// The returns of a batch's flow leave it out.
+    #[serde(default)]
+    pub not_in_batches: bool,
     pub shape: toml::Value,
 }
 
 impl Field {
-    /// Whether the returns of a flow hold it, which says `named_waits` or does not.
-    pub fn in_flow(&self, named_waits: bool) -> bool {
-        named_waits || !self.named_waits
+    /// Whether the returns of the flow hold it.
+    pub fn in_flow(&self, flow: &crate::Compiled) -> bool {
+        (flow.named_waits || !self.named_waits) && !(self.not_in_batches && flow.root == Some(crate::Root::Batch))
     }
 }
 
@@ -3511,6 +3501,10 @@ pub struct Tool {
     /// Nothing is filled in for them, as for the settings that `names` in `agents/installation.toml` lists.
     #[serde(default)]
     pub defines: Vec<String>,
+    /// Of `query`, the tables its words list with their columns; every one agents may see where it names none. A query
+    /// finds the others in `table_descriptions`.
+    #[serde(default)]
+    pub lists: Vec<String>,
     /// What the tool says of its own answers, by name, `{name}` places in each filled where it is said.
     #[serde(default)]
     pub texts: BTreeMap<String, String>,
@@ -4079,6 +4073,8 @@ pub struct GithubWords {
     pub none_named: String,
     /// Tests or checks are named and the project declares no workflows to run them by.
     pub no_fast: String,
+    /// A batch's agent names tests or checks, which its machine runs, beside what only the host runs.
+    pub apart: String,
     /// Said after a refusal that comes of the project's declaration, of which reading of it the refusal was made from:
     /// `{commit}` the commit of main it was read at and `{at}` when.
     pub declaration_read: String,

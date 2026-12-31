@@ -197,7 +197,6 @@ fn ci() -> flow::agents::Ci {
     use flow::agents::{Ci, CiFast, CiFull};
     Ci {
         fast: CiFast {
-            reach: None,
             direct: None,
             workflow: "fast.yml".to_string(),
             runners: vec!["github".to_string()],
@@ -604,6 +603,7 @@ fn branch(place: &Place) -> Branch<'_> {
         about: "Greets the user by name.",
         place,
         continues: None,
+        batch: false,
     }
 }
 

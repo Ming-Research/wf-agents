@@ -268,7 +268,8 @@ of each part.
    no rule of what a cell can be entered in is kept in step by hand (decision
    the-situations-tool-writes-the-situations-a-search-reached). With `--first` it writes only the situation each cell
    was first entered in, from a search that ends once each cell was entered, and says how many words and characters the
-   system prompt and the first message are; a cell with no first entry fails the command, naming it. The search's own
+   system prompt and the first message are; a cell with no first entry fails the command, naming it. Without `--first`,
+   run it from an optimized build: the search takes up to two minutes there, and many times that in a debug build. The search's own
    tests run scripts on the small flow of the context crate's tests: a script run again enters the same rounds in the
    same situations, alone or beside others. A fault of a flow's routing, wherever it was seen, is written as a test of the case that shows
    it (4).

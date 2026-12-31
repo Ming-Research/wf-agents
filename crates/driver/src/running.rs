@@ -134,7 +134,7 @@ impl Driver {
             .filter_map(|(_, item)| {
                 let work = *self.of_item.get(&item)?;
                 let held = self.works.going(&work)?;
-                (!held.on.stands_at_root() && !matches!(held.standing, Standing::Ended(_))).then(|| Ordered {
+                (!held.on.architect() && !matches!(held.standing, Standing::Ended(_))).then(|| Ordered {
                     work,
                     standing: items.standing(item),
                     slot: holds_slot(held),
@@ -184,7 +184,7 @@ impl Driver {
     /// opening everything opens.
     pub fn roots(&self) -> BTreeSet<ItemNumber> {
         (self.works.unsettled())
-            .filter(|held| held.on.stands_at_root() && held.standing == Standing::Going)
+            .filter(|held| held.on.architect() && held.standing == Standing::Going)
             .map(|held| held.item.number)
             .collect()
     }

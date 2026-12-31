@@ -160,6 +160,9 @@ pub struct Filling {
     pub named: flow::system::Settings,
     /// What fills `{named_checks}`; none where no tool's file gives words for how the installation runs its CI.
     pub named_checks: Option<String>,
+    /// What fills it for a batch's agents, who may name whole workflows too; none where the project declares none for
+    /// the machine.
+    pub batch_checks: Option<String>,
     /// What fills `{measure}`; none where no tool's file gives words for it.
     pub measure: Option<String>,
     /// What fills `{store}`: the schema's opening and each table with its columns' names ([`crate::store`]).
@@ -178,17 +181,24 @@ const MEASURE: &str = "measure";
 /// (`checks`), each between backticks for `{checks}` in `named`, or `none_named` where it runs none by name; where the
 /// project declares no workflows, nothing is run, `whole`. `{measure}` is filled with `declared` of its tool's file's words
 /// where the project declares measurements (`ci.measure.<name>`), `{measurements}` in it each as `each` says it
-/// ([`measurements`]), and with `none` where it declares none.
+/// ([`measurements`]), and with `none` where it declares none. A batch's agents may also name the workflows the project's
+/// machine runs whole (`ci.full.whole`), as `batch` says it.
 pub fn filling(settings: &Settings, beside: &Agents, declaration: &Declaration) -> Filling {
     let ways = beside.tools.values().find_map(|tool| tool.places.get(NAMED_CHECKS));
     let fast = declaration.ci.as_ref().map(|ci| &ci.fast);
+    let quoted = |names: &[String]| names.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
     let named_checks = ways.and_then(|ways| match fast {
         Some(fast) if !fast.checks.is_empty() => {
-            let checks: Vec<String> = fast.checks.iter().map(|c| format!("`{c}`")).collect();
-            (ways.get("named")).map(|words| words.replace("{checks}", &checks.join(", ")))
+            (ways.get("named")).map(|words| words.replace("{checks}", &quoted(&fast.checks)))
         }
         Some(_) => ways.get("none_named").cloned(),
         None => ways.get("whole").cloned(),
+    });
+    let batch_checks = ways.and_then(|ways| {
+        let ci = declaration.ci.as_ref()?;
+        let whole = &ci.full.whole.as_ref()?.workflows;
+        let named = [("checks", &*quoted(&ci.fast.checks)), ("workflows", &*quoted(whole))];
+        Some(flow::agents::fill(ways.get("batch")?, &named))
     });
     let measure = beside
         .tools
@@ -198,6 +208,7 @@ pub fn filling(settings: &Settings, beside: &Agents, declaration: &Declaration) 
     Filling {
         named: named(settings, beside, declaration),
         named_checks,
+        batch_checks,
         measure,
         store,
     }
@@ -289,7 +300,11 @@ pub(crate) fn of_line(
         |path: &str| (read(path).map(Some)).map_err(|e| format!("{path} cannot be read in the work's worktree: {e}"));
     let parts =
         flow::system::parts(beside, Some(declaration), flow, cell, read, under).map_err(|wrong| wrong.join("; "))?;
-    let fill = |name: &str| filled(name, your_line, filling);
+    let batch = flow.root == Some(flow::Root::Batch);
+    let fill = |name: &str| match (name, &filling.batch_checks) {
+        (NAMED_CHECKS, Some(checks)) if batch => Some(checks.clone()),
+        _ => filled(name, your_line, filling),
+    };
     flow::system::prompt(&parts, &filling.named, fill).map_err(|wrong| wrong.join("; "))
 }
 

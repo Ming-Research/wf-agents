@@ -720,10 +720,7 @@ impl<H: Host> Rounds for Acts<H> {
             .known_on_main(round.lines.on_main.clone())
             .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
-        if round.cell.act.as_deref() == Some("reach") {
-            stop = stop.reach(Asking::Round(round.run, round.number), round.kept.clone());
-        }
-        if matches!(round.cell.act.as_deref(), Some("check" | "whole")) {
+        if matches!(round.cell.act.as_deref(), Some("check" | "whole" | "reach")) {
             stop = if self.inner.host.recovers_check_dispatches() {
                 stop.indexed_check_ci(round.run, round.number, round.cell.id.clone(), round.kept.clone())
             } else {
@@ -1035,6 +1032,7 @@ impl<H: Host> Inner<H> {
             about: &about,
             place: &place,
             continues: round.item.continues.as_ref(),
+            batch: round.flow.root == Some(flow::Root::Batch),
         };
         // What an act reads of the work's branch is no round's commit: it is written from outside.
         let read_with = branch::Reading {
@@ -1192,13 +1190,8 @@ impl<H: Host> Inner<H> {
                 let list = listed.as_ref().map(|(_, list)| list.as_slice());
                 let in_lot = self.lots.place(lot::Act::Check, list, round.work);
                 let failed_whole = lot::failed_whole(in_lot.as_ref(), stop);
-                let mut entry = Entry::default();
+                let mut landing = None;
                 let checked = if act == "enter" {
-                    entry.returned = driver::mq::output(&round.flow, act).is_some_and(|b| {
-                        decide::versions_of_blocks(&round.kept.records, std::slice::from_ref(&b))
-                            .get(&b)
-                            .is_some_and(|vs| vs.iter().any(|v| v.value.as_deref() == Some("conflict")))
-                    });
                     Box::pin(check_lot(
                         project,
                         &host,
@@ -1208,7 +1201,7 @@ impl<H: Host> Inner<H> {
                         &words.check,
                         &mut gate,
                         None,
-                        Some(&mut entry),
+                        Some(&mut landing),
                     ))
                     .await
                 } else {
@@ -1254,28 +1247,18 @@ impl<H: Host> Inner<H> {
                             })));
                         }
                         let mut handed = checked_in(&outputs, &checked, &project.main, &words.check)?;
-                        if act == "enter" {
-                            if entry.conflict {
-                                handed[0].value = Some("conflict".into());
-                            } else if checked.failed.is_none() {
-                                let landing = entry
-                                    .landing
-                                    .ok_or_else(|| Failed::refused("The entry has no landing"))?;
-                                handed[0].content = driver::mq::encode(&driver::mq::Admission {
-                                    member: driver::mq::Member {
-                                        work: round.work.0,
-                                        item: branch.item.0,
-                                        head: checked.commit.clone(),
-                                        entry: handed[0].block.to_string(),
-                                    },
-                                    title: branch.title.into(),
-                                    item_title: round.item.title.clone(),
-                                    dependencies: round.item.depends_on.iter().map(|i| i.0).collect(),
-                                    about: branch.about.into(),
-                                    message: landing.message,
-                                    merges: landing.merges,
-                                });
-                            }
+                        if act == "enter" && checked.failed.is_none() {
+                            let landing = landing.ok_or_else(|| Failed::refused("The entry has no landing"))?;
+                            handed[0].content = driver::mq::encode(&driver::mq::Admission {
+                                member: driver::mq::Member {
+                                    work: round.work.0,
+                                    item: branch.item.0,
+                                    head: checked.commit.clone(),
+                                    entry: handed[0].block.to_string(),
+                                },
+                                // default: the host's words always have a first line, and a name left empty shows.
+                                name: landing.message.lines().next().unwrap_or("").into(),
+                            });
                         }
                         // A check that holds the work waits for main to move: the work waits for main, not the owner. One
                         // that left its lot waits for a list of its own.
@@ -1325,10 +1308,11 @@ impl<H: Host> Inner<H> {
                 if !git::is_an_id(&head) {
                     return Err(Failed::refused("invalid reach head"));
                 }
-                let fast = serde_json::from_str(&input("reach_declaration")?).map_err(|e| e.to_string())?;
+                let workflows: Vec<String> =
+                    serde_json::from_str(&input("reach_declaration")?).map_err(|e| e.to_string())?;
                 let asking = Asking::Round(round.run, round.number);
                 // Keep the hosted workflow's future off the stack of every other act.
-                let Some(verdict) = Box::pin(host.reach(&branch, &head, &fast, asking, stop)).await? else {
+                let Some(verdict) = Box::pin(host.reach(&branch, &head, &workflows, asking, stop)).await? else {
                     return Ok(Done::Stopped);
                 };
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(
@@ -1527,6 +1511,7 @@ impl<H: Host> Inner<H> {
             about: "",
             place: &place,
             continues: None,
+            batch: release.flow.root == Some(flow::Root::Batch),
         };
         let _held = self.repository.lock().await;
         if release.end == End::Completed {
@@ -2079,13 +2064,8 @@ async fn start_prefix_completion(
     }
 }
 
-#[derive(Default)]
-struct Entry {
-    returned: bool,
-    conflict: bool,
-    landing: Option<crate::host::Landing>,
-}
-
+/// `entry` takes the landing of a work that enters the queue of batches. Such a work is judged alone on its own base,
+/// so it is not merged with main here: a conflict is the batch's.
 #[allow(clippy::too_many_arguments)]
 async fn check_lot(
     project: &Project,
@@ -2096,7 +2076,7 @@ async fn check_lot(
     words: &CheckWords,
     gate: &mut Gate<'_>,
     lot: Option<&lot::InLot>,
-    mut entry: Option<&mut Entry>,
+    entry: Option<&mut Option<crate::host::Landing>>,
 ) -> Result<Option<Checked>, Failed> {
     let place = branch.place;
     // The branch is read in the worktree, where the reads of the design tree and of the protected paths run too.
@@ -2158,23 +2138,19 @@ async fn check_lot(
             hold: None,
             landed: false,
         };
-        let (tree, base) = match merged_tree(project, &main, &head, words).await? {
-            Ok(tree) => (tree, main.clone()),
-            // default: on a second conflict the batch mender will resolve the two sides.
-            Err(_) if entry.as_ref().is_some_and(|e| e.returned) => {
-                // No merged tree exists. Compare only the work's own files with its fork point.
-                let base = git::git(Git::Read, &project.repo, &["merge-base", &main, &head]).await?;
-                (head.clone(), base)
-            }
-            Err(conflict) => {
-                if let Some(entry) = entry.as_mut() {
-                    entry.conflict = true;
+        let (tree, base) = if entry.is_some() {
+            let base = git::git(Git::Read, &project.repo, &["merge-base", &main, &head]).await?;
+            (head.clone(), base)
+        } else {
+            match merged_tree(project, &main, &head, words).await? {
+                Ok(tree) => (tree, main.clone()),
+                Err(conflict) => {
+                    let new = tell_branch(gate, place).await?;
+                    if main_new || gate.branch.head_in(&new).is_some() {
+                        return Err(Failed::passing(conflict));
+                    }
+                    return Ok(Some(found(conflict)));
                 }
-                let new = tell_branch(gate, place).await?;
-                if (entry.is_none() && main_new) || gate.branch.head_in(&new).is_some() {
-                    return Err(Failed::passing(conflict));
-                }
-                return Ok(Some(found(conflict)));
             }
         };
         tell_branch(gate, place).await?;
@@ -2186,7 +2162,7 @@ async fn check_lot(
         {
             return Err(Failed::passing(words.found.unreviewed_reasons.clone()));
         }
-        if same_tree(&project.repo, &tree, &main).await? {
+        if same_tree(&project.repo, &tree, &base).await? {
             let empty = fill(&words.found.empty, &[("main", &project.main), ("head", &main)]);
             return Ok(Some(found(empty)));
         }
@@ -2278,9 +2254,16 @@ async fn check_lot(
             return Ok(Some(checked));
         }
     }
+    if entry.is_some() {
+        // What is asked of the work alone is asked now, as its commits land as they are.
+        let identity = project.identity.get();
+        if let Err(NotMerged::Failed(failed)) = git::refuses_not_by(&project.repo, &base, &head, &identity).await {
+            return Err(failed);
+        }
+    }
     let landing = host.landing(branch, &checked.main, &head, stop).await?;
     if let Some(entry) = entry {
-        entry.landing = Some(landing);
+        *entry = Some(landing);
         return Ok(Some(checked));
     }
     let (main, live_head, live_tree, landing_inputs) = (checked.main.as_str(), head.as_str(), &tree, &landing);
@@ -3541,6 +3524,7 @@ pub(crate) mod tests {
             about: "",
             place,
             continues: None,
+            batch: false,
         }
     }
 
@@ -3579,7 +3563,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn queue_entry_returns_a_main_conflict_once_and_runs_no_whole_check() {
+    async fn a_work_in_conflict_with_main_enters_the_queue_as_it_stands_with_no_whole_check() {
         let repo = Repo::new("false");
         let host = repo.local();
         let started = start_with(&repo, &host).await.unwrap();
@@ -3600,30 +3584,24 @@ pub(crate) mod tests {
             holds: false,
             tree: &tree,
         };
-        for returned in [false, true] {
-            let mut entry = Entry {
-                returned,
-                ..Default::default()
-            };
-            let result = check_lot(
-                &repo.project,
-                &host,
-                &branch(place),
-                &Mutex::new(()),
-                (ROUND, AT, &mut Stop::never(), &|_, _| false),
-                &words().check,
-                &mut gate,
-                None,
-                Some(&mut entry),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            assert_eq!(result.commit, head);
-            assert_eq!(entry.conflict, !returned);
-            assert_eq!(result.failed.is_some(), !returned);
-            assert_eq!(entry.landing.is_some(), returned);
-        }
+        let mut landing = None;
+        let result = check_lot(
+            &repo.project,
+            &host,
+            &branch(place),
+            &Mutex::new(()),
+            (ROUND, AT, &mut Stop::never(), &|_, _| false),
+            &words().check,
+            &mut gate,
+            None,
+            Some(&mut landing),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(result.commit, head);
+        assert_eq!(result.failed, None);
+        assert!(landing.is_some());
     }
 
     /// Checks the work in the repository with the host, holding its head, whose latest version says `last`, to what the
@@ -3828,6 +3806,7 @@ pub(crate) mod tests {
         Verdict {
             failed: None,
             held: None,
+            names: Vec::new(),
             by: None,
             notes: Vec::new(),
             observations: Vec::new(),
@@ -4233,6 +4212,10 @@ pub(crate) mod tests {
 
         async fn land(&self, lot: &[crate::host::Ready]) -> Result<crate::host::Pushed, Failed> {
             self.fake.land(lot).await
+        }
+
+        async fn land_batch(&self, branch: &Branch<'_>, base: &str, tip: &str) -> Result<crate::host::Pushed, Failed> {
+            self.fake.land_batch(branch, base, tip).await
         }
 
         async fn settle(
@@ -4674,6 +4657,7 @@ pub(crate) mod tests {
         let verdict = Verdict {
             failed: Some("The check lint failed.".to_string()),
             held: None,
+            names: Vec::new(),
             by: Some("the CI of the pull request 7".to_string()),
             notes: Vec::new(),
             observations: Vec::new(),

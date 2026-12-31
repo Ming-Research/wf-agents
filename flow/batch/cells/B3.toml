@@ -1,21 +1,27 @@
-title = "Mend, answer a point or leave a work out"
+title = "Merge what conflicts and repair what fails"
 kind = "agent"
 line = "mender"
 takes_slot = false
 when = { test = "needs_mend" }
 task = """
-Resolve the first conflict for both sides or fix all failures, including main's. Keep proof statements, expected results and protected files intact. Commit and explain each fix in `mend`.
-Answer a review point in `mend_talk` alone only if you made no change. Leave out a work that would need a different item or contradicts main or an earlier work. After four unsuccessful mends leave out the failing works or give up if you cannot identify them.
+Make each merge `assembled` asks for, then repair every failure in `whole`, main's own included. A whole check holds up every work of the batch: before you hand in, look for what else has the same cause, and pass `run_tests` on what failed. The whole check runs by itself once you hand in, so never ask for it; after merges alone, hand in at once.
+
+Read the items a repair touches and keep what they ask. Never weaken a statement, a definition, a test or a rule to get a pass. A premise added or a conclusion narrowed is weaker, even where another work forces it: name in the commit's message the item that is to take it away, or ask if none is. Ask the architect, with options and your advice, only where an item's meaning would change, two works contradict each other or a work should be dropped. Repair the rest meanwhile and hand it in with the question open.
 """
-watches = ["assembled", "whole", "works", "mend_talk"]
-reads = ["tree", "mend", "test_runs"]
-outputs = ["mend", "mend_talk"]
+watches = ["assembled", "whole", "works", "mend_talk", "b3_questions", "mender_owner_messages", "mender_agent_messages"]
+reads = ["mender_fyi_messages"]
+outputs = ["mend", "mend_talk", "b3_questions"]
+
+[do]
+mend_talk = "Mend each point the review raised, or say in `mend_talk` why it should stand."
+b3_questions = "Do what the architect answered, then hand in `mend`, even where nothing is left to commit. The engine takes a dropped work off the branch."
 
 [kinds]
 assembled = "latest"
 whole = "latest"
-mend_talk = "latest"
 works = "latest"
-tree = "last_and_latest"
-test_runs = "latest"
-mend = "latest"
+mend_talk = "latest"
+b3_questions = "open_and_answered"
+mender_owner_messages = { new_entries = 3 }
+mender_agent_messages = { new_entries = 3 }
+mender_fyi_messages = { latest_entries = 3 }

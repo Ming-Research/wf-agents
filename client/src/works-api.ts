@@ -101,7 +101,7 @@ export type Halt =
   | { kind: 'tool'; name: string; input: string }
   | { kind: 'question'; who: Person; question: string }
   | { kind: 'atLimit'; limit: Limit }
-  | { kind: 'wait'; until: number; failed: number; obstacle: Obstacle | null };
+  | { kind: 'wait'; until: number; failed: number; obstacle: Obstacle | null; why: string | null };
 
 /// What kept the host from carrying a call out for now: GitHub's limit on its requests, a fault of GitHub's own, no
 /// machine of the project's CI taking the run asked for, or a fault of the network.

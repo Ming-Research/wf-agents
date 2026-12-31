@@ -446,6 +446,7 @@ mod tests {
             about: "",
             place: &place,
             continues: None,
+            batch: false,
         };
         let lock = tokio::sync::Mutex::new(());
         let mut stop = crate::held::Stop::never();

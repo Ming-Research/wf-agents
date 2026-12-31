@@ -130,11 +130,11 @@ export function pauseDiffers(work: Pick<Summary, 'state' | 'now' | 'cells' | 'wa
 /// states, which holds the state alone (principle a-column-holds-what-is-alike); and its pause where the state says
 /// something else.
 export function NowLine({ work, why = true }: {
-  work: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy' | 'leads' | 'mq' | 'root'>;
+  work: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy' | 'leads' | 'mq' | 'number'>;
   why?: boolean;
 }) {
   const now = useNow(callsWaited(work).length > 0);
-  const words = work.mq === undefined ? (why ? nowWords(work, now) : stateWords(work, now)) : mqWords(work.mq, work.root);
+  const words = work.mq === undefined ? (why ? nowWords(work, now) : stateWords(work, now)) : mqWords(work.mq, work.number);
   return (
     <span className={`now now-${nowTone(work)}`} title={words}>
       <span className="now-dot" aria-hidden="true" />

@@ -479,12 +479,7 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
     // The fields of the form, in its order.
     let in_order: Vec<&str> = (agents.returns.form.outcome.iter())
         .map(String::as_str)
-        .filter(|name| {
-            agents
-                .fields
-                .get(*name)
-                .is_some_and(|field| field.in_flow(flow.named_waits))
-        })
+        .filter(|name| agents.fields.get(*name).is_some_and(|field| field.in_flow(flow)))
         .collect();
     let told_as = |as_: ToldAs| {
         (in_order.iter())
@@ -493,7 +488,13 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
     };
     put(ret.clone(), "\n\n", &told.heading);
     put(ret.clone(), "\n\n", &told.first);
-    put(ret.clone(), "\n\n", told.kinds.trim_end());
+    let holds = |name: &String| agents.fields.get(name).is_some_and(|field| field.in_flow(flow));
+    let beside = if agents.returns.form.tools.iter().any(holds) {
+        told.beside.as_str()
+    } else {
+        ""
+    };
+    put(ret.clone(), "\n\n", &told.kinds.trim_end().replace("{beside}", beside));
     for (name, words) in told_as(ToldAs::Alone) {
         put(field(name), "\n\n", words.words.trim_end());
         if name == OUTPUTS {
@@ -504,7 +505,7 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
     }
     let listed: Vec<(&String, _)> = (told.listed.iter())
         .filter_map(|n| agents.fields.get(n).map(|f| (n, f)))
-        .filter(|(_, field)| field.in_flow(flow.named_waits))
+        .filter(|(_, field)| field.in_flow(flow))
         .collect();
     if !listed.is_empty() {
         put(ret.clone(), "\n\n", told.fields.trim_end());
@@ -518,7 +519,7 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
         }
     }
     let reads: Vec<String> = (told.reads.iter())
-        .filter(|n| agents.fields.contains_key(n.as_str()))
+        .filter(|n| holds(n))
         .map(|n| format!("`{n}`"))
         .collect();
     if !reads.is_empty() {

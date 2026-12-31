@@ -91,12 +91,11 @@ slots = 2
 # # measurement at a time there, of whatever project, and a request waits for its turn, as the owner's page says.
 # runners = ["github"]
 
-# Optional. When main also declares ci.fast.direct, send named tests and checks to this ssh alias.
+# Optional. When main also declares ci.fast.direct, send the batch item's named tests and checks to this ssh alias.
 # All projects using the alias share this many slots. See docs/fast-checks.md for the command and repository.
 # [projects.example.github.direct]
 # ssh = "builder"
 # slots = 6
-# reach_slots = 2
 
 # The GitHub App the engine acts as on GitHub, needed where a project's repository or the copies of the database are
 # there: every call the engine makes of GitHub, through gh and through git over HTTPS, is given a token of the App's

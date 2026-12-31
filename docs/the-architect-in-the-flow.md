@@ -59,8 +59,8 @@ out what went wrong:
 
 ### One architect for each project
 
-Each project has one architect root. Its work keeps and orders the items beneath it. The project may also have
-one batch root, which has no authority over those items. The engine refuses a second root in either role even after
+Each project has one architect root. Its work keeps and orders the items beneath it. One of them may be the
+batch item, which has no authority over the others. The engine refuses a second root or batch item even after
 the first work ends (decision `a-project-has-one-root`). The owner adds the root as the project's first item, with `add
 --root --flow architect`, and its work starts as any work does: when its item is in the running scope the owner opens
 and is not on hold (decision `a-work-starts-by-order-within-the-running-scope`). The root is at the level the

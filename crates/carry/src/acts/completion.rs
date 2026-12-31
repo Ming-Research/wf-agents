@@ -655,7 +655,6 @@ pub(in crate::acts) mod tests {
                         "precheck",
                         "lot",
                         "merge_mode",
-                        "batch_return",
                         "merge_first",
                         "main",
                         "running",

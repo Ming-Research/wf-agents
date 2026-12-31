@@ -254,7 +254,7 @@ fn made(flow: &Compiled, agents: &Agents, line: &str) -> Result<Made, String> {
     let mut fields = Vec::new();
     let mut required = Vec::new();
     for name in &agents.returns.form.outcome {
-        let Some(field) = agents.fields.get(name).filter(|field| field.in_flow(flow.named_waits)) else {
+        let Some(field) = agents.fields.get(name).filter(|field| field.in_flow(flow)) else {
             continue;
         };
         fields.push((name.clone(), field.shape.clone()));
@@ -263,7 +263,8 @@ fn made(flow: &Compiled, agents: &Agents, line: &str) -> Result<Made, String> {
         }
     }
     let beside_tools = (agents.returns.form.tools.iter())
-        .filter_map(|name| Some((name.clone(), agents.fields.get(name)?.shape.clone())))
+        .filter_map(|name| Some((name, agents.fields.get(name).filter(|field| field.in_flow(flow))?)))
+        .map(|(name, field)| (name.clone(), field.shape.clone()))
         .collect();
     let mut blocks = toml::Table::new();
     for block in self::blocks(flow, line) {

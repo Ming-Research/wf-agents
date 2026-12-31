@@ -201,6 +201,12 @@ impl<H: Host> Host for Answering<H> {
         pushed
     }
 
+    async fn land_batch(&self, branch: &Branch<'_>, base: &str, tip: &str) -> Result<Pushed, Failed> {
+        let pushed = self.host.land_batch(branch, base, tip).await;
+        self.tell(pushed.is_ok());
+        pushed
+    }
+
     async fn settle(
         &self,
         branch: &Branch<'_>,
@@ -232,11 +238,11 @@ impl<H: Host> Host for Answering<H> {
         &self,
         branch: &Branch<'_>,
         commit: &str,
-        fast: &flow::agents::CiFast,
+        workflows: &[String],
         asking: Asking,
         stop: &Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        let judged = self.host.reach(branch, commit, fast, asking, stop).await;
+        let judged = self.host.reach(branch, commit, workflows, asking, stop).await;
         self.tell(matches!(judged, Ok(Some(_))));
         judged
     }

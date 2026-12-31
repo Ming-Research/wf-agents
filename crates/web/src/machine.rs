@@ -46,18 +46,18 @@ async fn stream(history: Arc<History>) -> Response {
 mod tests {
     use super::*;
     use http_body_util::BodyExt;
-    use service::machine::Check;
+    use service::machine::{Check, Kind};
     #[tokio::test(start_paused = true)]
     async fn first_the_hour_then_only_the_new_answer() {
         let history = History::new(Arc::new(service::TokioClock::new(work::Time(5000))));
         history.configure(&["builder".to_string()].into());
         let check = Check {
             work: 1,
-            kind: "fast",
+            kind: Kind::Named,
             asked: 1,
             waited: 100,
             ran: 1000,
-            hosted: false,
+            passed: Some(true),
         };
         history.check("builder", check.clone());
         let mut body = stream(history.clone()).await.into_body();

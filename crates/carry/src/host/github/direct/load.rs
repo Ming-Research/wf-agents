@@ -14,7 +14,7 @@ const LINE: usize = 256;
 
 // In wire order, with percentages in hundredths and byte rates per second.
 #[derive(serde::Deserialize)]
-struct Counters(u32, u16, u64, u64, bool, u16, u64, u64, u64, Option<bool>, u32);
+struct Counters(u32, u16, u64, u64, bool, u16, u64, u64, u64, u32);
 
 fn parse(line: &[u8]) -> Option<Sample> {
     if line.len() > LINE {
@@ -22,7 +22,7 @@ fn parse(line: &[u8]) -> Option<Sample> {
     }
     // default: discard malformed input. The next line stands on its own.
     let counters = serde_json::from_slice(line).ok()?;
-    let Counters(threads, cpu, used, total, stalled, wait, read, written, free, warm, load) = counters;
+    let Counters(threads, cpu, used, total, stalled, wait, read, written, free, load) = counters;
     if threads == 0
         || threads > 65536
         || cpu > 10000
@@ -45,7 +45,6 @@ fn parse(line: &[u8]) -> Option<Sample> {
         read,
         written,
         free,
-        warm,
     })
 }
 
@@ -150,15 +149,13 @@ impl Drop for Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const GOOD: &[u8] = b"[8,2510,5,10,true,30,20,10,100,null,250]";
+    const GOOD: &[u8] = b"[8,2510,5,10,true,30,20,10,100,250]";
     #[tokio::test]
     async fn refuses_bad_lines_and_resumes_at_the_next_newline() {
         let mut input = vec![b' '; LINE + 1];
         input.extend(GOOD);
-        input.extend(
-            b"\n[0,0,1,2,true,0,0,0,1,false,0]\n[1,10001,1,2,false,0,1,2,3,null,0]\n[2,1,3,2,false,0,1,1,1,true,0]\n",
-        );
-        input.extend(b"[1,1,1,2,0,0,1,2,3,null,0]\nnot json\n");
+        input.extend(b"\n[0,0,1,2,true,0,0,0,1,0]\n[1,10001,1,2,false,0,1,2,3,0]\n[2,1,3,2,false,0,1,1,1,0]\n");
+        input.extend(b"[1,1,1,2,0,0,1,2,3,0]\nnot json\n");
         input.extend(GOOD);
         input.push(b'\n');
         input.extend(GOOD);
@@ -166,7 +163,7 @@ mod tests {
         receive(input.as_slice(), |s| rows.push(s)).await;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].cpu, 25.1);
-        assert_eq!(rows[0].warm, None);
+        assert_eq!(rows[0].load, 2.5);
     }
 
     struct Ends(tokio::sync::mpsc::UnboundedSender<Instant>);

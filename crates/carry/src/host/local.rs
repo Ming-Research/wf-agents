@@ -313,6 +313,22 @@ impl Host for Local {
         }
     }
 
+    async fn land_batch(&self, branch: &Branch<'_>, base: &str, tip: &str) -> Result<Pushed, Failed> {
+        let refused = |failed: NotMerged| match failed {
+            NotMerged::Failed(failed) => failed,
+            NotMerged::Moved { main, .. } => Failed::refused(format!("{} is at {main}", self.project.main)),
+        };
+        let now = git::main_checkout(&self.project, branch.place).await.map_err(refused)?;
+        if now != base {
+            return Ok(Pushed::Refused(format!("{} moved to {now}", self.project.main)));
+        }
+        match git::advance_main(&self.project, &self.project.repo, base, tip).await {
+            Ok(()) => Ok(Pushed::Landed),
+            Err(git::Unmoved::Refused(why)) => Ok(Pushed::Refused(why)),
+            Err(git::Unmoved::Uncertain(why)) => Err(Failed::refused(why)),
+        }
+    }
+
     async fn settle(
         &self,
         _: &Branch<'_>,
@@ -526,6 +542,7 @@ mod tests {
             about: "",
             place,
             continues: None,
+            batch: false,
         }
     }
 

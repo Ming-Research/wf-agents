@@ -93,7 +93,7 @@ fn reach_follows_the_last_usable_declaration_for_existing_and_new_works() {
     let mut read = reading("aaaaaaa", "", None, true);
     read.text = Some(format!(
         "{}\n[ci.fast]\nworkflow = 'fast.yml'\nrunners = ['github']\ntoo_long = '5m'\n\
-        [ci.fast.reach]\nchecks = ['all']\ntoo_long = '30m'\n\
+        [pull_request]\nmerge_method = 'merge'\ndelete_branch = true\nbatches = true\n\
         [ci.full]\nworkflows = ['ci.yml']\nrunners = ['github']\ntoo_long = '2h'",
         include_str!("../../../../flow/tests/declaration/wf-agents.toml")
     ));
@@ -104,7 +104,7 @@ fn reach_follows_the_last_usable_declaration_for_existing_and_new_works() {
     };
     apply(&mut h, &read);
     let rule = latest(&h, first).unwrap();
-    assert!(rule.1.contains("30m"));
+    assert!(rule.1.contains("ci.yml"));
     let (_, second) = h.add(new_item("second", &[], "engineer"));
     assert_eq!(latest(&h, second).unwrap().1, rule.1);
     apply(&mut h, &reading("bbbbbbb", "broken", Some("bad key"), false));

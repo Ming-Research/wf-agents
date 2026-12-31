@@ -18,10 +18,8 @@ words = '''
     under depends on.
   - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
     `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
-    `merged_outside` (the pull request that merged it). For an item that repairs your project's main, set
-    `repairs_main` to one current failure ID from `look main`, including a nightly failure. Its measurements get
-    priority across projects on a shared machine while the engine confirms that failure. Slices already sent to CI
-    keep running. The priority ends when the failure clears. Use `""` to remove the link.
+    `merged_outside` (the pull request that merged it). `repairs_main`, a failure ID from
+    `look main`, puts the measurements of the item that repairs it first until it clears; `""` takes it back.
     `"insert":{"block":"background","version":2,"after_line":3,"text":"..."}` adds text after a line from numbered
     `look text`. A changed version, missing line or unreadable text refuses the batch.
   - With `answering` on, `change` takes `hold_before_merge` (true or false).
@@ -150,7 +148,7 @@ continues = "`continues` names either a `branch` or a `pull`, or is `{}`"
 not_a_root = "your work is no project's root, so it reaches no item"
 other_project = "{item} is of another project, or of none: you reach only your project's items"
 on_root = "{item} is your root: on it you only `talk` and change which items it depends on"
-root_flow = "no item is added on the flow {flow}, whose items stand at a root"
+root_flow = "the owner adds the one item of a project on the flow {flow}"
 main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
 main_failure_not_current = "that failure is no longer confirmed on your project's main. Read `look main` for a current failure ID"
 no_question_bound = "the flow gives no bound for an item question"

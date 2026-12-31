@@ -17,29 +17,6 @@ def pressure(kind):
     raise ValueError(kind)
 
 
-def warm():
-    # A transient scope may disappear between listing it and reading its events.
-    def failed(error):
-        if not isinstance(error, FileNotFoundError):
-            raise error
-
-    root = "/sys/fs/cgroup"
-    if not os.path.isfile(root + "/cgroup.controllers"):
-        return None
-    try:
-        for parent, dirs, _ in os.walk(root, onerror=failed):
-            for name in dirs:
-                if name.startswith("wf-direct-warm-") and name.endswith((".scope", ".service")):
-                    try:
-                        if "populated 1\n" in lines(os.path.join(parent, name, "cgroup.events")):
-                            return True
-                    except FileNotFoundError:
-                        continue
-        return False
-    except OSError:
-        return None
-
-
 home = os.path.expanduser("~")
 
 
@@ -91,5 +68,5 @@ while not select.select([0], [], [], max(0, due - time.monotonic()))[0]:
         memory["MemTotal:"] - memory["MemAvailable:"], memory["MemTotal:"],
         stalled * 100 >= elapsed, min(10000, wait * 10000 // elapsed),
         read * 512000000 // elapsed, written * 512000000 // elapsed,
-        space.f_bavail * space.f_frsize, warm(), round(load * 100)
+        space.f_bavail * space.f_frsize, round(load * 100)
     ]), flush=True)

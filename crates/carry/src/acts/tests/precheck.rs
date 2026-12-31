@@ -48,6 +48,7 @@ fn branch_of(place: &git::Place, work: WorkNumber) -> Branch<'_> {
         about: "",
         place,
         continues: None,
+        batch: false,
     }
 }
 
