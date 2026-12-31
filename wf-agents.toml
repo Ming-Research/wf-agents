@@ -268,6 +268,64 @@ paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", "
 "design/principles/" = "what shows that the rule must change"
 "flow/" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
 
+# The texts agents are sent, each path with the most characters agents may be sent of it; of a TOML file only its values
+# that hold a space count. A change of their words that keeps to its ceiling merges once the review passes it; one that
+# goes over, or changes a ceiling, waits for the owner's own yes (`docs/texts-agents-are-sent.md`). `wf-agents texts`
+# says how much of each is used.
+[protected.ceilings]
+"AGENTS.md" = 1288
+"design/constitution.md" = 8258
+"design/principles/" = 41969
+"flow/agents/tree_rules.md" = 5212
+"flow/agents/how_you_work_here.md" = 1608
+"flow/agents/your_line.toml" = 729
+"flow/agents/rules/architect.md" = 24573
+"flow/agents/rules/batch.md" = 1651
+"flow/agents/rules/engineering.md" = 6011
+"flow/agents/rules/general.md" = 2981
+"flow/agents/message/" = 4196
+"flow/agents/return/" = 11982
+"flow/agents/tools/act.toml" = 11580
+"flow/agents/tools/conversation.toml" = 1317
+"flow/agents/tools/fork.toml" = 9735
+"flow/agents/tools/item_text.toml" = 1242
+"flow/agents/tools/look.toml" = 18087
+"flow/agents/tools/query.toml" = 1648
+"flow/agents/tools/run_tests.toml" = 18117
+"flow/agents/tools/version.toml" = 547
+"flow/agents/acts/check.toml" = 9234
+"flow/data/" = 15472
+"flow/engineer/blocks/" = 6151
+"flow/engineer/tasks/" = 908
+"flow/engineer/cells/D1.toml" = 2204
+"flow/engineer/cells/D2.toml" = 44
+"flow/engineer/cells/D3.toml" = 348
+"flow/engineer/cells/I1.toml" = 3616
+"flow/engineer/cells/P1.toml" = 1701
+"flow/engineer/cells/P2.toml" = 1062
+"flow/engineer/cells/Q1.toml" = 551
+"flow/engineer/cells/Q2.toml" = 866
+"flow/engineer/cells/R0.toml" = 552
+"flow/engineer/cells/R1.toml" = 2204
+"flow/engineer/cells/R2.toml" = 44
+"flow/engineer/cells/T1.toml" = 1703
+"flow/engineer/cells/T2.toml" = 3119
+"flow/engineer/cells/T3.toml" = 1769
+"flow/engineer/cells/T4.toml" = 1384
+"flow/engineer/cells/T5.toml" = 348
+"flow/architect/blocks/" = 887
+"flow/architect/cells/K1.toml" = 1655
+"flow/architect/cells/L1.toml" = 742
+"flow/architect/cells/P1.toml" = 704
+"flow/batch/blocks/" = 775
+"flow/batch/cells/B3.toml" = 1121
+"flow/batch/cells/B4.toml" = 906
+"flow/study/blocks/" = 795
+"flow/study/cells/R0.toml" = 552
+"flow/study/cells/R1.toml" = 1011
+"flow/outside/blocks/" = 230
+"flow/deliver/blocks/" = 57
+
 # The project's heavy commands, which take the host's processor, such as building, testing and measuring, each a command
 # with the start of its arguments: no agent runs them, and the project's tests are had through `run_tests` (principle
 # refuse-as-little-as-must-be). What every agent is refused whatever its project is `flow/agents/refused.toml`.

@@ -430,6 +430,7 @@ impl Refresh {
         cells.protecting.set(Protecting {
             paths: declaration.protected.paths.clone(),
             temporary: declaration.protected.temporary.clone(),
+            texts: crate::sent_texts::Texts::of(&declaration.protected, &beside.asks),
             words: Some(beside.asks.protected.clone()),
             hold: Some(beside.asks.hold.clone()),
             completion_hold: beside.asks.completion_hold.clone(),
@@ -714,6 +715,7 @@ mod tests {
             protecting: Swap::new(Protecting {
                 paths: vec!["old/".to_string()],
                 temporary: Vec::new(),
+                texts: Default::default(),
                 words: None,
                 hold: None,
                 completion_hold: None,

@@ -333,9 +333,15 @@ impl<H: Host> Inner<H> {
         let protecting = self.protecting.get();
         if let Some(ask) = &protecting.words {
             let mut change = file_changes::change(&place, &making.main, &on_main, &protecting.paths).await?;
-            protected::carry(&place, work, ask, &mut change).await?;
+            let asked = protected::Asked::of(ask, &protecting.texts);
+            let commits = (making.main.as_str(), making.main.as_str(), on_main.as_str());
+            protected::prepare(&place, work, asked, commits, &mut change).await?;
             let temporary = (change.files.iter()).any(|file| protected::never_merges(&protecting.temporary, file));
-            if temporary || !protected::held(work, ask, &change).is_empty() {
+            let parts = protected::parted(work, asked, change, &Default::default());
+            let held = !protected::held(work, ask, &parts.answered).is_empty()
+                || (protecting.texts.question())
+                    .is_some_and(|ask| !protected::held(work, ask, &parts.owners).is_empty());
+            if temporary || held {
                 return left(making.protected);
             }
         }

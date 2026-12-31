@@ -75,7 +75,7 @@ Nothing is designed for the machine going to sleep or its lid being closed.
 Why: The machine that runs the engine is always on, so handling for sleep or a closed lid (catching up after a wake, mending a gap in the clock) would be code and states for a case that never happens, and nothing would exercise them.
 
 ### principle protected-files-are-the-owners
-The paths a project protects are the owner's. A work's change to one merges only once the agent says why and the owner, or the architect while his switch is on, says yes; else it is taken back. A file the project declares temporary, added or changed, is never asked about and never merges.
+The paths a project protects are the owner's. A change to one merges once the agent says why and the owner, or the architect while his switch is on, says yes; one of agents' texts, on its review's pass within the owner's ceiling, else on his yes alone. A file declared temporary never merges.
 Why: What an agent writes must not change what governs it unless the owner says yes, or lets the architect. A rule of the project's guide, left to the engineer and the review, was missed by both and the change merged (Article 7). The project's declaration names the paths, not the flow (Article 1).
 
 ### principle test-problems-are-fixed-in-the-tests

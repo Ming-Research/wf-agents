@@ -348,6 +348,7 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
     let protecting = crate::acts::Protecting {
         paths: vec!["AGENTS.md".to_string()],
         temporary: Vec::new(),
+        texts: Default::default(),
         words: Some(crate::acts::asks().protected),
         hold: None,
         completion_hold: None,

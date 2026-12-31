@@ -404,7 +404,8 @@ state and a historical resend uses the saved message.
     early, as a round of a cell that may change the work ends, it does not hold the work, which goes by that option
     until the owner answers (31); asked by the check before the merge, it holds the work (32); and the check does not
     pass while it stands unanswered (33). Where it is asked is the flow's, and never follows who made what it asks
-    about (principle a-cell-knows-only-its-data).
+    about (principle a-cell-knows-only-its-data). A change of a text agents are sent is asked about only where it goes
+    over its ceiling or does more than change words (`texts-agents-are-sent.md`).
 
     A question about completing without changes belongs to the merge hold its check was given and to that check's
     route. The engine leaves a late question out of the standing questions if its hold or route no longer applies.

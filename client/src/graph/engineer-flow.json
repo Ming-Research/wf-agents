@@ -3020,6 +3020,44 @@
             ]
           ],
           [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "`"
+              },
+              {
+                "name": "path",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "` ("
+              },
+              {
+                "name": "grown",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " characters sent to agents): "
+              },
+              {
+                "name": "why",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "judge",
+            [
+              {
+                "piece": "text",
+                "text": "For each change above to text sent to agents, check: a real round you read shows the need; no word is unneeded or said elsewhere; no agent needed what was removed. If it adds characters, also check: rewording the old text would not do, and as much was cut for the same agents. Each failure is a point."
+              }
+            ]
+          ],
+          [
             "none",
             [
               {

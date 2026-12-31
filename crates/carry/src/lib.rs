@@ -78,6 +78,7 @@ mod reasons;
 pub mod refresh;
 mod restore;
 mod restoring;
+pub mod sent_texts;
 pub mod system;
 mod tests_only;
 mod tools;

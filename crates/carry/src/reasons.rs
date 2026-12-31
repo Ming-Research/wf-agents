@@ -9,12 +9,13 @@
 use std::collections::BTreeMap;
 
 use decide::BlockId;
-use flow::{Compiled, Texts, agents::AskProtected, agents::fill};
+use flow::{Compiled, agents::AskProtected, agents::fill};
 use work::{Back, Explained, Reasoned, Work};
 
 use crate::file_changes::{self, File, Told};
 use crate::git::Place;
-use crate::protected::{Approvals, never_merges};
+use crate::protected::{Approvals, Asked, never_merges};
+use crate::sent_texts::Texts;
 use crate::settings::Identity;
 
 /// The paths whose changes the lists are of, and the words of the engine's question of a protected one, which tell
@@ -25,6 +26,8 @@ pub(crate) struct Paths {
     pub(crate) protected: Vec<String>,
     /// The patterns of the files under them that never merge (`[protected] temporary`).
     pub(crate) temporary: Vec<String>,
+    /// The texts among them that agents are sent ([`crate::sent_texts`]).
+    pub(crate) texts: Texts,
     pub(crate) ask: Option<AskProtected>,
 }
 
@@ -38,7 +41,7 @@ enum Kind {
 struct List {
     block: BlockId,
     kind: Kind,
-    texts: Texts,
+    texts: flow::Texts,
     /// What its latest version says.
     last: Option<String>,
 }
@@ -119,7 +122,7 @@ impl Lists {
             return Lists::default();
         }
         let approvals = match &paths.ask {
-            Some(ask) => Approvals::of(work, ask),
+            Some(ask) => Approvals::of(work, &Asked::of(ask, &paths.texts).all()),
             None => Approvals::default(),
         };
         let mut made = Lists {
@@ -213,6 +216,7 @@ impl Lists {
             Kind::Protected => (&self.paths.protected, &self.protected),
         };
         let mut shown = Vec::new();
+        let mut judged = false;
         for (blobs, path) in file_changes::raw(place, base, head, paths).await? {
             let none = Vec::new();
             // default: a file nothing gave a reason for has no entries.
@@ -234,9 +238,24 @@ impl Lists {
                     None => return Ok(None),
                 },
             };
-            let places = [("path", file.path.as_str()), ("why", why.as_str())];
-            shown.push(fill(list.texts.must("file"), &places));
+            let grown = match list.kind {
+                Kind::Expected => None,
+                Kind::Protected => self.paths.texts.grown(&place.dir, &file).await?,
+            };
+            // A flow kept from before the ceilings has no words for a text agents are sent.
+            let (words, grown) = match (grown, list.texts.get("text")) {
+                (Some(grown), Some(words)) => (words, format!("{grown:+}")),
+                _ => (list.texts.must("file"), String::new()),
+            };
+            judged |= !grown.is_empty();
+            let places = [
+                ("path", file.path.as_str()),
+                ("why", why.as_str()),
+                ("grown", grown.as_str()),
+            ];
+            shown.push(fill(words, &places));
         }
+        shown.extend(judged.then(|| list.texts.get("judge")).flatten().map(str::to_string));
         Ok(Some(match shown.is_empty() {
             true => (list.texts.must("none").to_string(), true),
             false => (shown.join("\n\n"), false),
@@ -358,6 +377,7 @@ protected_reasons = "latest"
             expected: vec!["data/".to_string()],
             protected: vec!["AGENTS.md".to_string()],
             temporary: Vec::new(),
+            texts: Texts::default(),
             ask: Some(crate::acts::asks().protected),
         }
     }
@@ -484,10 +504,17 @@ protected_reasons = "latest"
                 .await
                 .unwrap();
             let of = (&paths.protected[..], &paths.temporary[..], None);
-            let looked =
-                crate::protected::look(&place, Some(&base), of, &words, &Work::default(), (&given, true), None)
-                    .await
-                    .unwrap();
+            let looked = crate::protected::look(
+                &place,
+                Some(&base),
+                of,
+                Asked::alone(&words),
+                &Work::default(),
+                (&given, true),
+                None,
+            )
+            .await
+            .unwrap();
             assert_eq!(looked.asks, None);
             let mut lists = Lists::of(&flow(), &Work::default(), paths.clone());
             lists.add(&BTreeMap::new(), &looked.reasons);

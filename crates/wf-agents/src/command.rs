@@ -16,6 +16,20 @@ pub(super) enum Command {
     /// A flow's definition: a directory holding `flow.toml` and one file for each cell.
     #[command(subcommand)]
     Flow(FlowCommand),
+    /// Says of each path the project's declaration gives a ceiling (`[protected.ceilings]`) how many characters its
+    /// agents are sent of it, the ceiling, by how many it grew, and the commits that changed it. It reads the
+    /// repository alone, so that a change merged outside the engine is said as well.
+    Texts {
+        /// The project's repository.
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// The branch whose head is read.
+        #[arg(long, default_value = "main")]
+        branch: String,
+        /// Since when what grew is counted, as git reads a time.
+        #[arg(long, default_value = "1 day ago")]
+        since: String,
+    },
     /// What the hooks of the agents' programs run, which the engine writes into each round.
     #[command(subcommand)]
     Hook(HookCommand),

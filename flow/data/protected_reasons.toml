@@ -6,8 +6,13 @@ what = "Each protected file that the work changes, and why the work says the cha
 from = "protected_reasons"
 
 # What the engine writes, each text filled in a run. A file fills `{path}` and `{why}` (the work's reason, in its agent's
-# words, or `no_reason`); the files are joined by a blank line.
+# words, or `no_reason`); the files are joined by a blank line. A file whose change is of words agents are sent, under a
+# path with a ceiling (`[protected.ceilings]`), is said as `text`, `{grown}` by how many characters it makes them longer,
+# with its sign. Where there is one, `judge` ends the list, so that a work that changes no such text is sent no word of
+# how one is judged. The code review watches the list, and its pass lets such a change merge.
 [writes]
 file = "`{path}`: {why}"
+text = "`{path}` ({grown} characters sent to agents): {why}"
+judge = "For each change above to text sent to agents, check: a real round you read shows the need; no word is unneeded or said elsewhere; no agent needed what was removed. If it adds characters, also check: rewording the old text would not do, and as much was cut for the same agents. Each failure is a point."
 none = "The work changes no protected file."
 no_reason = "No reason was given for this change."

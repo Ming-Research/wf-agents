@@ -134,7 +134,8 @@ answer, the overseer fixes what led it to (section 4).
 A question left to the owner the overseer passes on with the choices, what each brings and the architect's advice;
 `wf-agents reserved` lists all of them that wait for an answer. One that holds back many items, or one the project's
 policy puts first, it passes on as `wf-agents wait` gives it. The others it keeps and passes on together, at most once a
-day, with a short table of what the architects decided of their projects' rules by themselves. It says a question once,
+day, with a short table of what the architects decided of their projects' rules by themselves. Once a day it also tells
+the owner which texts sent to agents changed, as `wf-agents texts` says in each project's repository. It says a question once,
 and again only where the question changed or the owner asks what waits.
 Why: Questions that could wait came one by one through the night, each repeated in every report, and nearly all were
 answered as advised.

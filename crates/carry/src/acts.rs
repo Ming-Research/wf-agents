@@ -159,6 +159,8 @@ pub struct Checked {
     /// What the engine asks the owner of the work's change under the paths the project protects, where it asks
     /// anything ([`crate::protected`]).
     pub asks: Option<Question>,
+    /// The same of its files that wait for the owner's own yes ([`crate::sent_texts`]).
+    pub asks_owner: Option<Question>,
     /// What the check's return keeps of the protected files it asks about with no reason
     /// (`work::Back::Returned::protected_reasons`).
     pub reasons: BTreeMap<String, work::Reasoned>,
@@ -194,6 +196,7 @@ impl Checked {
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            asks_owner: None,
             reasons: Default::default(),
             lot,
             hold: None,
@@ -271,6 +274,8 @@ pub struct Protecting {
     pub paths: Vec<String>,
     /// The patterns of the files under them that never merge (`[protected] temporary`).
     pub temporary: Vec<String>,
+    /// The texts of the project its agents are sent, with their ceilings.
+    pub texts: crate::sent_texts::Texts,
     pub words: Option<AskProtected>,
     pub hold: Option<AskHold>,
     pub completion_hold: Option<AskCompletionHold>,
@@ -291,6 +296,7 @@ impl Protecting {
             expected: self.expected.clone(),
             protected: self.paths.clone(),
             temporary: self.temporary.clone(),
+            texts: self.texts.clone(),
             ask: self.words.clone(),
         }
     }
@@ -1268,7 +1274,7 @@ impl<H: Host> Inner<H> {
                             _ => checked.held.as_ref().and_then(|_| main_block(&round.flow)),
                         };
                         Ok(Done::HandsIn(Box::new(Came {
-                            engine: checked.asks.into_iter().collect(),
+                            engine: checked.asks.into_iter().chain(checked.asks_owner).collect(),
                             protected_reasons: checked.reasons,
                             said: Box::new(Said {
                                 observations: checked.observations.into_iter().map(Into::into).collect(),
@@ -2116,6 +2122,7 @@ async fn check_lot(
                 notes: Vec::new(),
                 observations: Vec::new(),
                 asks: None,
+                asks_owner: None,
                 reasons: Default::default(),
                 lot: None,
                 hold: None,
@@ -2133,6 +2140,7 @@ async fn check_lot(
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            asks_owner: None,
             reasons: Default::default(),
             lot: None,
             hold: None,
@@ -2182,6 +2190,7 @@ async fn check_lot(
         notes: Vec::new(),
         observations: Vec::new(),
         asks: None,
+        asks_owner: None,
         reasons: Default::default(),
         lot: lot.map(|lot| Lotted {
             works: lot.works(&words.lot.between),
@@ -2196,13 +2205,17 @@ async fn check_lot(
     // The change the merge makes against main under the protected paths waits for the owner's yes: the host is not
     // asked while it does, nor where it cannot be looked at.
     if let Some(ask) = &gate.protecting.words {
-        let paths = &gate.protecting.paths;
+        let (paths, texts) = (&gate.protecting.paths, &gate.protecting.texts);
         let change = {
             let _held = repository.lock().await;
             match file_changes::change(place, &base, &tree, paths).await {
-                Ok(mut change) => protected::carry(place, gate.work, ask, &mut change)
-                    .await
-                    .map(|()| change),
+                Ok(mut change) => {
+                    let commits = (checked.main.as_str(), base.as_str(), tree.as_str());
+                    let words = protected::Asked::of(ask, texts);
+                    protected::prepare(place, gate.work, words, commits, &mut change)
+                        .await
+                        .map(|()| change)
+                }
                 Err(why) => Err(why),
             }
         };
@@ -2218,25 +2231,33 @@ async fn check_lot(
         let (never, rest) = (change.files.into_iter()).partition(|file| protected::never_merges(temporary, file));
         let never: Vec<file_changes::File> = never;
         change.files = rest;
-        // The check has no return to say why: it asks with what the question that stands says of each file as it is.
-        let held = protected::held(gate.work, ask, &change);
-        // The declaration is judged as the tree the merge makes holds it.
-        let notes = protected::notes(gate.protecting.judging.as_ref(), ask, &held, &tree).await;
-        checked.asks = protected::asking(gate.work, ask, &change, &Default::default(), &notes);
-        if let Some(Question::Asked { reasons, .. }) = &checked.asks {
-            let bare: Vec<&file_changes::File> = (held.iter().copied())
-                .filter(|file| !reasons.contains_key(&file.path))
-                .collect();
-            checked.reasons = protected::entries(gate.work, ask, &bare, &[], &Default::default(), true)?;
-        }
         let lines = |files: &[&file_changes::File]| {
             let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
             paths.join("\n")
         };
         let mut failed = Vec::new();
-        if !held.is_empty() {
-            let places = [("question", ask.name.as_str()), ("files", &lines(&held))];
-            failed.push(fill(&words.found.protected, &places));
+        // The check has no return to say why: it asks with what the question that stands says of each file as it is.
+        let parts = protected::parted(gate.work, protected::Asked::of(ask, texts), change, &Default::default());
+        for (ask, change, asks) in [
+            (Some(ask), &parts.answered, &mut checked.asks),
+            (texts.question(), &parts.owners, &mut checked.asks_owner),
+        ] {
+            let Some(ask) = ask else { continue };
+            let held = protected::held(gate.work, ask, change);
+            // The declaration is judged as the tree the merge makes holds it.
+            let notes = protected::notes(gate.protecting.judging.as_ref(), ask, &held, &tree).await;
+            *asks = protected::asking(gate.work, ask, change, &Default::default(), &notes);
+            if let Some(Question::Asked { reasons, .. }) = &*asks {
+                let bare: Vec<&file_changes::File> = (held.iter().copied())
+                    .filter(|file| !reasons.contains_key(&file.path))
+                    .collect();
+                let kept = protected::entries(gate.work, &[ask], &bare, &[], &Default::default(), true)?;
+                checked.reasons.extend(kept);
+            }
+            if !held.is_empty() {
+                let places = [("question", ask.name.as_str()), ("files", &lines(&held))];
+                failed.push(fill(&words.found.protected, &places));
+            }
         }
         if !never.is_empty() {
             let files = lines(&never.iter().collect::<Vec<_>>());
@@ -3195,6 +3216,7 @@ pub(crate) mod tests {
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            asks_owner: None,
             reasons: Default::default(),
             lot: None,
             hold: None,
@@ -3749,6 +3771,7 @@ pub(crate) mod tests {
         Protecting {
             paths: paths.iter().map(|p| p.to_string()).collect(),
             temporary: Vec::new(),
+            texts: Default::default(),
             words: Some(asks.protected),
             hold: Some(asks.hold),
             completion_hold: asks.completion_hold,
@@ -4682,6 +4705,7 @@ pub(crate) mod tests {
                 notes: Vec::new(),
                 observations: Vec::new(),
                 asks: None,
+                asks_owner: None,
                 reasons: Default::default(),
                 lot: None,
                 hold: None,
