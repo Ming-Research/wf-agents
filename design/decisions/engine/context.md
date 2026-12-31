@@ -29,8 +29,9 @@ The system prompt says that an earlier version came in a message or in the sessi
 - rejected: the owner proposed naming in the heading the cell and the round that handed a version in; the owner rejected it, because it names another cell against principle an-agent-knows-only-its-task, and an agent counts rounds unreliably.
 - rejected: an agent proposed giving a held version's text again; the owner rejected it, because keeping the pointer costs nothing and changes no design, while giving it again sends it twice and changes a decision (data: `research/held-version-pointer-trial.md`).
 
-### decision the-entries-a-block-names-are-given-whole
-A block marked `names_tree_entries` is given as each entry it names, whole within the bound, from the tree's latest version on the branch, by the tree's format; a line naming none is sent back.
+### decision the-entries-a-block-names-are-given-by-name
+A block marked `names_tree_entries` is given as its names under the files the tree's latest version on the branch has them in, for the agent to read there; a line naming none is sent back.
+- replaced: Giving each entry named, whole within the bound, was on main; the owner changed it, because agents can read the tree themselves, a line that read it was sent it again, and half of what was sent was cut at the bound.
 - replaced: Each line's session reading the tree for itself, given only its files changed since then, was on main; the owner changed it, because the lines read different parts of it, and a review did not know the decisions the engineer worked from (data: `research/tree-reading-measured.md`).
 
 ### decision the-situations-tool-writes-the-situations-a-search-reached

@@ -323,11 +323,10 @@ fn a_tree(dir: &Path) -> String {
     )
 }
 
-// What is given in place of the names: each named once, whole to the line before the next heading less its blank
-// lines, the principles before the decisions as the kinds are ordered, a concept's file before its subdirectory's, and
+// What is given in place of the names: each named once, on a line under its file, the principles before the decisions as the kinds are ordered, a concept's file before its subdirectory's, and
 // in a file in the file's order, whatever the order of the names, their blank lines and the white space around them.
 #[tokio::test]
-async fn each_entry_named_is_given_whole_once_under_its_file_in_the_order_of_the_kinds_and_then_of_the_paths() {
+async fn each_entry_named_is_given_once_by_name_under_its_file_in_the_order_of_the_kinds_and_then_of_the_paths() {
     let (_repo, place) = started().await;
     let commit = a_tree(&place.dir);
     let names = "decision c-three\n  decision a-one  \n\nprinciple p-one\ndecision b-two\ndecision a-one\n";
@@ -340,18 +339,17 @@ async fn each_entry_named_is_given_whole_once_under_its_file_in_the_order_of_the
         &words(),
     )
     .await;
-    let expected = "In `design/principles/general.md`:\n\n### principle p-one\nA rule.\nWhy: a reason.\n\n\
-                    In `design/decisions/flow.md`:\n\n### decision b-two\nTwo.\n- rejected: an agent proposed three.\n\n\
-                    ### decision a-one\nOne.\n\n\
-                    In `design/decisions/flow/engineer.md`:\n\n### decision c-three\nThree.";
+    let expected = "In `design/principles/general.md`:\nprinciple p-one\n\n\
+                    In `design/decisions/flow.md`:\ndecision b-two\ndecision a-one\n\n\
+                    In `design/decisions/flow/engineer.md`:\ndecision c-three";
     assert_eq!(given.as_deref(), Ok(expected));
 }
 
-// The entries are read at the commit given, not at the branch's head: of two commits, each gives its own text, and an
+// The entries are read at the commit given, not at the branch's head: of two commits, each gives its own names, and an
 // entry the later one removes is given in the words for a name the tree does not hold, after the entries, as a line
 // that is no reference is, and as every line is where the tree has no version.
 #[tokio::test]
-async fn each_entry_is_given_as_the_commit_given_has_it_and_a_name_it_does_not_hold_in_the_words_for_that() {
+async fn each_entry_is_given_where_the_commit_given_holds_it_and_a_name_it_does_not_hold_in_the_words_for_that() {
     let (_repo, place) = started().await;
     let first = a_tree(&place.dir);
     let later = write(
@@ -365,10 +363,9 @@ async fn each_entry_is_given_as_the_commit_given_has_it_and_a_name_it_does_not_h
         let (dir, format) = (place.dir.clone(), format.clone());
         async move { entries(&dir, "design/", &format, commit.as_deref(), names, &words()).await }
     };
-    let before = "In `design/decisions/flow.md`:\n\n### decision b-two\nTwo.\n- rejected: an agent proposed three.\n\n\
-                  ### decision a-one\nOne.\n\nnot a reference is gone.";
+    let before = "In `design/decisions/flow.md`:\ndecision b-two\ndecision a-one\n\nnot a reference is gone.";
     assert_eq!(at(Some(first)).await.as_deref(), Ok(before));
-    let after = "In `design/decisions/flow.md`:\n\n### decision b-two\nTwo, changed.\n\ndecision a-one is gone.\n\n\
+    let after = "In `design/decisions/flow.md`:\ndecision b-two\n\ndecision a-one is gone.\n\n\
                  not a reference is gone.";
     assert_eq!(at(Some(later)).await.as_deref(), Ok(after));
     let none = "decision a-one is gone.\n\ndecision b-two is gone.\n\nnot a reference is gone.";
@@ -527,7 +524,7 @@ async fn a_tree_of_another_format_is_checked_and_given_by_its_own_kinds_heading_
     let unknown = unknown(&place.dir, "docs/tree", &format, &commit, names).await;
     assert_eq!(unknown, Ok(vec!["decision keep-it".to_string()]));
     let given = entries(&place.dir, "docs/tree", &format, Some(&commit), names, &words()).await;
-    let expected = "In `docs/tree/rules/a.md`:\n\n## rule: keep-it\nKeep it.\n\ndecision keep-it is gone.";
+    let expected = "In `docs/tree/rules/a.md`:\nrule keep-it\n\ndecision keep-it is gone.";
     assert_eq!(given.as_deref(), Ok(expected));
 }
 
@@ -616,7 +613,7 @@ fn files_under(root: &Path, dir: &Path, into: &mut Vec<(String, String)>) {
 // tree would pass them all. It cannot take a sample of the tree, since an entry the format misses could be in any file,
 // and it is no part of another test, whose small trees are what make their faults readable.
 #[tokio::test]
-async fn this_repository_s_tree_format_finds_and_gives_whole_every_entry_of_its_own_design_tree() {
+async fn this_repository_s_tree_format_finds_every_entry_of_its_own_design_tree() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let agents = repo_flows::beside();
     let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
@@ -645,22 +642,16 @@ async fn this_repository_s_tree_format_finds_and_gives_whole_every_entry_of_its_
             let at = place.dir.join(path);
             std::fs::create_dir_all(at.parent().expect("a directory")).expect("the directory is made");
             std::fs::write(&at, text).expect("the file is written");
-            let lines: Vec<&str> = text.lines().collect();
             let mut of_file = Vec::new();
-            for (i, line) in lines.iter().enumerate() {
+            for line in text.lines() {
                 if let Some(name) = line.strip_prefix(&format!("### {kind} ")) {
-                    let whole: Vec<&str> = lines[i..]
-                        .iter()
-                        .take_while(|l| !l.trim().is_empty())
-                        .copied()
-                        .collect();
-                    of_file.push(whole.join("\n"));
+                    of_file.push(format!("{kind} {name}"));
                     references.push(format!("{kind} {name}"));
                 }
             }
             if !of_file.is_empty() {
-                parts.push(flow::agents::fill(&words.file, &[("path", path.as_str())]));
-                parts.extend(of_file);
+                let head = flow::agents::fill(&words.file, &[("path", path.as_str())]);
+                parts.push(format!("{head}\n{}", of_file.join("\n")));
             }
         }
         assert!(references.len() > before, "the tree holds entries of the kind {kind}");

@@ -1,5 +1,5 @@
 # Why this cell exists: so that the design tree is read before any work on the item. The principles and decisions it
-# holds bind every later step, and one missed costs dearly: the entries it names are given whole to the study's session
+# holds bind every later step, and one missed costs dearly: the entries it names are given by name to the study's session
 # wherever it lacks them.
 title = "Understand the problem and the design tree"
 kind = "agent"

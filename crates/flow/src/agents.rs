@@ -4469,7 +4469,7 @@ pub struct Given {
     pub diff_left_out: String,
 }
 
-/// How the entries a block names are given: each file's entries under `file`, `{path}` the file's path, and an entry
+/// How the entries a block names are given: the names of each file's entries under `file`, `{path}` the file's path, and an entry
 /// named that the tree's latest version does not hold as `gone`, `{reference}` its line, after the files.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Entries {

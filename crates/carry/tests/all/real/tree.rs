@@ -193,10 +193,10 @@ async fn a_review_that_leaves_the_design_tree_out_of_its_forms_is_not_sent_back(
 }
 
 // The plan names entries of the design tree with a line that names none, and is sent back for that line alone; its
-// next return is taken. The review, on another line, reads the entries: it is given each named entry whole, under its
-// file, as the tree's latest version has it, the build having rewritten the entry since the plan named it.
+// next return is taken. The review, on another line, is given each named entry by its name,
+// under the file the tree's latest version has it in.
 #[tokio::test]
-async fn a_line_naming_no_entry_is_sent_back_and_a_reader_is_given_each_entry_named_as_the_latest_tree_has_it() {
+async fn a_line_naming_no_entry_is_sent_back_and_a_reader_is_given_each_entry_by_name_under_its_file() {
     let fake = Fake {
         names_entries: true,
         ..Fake::default()
@@ -239,7 +239,7 @@ async fn a_line_naming_no_entry_is_sent_back_and_a_reader_is_given_each_entry_na
     );
     let calls = real.calls();
     let review = (calls.iter()).find(|c| c.of("Review")).expect("the review ran");
-    let given = format!("From `{GREETING_FILE}`:\n\n### {GREETING_ENTRY}\nGreet by the first name.");
+    let given = format!("From `{GREETING_FILE}`:\n{GREETING_ENTRY}");
     assert!(
         review.stdin.contains(&given),
         "{given} is missing from:\n{}",

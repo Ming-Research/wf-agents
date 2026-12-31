@@ -87,7 +87,7 @@ engineer_agent_messages = { new_entries = 3 }
 engineer_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
-# The entries of the design tree the plan was worked from, whole.
+# The names of the entries of the design tree the plan was worked from.
 tree_entries = "latest"
 background = "latest"
 test_times = "latest"
