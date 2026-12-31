@@ -3445,6 +3445,62 @@ async fn batch_gather_takes_commits_beside_an_open_question_and_holds_the_check(
     assert!(!assembled(&repo, &mut round).await.0.unfinished());
 }
 
+// The answer can come before Gather reads what stood beside the question.
+#[tokio::test]
+async fn batch_gather_holds_the_check_for_an_answer_the_mender_was_not_given() {
+    let (repo, mut round) = batch_of(&[(11, "a", "x")]).await;
+    let (parts, _) = assembled(&repo, &mut round).await;
+    assert!(!parts.unfinished());
+    let mender = (round.flow.cells.iter().zip(round.flow.flow.cells()))
+        .find(|(_, c)| c.outputs.contains(&"mend".into()))
+        .map(|(cell, _)| cell.id.clone())
+        .unwrap();
+    let questions = engine::asked::questions_of(&round.flow, &mender).unwrap().clone();
+    let runs = |kept: &mut Work, run, told: Option<decide::Seq>| {
+        let at = kept.tick();
+        kept.records.push_started(decide::Started {
+            run,
+            cell: mender.clone(),
+            at,
+            because: Vec::new(),
+            basis: [(questions.clone(), told)].into(),
+        });
+        let at = kept.tick();
+        kept.records.push_finished(decide::Finished {
+            run,
+            at,
+            writes: Vec::new(),
+            dealt_with: None,
+            waits_for: None,
+            waits_for_questions: None,
+        });
+        write_outside(kept, "mend", &format!("{}\ndone", parts.tip));
+    };
+    let kept = Arc::make_mut(&mut round.kept);
+    runs(kept, RunId(70), None);
+    let asked = kept.tick();
+    kept.records.push_questions(decide::Questioned {
+        name: "way".into(),
+        cell: mender.clone(),
+        run: RunId(70),
+        engine: false,
+        waits: true,
+        withdrawn: false,
+        at: asked,
+    });
+    let at = kept.tick();
+    kept.records.push_answers(decide::Answered {
+        question: "way".into(),
+        version: asked,
+        option: 1,
+        why: None,
+        at,
+    });
+    assert!(assembled(&repo, &mut round).await.0.asked);
+    runs(Arc::make_mut(&mut round.kept), RunId(71), Some(at));
+    assert!(!assembled(&repo, &mut round).await.0.asked);
+}
+
 #[tokio::test]
 async fn a_batch_of_many_works_and_files_gives_the_agents_little() {
     let files: Vec<_> = (0..2).map(|n| format!("file-{n}")).collect();

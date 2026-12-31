@@ -242,7 +242,8 @@ fn refused(files: &[String]) -> Option<String> {
 }
 
 /// Check only what the mender added after the works. Temporary paths are among the paths the project protects. A repair
-/// may join the lines anew in a file that one of these merges resolved, by the two sides of the last that did.
+/// may join the lines anew in a file that one of these merges resolved, by the two sides of the last that did. A later
+/// clean merge may have changed the file, so what stands there before the repair may stay as well.
 pub(crate) async fn forbidden_repair(
     place: &Place,
     (before, after): (&str, &str),
@@ -250,12 +251,12 @@ pub(crate) async fn forbidden_repair(
     guarded: &[String],
 ) -> Result<Option<String>, String> {
     let mut wrong = Vec::new();
-    for ((_, to), path) in crate::file_changes::raw(place, before, after, guarded).await? {
+    for ((from, to), path) in crate::file_changes::raw(place, before, after, guarded).await? {
         let joined = match resolved.iter().rev().find(|one| resolves(one, &path)) {
             Some(one) => {
                 let left = git::entries_between(&place.dir, before, after).await?;
                 let mode = entry(&left, &path, None).map(|(mode, _)| mode);
-                joins(place, one, &path, (mode, &to)).await?
+                joins(place, one, &path, (mode, &to), Some(&from)).await?
             }
             None => false,
         };
@@ -277,7 +278,7 @@ pub(crate) async fn forbidden_merge(
     for ((_, to), path) in crate::file_changes::raw(place, before, after, guarded).await? {
         // default: a file the mender left as Git merged it has the mode of a side.
         let mode = entry(&resolved.files, &path, None).map(|(mode, _)| mode);
-        if resolves(resolved, &path) && !joins(place, resolved, &path, (mode, &to)).await? {
+        if resolves(resolved, &path) && !joins(place, resolved, &path, (mode, &to), None).await? {
             wrong.push(path);
         }
     }
@@ -294,12 +295,14 @@ fn entry(lines: &str, path: &str, stage: Option<&str>) -> Option<(String, String
     })
 }
 
-/// Whether the file joins the two sides of its conflict, by its content and, where it changed, its mode.
+/// Whether the file joins the two sides of its conflict, by its content and, where it changed, its mode. `held` is what
+/// a repair found there.
 async fn joins(
     place: &Place,
     resolved: &Resolved,
     path: &str,
     (mode, to): (Option<String>, &str),
+    held: Option<&str>,
 ) -> Result<bool, String> {
     let side = |stage| entry(&resolved.sides, path, Some(stage));
     let (base, ours, theirs) = (side("1"), side("2"), side("3"));
@@ -322,8 +325,10 @@ async fn joins(
         .flatten()
         .map(|(_, o)| o.as_str())
         .collect();
+    let held = held.filter(|id| id.bytes().any(|b| b != b'0'));
     let mut ids = given.clone();
     ids.push(to);
+    ids.extend(held);
     let blobs = git::original_objects(&place.dir, &ids).await?;
     let mut read = BTreeMap::new();
     for (id, blob) in ids.iter().zip(&blobs) {
@@ -335,23 +340,33 @@ async fn joins(
     }
     // default: a side without the file holds no lines.
     let lines = |side: &Option<(String, String)>| side.as_ref().map_or(&b""[..], |(_, id)| read[id.as_str()]);
-    Ok(joined(lines(&base), lines(&ours), lines(&theirs), read[to]))
+    let held = held.map(|id| read[id]);
+    Ok(joined([lines(&base), lines(&ours), lines(&theirs)], held, read[to]))
 }
 
 /// Whether every line comes from a side, as often as the sides' own additions explain, and every line both sides hold
-/// is there.
-fn joined(base: &[u8], ours: &[u8], theirs: &[u8], result: &[u8]) -> bool {
-    let mut counts: BTreeMap<&[u8], [usize; 4]> = BTreeMap::new();
-    for (i, text) in [base, ours, theirs, result].into_iter().enumerate() {
+/// is there. What a repair found there may also stay as it was.
+fn joined([base, ours, theirs]: [&[u8]; 3], held: Option<&[u8]>, result: &[u8]) -> bool {
+    let mut counts: BTreeMap<&[u8], [usize; 5]> = BTreeMap::new();
+    // default: with no repair nothing was found there, which the counts below leave out.
+    for (i, text) in [base, ours, theirs, result, held.unwrap_or(b"")]
+        .into_iter()
+        .enumerate()
+    {
         // default: a last line without its end is a line all the same.
         let text = text.strip_suffix(b"\n").unwrap_or(text);
         for line in text.split(|b| *b == b'\n').filter(|_| !text.is_empty()) {
             counts.entry(line).or_default()[i] += 1;
         }
     }
-    counts.values().all(|&[base, ours, theirs, result]| {
+    counts.values().all(|&[base, ours, theirs, result, found]| {
         let both = ours.min(theirs);
-        (both..=ours + theirs - base.min(both)).contains(&result)
+        let sides = both..=ours + theirs - base.min(both);
+        let (least, most) = match held {
+            Some(_) => (found.min(*sides.start()), found.max(*sides.end())),
+            None => sides.into_inner(),
+        };
+        (least..=most).contains(&result)
     })
 }
 
@@ -375,7 +390,7 @@ mod tests {
     // Fails where a joined list is refused, or where a line of neither side, a lost shared line or a doubled one passes.
     #[test]
     fn a_resolution_holds_the_lines_of_its_two_sides_and_no_other() {
-        let of = |result: &str| joined(b"a\nb\n", b"a\nb\nc\n", b"a\nb\nd\n", result.as_bytes());
+        let of = |result: &str| joined([b"a\nb\n", b"a\nb\nc\n", b"a\nb\nd\n"], None, result.as_bytes());
         for good in ["a\nb\nc\nd\n", "a\nb\nd\nc\n", "a\nb\nc\n", "a\nb\n"] {
             assert!(of(good), "{good:?}");
         }
@@ -388,8 +403,14 @@ mod tests {
         ] {
             assert!(!of(bad), "{bad:?}");
         }
-        assert!(joined(b"", b"x\n", b"x\n", b"x\nx\n"), "each side added the line");
+        assert!(
+            joined([b"", b"x\n", b"x\n"], None, b"x\nx\n"),
+            "each side added the line"
+        );
         // One side took the file out. Its other version may stay whole.
-        assert!(joined(b"a\n", b"a\nb\n", b"", b"a\nb\n"));
+        assert!(joined([b"a\n", b"a\nb\n", b""], None, b"a\nb\n"));
+        // A clean merge after the conflict took one line out and put another in.
+        let later = |result: &[u8]| joined([b"a\nb\n", b"a\nb\nc\n", b"a\nb\nd\n"], Some(b"a\nc\ne\n"), result);
+        assert!(later(b"a\nc\nd\ne\n") && !later(b"a\nc\nf\n") && !later(b"b\nc\n"));
     }
 }

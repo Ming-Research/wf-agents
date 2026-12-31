@@ -360,7 +360,8 @@ failure on the batch item, closes the batch either way, and asks once more as th
    It hands all in at once with `mend`. The engine checks the form as the round ends and says what does not hold.
 5. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. In a
    conflict in such a file every line must come from one of the two sides, and each line both hold must stay. The engine
-   checks each resolution against its two sides, and a later repair of the file against the sides of its last conflict. It
+   checks each resolution against its two sides, and a later repair of the file against the sides of its last
+   conflict and what stood there before the repair. It
    refuses any other change there.
 6. It repairs everything and leaves no work out. Where an item's meaning would change, two works contradict each other or
    a work may have to be dropped, it asks the architect, with options and advice, and goes on with the rest meanwhile. It
@@ -369,7 +370,8 @@ failure on the batch item, closes the batch either way, and asks once more as th
    cancels it.
 7. After four failed checks in a row it tells the architect what is stuck and how it means to go on before it may hand
    in another mend. Merging what conflicts does not count.
-8. For a failure a repeat does not show, it hands in `check_again` once `run_tests` has run each thing that failed on the same commit and it passed. Each
+8. For a failure a repeat does not show, it hands in `check_again` once `run_tests` has run each thing that failed on the same commit and it passed. What `run_tests` cannot run, as a hosted
+   workflow beside the machine or a unit that did not build, is marked so and needs no pass. Each
    failing check or test gets that once. The second time it must be mended.
 
 ### B4 Review

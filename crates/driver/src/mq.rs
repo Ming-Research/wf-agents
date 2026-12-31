@@ -490,6 +490,8 @@ pub fn text(work: &Work, block: &BlockId) -> Result<String, String> {
 
 /// The lines of a failed whole check that each name one thing that failed.
 pub const FAILED: &str = "- ";
+/// What ends the name of one that `run_tests` cannot run, as a workflow of another system or a unit that did not build.
+pub const UNRUN: &str = " (`run_tests` cannot run it)";
 
 /// What the latest whole check names as failed.
 pub fn failed_names(flow: &flow::Compiled, work: &Work) -> Vec<String> {
@@ -631,7 +633,22 @@ pub fn asking(work: &Work, cell: &decide::CellId, now: &[work::Question]) -> boo
     asked.into_values().any(|open| open)
 }
 
-/// The first of what failed that no call of `run_tests` ran and passed on this commit after the whole check.
+/// Whether an answer to a question of this cell waits to be acted on: no finished run of the cell was given it.
+pub fn answered(flow: &flow::Compiled, work: &Work, cell: &decide::CellId) -> bool {
+    let records = &work.records;
+    let Some((run, _, finished)) = records.latest_run_of([cell]) else {
+        return false;
+    };
+    let told = engine::asked::questions_of(flow, cell)
+        .filter(|_| finished)
+        .and_then(|block| records.told(records.started_of(run)?, block, None));
+    decide::questions::open_or_answered_since(records, Seq(u64::MAX), told)
+        .values()
+        .any(|one| one.stands() && &one.latest.cell == cell && one.answer.is_some_and(|a| Some(a.at) > told))
+}
+
+/// The first of what failed that no call of `run_tests` ran and passed on this commit after the whole check, though one
+/// could.
 fn not_passed_again<'a>(work: &Work, tip: &str, checked: Option<Seq>, failed: &'a [String]) -> Option<&'a String> {
     let calls: Vec<_> = (work.timed.iter())
         .filter(|read| Some(read.at) > checked)
@@ -646,7 +663,7 @@ fn not_passed_again<'a>(work: &Work, tip: &str, checked: Option<Seq>, failed: &'
                 || (&read.workflow == name && !read.jobs.is_empty() && jobs().all(|(_, passed)| passed))
         })
     };
-    failed.iter().find(|name| !passed(name))
+    failed.iter().find(|name| !name.ends_with(UNRUN) && !passed(name))
 }
 
 /// Every request and its outcome refer to the same immutable assembly.

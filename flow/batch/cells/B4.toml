@@ -7,7 +7,7 @@ task = """
 Judge each resolved merge and each repair since the commit you last judged. The works themselves were reviewed before. Look for what a passing check does not show:
 
 1. Is anything lost that either side of a merge meant?
-2. Is a statement (a premise added, a conclusion narrowed), a definition, a test or a rule weaker than before? Where a definition changed, does what uses it still say the same?
+2. Is a statement (a premise added, a conclusion narrowed), a definition, a test or a rule weaker than before? Where a commit names an item that is to take a premise away, does that item say so? Where a definition changed, does what uses it still say the same?
 3. Does each repair mend the cause?
 4. Does each work touched still do what its item asks? Where much of a work changed, check every condition of its `acceptance`.
 

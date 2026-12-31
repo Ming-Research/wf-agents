@@ -1266,6 +1266,24 @@ async fn one_reply_judges_each_workflow() {
     }
 }
 
+// The machine runs none of the hosted workflows for the mender.
+#[tokio::test]
+async fn a_batch_names_a_failed_hosted_workflow_as_one_no_call_can_run() {
+    let (hub, builder) = two_workflows();
+    let head = hub.committed().await;
+    builder.reply(0, WHOLE);
+    for (workflow, job) in [("ci.yml", "lint"), ("gate.yml", "gate")] {
+        let failed = vec![check(job, Outcome::Failed("failure".into()))];
+        let results = Some(("test-results", junit_green()));
+        hub.github().of_workflow(workflow, &head, failed, results);
+    }
+    let (verdict, _) = whole(&hub, &head, hub.round()).await;
+    assert_eq!(
+        verdict.names,
+        ["ci.yml", "gate.yml"].map(|name| format!("{name}{}", driver::mq::UNRUN))
+    );
+}
+
 // A failure of one hosted workflow does not call off the others: the mender gets every failure at once.
 #[tokio::test]
 async fn a_hosted_batch_check_waits_for_every_workflow_and_says_every_failure() {

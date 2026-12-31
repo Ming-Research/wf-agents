@@ -1,6 +1,7 @@
 //! One command on the machine judges the full workflows named for it. The others run hosted.
 use super::super::{Part, Verdict, fast::Judgment};
 use super::*;
+use driver::mq::UNRUN;
 use serde::{Deserialize, Serialize};
 
 /// The latest verdict of the machine, which a restart reads and a promotion names.
@@ -20,6 +21,11 @@ struct Outcome {
     failed: Vec<String>,
     /// The reply in words where anything failed.
     report: Option<String>,
+}
+
+/// A name that no call of the mender's can run.
+fn unrun(name: &str) -> String {
+    format!("{name}{UNRUN}")
 }
 
 /// The workflows a reply gives no verdict on, and why.
@@ -43,7 +49,7 @@ impl Outcome {
                 });
             }
         };
-        let mut failed: Vec<String> = run.unbuilt.iter().map(|one| one.unit.clone()).collect();
+        let mut failed: Vec<String> = run.unbuilt.iter().map(|one| unrun(&one.unit)).collect();
         failed.extend(
             (run.cases.iter())
                 .filter(|c| c.outcome == Failed)
@@ -162,6 +168,8 @@ impl<A: Api> GitHub<A> {
         };
         let Some(mut judged) = judged else { return Ok(None) };
         let verdict = &mut judged.verdict;
+        // What the mender has run goes to the machine, which runs none of the hosted workflows.
+        verdict.names.iter_mut().for_each(|name| *name = unrun(name));
         if let Some(report) = outcome.report {
             verdict.failed = Some(match verdict.failed.take() {
                 Some(more) => format!("{report}\n{more}"),

@@ -556,6 +556,17 @@ fn a_failure_a_repeat_does_not_show_is_checked_again_once() {
     passes(&mut h, "test-a");
     h.returns(root, Came::hands_in(vec![again.clone()]));
     at(&h, root, "B1");
+    // One that no call can run needs no pass.
+    let unrun = format!("windows{}", mq::UNRUN);
+    assemble(&mut h, root, &m, "complete", 1, p.clone());
+    let content = format!("tip\n1 failed.\n- {unrun}");
+    let failed = work::Handed {
+        content,
+        ..handed("whole", Some("no"))
+    };
+    h.returns(root, Came::hands_in(vec![failed]));
+    h.returns(root, Came::hands_in(vec![again.clone()]));
+    at(&h, root, "B1");
     // Gather keeps what was checked again.
     p.repeated = vec!["test-a".into()];
     red(&mut h, &p);

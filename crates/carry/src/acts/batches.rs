@@ -186,9 +186,10 @@ impl<H: Host> Inner<H> {
             }
         }
         // What the mender hands in beside an open question is taken, and the check waits for the answer. The mender acts
-        // on it first, even where a work left meanwhile.
+        // on it first, even where the answer came before this or a work left meanwhile.
         let mender = (flow.cells.iter().zip(flow.flow.cells())).find(|(_, c)| c.outputs.contains(mend));
-        parts.asked |= mender.is_some_and(|(cell, _)| mq::asking(work, &cell.id, &[]));
+        parts.asked |=
+            mender.is_some_and(|(cell, _)| mq::asking(work, &cell.id, &[]) || mq::answered(flow, work, &cell.id));
         if members.is_empty() {
             parts = Parts {
                 date: parts.date,
@@ -448,7 +449,7 @@ impl<H: Host> Inner<H> {
         let mut names: Vec<String> = found.iter().map(|(name, _)| (*name).to_owned()).collect();
         names.extend(verdict.names);
         if names.is_empty() && choice == "no" {
-            names.push("the whole check".into());
+            names.push(format!("the whole check{}", mq::UNRUN));
         }
         // The names alone go to the agents. What each printed can be long, and is read where it is wanted.
         let output: Vec<String> = (found.into_iter().map(|(_, why)| why))
