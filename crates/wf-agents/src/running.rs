@@ -3672,7 +3672,8 @@ mod tests {
         let mut made: Vec<(String, String)> = Vec::new();
         for flow in &compiled {
             // Beside its flow's tools, the kind that asks for them holds the fields the flow's files name there.
-            let beside_requests = beside.returns.form.tools.iter().cloned();
+            let held = |name: &&String| beside.fields[*name].in_flow(flow);
+            let beside_requests = beside.returns.form.tools.iter().filter(held).cloned();
             let tools = flow::form::tools(flow);
             let tools = tools.iter().map(|tool| tool.to_string()).chain(beside_requests);
             let tools = sorted(tools.collect());

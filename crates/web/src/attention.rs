@@ -9,7 +9,7 @@
 //! nightly workflow that failed), and a nightly workflow that has not run on main as it usually does. Beside them, what
 //! holds work back without anyone being asked: a project's turn to check and merge, held by a work whose round or call
 //! has been under way longer than [`Times::turn`] while other works wait for it; a round or call that has waited for a
-//! runner longer than [`Times::queued`]; a measurement that has waited for its turn on its machine longer than
+//! runner, or whose run no machine takes, longer than [`Times::queued`]; a measurement that has waited for its turn on its machine longer than
 //! [`Times::machine`], read from the same summary the page draws the wait from, so that it is never one the page counts
 //! as waiting on the owner; the items that stand at a root, with no parent of their own project and on no flow whose
 //! items stand at one ([`driver::parentless`]), those that ended among them, in one line that holds at most [`ROOTS`]
@@ -246,11 +246,11 @@ pub enum Line {
         waiting: Vec<Of>,
     },
     /// A round or call of the work has waited for this runner since this time, as what carries it out has said since
-    /// the engine started.
+    /// the engine started; or, with no runner named, no machine has taken its run at any try since then.
     Queued {
         of: Of,
         since: u64,
-        runner: String,
+        runner: Option<String>,
         now: Now,
     },
     /// A measurement the work's call asked for has waited since this time for its turn on this machine, on which one
@@ -611,7 +611,8 @@ impl Line {
             Line::ForTheOverseer { of, .. } => (23, of.work, ""),
             // default: `Line::Turn` has an optional project, and a turn with none hashes with an empty name.
             Line::Turn { holder, project, .. } => (7, holder.work, project.as_deref().unwrap_or_default()),
-            Line::Queued { of, runner, .. } => (8, of.work, runner.as_str()),
+            // default: a wait for any machine names none, which no runner's name is.
+            Line::Queued { of, runner, .. } => (8, of.work, runner.as_deref().unwrap_or_default()),
             Line::Ahead { of, .. } => (9, of.work, ""),
             Line::Roots { .. } => (13, 0, ""),
             Line::ItemsNotGoingOn { of, .. } => (14, of.work, ""),
@@ -760,7 +761,7 @@ impl Line {
                 hash.option(project.as_deref()).num(holder.work);
             }
             Line::Queued { runner, .. } => {
-                hash.text(runner);
+                hash.option(runner.as_deref());
             }
             Line::Machine { machine, behind, .. } => {
                 hash.text(machine);
@@ -1405,7 +1406,12 @@ fn every(
                 }
             }
         }
-        for (_, runner, since) in driver.queued_of(WorkNumber(work)) {
+        let queued = driver.queued_of(WorkNumber(work)).into_iter();
+        let queued = queued.map(|(_, runner, since)| (Some(runner.to_string()), since));
+        let untaken = driver
+            .work(WorkNumber(work))
+            .and_then(|kept| driver::time::no_machine_since(kept.work));
+        for (runner, since) in queued.chain(untaken.map(|since| (None, since))) {
             let came = Time(since.0.saturating_add(times.queued));
             if came > now {
                 wake(came);
@@ -1414,7 +1420,7 @@ fn every(
             let line = Line::Queued {
                 of: of_item(item),
                 since: since.0,
-                runner: runner.to_string(),
+                runner,
                 now: s.now.clone(),
             };
             things.push(thing(line, 3, work));
@@ -3146,19 +3152,19 @@ mod tests {
                 Line::Queued {
                     of: of(3, "Greet"),
                     since: 100,
-                    runner: "r1".to_string(),
+                    runner: Some("r1".to_string()),
                     now: merged(1),
                 },
                 Some(Line::Queued {
                     of: of(3, "Greeted"),
                     since: 100,
-                    runner: "r1".to_string(),
+                    runner: Some("r1".to_string()),
                     now: merged(2),
                 }),
                 Line::Queued {
                     of: of(3, "Greet"),
                     since: 100,
-                    runner: "r2".to_string(),
+                    runner: Some("r2".to_string()),
                     now: merged(1),
                 },
             ),

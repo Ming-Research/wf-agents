@@ -2677,10 +2677,11 @@ impl Driver {
                 return Err(Failed::NoStart(new.flow));
             }
         }
+        let at_root = flow.root == Some(flow::Root::Architect);
         match (new.root, new.under.is_empty()) {
             (true, false) => return Err(Failed::NoPlace(Placing::UnderAndRoot)),
             (false, true) => return Err(Failed::NoPlace(Placing::Nowhere)),
-            (true, true) if flow.root.is_none() => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
+            (true, true) if !at_root => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
             _ => {}
         }
         if let Some(role) = flow.root
@@ -2691,7 +2692,7 @@ impl Driver {
                 root,
             }));
         }
-        if flow.root.is_some() && !new.root {
+        if at_root && !new.root {
             return Err(Failed::NoPlace(Placing::UnderAndRoot));
         }
         let level = changes::added_at(&flow, self.root_level.as_deref(), new.level, new.default_level).map_err(
@@ -2817,7 +2818,7 @@ impl Driver {
                 refused,
             })?;
         }
-        let crowded = self.held_to_what_it_leaves((Some(adding), flow.root.is_some()), |items, ended, _| {
+        let crowded = self.held_to_what_it_leaves((Some(adding), at_root), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
             ended.insert(adding, None);
             for item in items.iter_mut().filter(|item| under.contains(&item.number)) {
@@ -3105,7 +3106,7 @@ impl Driver {
     /// ([`flow::Outline::root`]): each stands there rightly, and needs no item over it.
     fn rooted(&self) -> BTreeSet<ItemNumber> {
         (self.works.every())
-            .filter(|held| held.on.stands_at_root())
+            .filter(|held| held.on.architect())
             .map(|held| held.item.number)
             .collect()
     }
@@ -6793,7 +6794,7 @@ impl Driver {
             || source == START
             || matches!(
                 source,
-                "queue" | "withdrawn" | "reservation" | "whole" | "departures" | "merge_mode" | "batch_return"
+                "queue" | "withdrawn" | "reservation" | "whole" | "departures" | "merge_mode"
             )
             || source == lot::LOT
             || source == ahead::AHEAD
@@ -8601,7 +8602,7 @@ impl Driver {
         if !self.architect_answers {
             return Vec::new();
         }
-        let limited = |held: &&Brief| held.on.stands_at_root() && held.limited.is_some();
+        let limited = |held: &&Brief| held.on.architect() && held.limited.is_some();
         // A wait still open keeps its work from settling.
         let Some(held) = (self.works.get(&number).filter(limited)).and_then(|_| self.works.going(&number)) else {
             return Vec::new();

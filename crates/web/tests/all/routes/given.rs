@@ -109,7 +109,6 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "precheck",
             "lot",
             "merge_mode",
-            "batch_return",
             "merge_first",
             "fork_runs",
             "test_runs",

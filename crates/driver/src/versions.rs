@@ -69,16 +69,12 @@ impl On {
         }
     }
 
-    /// Whether the version the work is on is of a flow whose items stand at a root ([`Outline::root`]): each stands
-    /// there rightly, and needs no item over it. False where it is on none kept.
-    pub fn stands_at_root(&self) -> bool {
-        self.root_role().is_some()
-    }
-
+    /// The role its flow gives the item in its project; none where it is on none kept.
     pub fn root_role(&self) -> Option<flow::Root> {
         self.outline()?.root
     }
 
+    /// Whether it is its project's architect, the one item that stands at a root and needs no item over it.
     pub fn architect(&self) -> bool {
         self.root_role() == Some(flow::Root::Architect)
     }

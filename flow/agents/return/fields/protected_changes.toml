@@ -8,6 +8,8 @@
 # reason and the cell is the one the answer runs (`refused` there). A file the declaration names temporary
 # (`[protected] temporary`) that the work holds is never asked about and no return is sent back for it.
 told = "listed"
+# The mender of a batch may not change such a file, but to join the lines of a merge, which the engine checks.
+not_in_batches = true
 words = '''
 `protected_changes`: for each file the project protects that a round of yours changes, or changes again, say under
   the file's path why the change is needed, and what the project asks to say of a change there. A reason holds for the

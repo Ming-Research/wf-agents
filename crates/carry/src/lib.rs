@@ -51,6 +51,7 @@ extern crate test_support;
 
 mod acts;
 mod agents;
+mod batch_branch;
 mod branch;
 pub mod carrying;
 pub mod catch_up;

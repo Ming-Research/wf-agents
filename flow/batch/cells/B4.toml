@@ -1,21 +1,35 @@
-title = "Review each mend and refer a dispute after two exchanges"
+title = "Review each resolved merge and each repair"
 kind = "agent"
 line = "reviewer"
 takes_slot = false
 when = { assembled = "complete", whole = "review" }
 task = """
-Read each mend and the works it touches. Check that each item holds, conflicts preserve both sides and no statement, definition, test or rule was weakened. Give all remaining points together in `mend_talk`.
+Judge each resolved merge and each repair since the commit you last judged. The works themselves were reviewed before. Look for what a passing check does not show:
+
+1. Is anything lost that either side of a merge meant?
+2. Is a statement (a premise added, a conclusion narrowed), a definition, a test or a rule weaker than before? Where a commit names an item that is to take a premise away, does that item say so? Where a definition changed, does what uses it still say the same?
+3. Does each repair mend the cause?
+4. Does each work touched still do what its item asks? Where much of a work changed, check every condition of its `acceptance`.
+
+What the architect answered is decided. Give all points at once, each with its place and what must hold. Leave out preferences.
 """
-watches = ["works", "whole", "mend", "mend_talk"]
-reads = ["head", "tree", "assembled"]
-outputs = ["mend_ok", "mend_talk", "dispute"]
+watches = ["assembled", "whole", "works", "mend", "mend_talk", "b4_questions", "reviewer_owner_messages", "reviewer_agent_messages"]
+reads = ["b3_questions", "reviewer_fyi_messages"]
+outputs = ["mend_ok", "mend_talk", "b4_questions"]
 must_write = ["mend_ok"]
 
+[do]
+mend_talk = "Accept each answer of the mender or say why not."
+b4_questions = "Judge the point by the architect's answer."
+
 [kinds]
+assembled = "latest"
 whole = "latest"
+works = "latest"
 mend = "latest"
 mend_talk = "latest"
-works = "latest"
-tree = "last_and_latest"
-head = "latest"
-assembled = "latest"
+b3_questions = "open_and_answered"
+b4_questions = "open_and_answered"
+reviewer_owner_messages = { new_entries = 3 }
+reviewer_agent_messages = { new_entries = 3 }
+reviewer_fyi_messages = { latest_entries = 3 }

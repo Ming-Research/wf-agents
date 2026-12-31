@@ -4,6 +4,8 @@
 # return says why of, as the file's change is now (`unexplained_expected` in `../sent_back.toml`). The test review is
 # given each changed file with its reason (`../../../data/expected_files.toml`).
 told = "listed"
+# The mender of a batch may not change such a file, but to join the lines of a merge, which the engine checks.
+not_in_batches = true
 words = '''
 `expected_changes`: for each file of the project's expected values that a round of yours changes, say under its path why
   the new value is what the code should give. A reason holds for the file's change as it is when you give it.'''

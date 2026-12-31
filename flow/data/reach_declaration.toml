@@ -1,2 +1,2 @@
-what = "The project's reach check on main. Empty where the project has none."
+what = "The workflows on main that check a work whole on its own base before a batch takes it. Empty where the project merges no batches."
 from = "reach_declaration"

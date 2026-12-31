@@ -16,7 +16,6 @@ fn trial(definition: &str, blocks: &[(&str, &str)], cells: &[(&str, &str)]) -> C
             "departures",
             "whole",
             "merge_mode",
-            "batch_return",
             "lot",
         ]
         .map(str::to_string),
@@ -51,7 +50,6 @@ fn engineer() -> Compiled {
             ),
             ("blocks/request.toml", "from='owner'"),
             ("blocks/text.toml", ""),
-            ("blocks/returned.toml", "from='batch_return'"),
             START_BLOCK,
             (
                 "blocks/lot.toml",
@@ -68,7 +66,7 @@ fn engineer() -> Compiled {
             ),
             (
                 "offer",
-                "title='Offer'\nkind='engine'\nact='enter'\nwhen={mode='batches'}\nrequires={running='running'}\nwatches=['start','mode','running','returned','text']\noutputs=['offered']",
+                "title='Offer'\nkind='engine'\nact='enter'\nwhen={mode='batches'}\nrequires={running='running'}\nwatches=['start','mode','text']\noutputs=['offered']",
             ),
             (
                 "check",
@@ -103,7 +101,6 @@ fn set_batches(h: &mut H, enabled: bool) {
 
 pub(super) fn add_root(h: &mut H, name: &str) -> WorkNumber {
     h.add(NewItem {
-        root: true,
         ..new_item(name, &[], name)
     })
     .1
@@ -120,12 +117,7 @@ fn admit(h: &mut H, w: WorkNumber) -> Vec<Todo> {
     let mut offered = handed("offered", Some("yes"));
     offered.content = mq::encode(&Admission {
         member,
-        title: "Title".into(),
-        item_title: "Item".into(),
-        dependencies: vec![],
-        about: "Change".into(),
-        message: "Message".into(),
-        merges: false,
+        name: "Item".into(),
     });
     h.returns(w, Came::hands_in(vec![offered]))
 }
@@ -198,8 +190,8 @@ fn the_open_lot_drains_then_the_queue_survives_a_restart_and_a_recall() {
     assert_eq!(queue(&h, root), [next.0]);
     h.close(item);
     assert!(queue(&h, root).is_empty());
-    assert_eq!(begun(&h.open(item)), [(next, "offer")]);
-    admit(&mut h, next);
+    assert_eq!(begun(&h.open(item)), []);
+    assert_eq!(queue(&h, root), [next.0]);
     assert_eq!(begun(&h.let_on(root)), [(root, "B1")]);
 }
 
@@ -214,15 +206,14 @@ fn batch_source() -> (Source, flow::Has) {
             "departures",
             "whole",
             "merge_mode",
-            "head",
-            "tree",
-            "test_runs",
+            "answer",
+            "conversation",
         ]
         .map(str::to_string),
     );
     has.acts.extend(["gather", "whole", "land"].map(str::to_string));
     has.tools
-        .extend(["query", "version", "item_text", "run_tests"].map(str::to_string));
+        .extend(["query", "version", "item_text", "run_tests", "conversation"].map(str::to_string));
     (flow::read(&dir).unwrap(), has)
 }
 
@@ -235,16 +226,13 @@ pub(super) fn batches() -> Compiled {
 fn batch_roles_do_not_depend_on_watch_order() {
     let (mut source, has) = batch_source();
     let gather = source.cells.get_mut("B1").unwrap();
-    *gather = gather.replace(
-        "\"mend\", \"withdrawn\", \"main\", \"dispute\"",
-        "\"dispute\", \"withdrawn\", \"main\", \"mend\"",
-    );
+    *gather = gather.replace("\"mend\", \"withdrawn\", \"main\"", "\"main\", \"withdrawn\", \"mend\"");
     let flow = flow::compile(&source, &has).unwrap();
     let (mut h, root, m) = waiting_with(flow);
     gathered(&mut h, root, &m, "no");
-    mend(&mut h, root, "fixed commit\nResolved.");
+    mend(&mut h, root, "commit\nResolved.");
     at(&h, root, "B1");
-    source.flow = source.flow.replace("action = \"mend\"", "action = \"dispute\"");
+    source.flow = source.flow.replace("action = \"mend\"", "action = \"mend_ok\"");
     assert!(flow::compile(&source, &has).is_err());
 }
 
@@ -289,14 +277,15 @@ fn gathered(h: &mut H, root: WorkNumber, member: &Member, verdict: &str) -> Vec<
 }
 
 fn assemble(h: &mut H, root: WorkNumber, member: &Member, verdict: &str, number: u64, parts: mq::Parts) -> Vec<Todo> {
+    let mut works: Vec<_> = parts.steps.iter().map(|s| s.member.clone()).collect();
+    works.sort_by_key(|m| m.work);
+    if works.is_empty() {
+        works.push(member.clone());
+    }
     let batch = mq::Batch {
         number,
         base: "base".into(),
-        works: if parts.steps.is_empty() {
-            vec![member.clone()]
-        } else {
-            parts.steps.iter().map(|s| s.member.clone()).collect()
-        },
+        works,
     };
     let mut data = handed("batch", None);
     data.content = mq::encode(&batch);
@@ -315,7 +304,7 @@ fn assemble(h: &mut H, root: WorkNumber, member: &Member, verdict: &str, number:
 }
 
 fn close_batch(h: &mut H, root: WorkNumber) {
-    h.returns(root, Came::hands_in(vec![handed("closed", None)]));
+    h.returns(root, Came::hands_in(vec![handed("closed", Some("done"))]));
 }
 
 fn at(h: &H, w: WorkNumber, cell: &str) {
@@ -341,7 +330,7 @@ fn successive_conflicts_a_failed_check_a_point_and_an_answer() {
         h.returns(
             root,
             Came::hands_in(vec![work::Handed {
-                content: "fixed commit\nMended.".into(),
+                content: "commit\nMended.".into(),
                 ..handed("mend", None)
             }]),
         );
@@ -354,7 +343,7 @@ fn successive_conflicts_a_failed_check_a_point_and_an_answer() {
     h.returns(
         root,
         Came::hands_in(vec![work::Handed {
-            content: "fixed commit\nMended.".into(),
+            content: "commit\nMended.".into(),
             ..handed("mend", None)
         }]),
     );
@@ -380,94 +369,210 @@ fn mend(h: &mut H, root: WorkNumber, text: &str) {
     );
     at(h, root, "B1");
 }
-#[test]
-fn left_out_twice_waits_for_a_decision() {
-    let (mut h, root, m) = waiting();
-    let w = WorkNumber(m.work);
-    for n in 1..=2 {
-        assemble(&mut h, root, &m, "no", n, Default::default());
-        mend(&mut h, root, &format!("leave W{}\nContradicts main.", m.work));
-        let mut p = mq::Parts::default();
-        p.omitted.insert(m.work, "Contradicts main.".into());
-        assemble(&mut h, root, &m, "yes", n, p);
-        at(&h, root, "B5");
-        let left = movement(&h, root).left;
-        assert_eq!(left.len(), 1);
-        assert_eq!(left[0].outcome, mq::Outcome::SentBack);
-        assert_eq!(left[0].next, if n == 1 { mq::Next::Engineer } else { mq::Next::Owner });
-        close_batch(&mut h, root);
-        assert_eq!(decide::paused(&h.d().work(w).unwrap().work.records), n == 2);
-        if n == 1 {
-            at(&h, w, "offer");
-            admit(&mut h, w);
-            at(&h, root, "B1");
-        }
+/// The mender's own question or word to the architect, with what else it hands in.
+fn asking(waits: bool, writes: Vec<work::Handed>) -> Came {
+    let mut came = Came::hands_in(writes);
+    came.said.questions = vec![work::Question::Asked {
+        name: "way".into(),
+        waits,
+        recommends: Some(1),
+        ask: "Which stands?".into(),
+        options: ["This.", "That."]
+            .map(|does| work::Way {
+                does: does.into(),
+                follows: "It follows.".into(),
+            })
+            .to_vec(),
+        about: None,
+        reasons: Default::default(),
+    }];
+    came
+}
+
+fn done() -> work::Handed {
+    work::Handed {
+        content: "commit\nFix.".into(),
+        ..handed("mend", None)
     }
 }
+
 #[test]
-fn the_third_point_leaves_the_work_waiting_without_counting_an_omission() {
+fn a_point_refused_twice_goes_to_the_architect_as_a_question() {
     let (mut h, root, m) = waiting();
     gathered(&mut h, root, &m, "complete");
     h.hands_in(root, &[("whole", Some("review"))]);
-    for i in 0..3 {
+    for _ in 0..2 {
         at(&h, root, "B4");
+        h.hands_in(root, &[("mend_ok", Some("no")), ("mend_talk", None)]);
+        at(&h, root, "B3");
+        h.hands_in(root, &[("mend_talk", None)]);
+    }
+    at(&h, root, "B4");
+    let again = || vec![handed("mend_ok", Some("no")), handed("mend_talk", None)];
+    h.returns(root, Came::hands_in(again()));
+    at(&h, root, "B4");
+    assert!(h.d().work(root).unwrap().work.records.questions.is_empty());
+    h.returns(root, asking(true, again()));
+    assert_eq!(h.d().work(root).unwrap().work.records.questions.len(), 1);
+}
+
+// The commits handed in beside an open question are gathered, and nothing checks them before the mender acts on the
+// answer. A work that leaves meanwhile does not open the check either.
+#[test]
+fn a_mend_beside_an_open_question_is_gathered_and_checked_after_the_answer() {
+    let (mut h, root, m) = waiting();
+    gathered(&mut h, root, &m, "no");
+    h.returns(root, asking(true, vec![done()]));
+    let waits = mq::Parts {
+        asked: true,
+        ..Default::default()
+    };
+    let nothing_runs = |h: &H| assert!(h.d().pending().iter().all(|t| t.work != root), "{:?}", h.d().pending());
+    // The mender knows what it handed in.
+    let batch = mq::Batch {
+        number: 1,
+        base: "base".into(),
+        works: vec![m.clone()],
+    };
+    let with = |block, content| work::Handed {
+        content,
+        ..handed(block, None)
+    };
+    let taken = vec![
+        with("batch", mq::encode(&batch)),
+        handed("assembled", Some("no")),
+        with("parts", mq::encode(&waits)),
+        work::Handed {
+            matters: false,
+            ..handed("works", None)
+        },
+    ];
+    at(&h, root, "B1");
+    h.returns(root, Came::hands_in(taken));
+    nothing_runs(&h);
+    // A work that left may settle the question, so the mender looks at it.
+    let mut left = support::wrote("withdrawn", decide::Outsider::Outside, None);
+    if let engine::Event::Wrote { content, .. } = &mut left {
+        *content = mq::encode(&mq::Withdrawn {
+            number: 1,
+            reasons: [(m.work + 1, "Stopped".to_string())].into(),
+        });
+    }
+    h.on(root, left);
+    at(&h, root, "B1");
+    assemble(&mut h, root, &m, "no", 1, waits);
+    at(&h, root, "B3");
+    h.returns(root, Came::hands_in(vec![]));
+    nothing_runs(&h);
+    let answer = engine::Event::Answer {
+        question: "way".into(),
+        version: 1,
+        option: 1,
+        why: None,
+    };
+    h.on(root, answer);
+    at(&h, root, "B3");
+    let round = h.round(root).0;
+    h.returns(root, Came::hands_in(vec![]));
+    assert_eq!(h.round(root).0, round, "an answer is acted on with a mend");
+    mend(&mut h, root, "commit\nNothing is left to do.");
+    gathered(&mut h, root, &m, "complete");
+    at(&h, root, "B2");
+}
+
+#[test]
+fn the_fourth_failed_check_in_a_row_is_told_to_the_architect_before_another_mend() {
+    let (mut h, root, m) = waiting();
+    let mut p = mq::Parts {
+        failures: mq::UNTOLD - 1,
+        ..Default::default()
+    };
+    assemble(&mut h, root, &m, "complete", 1, p.clone());
+    h.hands_in(root, &[("whole", Some("no"))]);
+    mend(&mut h, root, "commit\nFix.");
+    p.failures = mq::UNTOLD;
+    assemble(&mut h, root, &m, "complete", 1, p);
+    h.hands_in(root, &[("whole", Some("no"))]);
+    h.returns(root, Came::hands_in(vec![done()]));
+    at(&h, root, "B3");
+    h.on(
+        root,
+        engine::Event::Talked {
+            who: work::talk::Who::Line("mender".into()),
+            to: work::talk::Who::Architect,
+            after: 0,
+            text: "Stuck.".into(),
+        },
+    );
+    mend(&mut h, root, "commit\nFix.");
+}
+
+#[test]
+fn a_failure_a_repeat_does_not_show_is_checked_again_once() {
+    let (mut h, root, m) = waiting();
+    let again = work::Handed {
+        content: format!("{} call 1 passed.", mq::AGAIN),
+        ..handed("mend", None)
+    };
+    let mut p = mq::Parts {
+        tip: "tip".into(),
+        ..Default::default()
+    };
+    let red = |h: &mut H, p: &mq::Parts| {
+        assemble(h, root, &m, "complete", 1, p.clone());
         h.returns(
             root,
-            Came::hands_in(vec![
-                handed("mend_ok", Some("no")),
-                work::Handed {
-                    content: format!("W{} bad fix", m.work),
-                    ..handed("mend_talk", None)
-                },
-            ]),
+            Came::hands_in(vec![work::Handed {
+                content: "tip\n1 failed.\n- test-a".into(),
+                ..handed("whole", Some("no"))
+            }]),
         );
-        if i < 2 {
-            at(&h, root, "B3");
-            h.hands_in(root, &[("mend_talk", None)]);
-        }
-    }
+    };
+    let passes = |h: &mut H, test: &str| {
+        let mut reading = super::test_times::reading(&format!("call/{test}"));
+        reading.tests[0].test = work::timed::NamedTest::of("unit", test);
+        reading.commit = "tip".into();
+        reading.jobs = vec![work::timed::Job {
+            name: "direct".into(),
+            millis: None,
+            queued_millis: None,
+            passed: Some(true),
+            named_check: false,
+            machine: None,
+            runner: None,
+            created_at: None,
+            failed_step: None,
+            cut_off: false,
+            stopped_step: None,
+        }];
+        h.on(root, engine::Event::Timed { reading });
+    };
+    red(&mut h, &p);
+    h.returns(root, Came::hands_in(vec![again.clone()]));
+    at(&h, root, "B3");
+    passes(&mut h, "test-b");
+    h.returns(root, Came::hands_in(vec![again.clone()]));
+    at(&h, root, "B3");
+    passes(&mut h, "test-a");
+    h.returns(root, Came::hands_in(vec![again.clone()]));
     at(&h, root, "B1");
-    let mut p = mq::Parts::default();
-    p.omitted.insert(m.work, "Dispute.".into());
-    p.disputed.push(m.work);
-    assemble(&mut h, root, &m, "yes", 1, p);
-    at(&h, root, "B5");
-    assert!(decide::paused(&h.d().work(WorkNumber(m.work)).unwrap().work.records));
-}
-#[test]
-fn after_four_failed_mends_giving_up_requeues_once_and_holds_the_batch() {
-    let (mut h, root, m) = waiting();
-    let mut p = mq::Parts::default();
-    for i in 0..=4 {
-        p.failures = i;
-        assemble(&mut h, root, &m, "complete", 1, p.clone());
-        h.hands_in(root, &[("whole", Some("no"))]);
-        at(&h, root, "B3");
-        mend(
-            &mut h,
-            root,
-            if i == 4 {
-                "give_up\nCannot isolate."
-            } else {
-                "fixed commit\nFix."
-            },
-        );
-    }
-    assert!(p.bounded());
-    p.gave_up = Some("Cannot isolate.".into());
-    assemble(&mut h, root, &m, "yes", 1, p);
-    at(&h, root, "B5");
-    close_batch(&mut h, root);
-    let work = h.d().work(root).unwrap().work;
-    assert!(decide::paused(&work.records));
-    assert_eq!(work.sessions.iter().filter(|s| s.why == work::Why::Batch).count(), 2);
-    assert_eq!(queue(&h, root), [m.work]);
-    let left = movement(&h, root).left;
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].outcome, mq::Outcome::Requeued);
-    assert_eq!(left[0].next, mq::Next::Overseer);
-    h.let_on(root);
+    // One that no call can run needs no pass.
+    let unrun = format!("windows{}", mq::UNRUN);
+    assemble(&mut h, root, &m, "complete", 1, p.clone());
+    let content = format!("tip\n1 failed.\n- {unrun}");
+    let failed = work::Handed {
+        content,
+        ..handed("whole", Some("no"))
+    };
+    h.returns(root, Came::hands_in(vec![failed]));
+    h.returns(root, Came::hands_in(vec![again.clone()]));
     at(&h, root, "B1");
+    // Gather keeps what was checked again.
+    p.repeated = vec!["test-a".into()];
+    red(&mut h, &p);
+    passes(&mut h, "test-a");
+    h.returns(root, Came::hands_in(vec![again]));
+    at(&h, root, "B3");
 }
 
 #[test]
@@ -498,7 +603,7 @@ fn withdrawal_at_every_cell_closes_the_empty_batch() {
             h.returns(
                 root,
                 Came::hands_in(vec![work::Handed {
-                    content: "fixed commit\nFix.".into(),
+                    content: "commit\nFix.".into(),
                     ..handed("mend", None)
                 }]),
             );
@@ -527,31 +632,6 @@ fn a_new_arrival_does_not_change_the_open_batch_but_moving_main_does() {
     at(&h, root, "B1");
 }
 
-#[test]
-fn omissions_follow_transitive_item_dependencies() {
-    let mut p = mq::Parts::default();
-    let works: Vec<_> = (1..=4)
-        .map(|n| Admission {
-            member: Member {
-                work: n,
-                item: n + 10,
-                head: "commit".into(),
-                entry: "entry".into(),
-            },
-            title: "Name".into(),
-            item_title: "Title".into(),
-            about: "Details".into(),
-            message: "Message".into(),
-            merges: false,
-            dependencies: if n == 4 { vec![] } else { vec![n + 9] },
-        })
-        .collect();
-    p.failures = 4;
-    p.leave(&works, "W1", "Contradiction", false).unwrap();
-    assert!(p.bounded(), "leaving a work out is not a pass");
-    assert_eq!(p.omitted.keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
-}
-
 fn landing_trial() -> (H, WorkNumber, Vec<Member>) {
     let (mut h, root, first) = waiting();
     let (_, second) = h.add_let_on(new_item("another", &[], "offer"));
@@ -560,8 +640,10 @@ fn landing_trial() -> (H, WorkNumber, Vec<Member>) {
         .unwrap()
         .unwrap();
     assert_eq!(members.len(), 2);
+    // A work the mender merged lands after the works that merged cleanly.
     let steps = members
         .iter()
+        .rev()
         .map(|m| mq::Step {
             member: m.clone(),
             commit: format!("commit-{}", m.work),
@@ -603,7 +685,7 @@ fn restart_in_each_cell_keeps_the_batch_and_its_place() {
     resume(&mut h, "B1");
     gathered(&mut h, root, &member, "no");
     resume(&mut h, "B3");
-    mend(&mut h, root, "fixed commit\nResolved both sides.");
+    mend(&mut h, root, "commit\nResolved both sides.");
     resume(&mut h, "B1");
     gathered(&mut h, root, &member, "complete");
     resume(&mut h, "B2");
@@ -688,27 +770,6 @@ fn refused_push_releases_every_work_and_allows_a_new_attempt() {
     }
     assert!(record(&mut h, root, mq::Landing::Reserve));
     assert!(record(&mut h, root, mq::Landing::Landed));
-}
-
-#[test]
-fn a_changed_head_on_the_last_work_reserves_none() {
-    let (mut h, root, members) = landing_trial();
-    assert!(!record(
-        &mut h,
-        root,
-        mq::Landing::Recall(WorkNumber(members[1].work), "Head changed.".into())
-    ));
-    for m in &members {
-        assert!(
-            h.d()
-                .work(WorkNumber(m.work))
-                .unwrap()
-                .work
-                .records
-                .merge_sent
-                .is_empty()
-        );
-    }
 }
 
 #[test]
@@ -835,8 +896,7 @@ fn a_hold_records_one_exit_and_a_rewrite_takes_a_slot_again() {
     assert!(held.left[0].reason.contains("Wait for me."));
     assert_eq!(held.left[0].next, mq::Next::Owner);
     h.change(i, store::ItemChange::Hold(None));
-    at(&h, w, "offer");
-    admit(&mut h, w);
+    // What it was handed over with still holds, so it waits again as it is.
     assert_eq!(queue(&h, root), [m.work]);
     let has_slot = |h: &H| {
         h.d()
@@ -879,8 +939,11 @@ fn only_the_architect_speaks_for_the_project_and_can_help_the_batch() {
     let mut h = H::with(vec![engineer(), batches(), super::acting::keeper()]);
     enable(&mut h);
     h.set_architect_answers(true);
-    let (_, keeper) = super::acting::root(&mut h);
-    let root = add_root(&mut h, "batch");
+    let (under, keeper) = super::acting::root(&mut h);
+    let (_, root) = h.add(NewItem {
+        under: vec![under],
+        ..new_item("batch", &[], "batch")
+    });
     let item = h.d().work(root).unwrap().item.number;
     let help = |n| {
         h.d()
@@ -989,81 +1052,18 @@ fn an_arrival_during_a_push_waits_and_the_landing_records_each_departure_once() 
 fn another_red_check_needs_another_action() {
     let (mut h, root, m) = waiting();
     gathered(&mut h, root, &m, "no");
-    mend(&mut h, root, "fixed commit\nResolved.");
+    mend(&mut h, root, "commit\nResolved.");
     gathered(&mut h, root, &m, "complete");
     h.hands_in(root, &[("whole", Some("no"))]);
     h.hands_in(root, &[("mend_talk", None)]);
     at(&h, root, "B3");
-    mend(&mut h, root, "fixed commit\nCorrected.");
-}
-
-#[test]
-fn an_omission_cannot_name_a_work_that_already_left() {
-    for dispute in [false, true] {
-        left_out_already(dispute);
-    }
-}
-
-fn left_out_already(dispute: bool) {
-    let (mut h, root, m) = waiting();
-    let (_, other) = h.add_let_on(new_item("another", &[], "offer"));
-    admit(&mut h, other);
-    let members = mq::read::<Vec<Member>>(h.d().work(root).unwrap().work, &"queue".into())
-        .unwrap()
-        .unwrap();
-    let mut p = mq::Parts {
-        steps: members
-            .iter()
-            .map(|member| mq::Step {
-                member: member.clone(),
-                commit: "commit".into(),
-            })
-            .collect(),
-        ..Default::default()
-    };
-    assemble(&mut h, root, &m, "no", 1, p.clone());
-    let leave = format!("leave {}\nCannot combine.", WorkNumber(m.work));
-    mend(&mut h, root, &leave);
-    p.omitted.insert(m.work, "Cannot combine.".into());
-    if dispute {
-        assemble(&mut h, root, &m, "complete", 1, p);
-        h.hands_in(root, &[("whole", Some("review"))]);
-        for i in 0..3 {
-            at(&h, root, "B4");
-            h.returns(
-                root,
-                Came::hands_in(vec![
-                    handed("mend_ok", Some("no")),
-                    work::Handed {
-                        content: format!("W{}: bad fix", m.work),
-                        ..handed("mend_talk", None)
-                    },
-                ]),
-            );
-            if i < 2 {
-                at(&h, root, "B3");
-                h.hands_in(root, &[("mend_talk", None)]);
-            }
-        }
-        at(&h, root, "B4");
-        return;
-    }
-    assemble(&mut h, root, &m, "no", 1, p);
-    h.returns(
-        root,
-        Came::hands_in(vec![work::Handed {
-            content: leave,
-            ..handed("mend", None)
-        }]),
-    );
-    at(&h, root, "B3");
-    mend(&mut h, root, &format!("leave {other}\nCannot combine."));
+    mend(&mut h, root, "commit\nCorrected.");
 }
 
 fn answering_a_point() -> (H, WorkNumber, Member) {
     let (mut h, root, m) = waiting();
     gathered(&mut h, root, &m, "no");
-    mend(&mut h, root, "fixed first\nResolved.");
+    mend(&mut h, root, "first\nResolved.");
     gathered(&mut h, root, &m, "complete");
     h.hands_in(root, &[("whole", Some("review"))]);
     h.hands_in(root, &[("mend_ok", Some("no")), ("mend_talk", None)]);
@@ -1078,7 +1078,7 @@ fn a_new_mend_always_runs_gather_even_when_marked_unchanged() {
         root,
         Came::hands_in(vec![
             work::Handed {
-                content: "fixed second\nCorrected.".into(),
+                content: "second\nCorrected.".into(),
                 matters: false,
                 ..handed("mend", None)
             },
@@ -1090,21 +1090,36 @@ fn a_new_mend_always_runs_gather_even_when_marked_unchanged() {
     at(&h, root, "B2");
 }
 
+// The batch item has no opening of its own: it runs, stops and goes on with the architect's root it stands under, and
+// an open batch goes on where it was.
 #[test]
-fn dialogue_after_a_rejected_omission_keeps_no_instruction_for_gather() {
-    let (mut h, root, _) = answering_a_point();
-    h.returns(
-        root,
-        Came::hands_in(vec![work::Handed {
-            content: "leave W999\nWrong work.".into(),
-            ..handed("mend", None)
-        }]),
-    );
-    at(&h, root, "B3");
-    h.hands_in(root, &[("mend_talk", None)]);
-    at(&h, root, "B4");
-    assert_eq!(
-        mq::text(h.d().work(root).unwrap().work, &"mend".into()).unwrap(),
-        "fixed first\nResolved."
-    );
+fn the_batch_item_runs_stops_and_goes_on_with_the_architects_root() {
+    let mut h = H::with(vec![engineer(), batches(), super::acting::keeper()]);
+    enable(&mut h);
+    let (home, _) = h.add(NewItem {
+        root: true,
+        ..new_item("Keep the project", &[], "keeper")
+    });
+    let under = |name: &str, flow: &str| NewItem {
+        under: vec![home],
+        ..new_item(name, &[], flow)
+    };
+    let (_, root) = h.add(under("batch", "batch"));
+    let (item, change) = h.add(under("change", "offer"));
+    h.open(home);
+    assert_eq!(begun(&admit(&mut h, change)), [(root, "B1")]);
+    let member = Member {
+        work: change.0,
+        item: item.0,
+        entry: "offered".into(),
+        head: format!("head-{}", change.0),
+    };
+    assert_eq!(begun(&gathered(&mut h, root, &member, "complete")), [(root, "B2")]);
+    h.close(home);
+    assert!(h.d().running_items().is_empty());
+    // The open batch goes on with its check, not gathered anew.
+    h.open(home);
+    assert!(h.d().running_items().contains(&h.d().work(root).unwrap().item.number));
+    assert_eq!(h.round(root).1, "B2");
+    assert_eq!(begun(&h.hands_in(root, &[("whole", Some("yes"))])), [(root, "B5")]);
 }

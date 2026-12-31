@@ -1493,6 +1493,8 @@ pub(crate) struct Conflict {
     pub(crate) tree: String,
     /// The files in conflict, one on each line.
     pub(crate) files: String,
+    /// What each side and their base hold of each such file, a line each as `git ls-files -u` writes it.
+    pub(crate) sides: String,
     /// What git says of each conflict's kind, a line each.
     pub(crate) kinds: String,
 }
@@ -1516,6 +1518,80 @@ pub(crate) async fn merge_of(project: &Project, main: &str, commit: &str) -> Res
     merge_tree(Git::Read, &project.repo, &with, &attributes, (commit, main)).await
 }
 
+/// What `git merge <commit>` makes on `onto`, worked out as [`merge_of`] does but with `onto` as the first side, which
+/// is the order of a merge made by hand in a worktree. Only so can such a merge be compared with it.
+pub(crate) async fn merge_onto(dir: &Path, onto: &str, commit: &str) -> Result<Merged, String> {
+    merge_tree(Git::Read, dir, &With::default(), &attributes_of(onto), (onto, commit)).await
+}
+
+/// The tree of a commit's own change made on `onto`; none where it does not apply there.
+pub(crate) async fn applied(dir: &Path, commit: &str, onto: &str) -> Result<Option<String>, String> {
+    let (attributes, base) = (attributes_of(onto), format!("--merge-base={commit}^"));
+    let args = [
+        attributes.as_str(),
+        "merge-tree",
+        "--write-tree",
+        "--no-messages",
+        &base,
+        onto,
+        commit,
+    ];
+    let merged = said(Git::Read, dir, &args).await?;
+    match merged.code {
+        Some(0) => Ok(Some(merged.out.trim().to_string())),
+        Some(1) => Ok(None),
+        _ => Err(format!("git merge-tree failed: {}", merged.err)),
+    }
+}
+
+/// The tree with these entries in place of its own, each a line `<mode> <object>\t<path>`, where the mode 0 takes the
+/// file out. An index of its own holds it meanwhile, so no worktree and no index of one is touched.
+pub(crate) async fn tree_with(dir: &Path, tree: &str, entries: &str) -> Result<String, String> {
+    let scratch = tempfile::tempdir().map_err(|e| format!("no directory for an index: {e}"))?;
+    let index = scratch.path().join("index");
+    let index = (index.to_str()).ok_or_else(|| format!("{} is not UTF-8", index.display()))?;
+    let with = With {
+        env: vec![("GIT_INDEX_FILE".to_string(), index.to_string())],
+        ..With::default()
+    };
+    git_with(Git::Change, dir, &with, &["read-tree", tree]).await?;
+    let put = command(Git::Change, dir, &with, &["update-index", "--index-info"]);
+    let put = crate::process::output_given(put, entries.as_bytes(), LIMIT).await?;
+    if !put.status.success() {
+        return Err(format!(
+            "git update-index failed: {}",
+            String::from_utf8_lossy(&put.stderr).trim_end()
+        ));
+    }
+    git_with(Git::Change, dir, &with, &["write-tree"]).await
+}
+
+/// The files of `to` that differ from `from`, each a line as [`tree_with`] takes them.
+pub(crate) async fn entries_between(dir: &Path, from: &str, to: &str) -> Result<String, String> {
+    let args = [
+        "diff-tree",
+        "-r",
+        "--raw",
+        "--no-renames",
+        "--no-abbrev",
+        "--ignore-submodules=none",
+        from,
+        to,
+    ];
+    let raw = git_with(Git::Read, dir, &verbatim(), &args).await?;
+    raw.lines()
+        .map(|line| {
+            let (fields, path) = line.split_once('\t')?;
+            let fields: Vec<_> = fields.split(' ').collect();
+            let [_, mode, _, object, _] = fields[..] else {
+                return None;
+            };
+            Some(format!("{mode} {object}\t{path}\n"))
+        })
+        .collect::<Option<String>>()
+        .ok_or_else(|| format!("git diff-tree said {raw:?}"))
+}
+
 /// How `git merge-tree` merges `theirs` into `ours` in the directory, reading attributes as `attributes` says
 /// ([`attributes_of`]): the tree of a clean merge, or the conflict.
 async fn merge_tree(
@@ -1527,22 +1603,27 @@ async fn merge_tree(
 ) -> Result<Merged, String> {
     let mut with = with.clone();
     with.settings.extend(verbatim().settings);
-    let args = [attributes, "merge-tree", "--write-tree", "--name-only", ours, theirs];
+    let args = [attributes, "merge-tree", "--write-tree", ours, theirs];
     let merged = said_with(purpose, dir, &with, &args).await?;
     match merged.code {
         Some(0) => match merged.out.lines().next() {
             Some(tree) => Ok(Merged::Clean(tree.to_string())),
             None => Err("git merge-tree said no tree for a merge with no conflict".to_string()),
         },
-        // The tree it wrote, the files in conflict, then a blank line before what it says of each.
+        // The tree it wrote, the sides of each file in conflict, then a blank line before what it says of each.
         Some(1) => {
             let mut lines = merged.out.lines();
             let tree = lines.next().ok_or("No conflict tree")?.to_owned();
-            let files: Vec<&str> = lines.by_ref().take_while(|line| !line.is_empty()).collect();
+            let sides: Vec<&str> = lines.by_ref().take_while(|line| !line.is_empty()).collect();
+            let mut files: Vec<&str> = (sides.iter())
+                .filter_map(|line| line.split_once('\t').map(|(_, path)| path))
+                .collect();
+            files.dedup();
             let kinds: Vec<&str> = lines.filter(|line| line.starts_with("CONFLICT")).collect();
             Ok(Merged::Conflict(Conflict {
                 tree,
                 files: files.join("\n"),
+                sides: sides.join("\n"),
                 kinds: kinds.join("\n"),
             }))
         }
@@ -1596,6 +1677,19 @@ pub(crate) async fn standing(repo: &Path, now: &str, checked: &str) -> Result<St
     standing_on(repo, now, checked, 0).await
 }
 
+/// Whether the history of `now` holds the commit.
+pub(crate) async fn is_ancestor(repo: &Path, commit: &str, now: &str) -> Result<bool, String> {
+    let ancestry = said(Git::Read, repo, &["merge-base", "--is-ancestor", commit, now]).await?;
+    match ancestry.code {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        code => Err(format!(
+            "Cannot read ancestry of {commit} and {now} ({code:?}): {}",
+            ancestry.err
+        )),
+    }
+}
+
 /// Where `checked` stands against main's head `now` ([`Standing`]), it being made on `beneath` commits of the works
 /// before it in its lot, each on the one before, the first on main: it lands as it is, with them, where main's head is
 /// the first parent of the first of them; it landed where main's line of first parents holds it, as [`standing`] reads.
@@ -1610,16 +1704,8 @@ pub(crate) async fn standing_on(repo: &Path, now: &str, checked: &str, beneath: 
         return Ok(Standing::Next);
     }
     let parent = git(Git::Read, repo, &["rev-parse", "--verify", &format!("{checked}^1")]).await?;
-    let ancestry = said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, now]).await?;
-    match ancestry.code {
-        Some(0) => {}
-        Some(1) => return Ok(Standing::Apart),
-        code => {
-            return Err(format!(
-                "Cannot read ancestry of {checked} and {now} ({code:?}): {}",
-                ancestry.err
-            ));
-        }
+    if !is_ancestor(repo, checked, now).await? {
+        return Ok(Standing::Apart);
     }
     // The line of first parents from main's head down to the commit's own first parent, which main's history holds.
     let range = format!("{parent}..{now}");

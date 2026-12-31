@@ -307,7 +307,6 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "precheck",
             "lot",
             "merge_mode",
-            "batch_return",
             "queue",
             "reservation",
             "departures",

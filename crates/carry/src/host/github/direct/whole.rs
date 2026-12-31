@@ -1,32 +1,93 @@
-//! One command judges a subset of the full workflows. The other workflows keep
-//! their ordinary dispatch identities, including when the command falls back.
+//! One command on the machine judges the full workflows named for it. The others run hosted.
 use super::super::{Part, Verdict, fast::Judgment};
 use super::*;
+use driver::mq::UNRUN;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
+/// The latest verdict of the machine, which a restart reads and a promotion names.
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Saved {
     call: String,
     commit: String,
-    target: Option<String>,
+    target: String,
     outcome: Outcome,
 }
 
-impl Saved {
-    fn destination<'a>(&self, record: &'a Record) -> Result<&'a Target, String> {
-        self.target
-            .as_ref()
-            .and_then(|key| record.targets.get(key))
-            .ok_or_else(|| "Missing build destination".into())
-    }
+/// What the machine's one reply says of the workflows it was given.
+#[derive(Clone, Serialize, Deserialize)]
+struct Outcome {
+    passed: Vec<String>,
+    /// What failed, by name.
+    failed: Vec<String>,
+    /// The reply in words where anything failed.
+    report: Option<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-enum Outcome {
-    Pending,
-    Hosted(String),
-    Failed(String),
-    Passed,
+/// A name that no call of the mender's can run.
+fn unrun(name: &str) -> String {
+    format!("{name}{UNRUN}")
+}
+
+/// The workflows a reply gives no verdict on, and why.
+struct Lacking {
+    names: Vec<String>,
+    why: String,
+}
+
+impl Outcome {
+    /// A workflow is judged by the case the command gives in its name. A failure is a verdict whatever else is
+    /// missing: the check runs whole again once it is mended. With none, a workflow without its pass is no verdict,
+    /// and the command's own reason is said.
+    fn read(names: &[String], results: &Result<results::Run, String>, status: Option<i32>) -> Result<Self, Lacking> {
+        use results::Outcome::{Failed, Passed};
+        let run = match results {
+            Ok(run) => run,
+            Err(why) => {
+                return Err(Lacking {
+                    names: names.to_vec(),
+                    why: format!("gave no readable answer. {why}"),
+                });
+            }
+        };
+        let mut failed: Vec<String> = run.unbuilt.iter().map(|one| unrun(&one.unit)).collect();
+        failed.extend(
+            (run.cases.iter())
+                .filter(|c| c.outcome == Failed)
+                .map(|c| c.test.name.clone()),
+        );
+        let (mut passed, mut missing, mut said) = (Vec::new(), Vec::new(), Vec::new());
+        for name in names {
+            let case = (run.cases.iter()).find(|c| c.test.unit == "checks" && &c.test.name == name);
+            match case {
+                // A pass counts only where the command left no file out.
+                Some(case) if case.outcome == Passed && run.deferred == Some(0) => passed.push(name.clone()),
+                case => {
+                    said.push(match case.and_then(|case| case.said.as_ref()) {
+                        Some(why) => format!("{name} ({why})"),
+                        None => name.clone(),
+                    });
+                    missing.push(name.clone());
+                }
+            }
+        }
+        if failed.is_empty() && !missing.is_empty() {
+            return Err(Lacking {
+                names: missing,
+                why: format!("gave no verdict on {}.", said.join(", ")),
+            });
+        }
+        if failed.is_empty() && status != Some(0) {
+            return Err(Lacking {
+                names: names.to_vec(),
+                why: "failed and named nothing that did.".into(),
+            });
+        }
+        Ok(Self {
+            passed,
+            failed,
+            report: None,
+        })
+    }
 }
 
 pub(in crate::host::github) struct Proof {
@@ -36,36 +97,29 @@ pub(in crate::host::github) struct Proof {
 }
 
 impl<A: Api> GitHub<A> {
-    async fn hosted_subset(
+    /// These workflows, hosted. Each goes on to its end, so that the mender gets every failure at once.
+    async fn hosted(
         &self,
         request: Request<'_>,
         base: &str,
         stop: &Stop,
-        names: &[String],
-        fallback: bool,
+        workflows: Vec<String>,
     ) -> Result<Option<Judgment>, Failed> {
-        let mut given = request.given.clone();
-        let full = &mut given.ci.as_mut().expect("whole workflows").full;
-        full.workflows.retain(|w| names.contains(w) == fallback);
-        if full.workflows.is_empty() {
+        if workflows.is_empty() {
             return Ok(Some(Judgment {
                 verdict: Verdict::default(),
                 runs: vec![],
             }));
         }
-        if fallback {
-            full.first_checks.clear();
+        let mut judged = self.judge_to_the_end(workflows, request, base, stop).await?;
+        if let Some(Judgment { verdict, .. }) = &mut judged {
+            verdict.names = match &verdict.part {
+                Some(Part::Named { tests, checks, .. }) => [&tests[..], &checks[..]].concat(),
+                Some(Part::Workflows(workflows)) => workflows.clone(),
+                _ => Vec::new(),
+            };
         }
-        self.judge_part(
-            Request {
-                given: &given,
-                ..request
-            },
-            base,
-            &Part::Whole,
-            stop,
-        )
-        .await
+        Ok(judged)
     }
 
     pub(in crate::host::github) async fn batch_check(
@@ -75,104 +129,60 @@ impl<A: Api> GitHub<A> {
         stop: &Stop,
     ) -> Result<Option<(Judgment, Option<Proof>)>, Failed> {
         let ci = request.given.ci.as_ref();
-        let all_hosted = async {
-            Ok(self
-                .judge_part(request, base, &Part::Whole, stop)
+        // default: a project with no workflows is refused by what judges them.
+        let all = ci.map_or_else(Vec::new, |ci| ci.full.workflows.clone());
+        let whole = ci.and_then(|c| c.full.whole.as_ref());
+        let (Some(whole), Some(machine)) = (whole, &self.tuned().direct) else {
+            return Ok(self
+                .hosted(request, base, stop, all)
                 .await?
-                .map(|j| (j, None)))
-        };
-        let Some(whole) = ci.and_then(|c| c.full.whole.as_ref()) else {
-            return all_hosted.await;
+                .map(|judged| (judged, None)));
         };
         let names = &whole.workflows;
-        let key = format!(
-            "whole/{}/{}/{base}/{}/{names:?}",
-            request.work.0,
-            request.asking.call_name(),
-            request.commit
-        );
-        let call = uuid::Uuid::new_v5(&self.config.installation, key.as_bytes())
-            .simple()
-            .to_string();
-        let writer = tokio::select! {
-            () = stop.told() => return Ok(None),
-            guard = self.config.machines.writer(request.work) => guard,
-        };
-        let dir = self.direct_dir(request.work);
-        let mut record = Record::read(&dir)?;
-        let saved = record.whole.take().filter(|s| s.call == call);
-        // A retry belongs to the original destination, even if the settings changed.
-        let machine = match &saved {
-            Some(s) if !matches!(s.outcome, Outcome::Hosted(_)) => Some(s.destination(&record)?.machine.clone()),
-            _ => self.tuned().direct.clone(),
-        };
-        let Some(machine) = machine else {
-            if saved.is_none() && self.full_role(ci)?.is_ok() {
-                record.whole = Some(Saved {
-                    call,
-                    commit: request.commit.into(),
-                    target: None,
-                    outcome: Outcome::Hosted(String::new()),
-                });
-                record.save(&dir)?;
-            }
-            drop(writer);
-            return all_hosted.await;
-        };
+        let others = all.iter().filter(|name| !names.contains(name)).cloned().collect();
+        let hosted: Pending<'_, _> = Box::pin(self.hosted(request, base, stop, others));
         let local: Pending<'_, _> = Box::pin(async {
-            let result = match saved.map(|s| s.outcome) {
-                Some(Outcome::Hosted(note)) if !self.fallback_cancelled(request, names, stop).await? => {
-                    Outcome::Hosted(note)
-                }
-                Some(outcome @ (Outcome::Passed | Outcome::Failed(_))) => outcome,
-                _ => self.build_whole(request, base, stop, &machine, &call, record).await?,
-            };
-            drop(writer);
-            let fallback = if matches!(result, Outcome::Hosted(_)) {
-                self.hosted_subset(request, base, stop, names, true).await?
-            } else {
-                None
-            };
-            Ok::<_, Failed>((result, fallback))
+            let _writer = self.config.machines.writer(request.work).await;
+            let mut record = Record::read(&self.direct_dir(request.work))?;
+            let key = format!(
+                "whole/{}/{}/{base}/{}/{names:?}",
+                request.work.0,
+                request.asking.call_name(),
+                request.commit
+            );
+            let call = self.call_id(&key, record.call(request.asking, request.commit).unjudged);
+            match record.whole.take().filter(|saved| saved.call == call) {
+                Some(saved) => Ok(saved),
+                None => self.build_whole(request, base, stop, machine, call, record).await,
+            }
         });
-        let hosted: Pending<'_, _> = Box::pin(self.hosted_subset(request, base, stop, names, false));
-        let ((outcome, fallback), judged) = tokio::select! {
+        let (
+            Saved {
+                call, target, outcome, ..
+            },
+            judged,
+        ) = tokio::select! {
             biased;
             ()=stop.told()=>return Ok(None),
             result=async{tokio::try_join!(local,hosted)}=>result?,
         };
         let Some(mut judged) = judged else { return Ok(None) };
-        let proof = match outcome {
-            Outcome::Passed => Some(Proof {
-                workflows: names.clone(),
-                machine: machine.ssh.clone(),
-                call,
-            }),
-            Outcome::Failed(why) => {
-                append(&mut judged.verdict.failed, Some(why));
-                None
-            }
-            Outcome::Hosted(note) => {
-                let Some(more) = fallback else {
-                    return Ok(None);
-                };
-                if !note.is_empty() {
-                    judged.verdict.notes.push(note);
-                }
-                append(&mut judged.verdict.failed, more.verdict.failed);
-                append(&mut judged.verdict.held, more.verdict.held);
-                append(&mut judged.verdict.by, more.verdict.by);
-                judged.verdict.notes.extend(more.verdict.notes);
-                judged.verdict.observations.extend(more.verdict.observations);
-                judged.runs.extend(more.runs);
-                let all = &ci.expect("whole workflows").full.workflows;
-                judged
-                    .runs
-                    .sort_by_key(|run| all.iter().position(|name| name == &run.workflow));
-                None
-            }
-            Outcome::Pending => unreachable!("an unfinished command cannot judge a batch"),
-        };
+        let verdict = &mut judged.verdict;
+        // What the mender has run goes to the machine, which runs none of the hosted workflows.
+        verdict.names.iter_mut().for_each(|name| *name = unrun(name));
+        if let Some(report) = outcome.report {
+            verdict.failed = Some(match verdict.failed.take() {
+                Some(more) => format!("{report}\n{more}"),
+                None => report,
+            });
+        }
+        verdict.names.extend(outcome.failed);
+        let machine = target.split(':').next().expect("a destination names its machine");
+        let proof = (!outcome.passed.is_empty()).then(|| Proof {
+            workflows: outcome.passed,
+            machine: machine.into(),
+            call,
+        });
         Ok(Some((judged, proof)))
     }
 
@@ -182,9 +192,9 @@ impl<A: Api> GitHub<A> {
         base: &str,
         stop: &Stop,
         machine: &Direct,
-        call: &str,
+        call: String,
         mut record: Record,
-    ) -> Result<Outcome, Failed> {
+    ) -> Result<Saved, Failed> {
         let ci = request.given.ci.as_ref().expect("whole workflows");
         let whole = ci.full.whole.as_ref().expect("whole workflows");
         let limit = flow::agents::span(&whole.too_long)?;
@@ -193,45 +203,22 @@ impl<A: Api> GitHub<A> {
         let machines = &self.config.machines;
         let created = machines.now()?.0;
         let waiting = Instant::now();
-        let dir = self.direct_dir(request.work);
         let mut input = self.work_input(request.work);
-        let target = format!("{}:{}", machine.ssh, input["repository"].as_str().expect("repository"));
-        record.whole = Some(Saved {
-            call: call.into(),
-            commit: request.commit.into(),
-            target: Some(target),
-            outcome: Outcome::Pending,
-        });
-        let save = |record: &mut Record, outcome: Outcome| -> Result<Outcome, Failed> {
-            // With no runner the ordinary full check holds. A retry may try the machine again.
-            if !matches!(outcome, Outcome::Hosted(_)) || self.full_role(Some(ci))?.is_ok() {
-                record.whole.as_mut().expect("whole call").outcome = outcome.clone();
-                record.save(&dir)?;
-            }
-            Ok(outcome)
-        };
         let label = format!("ssh/{}", machine.ssh);
         let _slot = machines.whole(&label).await;
         if machines.away(&label) {
-            return save(&mut record, Outcome::Hosted(String::new()));
+            return Err(away(machine));
         }
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
         self.refuses_not_by(request.commit).await?;
         let with = Self::network_of(&self.project.repo, None).await?;
-        let away = || {
-            let say = machines.answered(&label, false);
-            Outcome::Hosted(if say {
-                "The machine is away. Running the whole check hosted.".into()
-            } else {
-                String::new()
-            })
-        };
         if !self
             .send_build(machine, command, request, &mut record, &input, with)
             .await?
         {
-            return save(&mut record, away());
+            machines.answered(&label, false);
+            return Err(away(machine));
         }
         input["base"] = json!(base);
         input["commit"] = json!(request.commit);
@@ -249,22 +236,34 @@ impl<A: Api> GitHub<A> {
                 limit,
             )
             .await;
-        let results = results::direct(reply.stdout, call, request.commit);
-        if matches!(reply.status, None | Some(255)) && results.is_err() {
-            return save(&mut record, away());
-        }
-        machines.answered(&label, true);
-        let failed = results.as_ref().is_ok_and(|run| {
-            !run.unbuilt.is_empty() || run.cases.iter().any(|c| c.outcome == results::Outcome::Failed)
-        });
-        let complete = results.as_ref().is_ok_and(|run| {
-            run.deferred == Some(0)
-                && names.iter().all(|name| {
-                    run.cases.iter().any(|c| {
-                        c.test.unit == "checks" && c.test.name == *name && c.outcome == results::Outcome::Passed
-                    })
-                })
-        });
+        let results = results::direct(reply.stdout, &call, request.commit);
+        let reached = !matches!(reply.status, None | Some(255));
+        machines.answered(&label, reached || results.is_ok());
+        let mut late = None;
+        let mut outcome = match Outcome::read(names, &results, reply.status) {
+            Ok(outcome) => outcome,
+            // The command keeps its reply, so a lost connection asks for the same call again.
+            Err(_) if !reached => return Err(away(machine)),
+            // A slow machine may finish the next time. What runs out of time twice is the commit's own fault.
+            Err(lacking) if reply.status == Some(124) && record.timed_out.as_deref() == Some(request.commit) => {
+                late = Some(format!(
+                    "The check ran out of its {} s twice on this commit. It {}",
+                    limit.as_secs(),
+                    lacking.why
+                ));
+                Outcome {
+                    passed: Vec::new(),
+                    failed: lacking.names,
+                    report: None,
+                }
+            }
+            Err(lacking) => {
+                if reply.status == Some(124) {
+                    record.timed_out = Some(request.commit.into());
+                }
+                return self.unjudged(machine, request, &mut record, &lacking.why);
+            }
+        };
         let finished = Finished {
             kind: Kind::Whole,
             machine: label,
@@ -278,27 +277,23 @@ impl<A: Api> GitHub<A> {
             checks: names.clone(),
             ..Named::default()
         };
-        let (report, mut reading) = self.direct_report(
-            request,
-            &named,
-            stop,
-            self.base_at(base.into()).await?,
-            limit.as_secs(),
-            finished,
-        )?;
-        let result = if failed {
-            Outcome::Failed(report)
-        } else if complete && reading.jobs[0].passed == Some(true) {
-            Outcome::Passed
-        } else {
-            reading.jobs[0].passed = None;
-            Outcome::Hosted(format!(
-                "The machine gave no verdict. Running these checks hosted.\n{report}"
-            ))
+        let base = self.base_at(base.into()).await?;
+        let (report, reading) = self.direct_report(request, &named, stop, base, limit.as_secs(), finished)?;
+        outcome.report = (!outcome.failed.is_empty()).then(|| match late {
+            Some(late) => format!("{late}\n{report}"),
+            None => report,
+        });
+        let repository = input["repository"].as_str().expect("repository");
+        let saved = Saved {
+            call,
+            commit: request.commit.into(),
+            target: format!("{}:{repository}", machine.ssh),
+            outcome,
         };
-        let result = save(&mut record, result)?;
+        let saved = record.whole.insert(saved).clone();
+        record.save(&self.direct_dir(request.work))?;
         stop.timed(reading);
-        Ok(result)
+        Ok(saved)
     }
 
     pub(in crate::host::github) async fn promote(
@@ -320,13 +315,13 @@ impl<A: Api> GitHub<A> {
             .as_ref()
             .filter(|s| {
                 s.commit == tip
-                    && matches!(s.outcome, Outcome::Passed)
+                    && !s.outcome.passed.is_empty()
                     && text["runs"]
                         .as_array()
                         .is_some_and(|runs| runs.iter().any(|r| r["call"] == s.call))
             })
             .ok_or("Missing passing machine build")?;
-        let target = saved.destination(&record)?;
+        let target = record.targets.get(&saved.target).ok_or("Missing build destination")?;
         let _slot = machines.whole(&format!("ssh/{}", target.machine.ssh)).await;
         // Main may have moved since the push was confirmed, while we waited for the machine.
         if self.api.branch_head(&self.project.main).await.map_err(|e| e.why)? != tip {
@@ -350,11 +345,47 @@ impl<A: Api> GitHub<A> {
     }
 }
 
-fn append(text: &mut Option<String>, more: Option<String>) {
-    if let Some(more) = more {
-        *text = Some(match text.take() {
-            Some(first) => format!("{first}\n{more}"),
-            None => more,
-        });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(status: i32, cases: &str) -> Result<Outcome, Lacking> {
+        let names = ["gate.yml".to_string(), "proof.yml".to_string()];
+        let document = format!(
+            "<testsuites><properties><property name=\"wf.call\" value=\"1\"/>\
+             <property name=\"wf.commit\" value=\"c\"/><property name=\"wf.deferred\" value=\"0\"/></properties>\
+             <testsuite name=\"checks\">{cases}</testsuite></testsuites>"
+        );
+        let document = if cases.is_empty() { String::new() } else { document };
+        Outcome::read(&names, &results::direct(document.into(), "1", "c"), Some(status))
+    }
+
+    #[test]
+    fn a_reply_without_a_failure_or_every_pass_is_no_verdict_and_says_why() {
+        let both = "<testcase name=\"gate.yml\"/><testcase name=\"proof.yml\"/>";
+        let lacking =
+            "<testcase name=\"gate.yml\"/><testcase name=\"proof.yml\"><skipped message=\"no crate\"/></testcase>";
+        for (status, cases, why) in [
+            (0, "<testcase name=\"gate.yml\"/>", "no verdict on proof.yml."),
+            (1, lacking, "no verdict on proof.yml (no crate)."),
+            (124, lacking, "no verdict on proof.yml (no crate)."),
+            (1, "", "no readable answer"),
+            (124, "", "no readable answer"),
+            (1, both, "named nothing"),
+        ] {
+            let said = read(status, cases).err().unwrap().why;
+            assert!(said.contains(why), "{said}");
+        }
+        assert_eq!(read(0, both).ok().unwrap().passed.len(), 2);
+    }
+
+    #[test]
+    fn a_failure_is_a_verdict_whatever_else_is_missing() {
+        for status in [1, 124] {
+            let read = read(status, "<testcase name=\"gate.yml\"><failure>bad</failure></testcase>")
+                .ok()
+                .unwrap();
+            assert_eq!(read.failed, ["gate.yml"]);
+        }
     }
 }

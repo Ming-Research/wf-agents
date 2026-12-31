@@ -486,18 +486,6 @@ pub(super) struct FastRuns {
     listed: Vec<Run>,
 }
 
-impl FastRuns {
-    /// A cancellation can belong to a run whose replacement GitHub has yet to list.
-    pub(super) fn all_cancelled(&self, workflow: &str, stop: &Stop) -> bool {
-        !self.listed.is_empty()
-            && self.listed.iter().all(Run::cancelled)
-            && !stop.awaits_listing(&EarlyRun {
-                workflow: workflow.into(),
-                call: self.call.clone(),
-            })
-    }
-}
-
 /// The checks the project runs first, looked up before asking for any full workflow.
 struct FirstRun<'a> {
     part: usize,
@@ -3475,23 +3463,6 @@ impl<A: Api> GitHub<A> {
             call = ordinary;
         }
         self.earlier_runs(&fast.workflow, call, stop).await
-    }
-
-    pub(super) async fn fallback_cancelled(
-        &self,
-        request: Request<'_>,
-        workflows: &[String],
-        stop: &Stop,
-    ) -> Result<bool, Failed> {
-        let full = &request.given.ci.as_ref().expect("whole workflows").full;
-        for workflow in workflows {
-            let call = self.full_call(full, request, workflow, stop);
-            let runs = self.earlier_runs(workflow, call, stop).await?;
-            if !runs.is_some_and(|runs| runs.all_cancelled(workflow, stop)) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     async fn earlier_runs(&self, workflow: &str, call: String, stop: &Stop) -> Result<Option<FastRuns>, Failed> {
@@ -7879,12 +7850,44 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// The verdict on a waiting work's commit by the full workflows of `ci.full.precheck` alone, as the whole check judges them
-    /// ([`GitHub::judge_ran`]). A round told to stop cancels the runs it asked for, which nothing else would read, unless
-    /// the work's check follows them ([`Stop::cancels_runs`]). As it follows them, a first run that was not asked for is
-    /// not asked for, and there is no verdict.
-    async fn judge_before_turn(
+    /// What these full workflows came to on the commit, for the agent that named them. The runs are kept as a search's,
+    /// so that no check takes them for its own.
+    pub(super) async fn run_whole(
         &self,
+        request: Request<'_>,
+        main: &str,
+        workflows: Vec<String>,
+        stop: &Stop,
+    ) -> Result<Option<String>, Failed> {
+        let given = request.given;
+        let full = match self.full_role(given.ci.as_ref())? {
+            Ok(full) => full,
+            Err(refused) => return Err(self.check_refused(refused, given)?),
+        };
+        let view = CiFull {
+            workflows,
+            ..full.clone()
+        };
+        let request = Request {
+            runs: Runs::Search,
+            ..request
+        };
+        let ran = self.execute_full(&view, request, main, None, None, Vec::new(), stop);
+        let Some(ran) = ran.await? else {
+            return Ok(None);
+        };
+        let words = &self.tool()?.result;
+        let words = words.as_ref().ok_or("the words of run_tests have no [result]")?;
+        let ran = Full::of(&view.workflows, ran).ran;
+        let named = Named::default();
+        Ok(Some(said(words, &Role::Full, request.commit, &ran, &named, None, None)))
+    }
+
+    /// The verdict of these full workflows, each followed to its end whatever the others come to, so that all that fails
+    /// is said at once. None where it was told to stop.
+    pub(super) async fn judge_to_the_end(
+        &self,
+        workflows: Vec<String>,
         request: Request<'_>,
         main: &str,
         stop: &Stop,
@@ -7895,24 +7898,37 @@ impl<A: Api> GitHub<A> {
             Err(refused) => return Err(self.check_refused(refused, given)?),
         };
         let view = CiFull {
-            workflows: full.precheck.clone(),
+            workflows,
             first_checks: Vec::new(),
             ..full.clone()
         };
+        let Some(ran) = self
+            .execute_full(&view, request, main, None, None, Vec::new(), stop)
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.judge_ran(&view, request, main, Full::of(&view.workflows, ran), None, stop)
+            .await
+    }
+
+    /// The verdict on a waiting work's commit by the full workflows of `ci.full.precheck` alone, as the whole check judges them
+    /// ([`GitHub::judge_ran`]). A round told to stop cancels the runs it asked for, which nothing else would read, unless
+    /// the work's check follows them ([`Stop::cancels_runs`]). As it follows them, a first run that was not asked for is
+    /// not asked for, and there is no verdict.
+    async fn judge_before_turn(
+        &self,
+        request: Request<'_>,
+        main: &str,
+        stop: &Stop,
+    ) -> Result<Option<Judgment>, Failed> {
+        // default: a project with no workflows is refused by what judges them.
+        let workflows = (request.given.ci.as_ref()).map_or_else(Vec::new, |ci| ci.full.precheck.clone());
         let request = Request {
             runs: Runs::Precheck,
             ..request
         };
-        let judged = match self
-            .execute_full(&view, request, main, None, None, Vec::new(), stop)
-            .await?
-        {
-            Some(ran) => {
-                self.judge_ran(&view, request, main, Full::of(&view.workflows, ran), None, stop)
-                    .await?
-            }
-            None => None,
-        };
+        let judged = self.judge_to_the_end(workflows, request, main, stop).await?;
         if judged.is_none() && stop.cancels_runs() {
             // Every run the judgment asked for, those it ran again and those on main's head included. One asked for just
             // now may not be listed yet.

@@ -633,6 +633,7 @@ fn called(call: &Halt, fit: Fit) -> String {
             until,
             failed,
             obstacle: None,
+            ..
         } => format!(
             "the engine's wait until {}, before the round that failed in passing ({failed} in a row) is tried again",
             utc(*until)
@@ -640,11 +641,13 @@ fn called(call: &Halt, fit: Fit) -> String {
         Halt::Wait {
             until,
             failed,
-            obstacle: Some(why),
+            obstacle: Some(kept),
+            why,
         } => format!(
-            "the engine's wait until {}, before the round the host kept from running is tried again: {} ({failed} in a row)",
+            "the engine's wait until {}, before the round the host kept from running is tried again: {} ({failed} in a row){}",
             utc(*until),
-            obstacle(*why)
+            obstacle(*kept),
+            reason_clause(why.as_deref(), fit)
         ),
     }
 }
@@ -1153,6 +1156,7 @@ mod tests {
                     until: 1_700_000_000_000,
                     failed: 3,
                     obstacle,
+                    why: obstacle.map(|_| "no reply".to_string()),
                 },
                 Fit::Whole,
             )
@@ -1173,7 +1177,7 @@ mod tests {
             assert_eq!(
                 wait(Some(obstacle)),
                 format!(
-                    "the engine's wait until {until}, before the round the host kept from running is tried again: {why} (3 in a row)"
+                    "the engine's wait until {until}, before the round the host kept from running is tried again: {why} (3 in a row): no reply"
                 )
             );
         }

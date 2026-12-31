@@ -1,2 +1,2 @@
-what = "Begin with fixed, leave and the work numbers (leave W1 W2), or give_up. Give the reasons below."
-shown = true
+# Its first word says which it is. The words are no `values`, as the same choice made twice runs no cell again.
+what = "One word: `done` once every merge and repair is committed, or `check_again` for a failure a repeat does not show. With `check_again` say which call of `run_tests` passed. Each test or check gets that once."

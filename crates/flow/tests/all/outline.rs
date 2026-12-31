@@ -34,7 +34,6 @@ fn engineer() -> Compiled {
             "precheck",
             "lot",
             "merge_mode",
-            "batch_return",
             "merge_first",
             "fork_runs",
             "test_runs",

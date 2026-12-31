@@ -15,6 +15,9 @@ pub(super) struct Record {
     calls: BTreeMap<String, Call>,
     #[serde(default)]
     pub whole: Option<super::whole::Saved>,
+    /// The commit whose last whole check ran out of time and named no failure.
+    #[serde(default)]
+    pub timed_out: Option<String>,
     pub targets: BTreeMap<String, Target>,
 }
 
@@ -26,12 +29,11 @@ pub(super) struct Target {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(in crate::host::github) struct Call {
+pub(super) struct Call {
     pub commit: String,
-    pub hosted: Option<String>,
-    /// Why the first reach attempt gave no verdict on this commit.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unjudged: Option<String>,
+    /// How many replies of the machine to this call had no verdict.
+    #[serde(default)]
+    pub unjudged: u32,
 }
 
 impl Record {
@@ -55,14 +57,14 @@ impl Record {
     pub fn call(&mut self, asking: Asking, commit: &str) -> &mut Call {
         self.calls.entry(asking.call_name()).or_insert_with(|| Call {
             commit: commit.into(),
-            hosted: None,
-            unjudged: None,
+            unjudged: 0,
         })
     }
 
     pub fn ending(&mut self, dir: &Path) -> Result<(), String> {
         self.calls.clear();
         self.whole = None;
+        self.timed_out = None;
         if !self.targets.is_empty() {
             return self.save(dir);
         }
@@ -91,27 +93,13 @@ impl<A: Api> GitHub<A> {
         self.config.direct_dir.join(work.0.to_string())
     }
 
-    /// Save the first reason before dispatch, so a restart follows the same second attempt.
-    pub(super) async fn retry_reach(
-        &self,
-        request: super::Request<'_>,
-        workflow: &str,
-        why: &str,
-    ) -> Result<(), String> {
-        let _writer = self.config.machines.writer(request.work).await;
-        let dir = self.direct_dir(request.work);
-        let mut record = Record::read(&dir)?;
-        let call = record.call(request.asking, request.commit);
-        call.hosted = Some(workflow.into());
-        call.unjudged = Some(why.into());
-        record.save(&dir)
-    }
-
+    /// The commit an earlier try of this call ran on.
     pub(in crate::host::github) fn earlier_direct(
         &self,
         work: WorkNumber,
         asking: Asking,
-    ) -> Result<Option<Call>, String> {
-        Ok(Record::read(&self.direct_dir(work))?.calls.remove(&asking.call_name()))
+    ) -> Result<Option<String>, String> {
+        let kept = Record::read(&self.direct_dir(work))?.calls.remove(&asking.call_name());
+        Ok(kept.map(|call| call.commit))
     }
 }

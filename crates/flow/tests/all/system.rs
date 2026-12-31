@@ -59,7 +59,6 @@ fn compiled(source: &flow::Source) -> Compiled {
             "precheck",
             "lot",
             "merge_mode",
-            "batch_return",
             "merge_first",
             "fork_runs",
             "test_runs",
@@ -664,7 +663,7 @@ fn a_tools_place_is_filled_from_its_own_file() {
         run_tests.words
     );
     let ways: Vec<&str> = run_tests.places["named_checks"].keys().map(String::as_str).collect();
-    assert_eq!(ways, ["named", "none_named", "whole"]);
+    assert_eq!(ways, ["batch", "named", "none_named", "whole"]);
     assert!(!agents.installation.names.iter().any(|n| n.starts_with("github.")));
     let parts = system::parts(
         &agents,

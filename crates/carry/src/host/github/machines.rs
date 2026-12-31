@@ -276,25 +276,22 @@ pub(crate) struct Placed {
 }
 
 impl Accounts {
-    fn answered(&self, machine: &str, reached: bool) -> bool {
-        let mut first = false;
+    fn answered(&self, machine: &str, reached: bool) {
         self.edit(machine, |account| {
             // A late reply from another slot must neither shorten nor extend the minute.
             let now = tokio::time::Instant::now();
             if account.retry.is_some_and(|at| at > now) {
                 return;
             }
-            first = account.retry.is_none();
             account.retry = (!reached).then(|| now + Duration::from_secs(60));
         });
-        first
     }
 }
 
 impl Placed {
-    /// Say a lost connection once, even when several calls found it together.
-    pub(super) fn answered(&self, reached: bool) -> bool {
-        self.accounts.answered(&self.machine, reached)
+    /// Whether the machine could be reached. For a minute after it could not, no check tries it.
+    pub(super) fn answered(&self, reached: bool) {
+        self.accounts.answered(&self.machine, reached);
     }
 
     /// The machine the run is on.
@@ -887,21 +884,21 @@ impl Machines {
             .is_some_and(|at| at > tokio::time::Instant::now())
     }
 
-    pub(super) fn answered(&self, label: &str, reached: bool) -> bool {
-        self.accounts.answered(label, reached)
+    pub(super) fn answered(&self, label: &str, reached: bool) {
+        self.accounts.answered(label, reached);
     }
 
-    /// Removal also takes a slot. It has no hosted alternative, so try it even during a backoff.
+    /// Removal also takes a slot. It is tried once, so it goes even to a machine known to be away.
     pub(super) async fn removal(&self, machine: &crate::settings::Direct) -> Result<Placed, Failed> {
         let place = self.direct_slot(machine, &Stop::never(), false).await?;
-        Ok(place.expect("only a check can go hosted").0)
+        Ok(place.expect("only a check leaves a machine that is away").0)
     }
 
     async fn direct_slot(
         &self,
         machine: &crate::settings::Direct,
         stop: &Stop,
-        can_go_hosted: bool,
+        leaves: bool,
     ) -> Result<Option<(Placed, Time)>, Failed> {
         let label = format!("ssh/{}", machine.ssh);
         let queue = self.enqueue(&label, stop)?;
@@ -912,7 +909,7 @@ impl Machines {
             {
                 let mut accounts = self.accounts.lock();
                 let account = accounts.get_mut(&label).expect("the request is queued");
-                if can_go_hosted && account.retry.is_some_and(|at| at > tokio::time::Instant::now()) {
+                if leaves && account.retry.is_some_and(|at| at > tokio::time::Instant::now()) {
                     break None;
                 }
                 // default: a machine whose shared limit was never set takes the limit of the settings the request came with.

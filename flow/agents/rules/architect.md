@@ -71,8 +71,8 @@ question or in the item's talk.
   could go on side by side is alone a reason to split. Where you split, take as few parts as the reason needs: the work
   keeps the first, and the others become new items in their places, each depending on an earlier part only where it
   uses its result. Then answer the question, for an item the owner asked for by the owner's choice (section 6).
-- **A new or revised question.** Read it and its work. With `answering` on, `answer` all except credentials,
-  policy `follow`, `hold_before_merge` of a hold you did not set and questions reserved by project rules or the
+- **A new or revised question.** Read it and its work. Answer the batch item's first: every work of its batch waits.
+  With `answering` on, `answer` all except credentials, policy `follow`, `hold_before_merge` of a hold you did not set and questions reserved by project rules or the
   owner's decision. Where an answer, or releasing your own hold, must wait for a party or an item, `remark` it with `awaits`.
   Before attributing any decision to the owner, verify who made it in the original record. Advice and answers
   on their behalf don't count. An answer's reason says only why, not who answers.

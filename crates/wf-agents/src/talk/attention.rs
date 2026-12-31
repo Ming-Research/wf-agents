@@ -255,7 +255,11 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
         } => (
             of,
             format!(
-                "has waited for the runner {runner} for {}: {}",
+                "has waited for {} for {}: {}",
+                match runner {
+                    Some(runner) => format!("the runner {runner}"),
+                    None => "a machine to take its run".to_string(),
+                },
                 duration(now.saturating_sub(*since)),
                 present::now(is, of.item, Fit::Excerpt(of.work))
             ),
@@ -1567,9 +1571,16 @@ mod tests {
         let queued = Line::Queued {
             of: of(7),
             since: hour,
-            runner: "14900k".to_string(),
+            runner: Some("14900k".to_string()),
+            now: round.clone(),
+        };
+        let untaken = Line::Queued {
+            of: of(7),
+            since: hour,
+            runner: None,
             now: round,
         };
+        assert!(heed(&untaken, hour + 20 * minute).contains("has waited for a machine to take its run for 20m 00s"));
         assert_eq!(
             heed(&queued, hour + 20 * minute),
             "Item #7 \"item 7\", work W7: has waited for the runner 14900k for 20m 00s: a round of merge is under way, \
