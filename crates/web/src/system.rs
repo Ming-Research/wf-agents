@@ -29,6 +29,7 @@
 //! for its span with what the driver keeps of the judgments and the merged checks.
 
 pub(crate) mod charts;
+mod checks;
 #[cfg(test)]
 #[path = "system/tests/fixtures.rs"]
 mod fixtures;

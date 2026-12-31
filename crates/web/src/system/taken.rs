@@ -14,6 +14,7 @@ use store::WorkNumber;
 use work::{Took, Work};
 
 use super::charts::{Merged, Request, why};
+use super::checks::{self, Checked, Queue};
 use super::part::{Ended, Of, Part};
 use crate::works::Broken;
 
@@ -31,6 +32,10 @@ pub(crate) struct Taken {
     beside: Vec<Beside>,
     /// Each run of the fast or the full workflow read, in the order they were read.
     readings: Vec<Reading>,
+    /// Each check of the work that ended, in the order they ended; none of one that keeps a merge queue.
+    checked: Vec<Checked>,
+    /// The merge queue it keeps, where it keeps one.
+    pub(super) queue: Option<Queue>,
     /// The address of its latest pull request.
     pub(super) pull_url: Option<String>,
     /// What its merge took, where it merged.
@@ -160,15 +165,22 @@ impl Taken {
     pub(crate) fn of(part: &Part, kept: Kept<'_>, tally: &Tally, from: Option<u64>) -> Result<Taken, Broken> {
         let work = kept.work;
         let mut ons = RanOns::default();
-        // What the merge took, and its checks, are read whole where it is in the span.
+        // What the merge took is read whole where it is in the span.
         let merge = match &part.ending {
             Some(Ended::Merged { at, from: start, .. }) if from.is_none_or(|from| *at >= from) => Some((*at, *start)),
             _ => None,
         };
+        let queue = checks::queue(kept, tally, from)?;
         Ok(Taken {
             rounds: rounds(part, work, tally, from, &mut ons)?,
             beside: beside(work, from, &mut ons)?,
-            readings: readings(work, if merge.is_some() { None } else { from })?,
+            readings: readings(work, from)?,
+            // What the agents of a merge queue ask for is in the course of its batches.
+            checked: match &queue {
+                Some(_) => Vec::new(),
+                None => checks::checked(part, work, tally, from)?,
+            },
+            queue,
             pull_url: work.pulls.last().map(|pull| pull.url.clone()),
             merged: merge.map(|(at, start)| Merged::of(part, work, at, start)).transpose()?,
         })
@@ -189,6 +201,11 @@ impl Taken {
     /// The runs of the checks read at or after `from`.
     pub(super) fn readings_from(&self, from: u64) -> &[Reading] {
         &self.readings[self.readings.partition_point(|reading| reading.says.at < from)..]
+    }
+
+    /// The checks of the work that ended at or after `from`.
+    pub(super) fn checked_from(&self, from: u64) -> &[Checked] {
+        &self.checked[self.checked.partition_point(|checked| checked.ended < from)..]
     }
 }
 

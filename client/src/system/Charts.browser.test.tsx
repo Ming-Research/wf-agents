@@ -31,9 +31,6 @@ function merged(work: number, at: number): ChartPage['works'][number] {
     merged: {
       at,
       pull: work,
-      queue: 5000,
-      fast: [4500],
-      full: 65000,
       spent,
       elapsed: 80000,
       delivery: 75000,
@@ -49,6 +46,10 @@ function merged(work: number, at: number): ChartPage['works'][number] {
     ],
     issues: [[at, 1, 1, 'E1', 1200000, null, ['missing']]],
     checks: [[at, false, [], null]],
+    quick: [],
+    finals: [],
+    waiting: [],
+    batches: [],
     running: [[at - 4000, at]],
     waits: [],
   };
@@ -119,8 +120,7 @@ it('keeps the System time and work guides independent across reports', async () 
     expect(at('activity-cursor').textContent).toContain('1.5');
     expect(at('work-selection').textContent).toContain('W3');
     const selection = at('time-selection').textContent;
-    expect(at('ci-plot').querySelectorAll('path.curve')).toHaveLength(3);
-    expect(chart.querySelectorAll('.chart-guide[data-group="work"]')).toHaveLength(3);
+    expect(chart.querySelectorAll('.chart-guide[data-group="work"]')).toHaveLength(2);
     expect(at('merge-plot').innerHTML).not.toContain('NaN');
     // The axis of the cache hit starts just below the 70% of the counted rounds.
     expect(at('usage-trends').textContent).toContain('65%');
@@ -155,13 +155,12 @@ it('keeps the System time and work guides independent across reports', async () 
     expect(at('activity-read').textContent).toContain('0.4 running on average');
     expect(guide('merge')).toBe(work);
     const selected = guide('activity');
-    step('ci');
+    step('work-points');
     expect(at('merge-read').textContent).toContain('40 lines · +30 / −10');
-    expect(at('ci-read').textContent).toContain('W2');
     expect(guide('merge')).not.toBe(work);
-    expect(guide('ci')).toBe(guide('merge'));
+    expect(guide('work-points')).toBe(guide('merge'));
     step('merge');
-    for (const id of ['work-selection', 'merge-read', 'ci-read', 'work-detail']) expect(at(id).textContent).toContain('W1');
+    for (const id of ['work-selection', 'merge-read', 'work-detail']) expect(at(id).textContent).toContain('W1');
     expect(guide('activity')).toBe(selected);
     at('more-details').click();
     await expect.poll(() => frame.querySelector<HTMLElement>('.view-line button')?.textContent).toBe('Charts');
@@ -189,7 +188,7 @@ it('keeps the System time and work guides independent across reports', async () 
   }
 });
 
-it('follows the visible builder independently and counts only direct answers', async () => {
+it('follows the visible builder independently and shows what the merge queue runs on it', async () => {
   const frame = document.body.appendChild(document.createElement('div'));
   frame.className = 'view';
   const root = createRoot(frame);
@@ -217,10 +216,10 @@ it('follows the visible builder independently and counts only direct answers', a
   );
   const reading = (ago: number) => ({
     at: until - ago, threads: 8, cpu: 55, load: 4, used: 6e9, total: 12e9, stalled: true,
-    wait: 2, read: 4e6, written: 7e6, free: 120e9, warm: true,
+    wait: 2, read: 4e6, written: 7e6, free: 120e9,
   });
-  const checks = [9999, 10000, 10001, 50000].map((time, i) => ({
-    asked: until - (i + 1) * 600000, work: 10 + i, kind: 'fast', waited: 1000, ran: time - 1000, hosted: i === 3,
+  const checks = [true, false, null].map((passed, i) => ({
+    asked: until - (i + 1) * 600000, work: 10 + i, kind: 'named', waited: 60000, ran: 120000, passed,
   }));
   const empty = { since: until - 900000, samples: [], checks: [], running: [] };
   try {
@@ -233,39 +232,41 @@ it('follows the visible builder independently and counts only direct answers', a
     expect(live.nextElementSibling!.id).toBe('by-time');
     expect(live.textContent).toContain('Reading since');
     expect(live.textContent).toContain('no reading');
-    expect(live.textContent).not.toContain('Warm builds');
     const data = { ...empty, samples: [reading(800000), reading(798000), reading(2000), reading(0)], checks };
     send({ now: until, machines: { builder: data, other: empty } });
     expect(live.querySelectorAll('section')).toHaveLength(2);
     const builder = live.querySelector('section')!;
     expect(builder.textContent).toContain('builder · 8 threads');
-    expect(builder.textContent).toContain('Warm builds');
     expect(builder.textContent).toContain('55.0%');
     expect(builder.querySelectorAll('.sample-gap')).toHaveLength(2);
     expect(builder.querySelectorAll('path[fill="var(--measure)"]')).toHaveLength(2);
-    const amounts = Array.from(builder.querySelectorAll('.val,.axis'), (el) => el.textContent);
-    expect(amounts).toEqual(expect.arrayContaining(['3', '1 · 33%', '10s', '1']));
-    const dots = builder.querySelectorAll('circle:not(.handed)');
-    expect(dots).toHaveLength(2);
-    expect(builder.querySelectorAll('circle.handed')).toHaveLength(1);
-    expect(builder.querySelectorAll('rect[fill="var(--flow-line-4)"]')).toHaveLength(1);
-    const mark = dots[1].getBoundingClientRect();
-    dots[1].dispatchEvent(new PointerEvent('pointermove', {
-      bubbles: true, clientX: mark.left + mark.width / 2, clientY: mark.top + mark.height / 2,
-    }));
+    const runs = () => Array.from(builder.querySelectorAll('rect[height="6"]'));
+    expect(runs().map((run) => run.getAttribute('fill'))).toEqual(['var(--muted)', 'var(--red)', 'var(--green)']);
+    // The wait stands before the run, half as long here.
+    const wait = builder.querySelectorAll('rect[height="2"]')[1];
+    expect(Number(wait.getAttribute('width'))).toBeCloseTo(Number(runs()[1].getAttribute('width')) / 2);
+    const point = (mark: Element) => {
+      const box = mark.getBoundingClientRect();
+      mark.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
+      }));
+    };
     const detail = builder.querySelector('.read')!;
+    point(runs()[1]);
     expect(detail.querySelector('a')?.getAttribute('href')).toBe('/#/works/11');
-    expect(detail.textContent).toContain('1s waited');
-    expect(detail.textContent).toContain('9s ran');
-    send({ name: 'builder', check: { ...checks[0], kind: 'whole', ran: 300000 } });
-    const bar = builder.querySelector('rect[height="4"]')!;
-    const box = bar.getBoundingClientRect();
-    bar.dispatchEvent(new PointerEvent('pointermove', {
-      bubbles: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
-    }));
-    expect(detail.textContent).toContain('Batch');
+    for (const words of ['Named checks', 'failed', '1m 0s waited', '2m 0s ran']) expect(detail.textContent).toContain(words);
+    const whole = { ...checks[0], kind: 'whole', work: 20, ran: 300000, passed: null };
+    send({ name: 'builder', span: { ...whole, ran: 0 }, active: true });
+    expect(runs()).toHaveLength(4);
+    point(runs()[3]);
+    expect(detail.textContent).toContain('Whole checks');
+    expect(detail.textContent).toContain('9m 0s running');
+    expect(detail.querySelector('a')?.textContent).toBe('W20');
+    send({ name: 'builder', span: { ...whole, ran: 0 }, active: false });
+    send({ name: 'builder', check: { ...whole, passed: true } });
+    expect(runs()[3].getAttribute('fill')).toBe('var(--green)');
+    point(runs()[3]);
     expect(detail.textContent).toContain('5m 0s ran');
-    expect(detail.querySelector('a')?.textContent).toBe('W10');
     const first = activity.querySelector('svg')!.firstChild;
     send({ name: 'builder', sample: { ...reading(0), cpu: 75 } });
     expect(builder.textContent).toContain('75.0%');
@@ -282,4 +283,96 @@ it('follows the visible builder independently and counts only direct answers', a
     frame.remove();
   }
   expect(closed).toBe(opened);
+});
+
+it('draws the checks of works and the merge queue on the shared time, and says what a mark is', async () => {
+  const minute = 60000;
+  const work = merged(1, until - 2 * hour);
+  work.pull_url = 'https://github.com/example/sample/pull/7';
+  // Forty short checks and one of forty minutes: the long one stands above the scale.
+  work.quick = Array.from({ length: 40 }, (_, i) => {
+    const ended = from + hour + i * 10 * minute;
+    return [ended, ended - 3 * minute, minute];
+  });
+  work.quick.push([until - 3 * hour, until - 3 * hour - 40 * minute, 0]);
+  work.finals = [
+    [until - 6 * hour, until - 6 * hour - 8 * minute, 2 * minute, false],
+    [until - 5 * hour, until - 5 * hour - 12 * minute, 0, true],
+  ];
+  const queue: ChartPage['works'][number] = {
+    ...merged(9, until), merged: null, charges: [], agents: [], issues: [], checks: [], running: [],
+    waiting: [[from, 1], [until - 4 * hour, 3], [until - 3 * hour, 0]],
+    batches: [{
+      number: 4, from: until - 3 * hour, until: until - 2 * hour, works: [[1, 7], [2, null], [3, 8]],
+      course: [
+        [until - 3 * hour, until - 3 * hour + 10 * minute, 'failed'],
+        [until - 3 * hour + 10 * minute, until - 2 * hour - 10 * minute, 'agent'],
+        [until - 2 * hour - 10 * minute, until - 2 * hour, 'passed'],
+      ],
+    }],
+  };
+  const frame = document.body.appendChild(document.createElement('div'));
+  frame.className = 'view';
+  const root = createRoot(frame);
+  const source = {
+    ...reports,
+    loadChartPage: async (): Promise<ChartPage> => ({
+      first: from, from, until, works: [work, queue], load: [], load_error: null,
+    }),
+  };
+  try {
+    root.render(
+      <SourceContext.Provider value={FIXTURES}>
+        <SystemSourceContext.Provider value={source}>
+          <SystemView period="week" />
+        </SystemSourceContext.Provider>
+      </SourceContext.Provider>,
+    );
+    const charts = () => Array.from(frame.children).find((el) => el.shadowRoot)?.shadowRoot;
+    await expect.poll(() => charts()?.getElementById('work-checks')?.textContent).toContain('41 checks');
+    const chart = charts()!;
+    const at = (id: string) => chart.getElementById(id)!;
+    expect(at('ci').closest('.chart-group')!.id).toBe('by-time');
+    const checks = at('work-checks');
+    for (const words of ['1 over 5m', '3m 0s', '2 checks · 1 failed', '10m 0s']) expect(checks.textContent).toContain(words);
+    const axis = checks.querySelector<SVGGElement>('.time-axis')!;
+    const x = (time: number) =>
+      checks.getBoundingClientRect().left + Number(axis.dataset.left) + (Number(axis.dataset.width) * (time - from)) / (until - from);
+    const event = (id: string, type: string, time: number, y: number) => {
+      const svg = at(id).querySelector('svg')!;
+      svg.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, clientX: x(time), clientY: svg.getBoundingClientRect().top + y,
+      }));
+    };
+    // The mark above the scale stands at its top edge.
+    event('work-checks', 'pointermove', until - 3 * hour, 14);
+    const read = at('work-checks-read');
+    for (const words of ['W1', 'Quick check 40m 0s', '0s waiting']) expect(read.textContent).toContain(words);
+    const queued = at('merge-queue').querySelector('svg')!;
+    // The line drops where the batch starts.
+    const waiting = queued.querySelector('path[stroke="var(--measure)"]')!.getAttribute('d')!;
+    const batch = queued.querySelector('rect[fill="var(--red)"]')!;
+    expect(waiting).toContain('H' + batch.getAttribute('x') + 'V58');
+    expect(queued.querySelector('.val')!.textContent).toBe('3');
+    event('merge-queue', 'click', until - 2.5 * hour, 95);
+    const said = at('merge-queue-read');
+    for (const words of ['Batch 4 · 3 works', 'check failed 10m 0s → agent 40m 0s → check passed 10m 0s']) {
+      expect(said.textContent).toContain(words);
+    }
+    const links = Array.from(said.querySelectorAll('a'), (a) => a.getAttribute('href'));
+    expect(links).toEqual([
+      '/#/works/1', 'https://github.com/example/sample/pull/7', '/#/works/2', '/#/works/3',
+      'https://github.com/example/sample/pull/8',
+    ]);
+    // What was clicked stays while the pointer goes to its links.
+    event('merge-queue', 'pointermove', from + hour, 95);
+    expect(said.textContent).toContain('Batch 4');
+    // The section shares the cursor of the charts by time.
+    const guide = (id: string) => at(id).querySelector<SVGGElement>('.chart-guide')!.dataset.x;
+    expect(guide('merge-queue')).toBe(guide('activity'));
+    expect(guide('work-checks')).toBe(guide('activity'));
+  } finally {
+    root.unmount();
+    frame.remove();
+  }
 });

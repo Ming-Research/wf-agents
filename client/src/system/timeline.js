@@ -1,3 +1,4 @@
+import { checkStrips, queueChart } from './checks';
 import { machineBand } from './machine';
 // The charts share one window and two selections. Keep their SVG nodes, pointer
 // capture and resize observers local to one view, even while a report is open.
@@ -916,6 +917,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     if (!$('ledger-panel').hidden) rankChart();
     monitor();
     plotAgents();
+    checkCharts();
     for (const plot of workPlots) plot.draw();
     compactionPlot();
     placeGuides();
@@ -967,6 +969,8 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     activityRead();
     if (issuePlot) markIssueTime(pinned, true);
     readAgent(pinned);
+    workChecks.moved();
+    mergeQueue.moved();
     if (previous !== pinned) {
       describeIssue(issueType);
       if (expanded('agent-works')) drawAgentDetail();
@@ -1305,7 +1309,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   // The plots share the time scale. Each measure has its own vertical scale.
   const delivery = {
     key: labels.deliveryTime,
-    field: 16,
+    field: 10,
     unit: 'time',
     color: C[4],
     dash: '2 3',
@@ -1313,31 +1317,25 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   };
   const agentTime = {
     key: labels.agentTime,
-    field: 17,
+    field: 11,
     unit: 'time',
     color: C[5],
     explain: labels.timeWithAnAgentRunningBeforeMergeConcurrent,
   };
-  const fastChecks = { key: labels.fastChecks, field: 4, unit: 'time', explain: labels.fastChecksTitle };
   const linesChanged = { key: labels.linesChanged, unit: 'count', color: C[0], explain: labels.linesDescription };
   const workMetrics = [
     linesChanged,
     {
       key: labels.cost,
-      field: 9,
+      field: 3,
       unit: 'money',
       color: C[3],
       dash: '5 3',
       explain: labels.workCostThroughTheLatestReading,
     },
-    { key: labels.rounds, field: 13, unit: 'count', color: C[2], explain: labels.recordedAgentRoundsInThisWork },
+    { key: labels.rounds, field: 7, unit: 'count', color: C[2], explain: labels.recordedAgentRoundsInThisWork },
     delivery,
     agentTime,
-  ];
-  const checks = [
-    { key: labels.queue, field: 3, unit: 'time', explain: labels.totalTimeWaitingForAMergeTurn },
-    fastChecks,
-    { key: labels.fullChecks, field: 8, unit: 'time', explain: labels.fullChecksTitle },
   ];
   function valueOf(row, spec) {
     if (spec !== linesChanged) return row[spec.field];
@@ -1413,7 +1411,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   function measureScale(spec) {
     const { unit } = spec;
     const vals = workRows
-      .flatMap((row) => (spec === fastChecks ? [row[4], row[6]] : [valueOf(row, spec)]))
+      .map((row) => valueOf(row, spec))
       .filter((v) => v != null);
     if (!vals.length) return null;
     const max = Math.max(...vals),
@@ -1433,10 +1431,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           : axisNumber.format(v);
     return { peak, normal, label, curved, position: (v) => normal(v / step) };
   }
-  // Give each plot its own highlight, scales and geometry. Both select the
-  // same work, even if more than one merge has the very same timestamp.
   function workPlot(id, cycle) {
-    const ciPlot = cycle === checks;
     const part = (name) => $(id + '-' + name);
     const svg = part('plot'),
       legend = part('legend');
@@ -1450,9 +1445,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       hot = -1;
       const n = workRows.length;
       const incomplete = workRows.filter((r) => cycle.some((spec) => valueOf(r, spec) == null)).length;
-      let note = ciPlot
-        ? labels.fastChecksRange
-        : n + ' ' + (n === 1 ? 'merge' : labels.merges) + labels.deliveryExcludesPauses;
+      let note = n + ' ' + (n === 1 ? 'merge' : labels.merges) + labels.deliveryExcludesPauses;
       if (incomplete) note += ' · ' + incomplete + labels.withGaps;
       part('note').textContent = note + labels.independentScales;
       if (!n) {
@@ -1462,7 +1455,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           text(W / 2, 38, labels.noEngineMergesInThisInterval, 'middle', 'strong') +
           line(L, 65, R, 65) +
           timeAxis(L, R, 80, begin, finish);
-        part('read').textContent = !ciPlot && view.length ? labels.seeUsageByWorkInActivityForCharges : '';
+        part('read').textContent = view.length ? labels.seeUsageByWorkInActivityForCharges : '';
         part('guide').textContent = '';
         geometry = null;
         return;
@@ -1526,20 +1519,11 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       const dense = n > (r - l) / 4;
       for (const k of ks) {
         let d = '',
-          dots = '',
-          range = '';
+          dots = '';
         for (let i = 0; i < n; i++) {
-          const co = coords[i][k],
-            m = workRows[i];
+          const co = coords[i][k];
           if (!co) continue;
           const [x, y] = co;
-          if (cycle[k] === fastChecks && m[7] > 1) {
-            const a = Y(m[5], k),
-              b = Y(m[6], k);
-            range += line(x, a, x, b, colors[k], 1, 0.4);
-            if (!dense)
-              range += line(x - 2, a, x + 2, a, colors[k], 1, 0.5) + line(x - 2, b, x + 2, b, colors[k], 1, 0.5);
-          }
           const prior = coords[i - 1]?.[k],
             next = coords[i + 1]?.[k];
           d += (prior ? 'L' : 'M') + x + ',' + y;
@@ -1552,7 +1536,6 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           '-layer-' +
           k +
           '">' +
-          range +
           labels.markPathClassCurveD +
           d +
           '" stroke="' +
@@ -1600,7 +1583,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       const tags = [];
       cycle.forEach((spec, k) => {
         const val = valueOf(m, spec),
-          value = (spec.field === 9 && m[14] ? '≥' : '') + format(val, spec.unit);
+          value = (spec.field === 3 && m[8] ? '≥' : '') + format(val, spec.unit);
         const el = legend.children[k];
         el.querySelector('b').textContent = spec === linesChanged && val != null ? count(val) : value;
         if (spec === delivery || spec === agentTime) {
@@ -1608,7 +1591,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
             val == null
               ? labels.timingIncomplete
               : spec === delivery
-                ? duration(m[15]) + labels.elapsed + duration(m[15] - val) + labels.excluded
+                ? duration(m[9]) + labels.elapsed + duration(m[9] - val) + labels.excluded
                 : labels.excludesSeparateToolCallsAndCIWaits;
           el.title = spec.explain + '. ' + detail + labels.selectToKeepThisScale2;
         }
@@ -1633,15 +1616,6 @@ export function mountTimeline(host, db, request, openDetails, changes) {
             ? word('PR' + num, 'num')
             : '';
       const ref = work(id) + word(proj) + pr + word(stamp(m[0]), 'num');
-      if (ciPlot) {
-        const ci = m[7]
-          ? m[7] +
-            (m[7] === 1 ? labels.fastCheckCount : labels.fastChecksCount) +
-            (m[7] === 1 ? '' : ' · ' + duration(m[5]) + '–' + duration(m[6]))
-          : labels.noFastCheckTime;
-        part('read').innerHTML = ref + word(ci) + (m[8] == null ? word(labels.noFullCheckTime) : '');
-        return;
-      }
       const periodCharges = view.filter((v) => v[1] === id);
       const charged = sum(periodCharges.map((v) => v[2]));
       const known = periodCharges.every((v) => !v[6]);
@@ -1649,11 +1623,11 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       part('read').innerHTML =
         ref +
         word(diff ? count(diff.added + diff.removed) + labels.lines + ' · ' + diffText(diff) : labels.lineGap, 'num') +
-        word((m[14] ? '≥' : '') + dollars(m[9]) + labels.lifetime, 'num') +
+        word((m[8] ? '≥' : '') + dollars(m[3]) + labels.lifetime, 'num') +
         table(
           labels.costDetails,
           labels.tokensUsed.trim(),
-          atLeast(m[18]) + count(m[10]) + labels.tokenInput + ' / ' + atLeast(m[18]) + count(m[11]) + labels.tokenOutput,
+          atLeast(m[12]) + count(m[4]) + labels.tokenInput + ' / ' + atLeast(m[12]) + count(m[5]) + labels.tokenOutput,
         ) +
         word((known ? '' : '≥') + dollars(charged) + labels.inView);
     }
@@ -1714,7 +1688,35 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       },
     };
   }
-  const workPlots = [workPlot('merge', workMetrics), workPlot('ci', checks)];
+  const workPlots = [workPlot('merge', workMetrics)];
+
+  const checkDrawing = {
+    text,
+    line,
+    rect,
+    path,
+    timeAxis,
+    word,
+    work,
+    project: projectOf,
+    // The works of a project share its repository.
+    pull(root, pull) {
+      const id = Object.keys(db.repositories).find((w) => db.works[w][0] === db.works[root][0]);
+      return id ? jump(db.repositories[id] + '/pull/' + pull, 'PR' + pull) : word('PR' + pull, 'num');
+    },
+    duration,
+    clock: hm,
+    stamp,
+    esc,
+  };
+  const workChecks = checkStrips($('work-checks'), $('work-checks-read'), checkDrawing);
+  const mergeQueue = queueChart($('merge-queue'), $('merge-queue-read'), checkDrawing);
+  $('work-checks').onkeydown = $('merge-queue').onkeydown = (e) => stepCursor(e, false);
+  function checkCharts() {
+    const area = { left: L, right: R, start, finish, narrow, shown: passes };
+    workChecks.draw(db, area, () => [bins[pinned].from, bins[pinned].until]);
+    mergeQueue.draw(db, area, () => timeMark);
+  }
 
   // A work has one row, even when many others charge at the same time.
   const amount = (n, exact = false) => (usage === 0 ? dollars(n, exact ? 2 : 0) : usage === 1 ? short(n) : String(n));
@@ -2069,7 +2071,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   }
   $('show-ledger').onclick = () => ledger(!expanded('show-ledger'));
   $('show-engine').onclick = () => expand('show-engine', !expanded('show-engine'), machine);
-  const issueNames = [labels.failedRounds, labels.sentBack, labels.fastChecksFailed, labels.fullChecksFailed];
+  const issueNames = [labels.failedRounds, labels.sentBack, labels.quickChecksFailed, labels.mergeChecksFailed];
   const failureNames = {
     flagged: labels.serviceFlaggedRequest,
     usageLimit: labels.usageLimit,
@@ -2640,7 +2642,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           label = issueNames[j];
         const side = j >= 2 ? (medium ? '/' : ' / ') + totals[j - 2] : '';
         const title =
-          (j === 2 ? labels.fastFailedTitle + ' ' : j === 3 ? labels.fullFailedTitle + ' ' : '') +
+          (j === 2 ? labels.quickFailedTitle + ' ' : j === 3 ? labels.mergeFailedTitle + ' ' : '') +
           label +
           ' · ' +
           n +
@@ -3335,7 +3337,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     root.selectPoint(selected);
   }
 
-  const machines = machineBand($('machines'), { text, rect, line, circle, path, work, word, esc });
+  const machines = machineBand($('machines'), { text, rect, line, path, work, word, esc });
   reset();
   const header = shadow.querySelector('.headline');
   const resize = new ResizeObserver(() => {

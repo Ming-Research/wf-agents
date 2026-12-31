@@ -65,16 +65,12 @@ pressure over the interval. The rates count sectors read and written on the devi
 Each machine keeps up to 1,800 readings in memory. A missed reading breaks the lines. A restart starts
 them afresh. The page takes the hour and then changes over one event stream while Live is visible.
 
-The direct job gives the work, machine, request time, wait and run. The job names `direct`, `reach`
-and `whole` give the kind. The engine reads recent answers again at startup. Live plots fast checks
-at request time and includes the wait in the height. The history below it measures run time alone.
-The dispatch file says which workflow took over but has no timing. Live keeps the time to hand over
-in memory until the hour ends or the engine restarts. Those requests count only under Sent to GitHub.
-
-Reach and whole bars begin after the wait. A whole check links to the batch's work. Warm builds
-come from populated `wf-direct-warm-*` scopes or services in the cgroup v2 tree. The bar covers
-the readings that saw a warm build. The tree gives no wait or reliable work number. Without a
-readable tree the row is absent.
+Only the merge queue uses the machine, so its two rows of checks are the batch's: the named checks its
+agents ask for, and the whole check. The checks' own job gives the work, machine, request time, wait, run
+and verdict. The job names `direct` and `whole` give the kind. The engine reads recent answers again at
+startup. It keeps those under way in memory. A thin line shows the wait and a bar the run. Green passed,
+red failed, and grey runs or ended without a verdict. The history below shows the same whole checks in the
+course of their batches.
 
 ### A request
 

@@ -6,15 +6,22 @@ import { SYSTEM_TIMELINE as words } from '../works/words';
 interface Merge {
   at: number;
   pull: number | null;
-  queue: number | null;
-  fast: number[];
-  full: number | null;
   spent: Spent;
   elapsed: number | null;
   delivery: number | null;
   agent: number | null;
   programs: string[];
   compactions: number;
+}
+
+/// What was done for a batch, from its start to its end; none while it goes on.
+export type Course = [from: number, until: number | null, step: 'agent' | 'passed' | 'failed' | 'unjudged'];
+interface Batch {
+  number: number;
+  from: number;
+  until: number | null;
+  works: [work: number, pull: number | null][];
+  course: Course[];
 }
 
 interface WorkSeries {
@@ -54,6 +61,10 @@ interface WorkSeries {
     reasons: string[],
   ][];
   checks: [time: number, full: boolean, failed: string[], run: number | null][];
+  quick: [ended: number, asked: number, waited: number][];
+  finals: [ended: number, asked: number, waited: number, failed: boolean][];
+  waiting: [time: number, works: number][];
+  batches: Batch[];
   running: [number, number][];
   waits: [number, number, string | null][];
 }
@@ -72,6 +83,7 @@ const day = 86_400_000;
 type Amount = number | null;
 type Incident = [number, number, number, number, number, string, Amount, string, Amount];
 type Agent = [number, number, string, number, number, Amount, number, string | null, boolean, boolean];
+type Checked = [ended: number, work: number, took: number, waited: number, failed: boolean];
 type Wait = [number, number, string, number];
 
 // The server cuts intervals at page edges. Join adjoining pieces of the same wait once.
@@ -99,6 +111,10 @@ export function seriesFor(pages: ChartPage[]) {
     issues: Incident[] = [],
     ciEvents: number[][] = [],
     load: number[][] = [];
+  const quick: Checked[] = [],
+    finals: Checked[] = [],
+    waiting: [time: number, root: number, works: number][] = [];
+  const batches = new Map<string, Batch & { root: number }>();
   const waits: Wait[] = [],
     events: [number, number, number][] = [];
   let loadError: string | null = null;
@@ -129,21 +145,25 @@ export function seriesFor(pages: ChartPage[]) {
         ciEvents.push([t - cut, Number(full), w]);
         if (failed.length) issues.push([t - cut, full ? 3 : 2, w, 0, 0, words.ci, null, failed.join(', '), run]);
       }
+      for (const [t, asked, waited] of entry.quick) quick.push([t - cut, w, t - asked, waited, false]);
+      for (const [t, asked, waited, failed] of entry.finals) finals.push([t - cut, w, t - asked, waited, failed]);
+      for (const [t, n] of entry.waiting) waiting.push([t - cut, w, n]);
+      for (const batch of entry.batches) {
+        // Every page a batch reaches gives it whole. The newest page read it last.
+        const key = w + '/' + batch.number;
+        if (batches.has(key)) continue;
+        const end = (t: number | null) => (t === null ? null : t - cut);
+        const course = batch.course.map(([a, b, step]): Course => [a - cut, end(b), step]);
+        batches.set(key, { ...batch, root: w, from: batch.from - cut, until: end(batch.until), course });
+      }
       if (!m) continue;
-      const { spent: s, fast } = m;
-      const average = fast.length ? Math.round(fast.reduce((a, b) => a + b, 0) / fast.length) : null;
+      const { spent: s } = m;
       // default: the engine omits the unpriced count when all charges have a price.
       const unpriced = s.unpriced ?? 0;
       merges.push([
         m.at - cut,
         w,
         m.pull,
-        m.queue,
-        average,
-        fast.length ? Math.min(...fast) : null,
-        fast.length ? Math.max(...fast) : null,
-        fast.length,
-        m.full,
         s.usdMicros,
         s.inputTokens + s.unsplitTokens + s.cacheWrittenTokens,
         s.outputTokens,
@@ -171,6 +191,7 @@ export function seriesFor(pages: ChartPage[]) {
     if (events[i + 1]?.[0] !== t) running.push([t, total, ...counts]);
   });
   const archived = waitsInOrder(waits);
+  for (const list of [quick, finals, waiting]) list.sort((a, b) => a[0] - b[0]);
   merges.sort((a, b) => Number(a[0]) - Number(b[0]) || Number(a[1]) - Number(b[1]));
   issues.sort((a, b) => b[0] - a[0]);
   charges.sort((a, b) => a[0] - b[0]);
@@ -190,6 +211,10 @@ export function seriesFor(pages: ChartPage[]) {
     agents,
     issues,
     ciEvents,
+    quick,
+    finals,
+    waiting,
+    batches: [...batches.values()].sort((a, b) => a.from - b.from),
     running,
     archived,
     load,

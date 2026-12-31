@@ -1644,7 +1644,7 @@ fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Op
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use decide::HaltId;
     use work::Work;
 
@@ -1657,14 +1657,14 @@ mod tests {
     /// second after the one before, as the engine records them, but where the clock stepped back by `behind`
     /// milliseconds.
     #[derive(Default)]
-    struct Built {
-        work: Work,
+    pub(in crate::system) struct Built {
+        pub(in crate::system) work: Work,
         place: u64,
         behind: u64,
     }
 
     impl Built {
-        fn next(&mut self) -> decide::Seq {
+        pub(in crate::system) fn next(&mut self) -> decide::Seq {
             self.place += 1;
             let at = self.now();
             self.work.moments.push(work::Moment {
@@ -1686,7 +1686,7 @@ mod tests {
             self.behind += ms;
         }
 
-        fn start(&mut self, run: u64, cell: &str) {
+        pub(in crate::system) fn start(&mut self, run: u64, cell: &str) {
             let at = self.next();
             self.work.records.push_started(decide::Started {
                 run: RunId(run),
@@ -1699,7 +1699,7 @@ mod tests {
 
         /// The run's next round begins, given its task or, after the first, what the round before handed in, sent back;
         /// with a try on `model`.
-        fn round(&mut self, run: u64, model: &str) {
+        pub(in crate::system) fn round(&mut self, run: u64, model: &str) {
             let run = RunId(run);
             let at = self.next();
             self.work.records.push_rounds(decide::Round { run, at });
@@ -1756,7 +1756,7 @@ mod tests {
         }
 
         /// The run calls a tool, `call` naming the call.
-        fn call(&mut self, run: u64, call: u64) {
+        pub(in crate::system) fn call(&mut self, run: u64, call: u64) {
             let at = self.next();
             self.work.records.push_halted(decide::Halted {
                 halt: HaltId(call),
@@ -1774,12 +1774,12 @@ mod tests {
         }
 
         /// The call has its result.
-        fn done(&mut self, call: u64) {
+        pub(in crate::system) fn done(&mut self, call: u64) {
             let at = self.next();
             self.work.records.push_done(decide::Done { halt: HaltId(call), at });
         }
 
-        fn finish(&mut self, run: u64) {
+        pub(in crate::system) fn finish(&mut self, run: u64) {
             let at = self.next();
             self.work.records.push_finished(decide::Finished {
                 run: RunId(run),
@@ -2010,6 +2010,11 @@ mod tests {
         fn part_at(&self, work: &Work, how: Option<Ending>, now: u64, before: Option<Part>) -> Part {
             part_on(&self.installed, &self.on, work, how, now, before)
         }
+    }
+
+    /// The part of a work going on, on this version of this flow, worked out whole at `now`.
+    pub(in crate::system) fn going_on(installed: &flow::Compiled, on: &driver::On, work: &Work, now: u64) -> Part {
+        part_on(installed, on, work, None, now, None)
     }
 
     /// The part of the work on this version of this flow ([`PlainWriter::part_at`]).
