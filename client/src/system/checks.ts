@@ -49,7 +49,7 @@ interface Hit {
   detail: string;
 }
 
-export const cross = (x: number, y: number, r: number) =>
+const cross = (x: number, y: number, r: number) =>
   'M' + (x - r) + ',' + (y - r) + 'l' + 2 * r + ',' + 2 * r + 'M' + (x + r) + ',' + (y - r) + 'l' + -2 * r + ',' + 2 * r;
 
 function median(values: number[]) {
@@ -60,7 +60,7 @@ function median(values: number[]) {
 
 /// The top of a strip's scale. It takes in nineteen marks in twenty where they are within three times the median, so
 /// that the many short checks stay apart from the base, and always the goal.
-export function ceiling(times: number[], goal: number) {
+function ceiling(times: number[], goal: number) {
   const sorted = times.slice().sort((a, b) => a - b);
   const most = sorted.length ? Math.min(sorted[Math.ceil(sorted.length * 0.95) - 1] * 1.1, median(sorted) * 3) : 0;
   const least = Math.max(most, goal * 1.5) / minute;
@@ -111,9 +111,6 @@ function reader(graph: HTMLElement, read: HTMLElement) {
     /// The time cursor moved. A click on a mark moves it as well and keeps the mark.
     moved() {
       if (!kept) read.innerHTML = rest();
-    },
-    release() {
-      kept = false;
     },
   };
 }
