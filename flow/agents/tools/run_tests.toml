@@ -155,15 +155,12 @@ slow_more = "{left} more tests you named are not listed. Read all of them from t
 slow_untimed = "The results give no test a time, so a test's own seconds are not known: these are the seconds of whole requests."
 # Once for each fast workflow job whose timed steps have no machine.
 step_machine_unknown = "Steps of job {job} with an unknown machine are excluded from timing comparisons because {why}."
-# The steps of the run's commands that have a budget (a file ending `.budgets.csv` beside their files of seconds), said
+# The steps of the run's commands over their budget (a file ending `.budgets.csv` beside their files of seconds), said
 # for the fast workflow: `steps_title`, then a line `step` for each: `{step}`, `{command}`, `{unit}` as `step_unit` says
-# it where the step has a unit, `{seconds}` it took, `{budget}` it may take, and `{how}` as `step_within` or
-# `step_over`. A step with no budget is not said.
-steps_title = "The steps with a budget:"
-step = "- {step} (`{command}`{unit}): {seconds} s, {how} {budget} s"
+# it where the step has a unit, `{seconds}` it took and `{budget}` it may take.
+steps_title = "The steps over their budget:"
+step = "- {step} (`{command}`{unit}): {seconds} s, over {budget} s"
 step_unit = " for the unit {unit}"
-step_within = "within its budget of"
-step_over = "over its budget of"
 # The steps GitHub lists beneath a job that ended with no verdict, as a cancelled job, and beneath a job of a workflow the
 # push of the call's branch started: `job_steps_title`, then a line `job_step` for each, `{name}`, `{how}` as a job's
 # `how` and `{time}` as `time` says it.

@@ -15,9 +15,10 @@ const STEP: &str = "##[group]Run ";
 /// How GitHub begins the line of an error, such as the one that ends a step that failed.
 const ERROR: &str = "##[error]";
 
-/// What the step that failed the job printed, as its log holds it, whole: the lines from the one that begins the step
-/// to the last error, which ended it, each without the time before it and without its control characters but tabs, so
-/// that neither the escapes that colour it nor what moves a terminal's cursor reaches the reader. With no error, the
+/// What the step that failed the job printed, as its log holds it, whole: the line that names the step, then the lines
+/// after the script and the environment GitHub lists for it, which its workflow holds, to the last error, which ended
+/// it; a group that is not surely that list, such as one a tool printed, is kept. Each line is without the time before
+/// it and without its control characters but tabs, so that neither the escapes that colour it nor what moves a terminal's cursor reaches the reader. With no error, the
 /// lines run to the log's end; with no step begun before them, from its start. How much of it a round is given is
 /// decided where it is given, as for what a test said.
 pub(super) fn failed_step(log: &str) -> String {
@@ -30,7 +31,21 @@ pub(super) fn failed_step(log: &str) -> String {
     // default: a log with no error line runs to its end and one with no step line from its start, as the doc says, and
     // the text is still shown.
     let begin = (lines[..end].iter()).rposition(|l| l.starts_with(STEP)).unwrap_or(0);
-    lines[begin..end].join("\n")
+    let step = &lines[begin..end];
+    let listed = step.first().and_then(|name| {
+        let command = name.strip_prefix(STEP)?;
+        let after = step.iter().position(|l| l == END)?;
+        // An action's inputs may be known only as it runs, so only a script's list is left out: it begins with the
+        // command itself and names its shell. A script may be called as an action of the repository is, `./name`.
+        let list = &step[1..after];
+        let script = list.iter().map(|l| l.trim_start()).find(|l| !l.is_empty()) == Some(command)
+            && list.iter().any(|l| l.starts_with("shell: "));
+        script.then_some(after)
+    });
+    match listed {
+        Some(after) => [&step[..1], &step[after + 1..]].concat().join("\n"),
+        None => step.join("\n"),
+    }
 }
 
 /// How GitHub ends the group of lines that begins a step, the command it runs and its environment; what the step prints
@@ -499,6 +514,26 @@ mod tests {
         assert!(
             given.ends_with("line 0999\n##[error]Process completed with exit code 1."),
             "{given}"
+        );
+    }
+
+    // Only GitHub's own list of a script leaves the text: a group a tool printed, an action's inputs, and a list with no
+    // end stay. Microseconds; the test above holds a script's list.
+    #[test]
+    fn a_failed_step_keeps_a_group_that_is_not_the_list_of_its_script() {
+        for log in [
+            "##[group]Run diagnostics\nfirst error: missing input\n##[endgroup]\n##[error]exit code 1.",
+            "##[group]Run actions/cache@v4\nwith:\n  key: lean-7\n##[endgroup]\n##[error]no such key",
+            "##[group]Run make\nmake\nshell: bash\nno end\n##[error]exit code 2.",
+        ] {
+            assert_eq!(failed_step(log), log);
+        }
+        let listed = "##[group]Run make\nmake\nmake all\nshell: bash\nenv:\n  CI: true\n##[endgroup]\nbroke\n##[error]exit code 2.";
+        assert_eq!(failed_step(listed), "##[group]Run make\nbroke\n##[error]exit code 2.");
+        let local = "##[group]Run ./time.sh\n./time.sh\nshell: bash\n##[endgroup]\nbroke\n##[error]exit code 2.";
+        assert_eq!(
+            failed_step(local),
+            "##[group]Run ./time.sh\nbroke\n##[error]exit code 2."
         );
     }
 
