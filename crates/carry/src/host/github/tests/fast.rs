@@ -94,9 +94,6 @@ pub(super) fn clippy_log() -> String {
 /// The failed step of [`clippy_log`], as a reader of what a job said is given it: clippy's step, from its
 /// command to the error that ended it, without its colours and times.
 pub(super) const CLIPPY_STEP: &str = "##[group]Run cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --workspace --all-targets --locked -- -D warnings
-shell: /usr/bin/bash -e {0}
-##[endgroup]
     Checking driver v0.1.0 (/runner/work/r/r/crates/driver)
 error: this `if` statement can be collapsed
     --> crates/driver/src/lib.rs:1533:9
@@ -615,7 +612,7 @@ async fn what_a_failed_step_printed_is_kept_whole() {
     let said = hub.named_check(&named(&[], &["lint"])).await.unwrap().expect("run");
     assert!(said.len() > 3 * crate::process::TAIL, "{}", said.len());
     assert!(
-        said.contains("\n  What it said:\n```\n##[group]Run ./prove.sh\n"),
+        said.contains("\n  What it said:\n```\n##[group]Run ./prove.sh\nBuilding stage 00000\n"),
         "{said}"
     );
     assert!(
@@ -1460,7 +1457,7 @@ async fn each_job_is_said_with_how_it_ended_and_its_wall_time_or_why_it_has_none
     );
 }
 
-// The fast workflow's run says every job it ran, the one named and the one that did not run alike.
+// The fast workflow's run says every job it ran, and leaves out one that did not run and was not named.
 #[tokio::test]
 async fn the_fast_workflows_run_says_every_job_of_it_and_a_check_named_that_it_has_none_of() {
     let hub = Hub::new();
@@ -1480,10 +1477,7 @@ async fn the_fast_workflows_run_says_every_job_of_it_and_a_check_named_that_it_h
         .unwrap()
         .expect("run");
     assert!(
-        said.contains(
-            "The jobs:\n- test: passed in 95 s https://github.example/checks/test\n\
-             - lint: did not run https://github.example/checks/lint"
-        ),
+        said.contains("The jobs:\n- test: passed in 95 s https://github.example/checks/test") && !said.contains("lint"),
         "{said}"
     );
     let hub = Hub::new();
@@ -2965,8 +2959,6 @@ fn cancelled_log() -> String {
 
 /// The step of [`cancelled_log`] the job was in, as a reader of what a job said is given it.
 const CANCELLED_STEP: &str = "##[group]Run ./time.sh
-./time.sh
-##[endgroup]
 round 3 of 6
 ##[error]The operation was canceled.";
 
@@ -4000,8 +3992,8 @@ async fn a_hosted_step_uses_only_the_machine_report_in_its_timing_files_director
 
 // What each step of the commands took is kept with the run, from the files of the jobs that ran them, whichever artifact
 // holds the file, each with the machine of its job, and the commit of main the run's commit stood on is kept with it. The
-// result says each step that has a budget, in a file ending `.budgets.csv`, with whether it was over, and no step with
-// none or a budget that matches no step.
+// result says each step over its budget, in a file ending `.budgets.csv`, and no step within it or with none, and no
+// budget that matches no step.
 #[tokio::test]
 async fn the_seconds_each_step_took_are_kept_with_its_machine_and_the_commit_of_main_the_run_stood_on() {
     let hub = Hub::new();
@@ -4027,12 +4019,13 @@ async fn the_seconds_each_step_took_are_kept_with_its_machine_and_the_commit_of_
     )
     .await;
     assert!(
-        said.contains(
-            "The steps with a budget:\n- cargo (`rust`): 0.5 s, over its budget of 0.4 s\n- compiling (`rust` for the unit a, b): 1 s, within its budget of 2 s"
-        ),
+        said.contains("The steps over their budget:\n- cargo (`rust`): 0.5 s, over 0.4 s"),
         "{said}"
     );
-    assert!(!said.contains("gone") && !said.contains("clippy"), "{said}");
+    assert!(
+        !said.contains("gone") && !said.contains("compiling") && !said.contains("clippy"),
+        "{said}"
+    );
     let [read] = timed_of(&events)[..] else {
         panic!("one run was read: {events:?}");
     };

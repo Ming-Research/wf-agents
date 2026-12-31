@@ -15,8 +15,9 @@ const STEP: &str = "##[group]Run ";
 /// How GitHub begins the line of an error, such as the one that ends a step that failed.
 const ERROR: &str = "##[error]";
 
-/// What the step that failed the job printed, as its log holds it, whole: the lines from the one that begins the step
-/// to the last error, which ended it, each without the time before it and without its control characters but tabs, so
+/// What the step that failed the job printed, as its log holds it, whole: the line that names the step, then the lines
+/// after the script and the environment GitHub lists for it, which its workflow holds, to the last error, which ended
+/// it, each without the time before it and without its control characters but tabs, so
 /// that neither the escapes that colour it nor what moves a terminal's cursor reaches the reader. With no error, the
 /// lines run to the log's end; with no step begun before them, from its start. How much of it a round is given is
 /// decided where it is given, as for what a test said.
@@ -30,7 +31,14 @@ pub(super) fn failed_step(log: &str) -> String {
     // default: a log with no error line runs to its end and one with no step line from its start, as the doc says, and
     // the text is still shown.
     let begin = (lines[..end].iter()).rposition(|l| l.starts_with(STEP)).unwrap_or(0);
-    lines[begin..end].join("\n")
+    let mut step = lines[begin..end].iter();
+    let name = step.next().filter(|l| l.starts_with(STEP));
+    let printed = match name.and_then(|_| lines[begin..end].iter().position(|l| l == END)) {
+        Some(at) => &lines[begin + at + 1..end],
+        None => &lines[begin + usize::from(name.is_some())..end],
+    };
+    let said: Vec<&str> = name.into_iter().chain(printed).map(String::as_str).collect();
+    said.join("\n")
 }
 
 /// How GitHub ends the group of lines that begins a step, the command it runs and its environment; what the step prints
