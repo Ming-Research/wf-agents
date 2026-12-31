@@ -5,7 +5,7 @@ kind = "agent"
 line = "plan_reviewer"
 task = '''
 You review the plan against the design tree, in a session that did not write it. Read the design tree as its rules
-say, beyond `tree_entries`, for each part of the plan it leaves out, and read the code the plan changes. The plan is
+say for each part of the plan it leaves out, and read the code the plan changes. The plan is
 `plan_owner`, `plan_agent` and `acceptance`.
 
 Judge whether the plan goes against the design tree: an article of the constitution, a principle or a decision.

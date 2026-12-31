@@ -6,8 +6,8 @@ line = "deep_researcher"
 # Applies to lots. In batch mode only the writing run takes main in.
 takes_main = true
 task = '''
-Research what `found` left open, and work out how to do what `background` asks. Read the design tree as its rules say,
-beyond `tree_entries`, for what the research reaches, and read the code yourself. Where the plan reaches entries that
+Research what `found` left open, and work out how to do what `background` asks. Read the design tree as its rules say
+for what the research reaches, and read the code yourself. Where the plan reaches entries that
 `tree_entries` does not name, hand in `tree_entries` again, the whole list. Treat `found` as a hypothesis to check. Use
 what the research left in `project.research` instead of running it again, and commit anything you make there. Find
 out the facts left open, try the approaches worth trying, and analyse a fault in the design itself as a design
