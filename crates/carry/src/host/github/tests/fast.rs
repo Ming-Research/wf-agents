@@ -595,7 +595,7 @@ pub(super) fn long_step_log(lines: usize) -> String {
         })
         .collect();
     format!(
-        "{stamp} ##[group]Run ./prove.sh\n{stamp} ./prove.sh\n{stamp} ##[endgroup]\n{printed}{stamp} ##[error]Process completed with exit code 1.\n"
+        "{stamp} ##[group]Run ./prove.sh\n{stamp} ./prove.sh\n{stamp} shell: /usr/bin/bash -e {{0}}\n{stamp} ##[endgroup]\n{printed}{stamp} ##[error]Process completed with exit code 1.\n"
     )
 }
 
@@ -2945,6 +2945,7 @@ fn cancelled_log() -> String {
         "built",
         "##[group]Run ./time.sh",
         "./time.sh",
+        "shell: /usr/bin/bash -e {0}",
         "##[endgroup]",
         "round 3 of 6",
         "##[error]The operation was canceled.",
