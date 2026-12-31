@@ -77,8 +77,7 @@ impl<H: Host> Inner<H> {
         let (mut batch, mut parts) = if let Some(batch) = previous {
             (batch, mq::parts(flow, work)?.ok_or("Missing the open assembly")?)
         } else {
-            let mut works = mq::read::<Vec<Member>>(work, &queued)?.ok_or("Missing queue")?;
-            works.truncate(12);
+            let works = mq::read::<Vec<Member>>(work, &queued)?.ok_or("Missing queue")?;
             if works.is_empty() {
                 return Ok(done(vec![]));
             }
@@ -559,6 +558,7 @@ impl<H: Host> Inner<H> {
                 about: &a.about,
                 place: &place,
                 continues: None,
+                batch: false,
             };
             let member = &round.ahead[&n].1;
             let recall = |why: &str| {

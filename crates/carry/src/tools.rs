@@ -288,6 +288,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
                         about: &about,
                         place: &place,
                         continues: None,
+                        batch: call.flow.root == Some(flow::Root::Batch),
                     };
                     let tools = flow::form::tools(&call.flow);
                     let told = Told {
@@ -972,6 +973,7 @@ pub(crate) mod tests {
             about: "",
             place: &place,
             continues: None,
+            batch: true,
         };
         let call = Call {
             id: HaltId(1),
@@ -1919,6 +1921,7 @@ pub(crate) mod tests {
             about: "",
             place: &place,
             continues: None,
+            batch: false,
         };
         let locking = Locking::none();
         let call = Call {
@@ -2276,6 +2279,7 @@ pub(crate) mod tests {
             about: "",
             place: &place,
             continues: None,
+            batch: false,
         };
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let reply = CallReply::new(WORK, HaltId(7), to);
@@ -2836,6 +2840,7 @@ pub(crate) mod tests {
             about: "",
             place: &place,
             continues: None,
+            batch: false,
         };
         let result = repo
             .local()

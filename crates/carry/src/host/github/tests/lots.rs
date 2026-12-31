@@ -30,6 +30,7 @@ fn second_branch(place: &Place) -> Branch<'_> {
         about: "Says goodbye to the user.",
         place,
         continues: None,
+        batch: false,
     }
 }
 

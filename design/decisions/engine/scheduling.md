@@ -69,7 +69,8 @@ A work main has kept from merging the flow's number of times, its content done, 
 - rejected: an agent proposed telling engineers ahead which works collide in which file; the owner rejected it, because they change what they must anyway, so only tokens would be spent.
 
 ### decision a-project-checks-and-merges-a-lot-at-a-time
-A project merges lots of up to `lot_most` until it enables batches and has a batch root, then finishes the current lot and checks up to twelve waiting works at once.
+A project merges lots of up to `lot_most` until it enables batches and has a batch root, then finishes the current lot and checks every waiting work at once.
+- replaced: Taking at most twelve works in a batch was on main; the owner changed it, because one mender repairs what has gathered together, twenty works as well as five, and nothing measured called for a limit.
 - replaced: Merging only in lots was on main; the owner changed it, because the wait and repeated merges cost hours, and a mender can repair the works together.
 - rejected: an agent proposed that a work put on hold leave the check and merge queue at once, while one out of the running scope merges; the owner rejected it, because the two rules would differ, and the other works of its lot would be listed and checked again, one more check of 8 to 9 minutes.
 - replaced: One work of a project at a time at the cells that take the turn was on main; the owner changed it, because each check and merge takes 8 to 9 minutes, so a project merged at most about 7 works an hour however many slots ran.

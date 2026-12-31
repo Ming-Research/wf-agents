@@ -85,6 +85,7 @@ mod tests {
             about: "",
             place: &place,
             continues: None,
+            batch: false,
         };
         let said = super::super::tests::said();
         let told = Told {

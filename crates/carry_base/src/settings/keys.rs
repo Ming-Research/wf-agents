@@ -11,8 +11,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    backup_keep, gh, let_on_allowance, machine_minutes, most_subagents, origin, queued_minutes, reach_slots, runners,
-    start_minutes, turn_minutes, warm_minutes,
+    backup_keep, gh, let_on_allowance, machine_minutes, most_subagents, origin, queued_minutes, runners, start_minutes,
+    turn_minutes, warm_minutes,
 };
 
 /// The shape of a key's value.
@@ -148,14 +148,6 @@ pub fn keys() -> Vec<Key> {
         required("projects._.github.repository", Name),
         file_only(required("projects._.github.direct.ssh", Name)),
         at_least(file_only(required("projects._.github.direct.slots", Count)), 1),
-        at_least(
-            file_only(by_default(
-                "projects._.github.direct.reach_slots",
-                Count,
-                json!(reach_slots()),
-            )),
-            1,
-        ),
         file_only(by_default("projects._.github.remote", Name, json!(origin()))),
         file_only(by_default(
             "projects._.github.start_minutes",

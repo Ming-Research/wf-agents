@@ -22,6 +22,7 @@ fn branch(place: &Place) -> Branch<'_> {
         about: "",
         place,
         continues: None,
+        batch: false,
     }
 }
 
@@ -1567,6 +1568,7 @@ async fn the_local_host_readies_and_lands_a_lot_with_a_submodule_off_the_recorde
             about: "",
             place,
             continues: None,
+            batch: false,
         };
         match host.ready(&branch, checked, work, &mut Stop::never()).await {
             Ok(Readied::Ready(ready)) => lot.push(ready),

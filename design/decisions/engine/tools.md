@@ -79,7 +79,8 @@ Before each start of an isolated read, the installed program is run on a copy of
 - replaced: Accepting one fixed CLI version was on main; the architect changed it for the owner, because every upgrade of the CLI stopped isolated reading, and naming the new version would only last until the next.
 
 ### decision tests-run-where-the-host-checks
-`run_tests` allows conflicts with main in batch mode, runs locally on a local host and sends named checks direct when set up, using GitHub for mixed calls or a lost connection.
+`run_tests` allows conflicts with main in batch mode, runs locally on a local host and sends only the batch item's named checks to the machine reached over ssh, every other to GitHub.
+- replaced: Sending every work's named and reach checks to that machine was on main; the owner changed it, because one machine cannot carry dozens of works at once, and an answer in a minute or two from GitHub lets more run side by side.
 - replaced: Refusing to test a branch in conflict with main was on main; the overseer changed it for the owner, because a batch can resolve the conflict after the engineer has tested the branch.
 - replaced: Sending every fast request through GitHub was on main; the owner changed it, because on 73 works answers took about 13 minutes at the mean and the same builds 6 seconds at the median directly. GitHub covers an unreachable machine (data: `docs/direct-checks-and-batches.md`).
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.
