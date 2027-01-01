@@ -103,7 +103,12 @@ function chart(section: HTMLElement, name: string, draw: Drawing, step: (e: Keyb
           body += text(0, y - 10, name, 'start', 'label') + text(left - 12, y - 10, amount, 'end', 'val');
         }
         body += line(left, y, right, y);
-        if (peak && samples.length && !frame.narrow) body += text(right + 4, y - row + 15, peak, 'start', 'axis');
+        if (peak && samples.length && !frame.narrow) {
+          // The unit stands below its value: on one line, "100 MB/s" passes the chart's edge.
+          peak.split(' ').forEach((part, n) => {
+            body += text(right + 4, y - row + 15 + n * 11, part, 'start', 'axis');
+          });
+        }
         function curve(index: number, color: string, dash = '') {
           const scale = (row - 12) / (index >= 3 ? speed * 1e6 : 1);
           for (const group of groups) {
