@@ -3323,7 +3323,6 @@ impl<'a> Walk<'a> {
         // The latest start of a finished run with a reason from before the cell is the latest after the letting go
         // too, where one is after it; where none is, the letting go is the cut either way.
         let cut = self.ix().forward(&cell.id).max(let_go);
-        let cut = self.new_content(&cell.id, cut).max(cut);
         // Whether the run sent a cell back through a block that runs this one: it wrote a version of such a block that
         // changes its meaning and is no point the owner ruled on.
         let sends = |run: &RunView<'a>| {
@@ -3357,39 +3356,48 @@ impl<'a> Walk<'a> {
             .collect();
         senders.sort();
         senders.dedup();
-        (senders.into_iter())
-            .map(|(place, sender)| {
-                // The sender's runs that finished after the cut, from the latest back, while each sent the cell back;
-                // a run that dealt with nothing is passed over.
-                let mut row = 0u32;
-                for f in self.ix().finished_of(sender).rev() {
-                    if cut.is_some_and(|at| f.finish.at <= at) {
-                        break;
-                    }
-                    if f.finish.dealt_with.as_ref().is_some_and(Vec::is_empty) {
-                        continue;
-                    }
-                    if !sends(&f.run) {
-                        // Nor is a run that waits for an answer and sent nothing a pass.
-                        if f.finish
-                            .waits_for_questions
-                            .as_ref()
-                            .is_some_and(|names| !names.is_empty())
-                        {
+        let longest = |cut: Option<Seq>| {
+            (senders.iter())
+                .map(|&(place, sender)| {
+                    // The sender's runs that finished after the cut, from the latest back, while each sent the cell back;
+                    // a run that dealt with nothing is passed over.
+                    let mut row = 0u32;
+                    for f in self.ix().finished_of(sender).rev() {
+                        if cut.is_some_and(|at| f.finish.at <= at) {
+                            break;
+                        }
+                        if f.finish.dealt_with.as_ref().is_some_and(Vec::is_empty) {
                             continue;
                         }
-                        break;
+                        if !sends(&f.run) {
+                            // Nor is a run that waits for an answer and sent nothing a pass.
+                            if f.finish
+                                .waits_for_questions
+                                .as_ref()
+                                .is_some_and(|names| !names.is_empty())
+                            {
+                                continue;
+                            }
+                            break;
+                        }
+                        row += 1;
                     }
-                    row += 1;
-                }
-                (row, place, sender)
-            })
-            .filter(|(row, ..)| *row >= cell.limit)
-            .max_by_key(|(row, place, _)| (*row, std::cmp::Reverse(*place)))
-            .map(|(row, _, sender)| Waited::Limit {
-                runs: row,
-                by: sender.clone(),
-            })
+                    (row, place, sender)
+                })
+                .filter(|(row, ..)| *row >= cell.limit)
+                .max_by_key(|(row, place, _)| (*row, std::cmp::Reverse(*place)))
+                .map(|(row, _, sender)| Waited::Limit {
+                    runs: row,
+                    by: sender.clone(),
+                })
+        };
+        // The new content is looked for only where a row is at the limit without it, so that a cell that is not stopped
+        // reads no more of its history for it.
+        let stopped = longest(cut)?;
+        match self.new_content(&cell.id, cut) {
+            Some(at) => longest(Some(at)),
+            None => Some(stopped),
+        }
     }
 }
 

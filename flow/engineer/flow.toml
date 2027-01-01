@@ -54,10 +54,8 @@ conflicts = 10
 done = { block = "review_ok", value = "yes" }
 
 # `runs` is how many times in a row one cell may send a cell back: the work waits for the owner at the send that makes
-# this many from one cell, with no pass of that cell between, and sends back by different cells do not add up. Of the
-# 256 recorded works with a send, this count stops 38, where the old count (5 sends back from all cells together)
-# stopped 58; 29 of those 58 do not stop at 3, and work 401, sent back five times by five different cells, runs on
-# (`research/send-back-per-judge-measured.md`). `returns` is chosen, not measured. `calls` stands only where too few
+# this many from one cell, with no pass of that cell and no new commit by the cell sent back between, and sends back by
+# different cells do not add up (`research/send-back-per-judge-measured.md`, `research/send-back-from-new-content.md`). `returns` is chosen, not measured. `calls` stands only where too few
 # rows of a cell's runs asking for calls with no verified progress, a changed branch included, and no request new to their row are history to draw a
 # line from: the line of those rows, of the cell's own or of the flow's, is its limit otherwise. `leaves` is how many
 # returns of a cell in a row that ask for no call may each leave the same versions of what runs it undealt with, with

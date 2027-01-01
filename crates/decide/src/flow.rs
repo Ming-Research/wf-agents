@@ -460,7 +460,8 @@ pub struct Cell {
     /// The blocks the cell may write.
     pub outputs: Vec<BlockId>,
     /// How many times in a row one cell may send this cell back, each of its runs in a row writing what runs this
-    /// cell, before the work waits for the owner: the send that makes this many is the one it waits at. At least one.
+    /// cell, before the work waits for the owner: the send that makes this many is the one it waits at. New content of the
+    /// work's branch this cell hands in starts the count anew. At least one.
     pub limit: u32,
     /// How many of the cell's runs in a row may each ask for calls and deal with nothing, before the work waits for the
     /// owner instead of entering the cell again for their results, where the history gave the cell's latest round no

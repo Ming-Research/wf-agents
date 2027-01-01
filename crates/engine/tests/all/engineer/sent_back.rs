@@ -74,7 +74,7 @@ fn sends_back(w: &mut W, judge: &str, head: Option<&str>) {
             Some(head) => {
                 w.commits("I1", &[("code", None), (points(judge), None)], &[("head", head)]);
             }
-            None => w.hands_in("I1", &[(points(judge), None)], Vec::new()),
+            None => w.hands_in("I1", &[("evidence", None), (points(judge), None)], Vec::new()),
         }
     }
 }
@@ -120,4 +120,16 @@ fn judges_that_each_send_back_once_and_pass_between_never_stop_the_work_however_
         assert_eq!(limit_of(&w), None, "send back {} by {judge}", n + 1);
     }
     assert_eq!(w.round().1, "T1", "the judges look at the last fix");
+}
+
+#[test]
+fn another_judges_send_back_between_one_judges_does_not_start_that_judges_count_anew() {
+    // T2, T1, T2, T1, T2, each answered with new words of the change and no new commit, which the judges read again.
+    let mut w = implemented();
+    for (n, judge) in ["T2", "T1", "T2", "T1"].into_iter().enumerate() {
+        sends_back(&mut w, judge, None);
+        assert_eq!(limit_of(&w), None, "send back {} by {judge}", n + 1);
+    }
+    sends_back(&mut w, "T2", None);
+    assert_eq!(limit_of(&w), Some((3, "T2".to_string())));
 }

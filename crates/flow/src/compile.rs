@@ -297,7 +297,7 @@ pub struct MergeFirst {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// How many times in a row one cell may send a cell back, as a way round, before the work waits for the owner: the
-    /// sender's row that reaches it stops the work.
+    /// sender's row that reaches it stops the work. New content of the work's branch the cell hands in starts it anew.
     pub runs: u32,
     /// How often a return may be sent back within one run.
     pub returns: u32,
