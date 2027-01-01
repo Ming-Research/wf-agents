@@ -21,6 +21,7 @@ struct Builder {
 impl Builder {
     fn reply(&self, status: i32, xml: &str) {
         self.replies.lock().unwrap().push_back(Reply {
+            error: String::new(),
             status: Some(status),
             stdout: xml.as_bytes().to_vec(),
         });
@@ -28,25 +29,6 @@ impl Builder {
 }
 
 impl Ssh for Builder {
-    fn pack<'a>(
-        &'a self,
-        host: &'a str,
-        command: &'a str,
-        input: &'a [u8],
-        mut file: std::fs::File,
-        limit: Duration,
-    ) -> Pending<'a, Result<(), String>> {
-        Box::pin(async move {
-            use std::io::Write;
-            let reply = self.command(host, command, input, limit).await;
-            if reply.status != Some(0) {
-                return Err("failed to pack".into());
-            }
-            file.write_all(&reply.stdout).unwrap();
-            Ok(())
-        })
-    }
-
     fn push<'a>(&'a self, _: &'a Path, destination: &'a str, target: &'a str, with: With) -> Pending<'a, bool> {
         Box::pin(async move {
             assert!(with.env.iter().all(|(key, _)| key != TOKEN));
@@ -55,7 +37,14 @@ impl Ssh for Builder {
         })
     }
 
-    fn command<'a>(&'a self, host: &'a str, command: &'a str, input: &'a [u8], _: Duration) -> Pending<'a, Reply> {
+    fn command<'a>(
+        &'a self,
+        host: &'a str,
+        command: &'a str,
+        input: &'a [u8],
+        _: Duration,
+        file: Option<std::fs::File>,
+    ) -> Pending<'a, Reply> {
         Box::pin(async move {
             self.hosts.lock().unwrap().push(host.into());
             assert!(input.ends_with(b"\n"));
@@ -79,6 +68,11 @@ impl Ssh for Builder {
                 .replace("$call", request["call"].as_str().unwrap_or_default())
                 .replace("$commit", request["commit"].as_str().unwrap_or_default())
                 .into_bytes();
+            if let Some(mut file) = file {
+                use std::io::Write;
+                file.write_all(&reply.stdout).unwrap();
+                reply.stdout.clear();
+            }
             reply
         })
     }
@@ -333,6 +327,7 @@ async fn stopping_then_asking_again_uses_the_same_ref_and_call_and_removal_needs
     let call = hub.call();
     let (tell, told) = tokio::sync::watch::channel(false);
     builder.replies.lock().unwrap().push_back(Reply {
+        error: String::new(),
         status: None,
         stdout: vec![],
     });
@@ -449,7 +444,7 @@ signal.pause()
     for pid in ids.split_whitespace() {
         assert!(!Path::new("/proc").join(pid).exists(), "{pid} was left running");
     }
-    let output = crate::process::output_open(command("remove", bound), line.as_bytes(), bound)
+    let output = crate::process::output_open(command("remove", bound), line.as_bytes(), bound, None)
         .await
         .unwrap();
     assert_eq!(
@@ -745,6 +740,7 @@ printf '%s\n' "$line"
         crate::process::shell(&cmd, dir, &[]),
         format!("{request}\n").as_bytes(),
         bound,
+        None,
     )
     .await
     .unwrap();
@@ -1074,6 +1070,7 @@ async fn whole_restarts_with_the_same_call_and_replays_the_saved_result() {
     let (hub, builder) = batch_hub(false);
     let head = hub.committed().await;
     builder.replies.lock().unwrap().push_back(Reply {
+        error: String::new(),
         status: None,
         stdout: vec![],
     });
@@ -1530,20 +1527,33 @@ async fn a_refusal_ends_delivery_and_the_run_number_survives_a_stop() {
 async fn infrastructure_failures_stop_at_the_engine_limit_and_report_once() {
     let (mut hub, builder, _) = promoted().await;
     let notes = Lock::new(Vec::new());
-    let observe = |work, title, text| notes.lock().unwrap().push((work, title, text));
-    for n in 1..=decide::run::PASSING + 1 {
+    let observe = |work, title, text| {
+        let (kept, answer) = tokio::sync::oneshot::channel();
+        let mut notes = notes.lock().unwrap();
+        notes.push((work, title, text));
+        if notes.len() > 1 {
+            kept.send(()).unwrap();
+        }
+        answer
+    };
+    for n in 1..=decide::run::PASSING {
         restart(&mut hub);
         builder.reply(1, "");
-        let delay = hub.host.send_latest(&observe).await.unwrap();
         assert_eq!(
-            delay,
-            (n <= decide::run::PASSING).then(|| Duration::from_millis(decide::run::wait(n)))
+            hub.host.send_latest(&observe).await.unwrap(),
+            Some(Duration::from_millis(decide::run::wait(n)))
         );
     }
-    restart(&mut hub);
-    assert_eq!(hub.host.send_latest(&observe).await.unwrap(), None);
+    builder.reply(1, "");
+    assert!(hub.host.send_latest(&observe).await.is_err());
+    assert!(transfer(&hub)["end"].is_null());
+    for _ in 0..2 {
+        restart(&mut hub);
+        assert_eq!(hub.host.send_latest(&observe).await.unwrap(), None);
+    }
     let notes = notes.lock().unwrap();
-    assert_eq!(notes.len(), 1);
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0], notes[1]);
     assert_eq!(notes[0].0, WORK);
     assert_eq!(transfer(&hub)["end"]["Unresolved"], notes[0].2);
     assert!(hub.dispatched().is_empty());

@@ -1,6 +1,7 @@
 //! One send per project. Promotion replaces the request. The watch of main alone writes its answer.
 //! Neither the machine's work lock nor the repository lock is held across a transfer.
 use super::super::api::{Artifact, DispatchInputs, DispatchReceipt, Jobs, One, Outcome, Run, RunAt};
+use super::record::{read, save};
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -39,6 +40,7 @@ struct Transfer {
     asked: Option<u64>,
     run: Option<u64>,
     failures: u32,
+    notice: Option<String>,
     end: Option<End>,
 }
 
@@ -52,20 +54,6 @@ impl Transfer {
             && run.title.split_whitespace().any(|word| word == self.call)
             && run.title.split_whitespace().any(|word| word == release)
     }
-}
-
-fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| format!("{}: {e}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    }
-}
-
-fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
-    record::replace(dir, name, &serde_json::to_vec(value).map_err(|e| e.to_string())?)
 }
 
 impl<A: Api> GitHub<A> {
@@ -110,16 +98,16 @@ impl<A: Api> GitHub<A> {
 
     pub(in crate::host::github) async fn send_latest(
         &self,
-        observe: &(dyn Fn(WorkNumber, String, String) + Send + Sync),
+        observe: &(dyn Fn(WorkNumber, String, String) -> tokio::sync::oneshot::Receiver<()> + Send + Sync),
     ) -> Result<Option<Duration>, String> {
         let dir = self.sends();
-        let Some(request) = read::<SendBuild>(&dir.join("request"))? else {
+        let Some(request) = read::<Option<SendBuild>>(&dir.join("request"))? else {
             return Ok(None);
         };
         let commit = request.input["commit"].as_str().ok_or("Missing build commit")?;
         let work = request.input["work"].as_u64().ok_or("Missing batch work")?;
         let call = request.input["call"].as_str().ok_or("Missing machine call")?;
-        let mut effect = read::<Transfer>(&dir.join("transfer"))?.unwrap_or_default();
+        let mut effect = read::<Transfer>(&dir.join("transfer"))?;
         let superseded = effect.call != call && !effect.call.is_empty() && effect.end.is_none();
         if effect.call != call && !superseded {
             effect = Transfer {
@@ -133,55 +121,55 @@ impl<A: Api> GitHub<A> {
         if effect.end.is_some() {
             return Ok(None);
         }
-        let step = if superseded {
-            self.discard(&mut effect, &dir)
-                .await
-                .map(|gone| gone.then_some(End::Superseded))
-        } else {
-            self.advance(&request, &dir, &mut effect).await
-        };
-        let delay = match step {
-            Ok(Some(end)) => {
-                effect.end = Some(end);
-                None
-            }
-            // The calls that change a draft or a run already saved their numbers.
-            Ok(None) => return Ok(Some(POLL)),
-            Err(why) => {
-                effect.failures += 1;
-                engine_log::say!(
-                    "Sending the build of {} at {} failed: {why}",
-                    self.api.repository(),
-                    effect.commit
-                );
-                if effect.failures > decide::run::PASSING {
+        if effect.notice.is_none() {
+            let step = if superseded {
+                self.discard(&mut effect, &dir)
+                    .await
+                    .map(|gone| gone.then_some(End::Superseded))
+            } else {
+                self.advance(&request, &dir, &mut effect).await
+            };
+            match step {
+                Ok(Some(end)) => effect.end = Some(end),
+                Ok(None) => return Ok(Some(POLL)),
+                Err(why) => {
+                    effect.failures += 1;
+                    engine_log::say!(
+                        "Sending the build of {} at {} failed: {why}",
+                        self.api.repository(),
+                        effect.commit
+                    );
+                    if effect.failures <= decide::run::PASSING {
+                        save(&dir, "transfer", &effect)?;
+                        return Ok(Some(Duration::from_millis(decide::run::wait(effect.failures))));
+                    }
                     let mut text = format!(
-                        "The build of {} remains undelivered after {} failures. {why}",
-                        effect.commit, effect.failures
+                        "The build of {} (call {}) remains undelivered after {} failures. {why}",
+                        effect.commit, effect.call, effect.failures
                     );
                     match self.discard(&mut effect, &dir).await {
                         Ok(true) => {}
                         Ok(false) => text.push_str(" Draft creation is still uncertain."),
                         Err(e) => text.push_str(&format!(" Draft cleanup failed: {e}")),
                     }
-                    observe(
-                        WorkNumber(effect.work),
-                        "Could not deliver the batch build".into(),
-                        text.clone(),
-                    );
-                    effect.end = Some(End::Unresolved(text));
-                    None
-                } else {
-                    Some(Duration::from_millis(decide::run::wait(effect.failures)))
+                    // A stop from here on repeats only the same observation.
+                    effect.notice = Some(text);
+                    save(&dir, "transfer", &effect)?;
                 }
             }
-        };
+        }
+        if let Some(text) = effect.notice.take() {
+            observe(
+                WorkNumber(effect.work),
+                "Could not deliver the batch build".into(),
+                text.clone(),
+            )
+            .await
+            .map_err(|_| "The loop did not confirm the build observation")?;
+            effect.end = Some(End::Unresolved(text));
+        }
         save(&dir, "transfer", &effect)?;
-        Ok(if superseded && delay.is_none() {
-            Some(Duration::ZERO)
-        } else {
-            delay
-        })
+        Ok(superseded.then_some(Duration::ZERO))
     }
 
     // A lost POST may still create the draft. Give it the same visibility
@@ -356,13 +344,7 @@ impl<A: Api> GitHub<A> {
         input["caches"] = json!(self.api.cache_keys(&self.project.main).await?);
         let limit = Duration::from_secs(60);
         let reply = self
-            .ssh
-            .command(
-                &request.host,
-                &remote(&request.command, "index", limit),
-                format!("{input}\n").as_bytes(),
-                limit,
-            )
+            .machine_command(&request.host, &request.command, "index", &input, limit, None)
             .await;
         if reply.status != Some(0) {
             return Err(format!("Cannot choose the build on {}", request.host));
@@ -385,22 +367,21 @@ impl<A: Api> GitHub<A> {
         } else if choice != json!({}) {
             return Err("Invalid build index request".into());
         }
-        let file = fs::File::options()
-            .create_new(true)
-            .read(true)
-            .write(true)
-            .open(dir.join("pack"))
-            .map_err(|e| e.to_string())?;
+        let file = fs::File::create_new(dir.join("pack")).map_err(|e| e.to_string())?;
         let limit = Duration::from_secs(600);
-        self.ssh
-            .pack(
+        let reply = self
+            .machine_command(
                 &request.host,
-                &remote(&request.command, "pack", limit),
-                format!("{input}\n").as_bytes(),
-                file.try_clone().map_err(|e| e.to_string())?,
+                &request.command,
+                "pack",
+                &input,
                 limit,
+                Some(file.try_clone().map_err(|e| e.to_string())?),
             )
-            .await?;
+            .await;
+        if reply.status != Some(0) {
+            return Err(format!("Packing on {} failed: {}", request.host, reply.error));
+        }
         Ok(Some(file))
     }
 

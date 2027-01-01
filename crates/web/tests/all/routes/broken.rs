@@ -223,6 +223,10 @@ impl Storage for Unreadable {
         self.store.keep_stop(record)
     }
 
+    fn has_work_observation(&self, work: store::WorkNumber, text: &str) -> Result<bool, store::Fault> {
+        self.store.has_work_observation(work, text)
+    }
+
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
         self.store.add_observation(new, at)
     }

@@ -505,7 +505,7 @@ impl Watch {
         self,
         say: impl Fn(Head) + Send + Sync + 'static,
         left: impl Fn(store::CheckoutLeft) + Send + Sync + 'static,
-        observe: impl Fn(WorkNumber, String, String) + Send + Sync + 'static,
+        observe: impl Fn(WorkNumber, String, String) -> tokio::sync::oneshot::Receiver<()> + Send + Sync + 'static,
     ) {
         (self.0)(Box::new(say), Box::new(left), Box::new(observe)).await;
     }
@@ -6019,7 +6019,7 @@ pub(crate) mod tests {
                 let _ = said.send(head);
             },
             |_| {},
-            |_, _, _| {},
+            |_, _, _| unreachable!(),
         ));
         let waited = tokio::time::timeout(Duration::from_secs(10), heard.recv())
             .await
@@ -6051,7 +6051,7 @@ pub(crate) mod tests {
                 let _ = said.send(head);
             },
             |_| {},
-            |_, _, _| {},
+            |_, _, _| unreachable!(),
         ));
         let within = Duration::from_secs(10);
         for look in 0..2 {
@@ -6129,7 +6129,7 @@ pub(crate) mod tests {
             move |left| {
                 let _ = said.send((left, tokio::time::Instant::now()));
             },
-            |_, _, _| {},
+            |_, _, _| unreachable!(),
         ));
         let woken = async {
             loop {
@@ -6241,7 +6241,7 @@ pub(crate) mod tests {
                 let _ = said.send(head);
             },
             |_| {},
-            |_, _, _| {},
+            |_, _, _| unreachable!(),
         ));
         let within = Duration::from_secs(10);
         let first = tokio::time::timeout(within, heard.recv()).await.expect("said at once");

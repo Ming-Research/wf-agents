@@ -50,7 +50,7 @@ pub use github::GitHub;
 pub use local::Local;
 
 /// Report an effect that could not finish after its work went on.
-pub type Observe = Box<dyn Fn(WorkNumber, String, String) + Send + Sync>;
+pub type Observe = Box<dyn Fn(WorkNumber, String, String) -> tokio::sync::oneshot::Receiver<()> + Send + Sync>;
 
 /// The work's branch, as a host is given it: with the work, the number of its item, which the commits the host makes
 /// name, the name of its merge and what the work says of itself, which a host may show where it shows the branch and

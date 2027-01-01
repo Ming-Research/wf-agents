@@ -455,16 +455,22 @@ impl Api for Gh {
     async fn uploaded_parts(&self, tag: &str, release: u64) -> Result<Vec<String>, Failed> {
         let draft = self.build_draft(tag, release).await?.ok_or("Missing build draft")?;
         let assets = draft["assets"].as_array().ok_or("Missing build assets")?;
-        assets
-            .iter()
-            .filter(|asset| asset["state"] == "uploaded")
-            .map(|asset| {
-                asset["name"]
-                    .as_str()
-                    .map(String::from)
-                    .ok_or_else(|| Failed::from("Missing asset name"))
-            })
-            .collect()
+        let mut sent = Vec::new();
+        for asset in assets {
+            let name = asset["name"].as_str().ok_or("Missing asset name")?;
+            if asset["state"].as_str().ok_or("Missing asset state")? == "uploaded" {
+                sent.push(name.to_owned());
+            } else if name
+                .strip_prefix("part-")
+                .is_some_and(|n| n.len() == 6 && n.bytes().all(|b| b.is_ascii_digit()))
+            {
+                // An interrupted upload can leave the name taken by an empty asset.
+                let id = asset["id"].as_u64().ok_or("Missing asset ID")?;
+                let path = format!("repos/{}/releases/assets/{id}", self.repository);
+                self.want("DELETE", &path, None, &[204, 404]).await?;
+            }
+        }
+        Ok(sent)
     }
 
     async fn clear_build(&self, tag: &str, release: u64) -> Result<(), Failed> {

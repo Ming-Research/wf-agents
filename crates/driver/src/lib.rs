@@ -7140,7 +7140,12 @@ impl Driver {
         work: WorkNumber,
         words: (String, String),
         engine_project: &str,
+        once: bool,
     ) -> Result<(), Fault> {
+        // The loop is the sole writer of work observations. A sender can stop before it hears the answer.
+        if once && self.store.has_work_observation(work, &words.1).map_err(Fault::Store)? {
+            return Ok(());
+        }
         let item_project = self.works.get(&work).and_then(|held| held.item.project.clone());
         self.add_observed(now, work, item_project, words, engine_project)
     }

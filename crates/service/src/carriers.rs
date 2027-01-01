@@ -2433,6 +2433,7 @@ impl Teller {
     pub fn work_observation(&self, title: String, text: String) {
         // default: once the loop has ended, nothing can be kept.
         let _ = self.to.send(Message::WorkObservation {
+            kept: None,
             work: self.work,
             title,
             text,

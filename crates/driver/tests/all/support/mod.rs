@@ -877,6 +877,10 @@ impl Storage for Failing {
         self.store.keep_stop(record)
     }
 
+    fn has_work_observation(&self, work: store::WorkNumber, text: &str) -> Result<bool, store::Fault> {
+        self.store.has_work_observation(work, text)
+    }
+
     fn add_observation(&mut self, new: &store::NewObservation, at: Time) -> Result<u64, store::Fault> {
         self.store.add_observation(new, at)
     }

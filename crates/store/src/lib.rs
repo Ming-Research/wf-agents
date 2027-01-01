@@ -952,6 +952,9 @@ pub trait Storage {
     /// Keeps that the engine was asked to stop, or started again after a stop.
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault>;
 
+    /// Whether the engine already kept these words for this work, even if the owner closed the observation.
+    fn has_work_observation(&self, work: WorkNumber, text: &str) -> Result<bool, Fault>;
+
     /// Adds an observation the engine makes, as [`Observations::add`] adds one, and gives its number.
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault>;
 
@@ -2083,6 +2086,14 @@ impl Storage for Store {
             )?;
             Ok(())
         })
+    }
+
+    fn has_work_observation(&self, work: WorkNumber, text: &str) -> Result<bool, Fault> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM observations WHERE engine_work = ?1 AND text = ?2)",
+            rusqlite::params![work.0, text],
+            |row| row.get(0),
+        )?)
     }
 
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {

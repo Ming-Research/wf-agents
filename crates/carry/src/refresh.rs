@@ -1086,7 +1086,9 @@ mod tests {
         }
 
         fn checkout_left(&self, _: &str, _: store::CheckoutLeft) {}
-        fn work_observation(&self, _: store::WorkNumber, _: String, _: String) {}
+        fn work_observation(&self, _: store::WorkNumber, _: String, _: String) -> tokio::sync::oneshot::Receiver<()> {
+            unreachable!()
+        }
     }
 
     /// Takes what the loop is told into `seen`, up to and with the first that `last` holds of. Fails, saying what was
