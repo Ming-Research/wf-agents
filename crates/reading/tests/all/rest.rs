@@ -460,6 +460,28 @@ fn a_cell_is_at_its_limit_of_ways_round_only_where_one_cell_sent_it_back_as_ofte
     assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
 }
 
+// New content of the work's branch that the cell sent back handed in starts the count anew; an answer without any does
+// not (decision every-way-round-has-a-limit).
+#[test]
+fn a_cell_is_at_its_limit_of_ways_round_only_for_sends_back_since_its_last_new_branch_content() {
+    let mut implement = cell("implement", &["plan", "opinions"], &["code", "reply"]);
+    implement.limit = 2;
+    let cells = vec![implement, cell("review", &["code", "reply"], &["opinions"])];
+    let mut w = World::with_gate(cells);
+    w.branch_content("code");
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    for _ in 0..3 {
+        w.run("review", &[("opinions", Matters)]);
+        assert_eq!(rest(&w), Rest::Moving { at: id("implement") });
+        w.run("implement", &[("code", Matters)]);
+    }
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("reply", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("implement") });
+}
+
 /// A cell kept by what happened and by waits, which writes nothing, and a person's version of each.
 fn keeping() -> World {
     let mut w = World::unending(vec![cell("keep", &["happened", "waits"], &[])]);

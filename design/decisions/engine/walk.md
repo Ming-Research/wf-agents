@@ -33,6 +33,7 @@ Five limits hold a work for a person: a sender's send-backs, a run's rejected re
 - rejected: an agent proposed counting toward the limit of deliveries only the round trips, where the line also writes back to the sender; the architect rejected it for the owner, because repeated sends then stop whether they go one way or both, with no need to tell which sends make one round trip.
 - replaced: Recording and reporting counts of a work's loops, with nothing limited, was on main; the owner changed it, because a loop that spends nothing but keeps going round still needs a limit or a count.
 - replaced: Counting all of a cell's ways round together, whoever sent it back, was on main; the owner changed it, because a work stopped at five send-backs from three different reviews, each mended in one round (data: `research/send-back-per-judge-measured.md`).
+- replaced: Counting a sender's send-backs in a row though the cell handed in new branch content between them was on main; the owner changed it, because most stops only waited for a person to let the work go on (data: `research/send-back-from-new-content.md`).
 - rejected: an agent proposed four returns in a row as the limit of leaves; the architect rejected it for the owner, because it stops none of the loop that showed the fault, which changes shape after its third return (data: `research/leaves-limit-measured.md`).
 
 ### decision a-message-at-its-limit-starts-no-round-of-its-own

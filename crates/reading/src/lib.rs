@@ -619,9 +619,10 @@ impl Reading<'_> {
 
     /// How many times in a row the cell `sender` sent the cell at place `i` back before this place (decision
     /// every-way-round-has-a-limit): its last runs that finished and dealt with something, after the owner last let the
-    /// cell go on and after the start of the cell's latest run that had a reason from before it, each of which wrote a
-    /// version, changing its meaning and not ruled on, of a block that runs the cell. A run of it that wrote none is a
-    /// pass and ends the row; a run that dealt with nothing is passed over.
+    /// cell go on, after the start of the cell's latest run that had a reason from before it and after the last run of
+    /// the cell that wrote new content of the work's branch, each of which wrote a version, changing its meaning and not
+    /// ruled on, of a block that runs the cell. A run of it that wrote none is a pass and ends the row; a run that dealt
+    /// with nothing is passed over.
     pub fn sent_back_in_a_row(&self, flow: &Flow, i: usize, sender: &CellId, place: Seq) -> usize {
         let cell = &flow.cells()[i];
         let let_go = (self.records.let_go.iter())
@@ -639,7 +640,12 @@ impl Reading<'_> {
             .filter(|s| forward(s))
             .map(|s| s.at)
             .max();
-        let cut = before.max(let_go);
+        let content = (flow.content())
+            .flat_map(|block| self.of(block))
+            .filter(|v| v.at < place && v.changed_meaning() && matches!(&v.by, Writer::Cell(c, _) if *c == cell.id))
+            .map(|v| v.at)
+            .max();
+        let cut = before.max(let_go).max(content);
         let sent = |run: RunId| {
             (cell.runs_on.iter()).any(|block| {
                 (self.of(block).iter()).any(|v| {

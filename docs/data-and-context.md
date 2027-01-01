@@ -596,7 +596,8 @@ state and a historical resend uses the saved message.
 
 44. Two sides that each keep to their own come to the limit of the maker's rounds, and the owner rules (39). The limit
     counts one side's sends back in a row, and a pass of that side starts its count anew: sends back by different sides
-    do not add up (decision every-way-round-has-a-limit). Another agent's message between them starts no count anew.
+    do not add up (decision every-way-round-has-a-limit). New content of the work's branch that the maker hands in
+    starts every side's count anew. Another agent's message between them starts no count anew.
 
 ## The engineer flow, laid out by this design
 

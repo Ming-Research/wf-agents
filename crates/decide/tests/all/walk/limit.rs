@@ -33,6 +33,84 @@ fn a_cell_that_sent_another_back_as_many_times_in_a_row_as_its_limit_makes_the_w
     );
 }
 
+// Decision every-way-round-has-a-limit: new content of the work's branch handed in by the cell sent back starts the
+// count anew; an answer in words alone, a version that changes nothing in meaning, and content that another cell handed
+// in or that came from outside do not.
+#[test]
+fn new_branch_content_of_the_cell_sent_back_starts_the_count_anew() {
+    let (mut w, ..) = judged();
+    w.branch_content("code");
+    for _ in 0..4 {
+        send_back(&mut w);
+    }
+    w.run("review", &[("opinions", Matters)]);
+    assert_eq!(
+        reasons(&w.decide()),
+        ("implement".into(), vec![("opinions".into(), true)]),
+        "each send back met new content"
+    );
+}
+
+#[test]
+fn branch_content_another_cell_handed_in_starts_no_count_anew() {
+    let cells = vec![
+        cell("implement", &["plan", "opinions"], &["code", "reply"]),
+        cell("test", &["reply"], &["code"]),
+        cell("review", &["code", "reply"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.branch_content("code");
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters), ("reply", Matters)]);
+    w.run("test", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    for _ in 0..2 {
+        w.run("implement", &[("reply", Matters)]);
+        w.run("test", &[("code", Matters)]);
+        w.run("review", &[("opinions", Matters)]);
+    }
+    at_limit(&w, 3);
+}
+
+#[test]
+fn answers_that_change_no_content_of_the_branch_still_reach_the_limit() {
+    let cells = vec![
+        cell("implement", &["plan", "opinions"], &["code", "reply"]),
+        cell("review", &["code", "reply"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.branch_content("code");
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("reply", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("reply", Matters), ("code", DoesNotMatter)]);
+    w.outside_writes("code");
+    w.run("review", &[("opinions", Matters)]);
+    at_limit(&w, 3);
+}
+
+#[test]
+fn the_count_starts_at_the_latest_new_content_and_not_before() {
+    let cells = vec![
+        cell("implement", &["plan", "opinions"], &["code", "reply"]),
+        cell("review", &["code", "reply"], &["opinions"]),
+    ];
+    let mut w = World::with_gate(cells);
+    w.branch_content("code");
+    w.person_writes("plan");
+    w.run("implement", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    for _ in 0..2 {
+        w.run("review", &[("opinions", Matters)]);
+        w.run("implement", &[("reply", Matters)]);
+    }
+    w.run("review", &[("opinions", Matters)]);
+    at_limit(&w, 3);
+}
+
 #[test]
 fn a_pass_of_a_cell_starts_its_count_anew_and_the_cells_counts_are_apart() {
     let mut w = audited(2);

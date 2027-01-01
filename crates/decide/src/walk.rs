@@ -3296,12 +3296,29 @@ impl<'a> Walk<'a> {
         p <= q && self.meanings.same_meaning(block, b, p, q)
     }
 
+    /// Where a run of the cell last handed in new content of the work's branch ([`crate::flow::Outsiders::content`])
+    /// after this place; none where none did.
+    fn new_content(&self, cell: &CellId, after: Option<Seq>) -> Option<Seq> {
+        (self.flow.content())
+            .filter_map(|block| {
+                let b = self.ix().block(block)?;
+                (0..b.count())
+                    .rev()
+                    .map(|k| (k, self.ix().raw(b, k)))
+                    .take_while(|(_, v)| after.is_none_or(|at| v.at > at))
+                    .find(|(k, v)| self.own(cell, v) && self.changes(block, b, *k))
+                    .map(|(_, v)| v.at)
+            })
+            .max()
+    }
+
     /// The wait where a cell that wrote what is new to the cell has sent it back, in a row, as many times as the
     /// cell's limit allows. A cell sends this one back in a run of its own that wrote a version, changing its meaning,
     /// of a block that runs this one; a run of it that dealt with something and wrote none is a pass, which starts its
-    /// count anew, and a run that dealt with nothing is passed over. Only runs after the cut count: the owner's last
-    /// letting the cell go on, and the start of the cell's latest run with a reason from before it. Of several
-    /// senders at the limit, the one with the longest row, the first in the order of the flow where they tie.
+    /// count anew, and a run that dealt with nothing is passed over. Only runs after the cut count: the latest of the
+    /// owner's last letting the cell go on, the start of the cell's latest run with a reason from before it, and the
+    /// latest new content of the work's branch a run of the cell handed in. Of several senders at the limit, the one
+    /// with the longest row, the first in the order of the flow where they tie.
     fn sent_back_to_the_limit(&self, cell: &Cell, because: &[Cause], let_go: Option<Seq>) -> Option<Waited> {
         // The latest start of a finished run with a reason from before the cell is the latest after the letting go
         // too, where one is after it; where none is, the letting go is the cut either way.
@@ -3339,39 +3356,48 @@ impl<'a> Walk<'a> {
             .collect();
         senders.sort();
         senders.dedup();
-        (senders.into_iter())
-            .map(|(place, sender)| {
-                // The sender's runs that finished after the cut, from the latest back, while each sent the cell back;
-                // a run that dealt with nothing is passed over.
-                let mut row = 0u32;
-                for f in self.ix().finished_of(sender).rev() {
-                    if cut.is_some_and(|at| f.finish.at <= at) {
-                        break;
-                    }
-                    if f.finish.dealt_with.as_ref().is_some_and(Vec::is_empty) {
-                        continue;
-                    }
-                    if !sends(&f.run) {
-                        // Nor is a run that waits for an answer and sent nothing a pass.
-                        if f.finish
-                            .waits_for_questions
-                            .as_ref()
-                            .is_some_and(|names| !names.is_empty())
-                        {
+        let longest = |cut: Option<Seq>| {
+            (senders.iter())
+                .map(|&(place, sender)| {
+                    // The sender's runs that finished after the cut, from the latest back, while each sent the cell back;
+                    // a run that dealt with nothing is passed over.
+                    let mut row = 0u32;
+                    for f in self.ix().finished_of(sender).rev() {
+                        if cut.is_some_and(|at| f.finish.at <= at) {
+                            break;
+                        }
+                        if f.finish.dealt_with.as_ref().is_some_and(Vec::is_empty) {
                             continue;
                         }
-                        break;
+                        if !sends(&f.run) {
+                            // Nor is a run that waits for an answer and sent nothing a pass.
+                            if f.finish
+                                .waits_for_questions
+                                .as_ref()
+                                .is_some_and(|names| !names.is_empty())
+                            {
+                                continue;
+                            }
+                            break;
+                        }
+                        row += 1;
                     }
-                    row += 1;
-                }
-                (row, place, sender)
-            })
-            .filter(|(row, ..)| *row >= cell.limit)
-            .max_by_key(|(row, place, _)| (*row, std::cmp::Reverse(*place)))
-            .map(|(row, _, sender)| Waited::Limit {
-                runs: row,
-                by: sender.clone(),
-            })
+                    (row, place, sender)
+                })
+                .filter(|(row, ..)| *row >= cell.limit)
+                .max_by_key(|(row, place, _)| (*row, std::cmp::Reverse(*place)))
+                .map(|(row, _, sender)| Waited::Limit {
+                    runs: row,
+                    by: sender.clone(),
+                })
+        };
+        // The new content is looked for only where a row is at the limit without it, so that a cell that is not stopped
+        // reads no more of its history for it.
+        let stopped = longest(cut)?;
+        match self.new_content(&cell.id, cut) {
+            Some(at) => longest(Some(at)),
+            None => Some(stopped),
+        }
     }
 }
 

@@ -99,6 +99,9 @@ pub struct Outsiders {
     /// It is a dialogue its source adds to: a cell's words or its questions. A version of it, a cell's as much as its
     /// source's, is an entry added beside those before it, and replaces none.
     pub entries: bool,
+    /// It is the content of the work's branch: a version of it a cell's run wrote is a change that run made there, and
+    /// the cells' sends back of that cell are counted anew from it (decision every-way-round-has-a-limit).
+    pub content: bool,
     /// A new version of it stops a round under way of an act of the engine's at a cell it is new to, or at a cell after
     /// one it is new to, and the act begins again on it: what the act was doing was for what the version before said,
     /// as a check and a merge are for the works the list of a lot names.
@@ -367,6 +370,13 @@ impl Flow {
         self.outsiders.get(block).is_some_and(|o| o.entries)
     }
 
+    /// The blocks that are the content of the work's branch ([`Outsiders::content`]).
+    pub fn content(&self) -> impl Iterator<Item = &BlockId> {
+        (self.outsiders.iter())
+            .filter(|(_, o)| o.content)
+            .map(|(block, _)| block)
+    }
+
     /// Who besides the cells writes the block; none where only cells do.
     pub fn outsiders(&self, block: &BlockId) -> Option<&Outsiders> {
         self.outsiders.get(block)
@@ -450,7 +460,8 @@ pub struct Cell {
     /// The blocks the cell may write.
     pub outputs: Vec<BlockId>,
     /// How many times in a row one cell may send this cell back, each of its runs in a row writing what runs this
-    /// cell, before the work waits for the owner: the send that makes this many is the one it waits at. At least one.
+    /// cell, before the work waits for the owner: the send that makes this many is the one it waits at. New content of the
+    /// work's branch this cell hands in starts the count anew. At least one.
     pub limit: u32,
     /// How many of the cell's runs in a row may each ask for calls and deal with nothing, before the work waits for the
     /// owner instead of entering the cell again for their results, where the history gave the cell's latest round no
