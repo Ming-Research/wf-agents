@@ -13,6 +13,12 @@ from = "protected_reasons"
 [writes]
 file = "`{path}`: {why}"
 text = "`{path}` ({grown} characters sent to agents): {why}"
-judge = "For each change above to text sent to agents, check: a real round you read shows the need; no word is unneeded or said elsewhere; no agent needed what was removed. If it adds characters, also check: rewording the old text would not do, and as much was cut for the same agents. Each failure is a point."
+judge = '''
+Judge each change above to text sent to agents. Report each of these it fails as a point:
+- A round you read shows what the old words got wrong or cost.
+- Old and new words were each tried on that round, and a fork was asked what in the new ones is unclear or unneeded; the work gives both results. For words a session begins with (guide, rules, tools) the overseer does this, in an outside item the architect adds.
+- It adds nothing unneeded or already sent to the same agents.
+- The trials lost nothing by what it removes.
+- If longer: a rewording no longer than the old text failed in a trial, and the same agents are sent no more in all.'''
 none = "The work changes no protected file."
 no_reason = "No reason was given for this change."

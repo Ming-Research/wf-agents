@@ -61,6 +61,10 @@ only where section 3 says, and writes `wf-agents write <work> outside_step --val
 or why not and what the owner is to do> --why <reason>`. A line that names items the step still waits for is not
 yet the overseer's to do: it leaves it until the line names none, when `wait` gives it again.
 
+An outside item may ask it to try words that agents' sessions begin with (`docs/texts-agents-are-sent.md`). It runs the
+branch's words and main's in new sessions on the same real cases, asks a fork of each what is unclear or unneeded, and
+writes both results in `outside_step`.
+
 ## 3. What it asks the owner first
 
 The overseer asks the owner before any step that cannot be undone, sends something outward, or touches keys or

@@ -46,13 +46,25 @@ merge together in one lot or batch are each counted alone: together they may go 
    (`[protected.say]`). A return that says nothing is sent back.
 2. **The engine** counts. It lists the changed files with their reasons in the datum `protected_reasons`. A changed text
    stands there with the characters it adds or cuts, and the list then ends with the questions the review answers.
-3. **The code review** already watches that list and already judges in a session of its own. It answers the questions and
+3. **Someone tries the words** before the review passes them, a cut as well as an addition: the new words beside the old
+   on the round that showed the need, and then a fork asked which of them is unclear, unneeded or can be read another
+   way. Words that reach an agent in a message (a cell's task, a datum) the work's engineer tries with the tool `fork`.
+   Words a session begins with (the guide, the rules, the tools) stay as they were in any fork of it, so they need new
+   sessions, which no work can start: the architect adds an outside item on which the work depends, and the overseer
+   tries the words of the work's branch and writes what it found in `outside_step`. Where a change has no such result,
+   the review sends it back.
+4. **The code review** already watches that list and already judges in a session of its own. It answers the questions and
    writes each failure as a point in `review`. The check before a merge, and the entry to a batch, do not pass until the
    review has dealt with the latest list, so a new reason or a new count is judged again.
-4. **The owner** is asked only as the table says. The question shows each file's reason, its change, the total and the
+5. **The owner** is asked only as the table says. The question shows each file's reason, its change, the total and the
    ceiling.
-5. **Each day** the overseer tells the owner what `wf-agents texts` says: each path's size, its ceiling, how much it
+6. **Each day** the overseer tells the owner what `wf-agents texts` says: each path's size, its ceiling, how much it
    grew, and the commits that changed it. The command reads git alone, so a change merged outside the engine shows too.
+
+The review's questions were themselves tried on December 31: fresh reviewers sent back four real changes of a guide and
+a change of tools' words, none of which gave a trial; they sent back two made-up changes whose cut had dropped a limit,
+which its author had not seen, and passed a clean cut of a repeated rule. The wording was changed once by what forks of
+the reviewers found unclear.
 
 ## Why it is built so
 

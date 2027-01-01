@@ -263,10 +263,10 @@ paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", "
 # and the agents that may change the work are told its words where they are told the paths
 # (`flow/agents/your_line.toml`).
 [protected.say]
-"AGENTS.md" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
+"AGENTS.md" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and what trying the new words on it and asking a fork of them showed"
 "design/constitution.md" = "what shows that the rule must change"
 "design/principles/" = "what shows that the rule must change"
-"flow/" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and how the new words were tried"
+"flow/" = "which of its words an agent is sent and in which cells, that none of them could go or be shorter, the real round that showed the fault, and what trying the new words on it and asking a fork of them showed"
 
 # The texts agents are sent, each path with the most characters agents may be sent of it; of a TOML file only its values
 # that hold a space count. A change of their words that keeps to its ceiling merges once the review passes it; one that
@@ -294,7 +294,7 @@ paths = ["AGENTS.md", "design/constitution.md", "design/principles/", "flow/", "
 "flow/agents/tools/run_tests.toml" = 18082
 "flow/agents/tools/version.toml" = 547
 "flow/agents/acts/check.toml" = 9234
-"flow/data/" = 15472
+"flow/data/" = 15812
 "flow/engineer/blocks/" = 6151
 "flow/engineer/tasks/" = 908
 "flow/engineer/cells/D1.toml" = 2204
