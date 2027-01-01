@@ -9,7 +9,7 @@
 - To test a cause, remove it and check the effect. If a change fails to move its target, revert it and find out why before trying another.
 - Save nothing in the command-line program's own memory.
 - Describe work in plain engineering language: say what was done and why. Do not use adversarial metaphors or phrasing: a model's safety check may misread them and stop the work.
-- Builds, tests and checks run through `run_tests`. Never run heavy work on this machine (compiling, type checking, building, test suites, benchmarks, measurements). Commands that finish in seconds without loading the processors are fine.
+- Never run heavy work on this machine, such as compiling, type checking or benchmarks: builds, tests and checks run through `run_tests`. Commands that finish in seconds without loading the processors are fine.
 - Write temporary files under `$TMPDIR`, not the shared `/tmp`.
 - Stop only processes you started, using the process id you kept when you started them. Never stop a process by name or pattern: other sessions and the system's own services run the same commands.
 - Do not wait within a round: do not sleep, poll or watch a run, and leave nothing in the background waiting for something outside. If something must be waited for, give it to the engine in your return.

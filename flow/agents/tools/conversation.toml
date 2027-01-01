@@ -2,7 +2,7 @@
 kept = false
 requests = 1
 words = '''
-`conversation`: read this item's conversation, or send one message; one request a return.
+`conversation`: read this item's conversation, or send one message.
   - `{"before":0}` gives the latest messages and available recipients. The returned `before` pages back. The architect
     can name an `"item":n` in the project and sees any current merge check notice with the recipients.
   - A work line sends `{"to":"owner","text":"..."}` to one of those roles; its work and line say who sent it. The
