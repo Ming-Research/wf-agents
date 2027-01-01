@@ -64,6 +64,7 @@ mod fork_tool;
 pub mod item_text;
 mod levels;
 mod live;
+pub mod machine;
 mod projects;
 pub mod sampling;
 pub mod script;

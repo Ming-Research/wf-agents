@@ -211,6 +211,13 @@ impl<A: Api> GitHub<A> {
         }
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
+        let running = machines.history.running(
+            &machine.ssh,
+            service::machine::Kind::Whole,
+            request.work,
+            created,
+            queued,
+        );
         self.refuses_not_by(request.commit).await?;
         let with = Self::network_of(&self.project.repo, None).await?;
         if !self
@@ -292,6 +299,8 @@ impl<A: Api> GitHub<A> {
         };
         let saved = record.whole.insert(saved).clone();
         record.save(&self.direct_dir(request.work))?;
+        drop(running);
+        machines.history.answer(request.work, &reading);
         stop.timed(reading);
         Ok(saved)
     }

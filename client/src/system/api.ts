@@ -2,6 +2,7 @@
 // give them: the types here follow those, field for field. Every time is in milliseconds since the start of 1970.
 //
 // The routes:
+// - `GET /api/v1/system/machines/stream`: the last hour on each direct builder, then its changes.
 // - `GET /api/v1/system/charts?from=&before=`: events in a half-open interval, at most seven days per read.
 // - `GET  /api/v1/system?weeks=`: how the system went over the weeks given, each by when it begins, the earliest first,
 //   until now (`System`). The page cuts the weeks at Monday's midnight in the browser's time zone.
@@ -923,6 +924,7 @@ async function sendOnly(path: string, body: unknown): Promise<void> {
 export interface SystemSource {
   /// A source of weekly totals alone cannot give the individual instants on the timeline.
   loadChartPage?: ChartReader;
+  machineStream?: () => EventSource;
   /// How the system went over these weeks, each by when it begins, the earliest first.
   loadSystem(weeks: number[]): Promise<System>;
   /// What the calls of each agent's round under way have come to so far.
@@ -944,6 +946,7 @@ export interface SystemSource {
 
 /// The interface.
 export const INTERFACE: SystemSource = {
+  machineStream: () => new EventSource('/api/v1/system/machines/stream'),
   loadChartPage: (from, before) => {
     const query = new URLSearchParams();
     if (from !== undefined) query.set('from', String(from));
