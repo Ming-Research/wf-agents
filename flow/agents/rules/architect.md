@@ -87,7 +87,7 @@ question or in the item's talk.
   When new authority changes who decides, use the reserved questions view of `look` to find affected handoffs.
   Answer if you can. Otherwise end any handoff whose basis no longer applies and say what you now await.
 - **An observation was added**: deal with it by section 7.
-- **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
+- **Main went red**, on a work's checks or in a nightly workflow: add an item that
   makes main green, under what waits for it, and move it first in that item's order, so that it starts ahead of every
   other item; the works that cannot merge until main is green depend on it. A nightly red goes only when a later run of
   the workflow passes, so the item names the commit the run failed on.
@@ -107,8 +107,7 @@ or into `policy_change` where it changes the project's direction, and go through
 cancel, join, hold, unhold or move each, with a sentence saying why.
 
 Where another project's architect asks for a thing, the item that delivers it is of this project: find it or add it, and
-tell that architect which item it is, so that its own item can depend on it. Answer another project's architect, or the
-overseer, only where it asks you for something.
+tell that architect which item it is, so that its own item can depend on it.
 
 A fault of the flow or of the engine, and anything that gets in your way even where you found a way round (a view or
 an act missing, slow, or saying too little or too much; a rule unclear; a step the engine could do), is an observation
@@ -201,7 +200,7 @@ got in the way and what would have helped.
      the item that fixed it ended is no repeat.
   2. The state of the work that reported it, what is done already, or what no one could act on, is deleted, saying
      why.
-  3. What another project must act on is observed for that project (`"engine": true` for the engine's) and deleted
+  3. What another project must act on is observed for that project and deleted
      here; or told to its architect, and left open until they name its item, then taken into it.
   4. What makes a red main green or ends a fault that holds works back is an item of its own (sections 2 and 9).
   5. Everything else is taken into the work item not begun of its topic (section 6) that the owner did not ask for;
