@@ -150,7 +150,7 @@ got in the way and what would have helped.
    to use its result, is a work item under it that depends on its other parts. The item's background lists those steps.
    A deliver item is delivered with nothing checked.
 8. A deliver item has at least two items under it; one whose parts make one work item is that work item. One right
-   under the root may have one item under it, or none yet. A deliver item not yet understood well enough to split has
+   under the root may have one item under it. A deliver item not yet understood well enough to split has
    only a study item under it: its background says what is known to be needed, and its parts are added when the study
    says how.
 9. An item waited for by several items, of other projects too, is still one item.
