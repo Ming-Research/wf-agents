@@ -432,7 +432,6 @@ details p {
     font-size: var(--tiny);
   }
   #merge-read .num,
-  #ci-read .num,
   #activity-read .num,
   #rank-read .num {
     font-size: var(--tiny);
@@ -596,14 +595,14 @@ details p {
 .line-legend svg {
   height: var(--space-12);
 }
-:is(#merge-axis, #ci-axis) {
+#merge-axis {
   pointer-events: none;
 }
 #issue-axis {
   pointer-events: none;
 }
 #issue-axis .axis,
-:is(#merge-axis, #ci-axis) .axis {
+#merge-axis .axis {
   font-weight: var(--weight-strong);
 }
 @media (max-width: 940px) {
@@ -1183,4 +1182,56 @@ details p {
 }
 :host {
   overscroll-behavior-x: contain;
+}
+
+#machines .read {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+#machines .graph .label {
+  cursor: help;
+}
+#machines .chart-title .mono {
+  overflow-wrap: anywhere;
+}
+
+#ci .read + .chart-title {
+  margin-top: var(--space-8);
+}
+/* The legends of the checks and the merge queue draw what checks.ts draws. */
+#ci .statkey path {
+  fill: none;
+  stroke: var(--measure);
+  stroke-width: var(--system-pointer);
+  stroke-linecap: round;
+}
+#ci .statkey .quick-mark {
+  stroke-width: var(--space-4);
+}
+#ci .statkey .passed-mark {
+  stroke: var(--green);
+  stroke-width: var(--space-8);
+}
+#ci .statkey .failed-mark {
+  stroke: var(--red);
+  stroke-width: var(--space-2);
+}
+#ci .statkey .goal-mark {
+  stroke: var(--muted);
+  stroke-dasharray: var(--space-4);
+}
+#ci .statkey .above-mark {
+  stroke: var(--muted);
+}
+.agent-block {
+  fill: var(--measure);
+}
+.failed-block {
+  fill: var(--red);
+}
+.passed-block {
+  fill: var(--green);
+}
+.unjudged-block {
+  fill: var(--muted);
 }

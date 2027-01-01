@@ -52,6 +52,26 @@ It clears the work's saved calls.
    its own work's directory. Proofs and tests are programs an agent wrote (principle agent-writing-is-data), and one
    that could write another work's directory, main's build or a batch's could turn a red check green. Only `whole` may write the batch build. Only `main` may promote it.
 
+### The live hour
+
+The engine keeps one SSH channel per distinct `github.direct.ssh` name. It uses the checks' client and
+control socket. Starting Python once lets it keep the previous counters without starting a program at
+each reading. It reads Linux counters every two seconds. A lost channel retries after one second,
+then twice as long each time up to a minute. This never changes where checks run.
+
+System shows the last hour above By time. CPU counts busy time across all threads. Memory in use
+excludes available memory. A tick marks a rise in full memory pressure. Disk wait measures full I/O
+pressure over the interval. The rates count sectors read and written on the device holding home.
+Each machine keeps up to 1,800 readings in memory. A missed reading breaks the lines. A restart starts
+them afresh. The page takes the hour and then changes over one event stream while Live is visible.
+
+Only the merge queue uses the machine, so its two rows of checks are the batch's: the named checks its
+agents ask for, and the whole check. The checks' own job gives the work, machine, request time, wait, run
+and verdict. The job names `direct` and `whole` give the kind. The engine reads recent answers again at
+startup. It keeps those under way in memory. A thin line shows the wait and a bar the run. Green passed,
+red failed, and grey runs or ended without a verdict. The history below shows the same whole checks in the
+course of their batches.
+
 ### A request
 
 1. The engine pushes the commit to a bare repository on the machine and starts the command there, over one connection

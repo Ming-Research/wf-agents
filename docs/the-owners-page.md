@@ -55,17 +55,29 @@ and those of its look.
     Usage limits count for works whose rounds would use the limited account. Where older records cannot establish the
     cause, the time bar and Waited show that the cause is unknown.
 
-    System opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
-    the window, step by its width, or go back to the latest data. Each chart follows the window and the project.
-    Activity, Failures and retries and Agent efficiency share a time cursor. Totals use clock intervals. A finer
+    System opens with the last hour on each direct build machine. Live shares one time axis across the
+    machine's load and checks. Point at a check to compare its wait and run with the load at that time.
+    The project and window controls leave Live alone. With no direct machine the view begins at By time.
+    See [the machine readings](direct-checks-and-batches.md#the-live-hour).
+
+    The history opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
+    the window, step by its width, or go back to the latest data. Each history chart follows the window and the project.
+    Activity, Failures and retries, Agent efficiency and CI and the merge queue share a time cursor. Totals use clock intervals. A finer
     cursor lets the owner see average concurrency without splitting the totals. Each step divides the time
     works ran by the interval length, including idle time. A work counts once while its rounds or tools overlap.
     Each group keeps its name and selection below the time bar as the owner scrolls within the group.
 
-    Merged work, CI and the merge queue, and Compactions per work share a second cursor at the selected merge.
+    Merged work and Compactions per work share a second cursor at the selected merge.
     The work chart shows changed lines, rounds, cost and times. The selected cost has its uncached input and
-    output beside it. CI has its own chart so the owner can compare fast and full checks with the merge queue
-    without changing views.
+    output beside it.
+
+    CI and the merge queue has two parts. Work checks marks each check of a work when it ended, as high as it took from
+    the request to the answer. Quick checks are what an agent asks for as it writes, with a goal of 2 minutes. Final
+    checks are the whole check of a work before its review, with a goal of 10 minutes. A few long checks would press the
+    rest flat, so the scale goes no further than about three times the median, and an arrowhead stands over each mark
+    above it. Merge queue shows how many works wait to be taken into a batch. Beneath, each batch is a block from when it
+    took its works until it closed: blue while an agent mends or reviews it, red for a whole check that failed and green
+    for one that passed.
 
     Activity counts lines added and removed in each clock hour by merge time. It uses the same committed text
     changes as the work summary. A missing count leaves a gap or a lower bound. Tokens use the time a charge was

@@ -358,6 +358,8 @@ async fn a_direct_wait_and_run_have_separate_times_in_the_fast_reading() {
     hub.committed().await;
     builder.reply(0, GREEN);
     let machines = &hub.host.config.machines;
+    machines.history.configure(&["builder".to_string()].into());
+    let (_, mut history) = machines.history.subscribe().unwrap();
     let held = machines.direct(&machine(1), &Stop::never()).await.unwrap().unwrap();
     let call = hub.call();
     let (stop, mut events) = hosted(call, &[]);
@@ -374,6 +376,20 @@ async fn a_direct_wait_and_run_have_separate_times_in_the_fast_reading() {
     assert!(answer.unwrap().contains("a: passed"));
     let readings = ends::timed(&mut events);
     let this = driver::requests::Request::of(WORK, &readings[0], None).unwrap();
+    for running in [true, false] {
+        let Some(service::machine::Update::Span { active, .. }) = history.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(active, running);
+    }
+    let Some(service::machine::Update::Answer { check, .. }) = history.try_recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!(check.asked, this.created);
+    assert_eq!(check.waited, this.queued);
+    assert_eq!(Some(check.ran), this.ran);
+    assert_eq!(check.kind, service::machine::Kind::Named);
+    assert_eq!(check.passed, Some(true));
     assert!(this.queued >= 500_000);
     assert!(this.ran.unwrap() < this.queued);
     assert_eq!(this.machine.as_deref(), Some("ssh/builder"));

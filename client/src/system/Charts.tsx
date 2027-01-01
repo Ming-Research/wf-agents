@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Diffstat } from '../works-api';
 import { useChanges, useItems } from '../works/source';
 import { SYSTEM_TIMELINE as words } from '../works/words';
+import { useSystemSource } from './api';
 import { SPAN_EVERY_MS, usePaced } from './paced';
 import { seriesFor, type ChartPage, type ChartReader } from './series';
 import { mountTimeline, type Changes, type Interval, type Timeline } from './timeline';
@@ -26,7 +27,7 @@ export function Charts({
   // Their read may finish after the chart read. A failed or missing look is a gap.
   const { value } = useItems();
   const changes = useRef<Changes>(new Map());
-  const mounted = useRef<Timeline | null>(null);
+  const [mounted, setMounted] = useState<Timeline | null>(null);
   useEffect(() => {
     if (!value) return;
     const seen = new Map<number, Diffstat>();
@@ -34,12 +35,16 @@ export function Charts({
       if (work.changed && !work.lookFailed) seen.set(work.number, work.changed);
     }
     changes.current = seen;
-    mounted.current?.updateChanges(seen);
-  }, [value]);
+    mounted?.updateChanges(seen);
+  }, [value, mounted]);
   const host = useRef<HTMLDivElement>(null);
   const refresh = useRef<() => void>(() => {});
   const [failure, setFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const { machineStream } = useSystemSource();
+  useEffect(() => {
+    if (active && !hidden && machineStream) return mounted?.machines(machineStream);
+  }, [active, hidden, machineStream, mounted]);
   const paced = usePaced(() => refresh.current(), SPAN_EVERY_MS, active);
   useChanges(
     (change) => {
@@ -81,7 +86,7 @@ export function Charts({
         }
         if (!chart) {
           chart = mountTimeline(container, seriesFor(pages), extend, openDetails, changes.current);
-          mounted.current = chart;
+          setMounted(chart);
           setLoading(false);
         }
         const cut = pages[0].until;
@@ -130,7 +135,7 @@ export function Charts({
     void load();
     return () => {
       closed = true;
-      mounted.current = null;
+      setMounted(null);
       chart?.dispose();
     };
   }, [read, openDetails]);

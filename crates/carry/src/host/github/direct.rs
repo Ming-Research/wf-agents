@@ -1,6 +1,7 @@
 //! One git push and one command through the same OpenSSH control socket. Only the program from main
 //! and engine constants go into the remote shell command. The request travels on stdin as one line.
 
+pub(crate) mod load;
 mod record;
 pub(super) mod whole;
 
@@ -110,8 +111,11 @@ impl Ssh for OpenSsh {
     }
 }
 
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 pub(super) fn remote(program: &str, action: &str, limit: Duration) -> String {
-    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
     format!(
         "exec python3 -I -c {} {} {action} {}",
         quote(include_str!("direct.py")),
@@ -274,6 +278,14 @@ impl<A: Api> GitHub<A> {
         };
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
+        let history = &self.config.machines.history;
+        let running = history.running(
+            &machine.ssh,
+            service::machine::Kind::Named,
+            request.work,
+            created,
+            queued,
+        );
         let commit = request.commit;
         self.refuses_not_by(commit).await?;
         let (with, base) = tokio::try_join!(Self::network_of(&self.project.repo, None), async {
@@ -332,6 +344,8 @@ impl<A: Api> GitHub<A> {
         let (said, reading) = self.direct_report(request, named, stop, base, budget, finished)?;
         let said = tell(vec![said]);
         record::replace(&dir.join("answers"), &answer, named.with_lock(said.clone()).as_bytes())?;
+        drop(running);
+        history.answer(request.work, &reading);
         stop.timed(reading);
         Ok(said)
     }

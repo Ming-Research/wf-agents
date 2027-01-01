@@ -45,6 +45,11 @@ pub fn latest(work: &Work, block: &BlockId) -> Option<Seq> {
 
 pub fn read<T: DeserializeOwned>(work: &Work, block: &BlockId) -> Result<Option<T>, String> {
     let Some(at) = latest(work, block) else { return Ok(None) };
+    read_at(work, block, at)
+}
+
+/// What the version of the block at this place holds.
+pub fn read_at<T: DeserializeOwned>(work: &Work, block: &BlockId, at: Seq) -> Result<Option<T>, String> {
     let text = work.content(block, at)?.ok_or_else(|| format!("Missing {block}"))?;
     serde_json::from_str(&text)
         .map(Some)

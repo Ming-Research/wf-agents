@@ -3481,6 +3481,74 @@ export const SYSTEM_CHARTS = {
 
 // System chart titles, explanations and labels. The markup here is static.
 export const SYSTEM_TIMELINE = {
+  liveBand: '<div class="group-bar"><span class="group-name">Live</span><span class="mono">Last hour</span></div>',
+  builder: `<div class="chart-title"><h2>Build machine</h2><span class="mono"></span><span class="grow"></span><span class="sub"></span></div>
+    <div class="graph" tabindex="0" role="group" aria-label="Build machine load and the merge queue’s checks. Point or use the arrow keys to read a time."><svg></svg></div>
+    <div class="read"></div>`,
+  threads: (n: number) => n === 1 ? '1 thread' : n + ' threads',
+  sinceReading: 'Reading since ',
+  noReading: 'no reading',
+  streamLost: 'Live connection lost. Reconnecting…',
+  cpu: 'CPU',
+  cpuTitle: 'CPU shows the share of all threads doing work, with one-minute load on the detail line.',
+  memory: 'Memory',
+  memoryTitle: 'Memory in use out of all memory, with ticks when every active program stalled for memory for 1% of the time or more.',
+  stalled: 'Stalled for memory',
+  diskWait: 'Disk wait',
+  diskWaitTitle: 'The share of time when every program with work to do waited for the disk.',
+  io: 'Disk I/O',
+  ioTitle: 'The solid line shows reads and the dashed line shows writes on the home disk in MB per second.',
+  free: ' GB free',
+  gb: ' GB',
+  rate: ' MB/s',
+  readRate: ' read',
+  writeRate: ' written',
+  namedChecks: 'Named checks',
+  namedTitle: 'Checks the agent asks for while it mends a batch. The thin line is the wait for the machine.',
+  batchChecks: 'Whole checks',
+  batchChecksTitle: 'The whole check of each batch before it lands on main. The thin line is the wait for the machine.',
+  checkPassed: 'passed',
+  checkFailed: 'failed',
+  noVerdict: 'no verdict',
+  waitedFor: ' waited',
+  ranFor: ' ran',
+  runningFor: ' running',
+  minutes: 'm ',
+  seconds: 's',
+  cursor: '<g class="chart-guide">',
+  sampleGap: '<g class="sample-gap">',
+  loadAverage: '1m load ',
+  liveGuide: 'Point or drag to read the last hour',
+
+  quickChecks: 'Quick checks',
+  quickChecksTitle: 'The checks an agent asks for while it writes. Each dot is one check at the time it ended.',
+  finalChecks: 'Final checks',
+  finalChecksTitle: 'A work’s whole check before its review. Each mark is one check at the time it ended.',
+  goalTitle: 'Goal ',
+  checks: ' checks',
+  failedCount: ' failed',
+  aboveScale: ' over ',
+  median: 'median',
+  medianOf: ' · median ',
+  quickIn: 'Quick check ',
+  passedIn: 'Final check passed ',
+  failedIn: 'Final check failed ',
+  waitingForMachine: ' waiting for a machine',
+  quickCount: ' quick checks',
+  finalCount: ' final checks',
+  worksWaiting: 'Works waiting',
+  waitingTitle: 'Works whose changes wait to be taken into a batch.',
+  workWaiting: ' work waiting',
+  worksAreWaiting: ' works waiting',
+  queueUnknown: 'No merge queue recorded',
+  batches: 'Batches',
+  batchesTitle: 'Works merged together, from when they are taken from the queue until the batch closes. The number above is its works.',
+  batchCount: ' batches',
+  batch: 'Batch ',
+  oneWork: ' work',
+  now: 'now',
+  steps: { agent: 'agent', passed: 'check passed', failed: 'check failed', unjudged: 'check without a verdict' },
+
   noProject: 'No project',
   unknown: 'Unknown',
   ci: 'CI',
@@ -3556,12 +3624,8 @@ export const SYSTEM_TIMELINE = {
   firstRoundToMergeExcludingPausesAndEngine: 'First round to merge, excluding pauses and engine stops',
   agentTime: 'Agent time',
   timeWithAnAgentRunningBeforeMergeConcurrent: 'Time with an agent running before merge. Concurrent calls count once',
-  queue: 'Queue',
-  totalTimeWaitingForAMergeTurn: 'Total time waiting for a merge turn',
-  fastCI: 'Fast CI',
-  meanTimeOfRecordedRunsWhiskersShowTheir: 'Mean time of recorded runs. Whiskers show their range',
-  fullCI: 'Full CI',
-  durationOfTheLastRecordedFullCheck: 'Duration of the last recorded full check',
+  quickFailedTitle: 'A quick check counts once if any of its jobs failed. The checks a batch’s agent asks for count too.',
+  mergeFailedTitle: 'A whole check of a batch, or of a work before its own merge, counts once if any of its jobs failed.',
   workCostThroughTheLatestReading: 'Work cost through the latest reading, including maintenance and forks',
   uncached: 'Uncached',
   uncachedInputTokens: 'Uncached input tokens',
@@ -3577,7 +3641,6 @@ export const SYSTEM_TIMELINE = {
   independentScales: ' · Independent scales',
   noEngineMergesInThisInterval: 'No engine merges in this interval',
   seeUsageByWorkInActivityForCharges: 'See Usage by work in Activity for charges in this interval.',
-  fastCIRange: 'Fast CI range',
   longTimesOnSquareRootScales: 'Long times on square-root scales',
   markButtonTypeButtonStyleSeries: '<button type="button" style="--series:',
   selectToKeepThisScale: '. Select to keep this scale.">',
@@ -3593,14 +3656,10 @@ export const SYSTEM_TIMELINE = {
   excluded: ' excluded',
   excludesSeparateToolCallsAndCIWaits: 'Excludes separate tool calls and CI waits',
   selectToKeepThisScale2: '. Select to keep this scale.',
-  fast: ' fast ',
-  runs: 'runs',
-  noFastCITime: 'No fast CI time',
   lifetime: ' lifetime',
   inView: ' in view',
   compactions2: ' compactions · ',
   rounds2: ' rounds',
-  noFullCITime: 'No full CI time',
   recorded: ' recorded · ',
   works: ' works',
   top: ' · Top ',
@@ -3643,8 +3702,8 @@ export const SYSTEM_TIMELINE = {
   showUsageByWorkBelowActivity: 'Show usage by work below Activity',
   failedRounds: 'Failed rounds',
   sentBack: 'Sent back',
-  fastCIFailed: 'Fast CI failed',
-  fullCIFailed: 'Full CI failed',
+  quickChecksFailed: 'Quick checks failed',
+  mergeChecksFailed: 'Merge checks failed',
   serviceFlaggedRequest: 'Service flagged request',
   usageLimit: 'Usage limit',
   contextGuard: 'Context guard',
@@ -3830,7 +3889,7 @@ export const SYSTEM_TIMELINE = {
   markup: `<div class="headline row">
   <h1>System</h1>
   <div class="project-picker">
-    <select id="project" aria-label="Project" title="Filter all charts by project"></select>
+    <select id="project" aria-label="Project" title="Filter the history by project"></select>
     <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M 1 3.5 6 8.5 11 3.5"/></svg>
   </div>
   <div class="date-span" id="dates" aria-label="Selected interval"><time id="from"></time><svg width="19" height="12" viewBox="0 0 19 12" aria-hidden="true"><path d="M 1 6H17M12 1l5 5-5 5"/></svg><time id="until"></time><span class="quiet" id="zone-name"></span></div>
@@ -3855,6 +3914,7 @@ export const SYSTEM_TIMELINE = {
   </div>
 </div>
 <main>
+<div id="machines"></div>
 <div class="chart-group" id="by-time" role="group" aria-labelledby="time-group">
   <div class="group-bar"><span class="group-name" id="time-group">By time</span><span id="time-selection" class="mono"></span></div>
 <section>
@@ -3899,6 +3959,27 @@ export const SYSTEM_TIMELINE = {
   </div>
   <div class="fold"><div id="changes" hidden></div></div>
 </section>
+<section id="ci">
+  <div class="chart-title"><h2>CI &amp; merge queue</h2></div>
+  <div class="chart-title"><h3>Work checks</h3><span class="grow"></span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="quick-mark" d="M 8 6h0"/></svg>Quick check</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="passed-mark" d="M 8 6h0"/></svg>Final check passed</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="failed-mark" d="M 5 3l6 6M 11 3l-6 6"/></svg>Final check failed</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="goal-mark" d="M 0 6h16"/></svg>Goal</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="above-mark" d="M 5 6l3-4l3 4M 8 9h0"/></svg>Above the scale</span>
+  </div>
+  <div class="graph" id="work-checks" role="group" tabindex="0" aria-label="How long each check of a work took. Click or drag the solid line to read a time. Left and right arrows move one time interval."><svg role="img" aria-label="One mark per check at the time it ended, higher for longer"></svg></div>
+  <div class="read" id="work-checks-read"></div>
+  <div class="chart-title"><h3>Merge queue</h3><span class="grow"></span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><path class="wait-mark" d="M 0 10H6V3H16"/></svg>Works waiting</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><rect class="agent-block" y="1" width="16" height="10"/></svg>Agent mends or reviews</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><rect class="failed-block" y="1" width="16" height="10"/></svg>Whole check failed</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><rect class="passed-block" y="1" width="16" height="10"/></svg>Whole check passed</span>
+    <span class="statkey"><svg viewBox="0 0 16 12" aria-hidden="true"><rect class="unjudged-block" y="1" width="16" height="10"/></svg>No verdict yet</span>
+  </div>
+  <div class="graph" id="merge-queue" role="group" tabindex="0" aria-label="Works waiting for a batch, and the batches. Click or drag the solid line to read a time. Left and right arrows move one time interval."><svg role="img" aria-label="Works waiting over time, with each batch below from its start to its end"></svg></div>
+  <div class="read" id="merge-queue-read"></div>
+</section>
 </div>
 <div class="chart-group" id="by-work" role="group" aria-labelledby="work-group">
   <div class="group-bar"><span class="group-name" id="work-group">By work</span><span id="work-selection"></span></div>
@@ -3914,18 +3995,6 @@ export const SYSTEM_TIMELINE = {
   </div></div>
   <div class="read" id="merge-read"></div>
 </section>
-<section>
-  <div class="chart-title">
-    <h2>CI &amp; merge queue</h2><span class="sub" id="ci-note"></span>
-    <span class="grow"></span>
-    <span class="hint" id="ci-guide"></span>
-  </div>
-  <div class="fold"><div class="graph" id="ci" role="group" aria-label="Click or drag the solid line to a merged work. Left and right arrows select adjacent works." tabindex="0">
-    <div id="ci-legend" class="line-legend" role="group" aria-label="Highlight one measure. Select it again to show all."></div>
-    <svg id="ci-plot" role="img" aria-label="One point per work, at the time its pull request merged"></svg>
-  </div></div>
-  <div class="read" id="ci-read"></div>
-</section>
 <section id="work-compactions">
   <div class="chart-title"><h2>Compactions per work</h2><span class="sub">Mean per agent · Each point is one merged work</span><span class="grow"></span><span class="hint">By merge time · square-root scale</span></div>
   <div class="graph" id="work-points" role="group" tabindex="0" aria-label="Compactions per merged work. Use the arrow keys to inspect a work."><svg role="img"></svg></div>
@@ -3940,7 +4009,8 @@ export const SYSTEM_TIMELINE = {
   <div class="fold"><div id="engine-inspect" hidden></div></div>
 </section>
 <details><summary>Data and definitions</summary><div class="fold">
-  <p>Work and round links open their records in a new tab. Project and time selections affect the charts.</p>
+  <p>Work and round links open their records in a new tab. Project and time selections affect the history below Live.</p>
+  <p>Live always shows the last hour across projects. The solid disk line shows reads and the dashed line shows writes. Ticks mark memory stalls. Only the merge queue uses the machine. Named checks are those an agent asks for while it mends a batch, and whole checks are the batch’s own. A thin line shows the wait before a bar shows the run: green for passed, red for failed and grey while it runs or where it gave no verdict. Point at a bar for its times and click to keep its work link while moving to it.</p>
   <p>Failures are rounds that ended in failure, including temporary service and usage limits. A return sent back for correction is counted when the correction round starts. The money shown is the recorded cost of those rounds. A CI failure counts a request with a failed job, across its workflows. It can be an expected development failure. No red CI event by itself means a work remains blocked. A work link opens its current record.</p>
   <p>Failures, corrections and CI use the time the engine recorded each event. Each line runs from zero to its own highest count in the selected window. Equal heights indicate the same share of each peak. Click or drag the solid line to compare counts at a time. Hover over a category to see its scale. Select it to keep the scale and see its causes. Each cause bar counts all events with that cause. The gaps separate works, largest first. Pale segments group works too small to draw separately. The time bars share a square-root scale. One event can contribute to several causes. A time bar selects the events in that interval, a segment selects one work. The number on the right is the highest count in one interval. CI totals count requests with job records.</p>
   <p>Times use your browser's time zone. The available history ends at the last reading. The activity rows count merges and charges in each interval. Lines and tokens always use clock hours. Lines count additions plus deletions at merge time, including changes to documentation and tests. A replacement counts twice. Binary files contribute no lines. A dash means the change count is unknown. A lower bound excludes missing counts. Tokens count uncached input and output when recorded, even for work that has not merged. Cache reads are excluded. Avg running is the average number of works running at once. Each step divides their combined running time by the length of the interval, including idle time. Overlapping rounds and tool calls on one work count once. The window and history use the same calculation over their full spans.</p>
@@ -3949,9 +4019,10 @@ export const SYSTEM_TIMELINE = {
   <p>Bar height on the top strip counts merged PRs for the chosen projects. Blue marks the selection. Point at a bar to see its time range and count. Drag across the strip to select an interval, move its middle or resize either edge. Arrows step by one window. Latest keeps the duration. Drag the plots to move their data. Scroll sideways anywhere on the strip or plots to scroll the same data. Shift with the wheel also pans. Pinch or use Ctrl with the wheel to zoom around the pointer. On the top strip the wheel alone zooms. The minimum window is five minutes.</p>
   <p>Compactions per work counts each merged work once at the time it merged. Counts include every recorded compaction through merge, including session maintenance. The mean includes works with zero. Mixed means the work ran both agents before merging. The agent comparisons exclude that group. Select a point to inspect its work.</p>
   <p>Agent efficiency counts completed agent rounds by end time and by the program that ran them. Cache hit is cached input divided by all input tokens. A round whose tokens were not all counted is left out of it, and Show works marks an uncached input that holds such a round with ≥, as at least that much. Added per round uses the measured context growth of rounds with records. Compactions occur in the same session. A change counts the first round that uses a reopened session on that line. Several resets before one round count once. The chart shows changes per 100 completed rounds with a known line. Show works gives totals for the selected interval, including work that has yet to merge. Each set of bars shares its scale across agents. A gap means no observations. Missing line records are excluded from both the count and its denominator.</p>
-  <p>Merged work uses the time the engine confirmed a merge, including the merge records kept by earlier versions. Queue time is the sum of recorded waits for that work. Fast CI shows the mean of timed runs with the range from shortest to longest. Each run counts the time its jobs ran, without the wait for a runner; the wait is shown as Job in the queue on the system page. Full CI uses the last recorded check, from the first job creation to the last completion across its workflows. Lines connect adjacent works unless a value is missing. The cost and token figures cover the whole work through the last reading, including charges recorded after the merge. Each measure has its own scale. Long durations use a square-root scale. Point at a measure to read its scale, or select it to keep the scale visible. The dots sit at each merge time.</p>
-  <p>Usage by work includes charges for rounds, session maintenance and forks at the time they were recorded. The left bars compare totals on one linear scale across the entire list. Each vertical bar on the right counts only that interval. Heights use a shared square-root scale for the visible rows, so even small charges show. An orange mark indicates a record that is not all known: under Cost one with no price, under Uncached input one whose tokens were not all counted. Empty intervals have no bar. Values in dollars are cost estimates. A lower bound leaves out what those records lack. All time charts share the selected window.</p>
-  <p>The time charts share one cursor. It snaps to the start of each average interval. Totals stay the same until the next totals interval. The work, CI and compaction charts share another, snapped to a merge. The solid lines keep their values as you scroll. Point to preview a position with a dashed line. Click to select it or drag the solid line. Drag elsewhere to pan. Intervals start on the clock. The first and last intervals count only the part inside the window. Use Usage by work to see charges for each work under Activity. Point at a series name to highlight it or select it to keep its scale visible. Select a point to move the work cursor.</p>
+  <p>Work checks count from when the engine was asked until the answer, waits included. Each stands at the time it ended. Checks that read no new run on the project’s CI are left out. The wait for a machine is the time when a job of the check was queued and none ran. Each scale fits 19 of 20 marks but goes no further than about three times the median, so that short checks stay apart. Marks above it sit at the top edge under a small arrowhead, and pointing at one gives its time. Works waiting counts the works offered to the merge queue and not yet in a batch. A batch runs from when it took its works until it closed. Its agent’s time includes the checks the agent asked for and waited on. Each project has its own queue: the line adds them and each has its own row of batches. Point at a mark or batch for its details, and click to keep them.</p>
+  <p>Merged work uses the time the engine confirmed a merge, including the merge records kept by earlier versions. Lines connect adjacent works unless a value is missing. The cost and token figures cover the whole work through the last reading, including charges recorded after the merge. Each measure has its own scale. Long durations use a square-root scale. Point at a measure to read its scale, or select it to keep the scale visible. The dots sit at each merge time.</p>
+  <p>Usage by work includes charges for rounds, session maintenance and forks at the time they were recorded. The left bars compare totals on one linear scale across the entire list. Each vertical bar on the right counts only that interval. Heights use a shared square-root scale for the visible rows, so even small charges show. An orange mark indicates a record that is not all known: under Cost one with no price, under Uncached input one whose tokens were not all counted. Empty intervals have no bar. Values in dollars are cost estimates. A lower bound leaves out what those records lack. The selected window applies to the charts below Live.</p>
+  <p>The charts in By time share one cursor. It snaps to the start of each average interval. Totals stay the same until the next totals interval. The work and compaction charts share another, snapped to a merge. The solid lines keep their values as you scroll. Point to preview a position with a dashed line. Click to select it or drag the solid line. Drag elsewhere to pan. Intervals start on the clock. The first and last intervals count only the part inside the window. Use Usage by work to see charges for each work under Activity. Point at a series name to highlight it or select it to keep its scale visible. Select a point to move the work cursor.</p>
 </div></details>
 </main>`,
 };

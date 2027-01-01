@@ -5,6 +5,7 @@ export type Changes = ReadonlyMap<number, Diffstat>;
 export type Interval = [start: number, end: number];
 
 export interface Timeline {
+  machines(connect: () => EventSource): () => void;
   readonly current: Interval;
   readonly following: boolean;
   readonly dragging: boolean;
