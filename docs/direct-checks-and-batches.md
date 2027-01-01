@@ -65,11 +65,11 @@ pressure over the interval. The rates count sectors read and written on the devi
 Each machine keeps up to 1,800 readings in memory. A missed reading breaks the lines. A restart starts
 them afresh. The page takes the hour and then changes over one event stream while Live is visible.
 
-Only the merge queue uses the machine, so its two rows of checks are the batch's: the named checks its
-agents ask for, and the whole check. The checks' own job gives the work, machine, request time, wait, run
+Only the merge queue uses the machine, so its two rows of checks are the batch's: Repair checks, which
+its agents ask for, and Merge checks, the whole check. The checks' own job gives the work, machine, request time, wait, run
 and verdict. The job names `direct` and `whole` give the kind. The engine reads recent answers again at
-startup. It keeps those under way in memory. A thin line shows the wait and a bar the run. Green passed,
-red failed, and grey runs or ended without a verdict. The history below shows the same whole checks in the
+startup. It keeps those under way in memory. A bar stands for one check while it ran. Green passed,
+red failed, and grey runs or ended without a verdict. The wait before it is said on the detail line. The history below shows the same whole checks in the
 course of their batches.
 
 ### A request

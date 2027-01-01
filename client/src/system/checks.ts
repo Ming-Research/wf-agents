@@ -12,7 +12,7 @@ const muted = 'var(--muted)';
 const stepColor = { agent: blue, passed: green, failed: red, unjudged: muted };
 // default: what goes on lasts to the end of the last page, which is time 0.
 const over = (until: number | null) => until ?? 0;
-const strip = 88;
+const strip = 108;
 const lane = 50;
 
 /// The window drawn, the room of the charts and the project shown, as the charts by time have them.
@@ -58,14 +58,21 @@ function median(values: number[]) {
   return (sorted[Math.floor((n - 1) / 2)] + sorted[Math.floor(n / 2)]) / 2;
 }
 
-/// The top of a strip's scale. It takes in nineteen marks in twenty where they are within three times the median, so
-/// that the many short checks stay apart from the base, and always the goal.
-function ceiling(times: number[], goal: number) {
-  const sorted = times.slice().sort((a, b) => a - b);
-  const most = sorted.length ? Math.min(sorted[Math.ceil(sorted.length * 0.95) - 1] * 1.1, median(sorted) * 3) : 0;
-  const least = Math.max(most, goal * 1.5) / minute;
-  // default: a scale past two hours goes up by whole hours.
-  return ([3, 5, 10, 15, 20, 25, 30, 45, 60, 90, 120].find((n) => n >= least) ?? Math.ceil(least / 60) * 60) * minute;
+/// The amounts a strip's scale names, in minutes, each about twice the one before.
+const amounts = [1, 2, 5, 10, 25, 60, 120, 240, 480, 960, 1920];
+
+/// A strip's scale goes up by ratio: the many short checks stay apart and the longest still fits, each as one mark.
+/// It begins at a minute, and ends at the first amount that holds every check and lies above the goal.
+function scale(times: number[], goal: number) {
+  const longest = times.reduce((most, took) => Math.max(most, took), goal * 1.5) / minute;
+  const last = amounts.findIndex((n) => n >= longest);
+  // default: a check of more than 32 hours stands at the top, and its detail says how long it took.
+  const named = last < 0 ? amounts : amounts.slice(0, last + 1);
+  const room = Math.log(named[named.length - 1]);
+  return {
+    named: named.slice(1),
+    share: (took: number) => Math.max(0, Math.min(1, Math.log(Math.max(took / minute, 1)) / room)),
+  };
 }
 
 /// Keeps what is said under a chart: of the mark pointed at or kept, else of the time cursor.
@@ -131,30 +138,33 @@ export function checkStrips(graph: HTMLElement, read: HTMLElement, draw: Drawing
         const base = (i + 1) * strip - 8;
         const height = strip - 22;
         const times = checks.map(([, , took]) => took);
-        const top = ceiling(times, goals[i]);
-        const y = (took: number) => base - height * Math.min(1, took / top);
-        const above = times.filter((took) => took > top).length;
+        const { named, share } = scale(times, goals[i]);
+        const y = (took: number) => base - height * share(took);
         const failed = checks.filter((check) => check[4]).length;
         const name = i ? words.finalChecks : words.quickChecks;
         body += '<g><title>' + draw.esc(i ? words.finalChecksTitle : words.quickChecksTitle) + '</title>' +
           text(0, base - height / 2 - 12, name, 'start', 'label') + '</g>';
         body += text(0, base - height / 2 + 5, checks.length + words.checks + (i ? ' · ' + failed + words.failedCount : ''));
-        if (above) body += text(0, base - height / 2 + 21, above + words.aboveScale + top / minute + 'm');
+        if (times.length) body += text(0, base - height / 2 + 21, words.longest + duration(Math.max(...times)));
         const middle = times.length ? duration(median(times)) : '—';
         body += text(left - 12, base - height / 2 - 12, middle, 'end', 'amount');
         body += text(left - 12, base - height / 2 + 5, words.median, 'end');
         body += line(left, base, right, base);
         body += '<g><title>' + words.goalTitle + goals[i] / minute + 'm</title>' +
           line(left, y(goals[i]), right, y(goals[i]), muted, 1, 1, '6 4') + '</g>';
-        if (!narrow) {
-          body += text(right + 6, y(goals[i]) + 4, goals[i] / minute + 'm', 'start', 'axis');
-          body += text(right + 6, base - height + 4, top / minute + 'm', 'start', 'axis');
+        // The goal is always named, and the others where their words have room.
+        const placed: number[] = [];
+        for (const amount of [goals[i] / minute, ...named.slice().reverse()]) {
+          const level = y(amount * minute);
+          if (placed.some((other) => Math.abs(other - level) < 12)) continue;
+          placed.push(level);
+          if (amount * minute !== goals[i]) body += line(left, level, right, level, 'var(--line)', 1, 0.6);
+          if (!narrow) body += text(right + 6, level + 4, amount < 120 ? amount + 'm' : amount / 60 + 'h', 'start', 'axis');
         }
         // A mark of no length with round ends is a dot, so that one path draws them all.
-        let dots = '', crosses = '', high = '';
+        let dots = '', crosses = '';
         for (const [at, w, took, waited, bad] of checks) {
           const px = x(at), py = y(took);
-          if (took > top) high += 'M' + (px - 3) + ',' + (py - 4) + 'l3,-4l3,4';
           if (bad) crosses += cross(px, py, 3.5);
           else dots += 'M' + px + ',' + py + 'h0';
           hits.push({
@@ -165,7 +175,7 @@ export function checkStrips(graph: HTMLElement, read: HTMLElement, draw: Drawing
           });
         }
         body += path(dots, i ? green : blue, i ? 7 : 4, '', 'none', i ? 0.85 : 0.55);
-        body += path(crosses, red, 2) + path(high, i ? muted : blue, 1);
+        body += path(crosses, red, 2);
       });
       body += draw.timeAxis(left, right, 2 * strip + 8, start, finish);
       reading.draw(body, 2 * strip + 14, hits, () => {

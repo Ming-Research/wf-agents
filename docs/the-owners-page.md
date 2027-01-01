@@ -73,9 +73,8 @@ and those of its look.
 
     CI and the merge queue has two parts. Work checks marks each check of a work when it ended, as high as it took from
     the request to the answer. Quick checks are what an agent asks for as it writes, with a goal of 2 minutes. Final
-    checks are the whole check of a work before its review, with a goal of 10 minutes. A few long checks would press the
-    rest flat, so the scale goes no further than about three times the median, and an arrowhead stands over each mark
-    above it. Merge queue shows how many works wait to be taken into a batch. Beneath, each batch is a block from when it
+    checks are the whole check of a work before its review, with a goal of 10 minutes. The scale goes up by
+    ratio, from a minute to past the longest: short checks stay apart, and no long one is cut off. Merge queue shows how many works wait to be taken into a batch. Beneath, each batch is a block from when it
     took its works until it closed: blue while an agent mends or reviews it, red for a whole check that failed and green
     for one that passed.
 

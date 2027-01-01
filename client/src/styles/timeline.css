@@ -1188,9 +1188,6 @@ details p {
   flex-wrap: nowrap;
   overflow-x: auto;
 }
-#machines .graph .label {
-  cursor: help;
-}
 #machines .chart-title .mono {
   overflow-wrap: anywhere;
 }
@@ -1219,9 +1216,6 @@ details p {
 #ci .statkey .goal-mark {
   stroke: var(--muted);
   stroke-dasharray: var(--space-4);
-}
-#ci .statkey .above-mark {
-  stroke: var(--muted);
 }
 .agent-block {
   fill: var(--measure);

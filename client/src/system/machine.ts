@@ -54,7 +54,7 @@ const muted = 'var(--muted)';
 const passed = 'var(--green)';
 const failed = 'var(--red)';
 const row = 40;
-const lane = 26;
+const lane = 36;
 const plotTop = 12;
 const barTop = plotTop + 4 * row + 6;
 const reach = 3;
@@ -101,6 +101,7 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
   const since = section.querySelector<HTMLElement>('.sub')!;
   let lastRead = '';
   let pinned = false;
+  let explained = false;
   let pointed: { at: number; y: number } | undefined;
   const tip = (why: string, body: string) => '<g><title>' + esc(why) + '</title>' + body + '</g>';
 
@@ -121,10 +122,11 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
     const x = (at: number) => left + (right - left) * clamp((at - start) / hour, 0, 1);
     const groups = segments(samples, x);
     const hits: Hit[] = [];
+    const names: { y: number; why: string }[] = [];
     let body = '';
     const label = (y: number, name: string, why: string, value: string) => {
-      body += tip(why, text(0, y, name, 'start', 'label'));
-      body += text(left - 12, y, value, 'end', 'val');
+      names.push({ y, why });
+      body += text(0, y, name, 'start', 'label') + text(left - 12, y, value, 'end', 'val');
     };
     const scale = (y: number, amount: string) => text(right + 8, y, amount, 'start', 'axis');
     const speed = Math.max(1, Math.ceil(samples.reduce((n, s) => Math.max(n, s.read, s.written), 0) / 1e6));
@@ -138,7 +140,8 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
       const y = plotTop + row * (i + 1) - 6;
       const amount = value === undefined ? words.noReading : value;
       if (compact) {
-        body += tip(why, text(0, y - 19, name, 'start', 'label')) + text(0, y - 3, amount, 'start', 'val');
+        names.push({ y: y - 11, why });
+        body += text(0, y - 19, name, 'start', 'label') + text(0, y - 3, amount, 'start', 'val');
       } else label(y - 10, name, why, amount);
       body += line(left, y, right, y);
       if (samples.length) body += scale(y, '0');
@@ -188,29 +191,44 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
       ['whole', words.batchChecks, words.batchChecksTitle],
     ];
     bars.forEach(([kind, name, why], index) => {
-      const y = barTop + index * lane + lane / 2;
+      const y = barTop + index * lane + lane / 2 + 6;
       const checks = [...data.checks, ...data.running].filter((c) => c.kind === kind).sort((a, b) => a.asked - b.asked);
-      body += tip(why, text(0, y + 4, name, 'start', 'label'));
-      body += text(left - 12, y + 4, String(checks.length), 'end', 'val') + line(left, y, right, y);
-      const ends: number[] = [];
-      for (const c of checks) {
+      names.push({ y, why });
+      body += text(0, y + 4, name, 'start', 'label') + text(left - 12, y + 4, String(checks.length), 'end', 'val') + line(left, y, right, y);
+      // The machine runs one check at a time: each is a bar while it ran, and its wait is said on the detail line.
+      const runs = checks.map((c) => {
         const active = data.running.includes(c);
         const begin = c.asked + c.waited;
         const end = active ? Math.max(now, begin) : begin + c.ran;
-        let track = ends.findIndex((t) => t <= c.asked);
-        if (track < 0) track = ends.length;
-        ends[track] = end;
-        const center = y + [0, -8, 8][track % 3];
-        const a = x(c.asked), b = x(begin);
-        const to = Math.max(b + 1, x(end));
+        const a = x(begin);
+        return { c, active, ran: end - begin, a, to: Math.max(a + 3, x(end)) };
+      }).filter((run) => !run.active || run.ran > 0).sort((a, b) => a.a - b.a);
+      let clear = left;
+      function above(a: number, to: number, said: string) {
+        const middle = Math.min(Math.max((a + to) / 2, left + 12), right - 12);
+        if (middle - said.length * 3.5 < clear) return;
+        body += text(middle, y - 11, said, 'middle', 'axis');
+        clear = middle + said.length * 3.5 + 4;
+      }
+      for (let i = 0; i < runs.length;) {
+        // Short checks that failed one after another are counted, since each alone is a sliver.
+        let next = i + 1;
+        const short = (run: typeof runs[number] | undefined) => run && run.c.passed === false && run.to - run.a < 12;
+        if (short(runs[i])) while (short(runs[next]) && runs[next].a - runs[next - 1].to < 4) next++;
+        const group = runs.slice(i, next);
+        if (group.length > 1) above(group[0].a, group[group.length - 1].to, group.length + words.failedInRow);
+        else if (group[0].ran >= 60_000) above(group[0].a, group[0].to, Math.round(group[0].ran / 60_000) + words.wholeMinutes);
+        i = next;
+      }
+      for (const { c, active, ran, a, to } of runs) {
         const color = c.passed === null ? muted : c.passed ? passed : failed;
         const verdict = active ? '' : word(c.passed === null ? words.noVerdict : c.passed ? words.checkPassed : words.checkFailed);
-        body += rect(a, center - 1, b - a, 2, color, 0.5) + rect(b, center - 3, to - b, 6, color);
+        body += rect(a, y - 6, Math.max(2, to - a - 1), 12, color);
         hits.push({
-          left: a, right: to, y: center,
+          left: a, right: to, y,
           detail: word(name) + work(c.work) + verdict +
-            word(seconds(c.waited) + words.waitedFor, 'num') +
-            word(seconds(end - begin) + (active ? words.runningFor : words.ranFor), 'num'),
+            word(seconds(ran) + (active ? words.runningFor : words.ranFor), 'num') +
+            (c.waited < 1000 ? '' : word(seconds(c.waited) + words.waitedFor, 'num')),
         });
       }
     });
@@ -267,19 +285,29 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
         svg.setPointerCapture(event.pointerId);
       }
       const pos = event.clientX - box.left;
-      if (pos < left - reach || pos > right + reach) return;
+      if (pos < left - reach) {
+        const y = event.clientY - box.top;
+        const name = names.reduce((near, n) => Math.abs(n.y - y) < Math.abs(near.y - y) ? n : near);
+        lastRead = word(name.why);
+        read.innerHTML = lastRead;
+        explained = true;
+        return;
+      }
+      explained = false;
+      if (pos > right + reach) return;
       pointed = { at: start + hour * (pos - left) / (right - left), y: event.clientY - box.top };
       inspect();
       if (event.type === 'pointerdown') pinned = !!read.querySelector('a');
     };
-    svg.onpointerleave = () => { pinned = false; };
+    svg.onpointerleave = () => { pinned = explained = false; };
     graph.onkeydown = (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       pointed = { at: clamp((pointed ? pointed.at : now) + (event.key === 'ArrowLeft' ? -cadence : cadence), start, now), y: 0 };
       inspect();
     };
-    inspect();
+    // An explanation being read stays as the chart is drawn again.
+    if (!explained) inspect();
   };
 }
 
