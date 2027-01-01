@@ -1785,6 +1785,7 @@ async fn output_ended_by(
 ) -> Result<std::process::Output, Unrun> {
     let program = crate::programs::named(command.as_std().get_program());
     let stdout = match &mut input {
+        // default: with no file to fill, the output is read from a pipe as every other program's is.
         Input::Open(_, file) => file.take().map_or_else(Stdio::piped, Stdio::from),
         _ => Stdio::piped(),
     };

@@ -1196,7 +1196,7 @@ impl ToTheLoop for Handle {
 
     fn work_observation(&self, work: store::WorkNumber, title: String, text: String) -> oneshot::Receiver<()> {
         let (kept, answer) = oneshot::channel();
-        // A closed loop drops the sender and leaves the observation due.
+        // default: a closed loop drops the sender, so the answer never comes and the observation stays due.
         let _ = self.to.send(Message::WorkObservation {
             work,
             title,

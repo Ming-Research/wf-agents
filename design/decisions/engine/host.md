@@ -79,8 +79,8 @@ A batch's check follows every workflow to its end, so that its mender has every 
 Where a project has a batch machine, a batch's whole workflows and what its agents name run there alone, and wait for it while it is away or gives no verdict for a fault of its own.
 - replaced: Running them hosted where the machine was away or gave no verdict was on main; the owner changed it, because a repair tried in one place and judged in another fails again, and two ways are two things to keep right.
 
-### decision a-promoted-build-can-go-to-hosted-checks
-Where declared, the host sends the latest promoted build independently of landing. It resumes by draft and run number, records acceptance or refusal and reports an unresolved transfer as a work observation at the engine's retry limit.
+### decision a-landed-build-goes-to-the-hosted-checks
+Where a project names a workflow to receive it, a landed batch's build goes from the batch machine to the hosted checks, landing neither waiting for it nor failing by it.
 - replaced: Keeping a promoted build on the batch machine alone was on main; the owner changed it, because hosted checks repeated the build for 26 to 40 minutes a batch and works starting from main repeated it too (data: `docs/direct-checks-and-batches.md`).
 
 ### decision a-work-is-checked-whole-before-a-batch-takes-it
