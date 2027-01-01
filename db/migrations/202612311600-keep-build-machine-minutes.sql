@@ -22,4 +22,4 @@ CREATE TABLE machine_samples (
     free INTEGER NOT NULL,
     readings INTEGER NOT NULL CHECK (readings > 0),
     PRIMARY KEY (machine, time)
-) WITHOUT ROWID;
+);
