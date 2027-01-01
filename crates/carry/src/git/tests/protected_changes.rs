@@ -11,7 +11,7 @@ use super::{Repo, commit, run};
 use crate::file_changes::{Change, Told, change};
 use crate::git::{self, Place};
 use crate::programs::Git;
-use crate::protected::{Looked, Notes, asking, carry, held, look};
+use crate::protected::{Asked, Looked, Notes, asking, carry, held, look};
 
 /// The option that takes a change back.
 fn takes_back() -> u64 {
@@ -73,7 +73,7 @@ async fn found(
         place,
         Some(&base),
         of_paths,
-        &words(),
+        Asked::alone(&words()),
         work,
         (given, answers_here),
         None,

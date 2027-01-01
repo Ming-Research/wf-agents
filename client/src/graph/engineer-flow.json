@@ -3020,6 +3020,44 @@
             ]
           ],
           [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "`"
+              },
+              {
+                "name": "path",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "` ("
+              },
+              {
+                "name": "grown",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " characters sent to agents): "
+              },
+              {
+                "name": "why",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "judge",
+            [
+              {
+                "piece": "text",
+                "text": "Judge each change above to text sent to agents. Report each of these it fails as a point:\n- A round you read shows what the old words got wrong or cost.\n- Old and new words were each tried on that round, and a fork was asked what in the new ones is unclear or unneeded; the work gives both results. For words a session begins with (guide, rules, tools) the overseer does this, in an outside item the architect adds.\n- It adds nothing unneeded or already sent to the same agents.\n- The trials lost nothing by what it removes.\n- If longer: a rewording no longer than the old text failed in a trial, and the same agents are sent no more in all."
+              }
+            ]
+          ],
+          [
             "none",
             [
               {

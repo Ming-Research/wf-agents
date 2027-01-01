@@ -78,3 +78,18 @@ completes = 1
 [[completion_hold.options]]
 does = "Let the work complete"
 follows = "The work completes when the no-change check passes."
+
+# Asked in the place of `[protected]`, and as it is, of a file whose change takes the texts agents are sent under a path
+# over their ceiling, or changes a ceiling (`[protected.ceilings]` of the project's declaration on main). Only the owner
+# answers it. It says each file as `file` does, offers the same options and is withdrawn in the same words. After a file
+# that goes over stands `over`, `{source}` the path the ceiling is of, `{total}` the characters agents would be sent of
+# it and `{ceiling}`; after the declaration whose change changes a ceiling, `moved`.
+[texts]
+name = "agent_texts"
+owner_only = true
+ask = '''
+This work takes texts sent to agents over a ceiling, or changes a ceiling.
+
+{files}'''
+over = "With this change, `{source}` sends agents {total} characters, over its ceiling of {ceiling}."
+moved = "This changes a ceiling of the texts sent to agents."

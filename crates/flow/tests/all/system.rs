@@ -1063,3 +1063,19 @@ fn the_engineer_s_form_of_return_has_the_field_of_named_waits_and_the_architect_
         }
     }
 }
+
+// A change of a text agents are sent that keeps to its ceiling merges on the review's pass, so each cell that lets a
+// work merge is judged by an agent's cell that is given the list saying how such a change is judged. Fails where the
+// review no longer watches the list, by which such a change would merge judged by nobody.
+#[test]
+fn an_agent_s_cell_judges_the_reasons_of_the_protected_files_before_a_merge() {
+    let flow = engineer();
+    let list = "protected_reasons";
+    for act in ["check", "enter"] {
+        let cell = (flow.cells.iter())
+            .find(|cell| cell.act.as_deref() == Some(act))
+            .expect("the flow has the act");
+        let judges = decide::judges(&flow.flow, &decide::Records::default(), &cell.id, &list.into());
+        assert!(!judges.is_empty(), "{act}");
+    }
+}

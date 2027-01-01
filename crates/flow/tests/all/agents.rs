@@ -585,6 +585,18 @@ fn what_a_work_says_of_a_change_stands_by_a_path_that_is_protected_and_says_some
     );
 }
 
+// A ceiling is of a protected path or of one under it: elsewhere no change of the file would be held to it.
+#[test]
+fn a_ceiling_is_of_a_path_that_is_protected() {
+    let text = declaration_text();
+    let paths = "[protected]\npaths = [\"AGENTS.md\", \"flow/\"]\n";
+    let with = |ceilings: &str| declared(&text.replace(paths, &format!("{paths}\n[protected.ceilings]\n{ceilings}\n")));
+    let read = with("\"AGENTS.md\" = 9\n\"flow/cells/\" = 8").expect("both are protected");
+    assert_eq!(read.protected.ceilings["flow/cells/"], 8);
+    let refused = with("\"docs/\" = 9").expect_err("it is not protected");
+    assert!(refused.contains("protected.ceilings: \"docs/\""), "{refused}");
+}
+
 // A temporary pattern is the start of a file's name and one `*`, under a protected directory: each other is refused,
 // all at once; a declaration's own are read, and tell a file of the directory and not one below it.
 #[test]
@@ -727,6 +739,14 @@ fn a_file_read_alone_is_refused_in_the_words_the_whole_read_refuses_it_in() {
             "agents/asks.toml",
             "name = \"hold_before_merge\"",
             "name = \"protected_files\"",
+        );
+    });
+    refused_alone(&dir, "asks.toml", asks, "[texts] must be owner-only", |dir| {
+        change(
+            dir,
+            "agents/asks.toml",
+            "name = \"agent_texts\"\nowner_only = true",
+            "name = \"agent_texts\"\nowner_only = false",
         );
     });
     refused_alone(&dir, "asks.toml", asks, "colour", |dir| {

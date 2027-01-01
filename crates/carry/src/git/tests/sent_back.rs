@@ -85,7 +85,7 @@ async fn of_protected(repo: &Repo, place: &Place, work: &Work, given: &BTreeMap<
         place,
         Some(&base),
         (&paths, &[], None),
-        &words,
+        protected::Asked::alone(&words),
         work,
         (given, true),
         tree.as_deref(),

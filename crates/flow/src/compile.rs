@@ -1537,6 +1537,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                     .flat_map(|asks| {
                         std::iter::once((&asks.hold.name, asks.hold.owner_only))
                             .chain(asks.completion_hold.iter().map(|ask| (&ask.name, ask.owner_only)))
+                            .chain(asks.texts.iter().map(|ask| (&ask.name, ask.owner_only)))
                     })
                     .filter(|(_, owner_only)| *owner_only)
                     .map(|(name, _)| name.clone())

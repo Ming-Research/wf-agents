@@ -215,7 +215,7 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
         "{engineer}"
     );
     assert!(
-        engineer.contains("and how the new words were tried.\n"),
+        engineer.contains("and asking a fork of them showed.\n"),
         "what the project has a work say stands last: {engineer}"
     );
     assert!(

@@ -64,7 +64,7 @@ A question is an entry in its cell's questions, not in a text: a text the cell w
 - rejected: an agent proposed that a question name the block and the section it belongs to; the owner rejected it, because only a text embeds a question, and the text refers to the question anyway, so no reference both ways is needed.
 
 ### decision the-check-holds-a-protected-change-until-the-owner-lets-it-merge
-Each protected change merges by a yes to a question the engine asks and recommends, holding nothing at a round's end; a held temporary file is never asked about and never passes the check.
+Each protected change, but a text within its ceiling, merges by a yes to a question the engine asks and recommends, holding nothing at a round's end; a held temporary file never passes the check.
 - replaced: Nothing stopping a change to the protected paths was on main; the owner changed it, because such a change should wait for his yes before the merge, as one more question waited for like the others.
 - rejected: the owner proposed a cell of its own that checks a change to the protected paths; the owner rejected it, because the engine asking a question about it needs no cell of its own.
 - replaced: The question asked when a round changed protected files, holding the work until the owner answered, was on main; the owner changed it, because the check holds to the change he let merge and a later change is asked about again, so a stop midway only made the work wait.
@@ -72,6 +72,10 @@ Each protected change merges by a yes to a question the engine asks and recommen
 - replaced: Asking about a temporary file as about any protected file was on main; the architect changed it for the owner, because each edit asked again, 72 of 324 of one project's questions (data: `research/temporary-protected-files-measured.md`).
 - rejected: an agent proposed asking at the check before the merge about a temporary file still there; the architect rejected it for the owner, because the merge it offers does not happen, and a work that forgot to delete the file would wait for an answer.
 - rejected: an agent proposed that the engine know a temporary workflow by being new and running only on trial branches; the architect rejected it for the owner, because it covers 59 of 72 and the engine would read workflow triggers (data: `research/temporary-protected-files-measured.md`).
+
+### decision texts-agents-are-sent-keep-to-a-ceiling
+A change of only words agents are sent merges on the code review's pass while its path keeps to the ceiling main declares; over it, or where a ceiling changes, only the owner's yes lets it merge.
+- replaced: Asking the owner, or the architect for him, about every change of these texts was on main; the owner changed it, because he cannot read each, and approved one by one they took a project's guide from 12K to 33K characters.
 
 ### decision an-answer-on-a-protected-change-holds-while-it-stands-in-its-place
 An answer on a protected file's change holds while that change, applied to main's file as it now is, gives the work's file.
