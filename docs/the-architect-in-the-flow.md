@@ -167,12 +167,9 @@ one entry as for twenty, which is why it gathers (decision the-architect-gathers
 Twenty and ten minutes are values set for a start, not measured. Its task:
 
 ```
-Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
-each starts or waits. Deal with each new thing you are given: the owner's messages first, then a red main, then a work
-that waits, then the rest. Change items with `act`, and say why. Where an item fits none of the policy's classes, or
-the reasoning of a class no longer holds, write in
-`policy_change` what should change and why. Keep the notes by their rules: rewrite them as items are added, merge or
-move between the policy's classes, and hand them in whole when you change them.
+Keep the project's items as the architect's rules say. Deal with each new thing you are given: the owner's messages
+first, then a red main, then a work that waits, then the rest. Change items with `act`. Hand the notes in whole when
+you change them.
 ```
 
 Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "For a choice
