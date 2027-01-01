@@ -240,11 +240,10 @@ it('follows the visible builder independently and shows what the merge queue run
     expect(builder.textContent).toContain('55.0%');
     expect(builder.querySelectorAll('.sample-gap')).toHaveLength(2);
     expect(builder.querySelectorAll('path[fill="var(--measure)"]')).toHaveLength(2);
-    const runs = () => Array.from(builder.querySelectorAll('rect[height="6"]'));
+    const runs = () => Array.from(builder.querySelectorAll('rect[height="12"]'));
     expect(runs().map((run) => run.getAttribute('fill'))).toEqual(['var(--muted)', 'var(--red)', 'var(--green)']);
-    // The wait stands before the run, half as long here.
-    const wait = builder.querySelectorAll('rect[height="2"]')[1];
-    expect(Number(wait.getAttribute('width'))).toBeCloseTo(Number(runs()[1].getAttribute('width')) / 2);
+    // A wait is not drawn: it is said of the bar pointed at.
+    expect(builder.querySelectorAll('rect[height="2"]')).toHaveLength(0);
     const point = (mark: Element) => {
       const box = mark.getBoundingClientRect();
       mark.dispatchEvent(new PointerEvent('pointermove', {
@@ -254,12 +253,12 @@ it('follows the visible builder independently and shows what the merge queue run
     const detail = builder.querySelector('.read')!;
     point(runs()[1]);
     expect(detail.querySelector('a')?.getAttribute('href')).toBe('/#/works/11');
-    for (const words of ['Named checks', 'failed', '1m 0s waited', '2m 0s ran']) expect(detail.textContent).toContain(words);
+    for (const words of ['Repair checks', 'failed', '1m 0s waited', '2m 0s ran']) expect(detail.textContent).toContain(words);
     const whole = { ...checks[0], kind: 'whole', work: 20, ran: 300000, passed: null };
     send({ name: 'builder', span: { ...whole, ran: 0 }, active: true });
     expect(runs()).toHaveLength(4);
     point(runs()[3]);
-    expect(detail.textContent).toContain('Whole checks');
+    expect(detail.textContent).toContain('Merge checks');
     expect(detail.textContent).toContain('9m 0s running');
     expect(detail.querySelector('a')?.textContent).toBe('W20');
     send({ name: 'builder', span: { ...whole, ran: 0 }, active: false });
@@ -268,13 +267,12 @@ it('follows the visible builder independently and shows what the merge queue run
     point(runs()[3]);
     expect(detail.textContent).toContain('5m 0s ran');
     // What a row means shows while its name is pointed at, and stays as the next reading draws the chart again.
-    const named = Array.from(builder.querySelectorAll('.label')).find((name) => name.textContent === 'Named checks')!;
+    const named = Array.from(builder.querySelectorAll('.label')).find((name) => name.textContent === 'Repair checks')!;
     point(named);
-    expect(detail.textContent).toContain('while it mends a batch');
+    expect(detail.textContent).toContain('while it repairs a batch');
     const first = activity.querySelector('svg')!.firstChild;
     send({ name: 'builder', sample: { ...reading(0), cpu: 75 } });
-    expect(detail.textContent).toContain('while it mends a batch');
-    expect(wait.getAttribute('fill')).toBe('var(--muted)');
+    expect(detail.textContent).toContain('while it repairs a batch');
     expect(builder.textContent).toContain('75.0%');
     expect(activity.querySelector('svg')!.firstChild).toBe(first);
     render(false);

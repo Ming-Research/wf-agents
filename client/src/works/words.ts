@@ -3503,14 +3503,16 @@ export const SYSTEM_TIMELINE = {
   rate: ' MB/s',
   readRate: ' read',
   writeRate: ' written',
-  namedChecks: 'Named checks',
-  namedTitle: 'Checks the agent asks for while it mends a batch. Thin gray: waiting for the machine. Bar: running, green passed, red failed.',
-  batchChecks: 'Whole checks',
-  batchChecksTitle: 'The whole check of each batch before it lands on main. Thin gray: waiting for the machine. Bar: running, green passed, red failed.',
+  namedChecks: 'Repair checks',
+  namedTitle: 'What the agent runs while it repairs a batch. A bar is one check while it ran: green passed, red failed.',
+  batchChecks: 'Merge checks',
+  batchChecksTitle: 'The whole check of a batch, just before it goes into main. A bar is one check while it ran: green passed, red failed.',
   checkPassed: 'passed',
   checkFailed: 'failed',
   noVerdict: 'no verdict',
-  waitedFor: ' waited',
+  waitedFor: ' waited before it',
+  failedInRow: ' failed',
+  wholeMinutes: 'm',
   ranFor: ' ran',
   runningFor: ' running',
   minutes: 'm ',
@@ -4010,7 +4012,7 @@ export const SYSTEM_TIMELINE = {
 </section>
 <details><summary>Data and definitions</summary><div class="fold">
   <p>Work and round links open their records in a new tab. Project and time selections affect the history below Live.</p>
-  <p>Live always shows the last hour across projects. The solid disk line shows reads and the dashed line shows writes. Ticks mark memory stalls. Only the merge queue uses the machine. Named checks are those an agent asks for while it mends a batch, and whole checks are the batch’s own. A thin line shows the wait before a bar shows the run: green for passed, red for failed and grey while it runs or where it gave no verdict. Point at a bar for its times and click to keep its work link while moving to it.</p>
+  <p>Live always shows the last hour across projects. The solid disk line shows reads and the dashed line shows writes. Ticks mark memory stalls. Only the merge queue uses the machine. Repair checks are what the agent runs while it repairs a batch, and merge checks are the whole check of a batch just before it goes into main. A bar stands for one check while it ran: green for passed, red for failed and gray for running or ended without a verdict. Point at it for its times and the wait before it, and click to keep its work link while moving to it.</p>
   <p>Failures are rounds that ended in failure, including temporary service and usage limits. A return sent back for correction is counted when the correction round starts. The money shown is the recorded cost of those rounds. A CI failure counts a request with a failed job, across its workflows. It can be an expected development failure. No red CI event by itself means a work remains blocked. A work link opens its current record.</p>
   <p>Failures, corrections and CI use the time the engine recorded each event. Each line runs from zero to its own highest count in the selected window. Equal heights indicate the same share of each peak. Click or drag the solid line to compare counts at a time. Hover over a category to see its scale. Select it to keep the scale and see its causes. Each cause bar counts all events with that cause. The gaps separate works, largest first. Pale segments group works too small to draw separately. The time bars share a square-root scale. One event can contribute to several causes. A time bar selects the events in that interval, a segment selects one work. The number on the right is the highest count in one interval. CI totals count requests with job records.</p>
   <p>Times use your browser's time zone. The available history ends at the last reading. The activity rows count merges and charges in each interval. Lines and tokens always use clock hours. Lines count additions plus deletions at merge time, including changes to documentation and tests. A replacement counts twice. Binary files contribute no lines. A dash means the change count is unknown. A lower bound excludes missing counts. Tokens count uncached input and output when recorded, even for work that has not merged. Cache reads are excluded. Avg running is the average number of works running at once. Each step divides their combined running time by the length of the interval, including idle time. Overlapping rounds and tool calls on one work count once. The window and history use the same calculation over their full spans.</p>
