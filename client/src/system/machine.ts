@@ -85,7 +85,8 @@ function chart(section: HTMLElement, name: string, draw: Drawing, step: (e: Keyb
       if (data.since !== null && data.since > start) {
         body += text(0, 10, words.sinceReading + stamp(data.since), 'start', 'axis');
       }
-      const speed = Math.max(1, Math.ceil(samples.reduce((n, s) => Math.max(n, s.read, s.written), 0) / 1e6));
+      // An idle disk's own small writes stay flat: the scale's top is never under 100 MB/s.
+      const speed = Math.max(100, Math.ceil(samples.reduce((n, s) => Math.max(n, s.read, s.written), 0) / 1e6));
       const rows: [string, string, string | undefined, string | undefined][] = [
         [words.cpu, words.cpuTitle, recent && percent(recent.cpu), '100%'],
         [words.memory, words.memoryTitle, recent && (recent.used / 1e9).toFixed(1) + ' / ' + gb(recent.total), last && gb(last.total)],

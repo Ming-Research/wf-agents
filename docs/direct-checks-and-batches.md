@@ -69,7 +69,8 @@ and written per second on the device holding home, and the last free space it sa
 The System charts read both sets of minutes over the same connection apart from the loop. Each page gives the
 minutes that ended in its time range. Build machine breaks the lines at missing minutes. When several minutes
 share a pixel, the line gives their mean weighted by reading count. Light shading shows the highest value.
-For memory the values are minute peaks, and for disk rates they are minute means.
+For memory the values are minute peaks, and for disk rates they are minute means. The disk's scale reaches at
+least 100 MB/s, so an idle disk's own small writes stay flat.
 
 Repair checks are the checks agents ask for while mending a batch. Merge checks are whole checks of a batch.
 The page gets both from the works' records. The job names `direct` and `whole` give the kind. Each job gives
