@@ -101,6 +101,7 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
   const since = section.querySelector<HTMLElement>('.sub')!;
   let lastRead = '';
   let pinned = false;
+  let explained = false;
   let pointed: { at: number; y: number } | undefined;
   const tip = (why: string, body: string) => '<g><title>' + esc(why) + '</title>' + body + '</g>';
 
@@ -121,10 +122,11 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
     const x = (at: number) => left + (right - left) * clamp((at - start) / hour, 0, 1);
     const groups = segments(samples, x);
     const hits: Hit[] = [];
+    const names: { y: number; why: string }[] = [];
     let body = '';
     const label = (y: number, name: string, why: string, value: string) => {
-      body += tip(why, text(0, y, name, 'start', 'label'));
-      body += text(left - 12, y, value, 'end', 'val');
+      names.push({ y, why });
+      body += text(0, y, name, 'start', 'label') + text(left - 12, y, value, 'end', 'val');
     };
     const scale = (y: number, amount: string) => text(right + 8, y, amount, 'start', 'axis');
     const speed = Math.max(1, Math.ceil(samples.reduce((n, s) => Math.max(n, s.read, s.written), 0) / 1e6));
@@ -138,7 +140,8 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
       const y = plotTop + row * (i + 1) - 6;
       const amount = value === undefined ? words.noReading : value;
       if (compact) {
-        body += tip(why, text(0, y - 19, name, 'start', 'label')) + text(0, y - 3, amount, 'start', 'val');
+        names.push({ y: y - 11, why });
+        body += text(0, y - 19, name, 'start', 'label') + text(0, y - 3, amount, 'start', 'val');
       } else label(y - 10, name, why, amount);
       body += line(left, y, right, y);
       if (samples.length) body += scale(y, '0');
@@ -190,8 +193,8 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
     bars.forEach(([kind, name, why], index) => {
       const y = barTop + index * lane + lane / 2;
       const checks = [...data.checks, ...data.running].filter((c) => c.kind === kind).sort((a, b) => a.asked - b.asked);
-      body += tip(why, text(0, y + 4, name, 'start', 'label'));
-      body += text(left - 12, y + 4, String(checks.length), 'end', 'val') + line(left, y, right, y);
+      names.push({ y, why });
+      body += text(0, y + 4, name, 'start', 'label') + text(left - 12, y + 4, String(checks.length), 'end', 'val') + line(left, y, right, y);
       const ends: number[] = [];
       for (const c of checks) {
         const active = data.running.includes(c);
@@ -205,7 +208,7 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
         const to = Math.max(b + 1, x(end));
         const color = c.passed === null ? muted : c.passed ? passed : failed;
         const verdict = active ? '' : word(c.passed === null ? words.noVerdict : c.passed ? words.checkPassed : words.checkFailed);
-        body += rect(a, center - 1, b - a, 2, color, 0.5) + rect(b, center - 3, to - b, 6, color);
+        body += rect(a, center - 1, b - a, 2, muted, 0.5) + rect(b, center - 3, to - b, 6, color);
         hits.push({
           left: a, right: to, y: center,
           detail: word(name) + work(c.work) + verdict +
@@ -267,19 +270,29 @@ function chart(section: HTMLElement, name: string, draw: Drawing) {
         svg.setPointerCapture(event.pointerId);
       }
       const pos = event.clientX - box.left;
-      if (pos < left - reach || pos > right + reach) return;
+      if (pos < left - reach) {
+        const y = event.clientY - box.top;
+        const name = names.reduce((near, n) => Math.abs(n.y - y) < Math.abs(near.y - y) ? n : near);
+        lastRead = word(name.why);
+        read.innerHTML = lastRead;
+        explained = true;
+        return;
+      }
+      explained = false;
+      if (pos > right + reach) return;
       pointed = { at: start + hour * (pos - left) / (right - left), y: event.clientY - box.top };
       inspect();
       if (event.type === 'pointerdown') pinned = !!read.querySelector('a');
     };
-    svg.onpointerleave = () => { pinned = false; };
+    svg.onpointerleave = () => { pinned = explained = false; };
     graph.onkeydown = (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       pointed = { at: clamp((pointed ? pointed.at : now) + (event.key === 'ArrowLeft' ? -cadence : cadence), start, now), y: 0 };
       inspect();
     };
-    inspect();
+    // An explanation being read stays as the chart is drawn again.
+    if (!explained) inspect();
   };
 }
 

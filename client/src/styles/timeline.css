@@ -1188,9 +1188,6 @@ details p {
   flex-wrap: nowrap;
   overflow-x: auto;
 }
-#machines .graph .label {
-  cursor: help;
-}
 #machines .chart-title .mono {
   overflow-wrap: anywhere;
 }

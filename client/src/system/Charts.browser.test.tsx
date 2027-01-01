@@ -267,8 +267,14 @@ it('follows the visible builder independently and shows what the merge queue run
     expect(runs()[3].getAttribute('fill')).toBe('var(--green)');
     point(runs()[3]);
     expect(detail.textContent).toContain('5m 0s ran');
+    // What a row means shows while its name is pointed at, and stays as the next reading draws the chart again.
+    const named = Array.from(builder.querySelectorAll('.label')).find((name) => name.textContent === 'Named checks')!;
+    point(named);
+    expect(detail.textContent).toContain('while it mends a batch');
     const first = activity.querySelector('svg')!.firstChild;
     send({ name: 'builder', sample: { ...reading(0), cpu: 75 } });
+    expect(detail.textContent).toContain('while it mends a batch');
+    expect(wait.getAttribute('fill')).toBe('var(--muted)');
     expect(builder.textContent).toContain('75.0%');
     expect(activity.querySelector('svg')!.firstChild).toBe(first);
     render(false);
