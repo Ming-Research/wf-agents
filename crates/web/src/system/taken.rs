@@ -32,6 +32,8 @@ pub(crate) struct Taken {
     beside: Vec<Beside>,
     /// Each run of the fast or the full workflow read, in the order they were read.
     readings: Vec<Reading>,
+    /// Completed checks on a direct builder, including those of the merge queue.
+    pub(super) direct: Vec<(String, service::machine::Check)>,
     /// Each check of the work that ended, in the order they ended; none of one that keeps a merge queue.
     checked: Vec<Checked>,
     /// The merge queue it keeps, where it keeps one.
@@ -171,10 +173,17 @@ impl Taken {
             _ => None,
         };
         let queue = checks::queue(kept, tally, from)?;
+        let mut direct = Vec::new();
+        let readings = readings(work, from, |reading| {
+            if let Some(check) = service::machine::Check::of(part.work, reading) {
+                direct.push(check);
+            }
+        })?;
         Ok(Taken {
+            direct,
             rounds: rounds(part, work, tally, from, &mut ons)?,
             beside: beside(work, from, &mut ons)?,
-            readings: readings(work, from)?,
+            readings,
             // What the agents of a merge queue ask for is in the course of its batches.
             checked: match &queue {
                 Some(_) => Vec::new(),
@@ -302,10 +311,11 @@ fn beside(work: &Work, from: Option<u64>, ons: &mut RanOns) -> Result<Vec<Beside
     Ok(beside)
 }
 
-fn readings(work: &Work, from: Option<u64>) -> Result<Vec<Reading>, Broken> {
+fn readings(work: &Work, from: Option<u64>, mut direct: impl FnMut(&work::Reading)) -> Result<Vec<Reading>, Broken> {
     let mut read = Vec::new();
     for timed in since(work, &work.timed, from, |timed| timed.at) {
         let reading = &timed.reading;
+        direct(reading);
         let full = match reading.source {
             work::Source::Fast => false,
             work::Source::Full => true,

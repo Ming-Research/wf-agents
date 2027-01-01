@@ -1,5 +1,5 @@
 import { checkStrips, queueChart } from './checks';
-import { machineBand } from './machine';
+import { machineCharts } from './machine';
 // The charts share one window and two selections. Keep their SVG nodes, pointer
 // capture and resize observers local to one view, even while a report is open.
 import styles from '../styles/timeline.css?inline';
@@ -969,6 +969,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     activityRead();
     if (issuePlot) markIssueTime(pinned, true);
     readAgent(pinned);
+    builders.moved();
     workChecks.moved();
     mergeQueue.moved();
     if (previous !== pinned) {
@@ -1714,6 +1715,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   $('work-checks').onkeydown = $('merge-queue').onkeydown = (e) => stepCursor(e, false);
   function checkCharts() {
     const area = { left: L, right: R, start, finish, narrow, shown: passes };
+    builders.draw(db, area, () => timeMark);
     workChecks.draw(db, area, () => [bins[pinned].from, bins[pinned].until]);
     mergeQueue.draw(db, area, () => timeMark);
   }
@@ -2001,7 +2003,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     reveal(plot);
   }
   function revealPlots() {
-    for (const plot of shadow.querySelectorAll('.chart-group:not(#machines) .graph>svg')) reveal(plot);
+    for (const plot of shadow.querySelectorAll('.chart-group .graph>svg')) reveal(plot);
   }
   function fold(panel, on, draw) {
     const native = panel instanceof HTMLDetailsElement;
@@ -3337,7 +3339,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     root.selectPoint(selected);
   }
 
-  const machines = machineBand($('machines'), { text, rect, line, path, work, word, esc });
+  const builders = machineCharts($('activity').closest('section'), checkDrawing, (e) => stepCursor(e, false));
   reset();
   const header = shadow.querySelector('.headline');
   const resize = new ResizeObserver(() => {
@@ -3351,7 +3353,6 @@ export function mountTimeline(host, db, request, openDetails, changes) {
   resize.observe(header);
 
   return {
-    machines,
     get current() {
       return [cut + start, cut + finish];
     },

@@ -69,7 +69,29 @@ interface WorkSeries {
   waits: [number, number, string | null][];
 }
 
+interface MachineCheck {
+  work: number;
+  kind: 'named' | 'whole';
+  asked: number;
+  waited: number;
+  ran: number | null;
+  passed: boolean | null;
+}
+
+// The sample ends at the same time as the engine minute. CPU, load and wait are hundredths.
+type Minute = [
+  end: number, cpu: number, peakCpu: number, load: number, threads: number, used: number, total: number,
+  stalled: number, wait: number, peakWait: number, read: number, written: number, free: number, readings: number,
+];
+
+interface MachinePage {
+  since: number | null;
+  minutes: Minute[];
+  checks: MachineCheck[];
+}
+
 export interface ChartPage {
+  machines: Record<string, MachinePage>;
   first: number;
   from: number;
   until: number;
@@ -96,6 +118,58 @@ function waitsInOrder(waits: Wait[]) {
     else joined.push(entry);
   }
   return joined;
+}
+
+function reading(row: Minute, cut: number, span: number) {
+  const [at, cpu, peakCpu, load, threads, used, total, stalled, wait, peakWait, read, written, free, count] = row;
+  return {
+    start: at - cut - span, end: at - cut, cpu: cpu / 100, peakCpu: peakCpu / 100, load: load / 100,
+    threads, used, total, stalled, wait: wait / 100, peakWait: peakWait / 100, read, written, free, count,
+  };
+}
+
+export interface Builder {
+  since: number | null;
+  minutes: ReturnType<typeof reading>[];
+  checks: MachineCheck[];
+}
+
+function builders(pages: ChartPage[], cut: number) {
+  const machines = new Map<string, Builder>();
+  const seen = new Set<string>();
+  for (const page of pages) {
+    const spans = new Map(page.load.map(([end, span]) => [end, span]));
+    for (const [name, data] of Object.entries(page.machines)) {
+      let machine = machines.get(name);
+      if (!machine) {
+        machine = { since: data.since === null ? null : data.since - cut, minutes: [], checks: [] };
+        machines.set(name, machine);
+      }
+      for (const row of data.minutes) {
+        const span = spans.get(row[0]);
+        if (span === undefined) throw new Error(words.invalid);
+        machine.minutes.push(reading(row, cut, span));
+      }
+      for (const check of data.checks) {
+        // Only the latest page knows what still runs. A finished bar can cross several pages.
+        if (check.ran === null && page !== pages[0]) continue;
+        const key = JSON.stringify([name, check.work, check.kind, check.asked, check.waited]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        machine.checks.push({ ...check, asked: check.asked - cut });
+      }
+    }
+  }
+  for (const machine of machines.values()) {
+    const minutes = machine.minutes.sort((a, b) => a.end - b.end);
+    // The engine measures the span at the timer and stamps it when the loop takes it.
+    // Ignore small differences between those clocks, keeping a missing minute as a gap.
+    for (let i = 1; i < minutes.length; i++) {
+      const previous = minutes[i - 1].end;
+      if (Math.abs(minutes[i].start - previous) < 1000) minutes[i].start = previous;
+    }
+  }
+  return machines;
 }
 
 // Pages run from newest to oldest. Use one origin for every plot, including older reads.
@@ -219,6 +293,7 @@ export function seriesFor(pages: ChartPage[]) {
     archived,
     load,
     loadError,
+    machines: builders(pages, cut),
   };
 }
 

@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { Diffstat } from '../works-api';
 import { useChanges, useItems } from '../works/source';
 import { SYSTEM_TIMELINE as words } from '../works/words';
-import { useSystemSource } from './api';
 import { SPAN_EVERY_MS, usePaced } from './paced';
 import { seriesFor, type ChartPage, type ChartReader } from './series';
 import { mountTimeline, type Changes, type Interval, type Timeline } from './timeline';
@@ -41,11 +40,16 @@ export function Charts({
   const refresh = useRef<() => void>(() => {});
   const [failure, setFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const { machineStream } = useSystemSource();
-  useEffect(() => {
-    if (active && !hidden && machineStream) return mounted?.machines(machineStream);
-  }, [active, hidden, machineStream, mounted]);
   const paced = usePaced(() => refresh.current(), SPAN_EVERY_MS, active);
+  // A builder can have new minutes even when no work changed. Share the same
+  // pace and incremental page read as the other changes.
+  useEffect(() => {
+    if (!active || !mounted) return;
+    const timer = window.setInterval(() => {
+      if (mounted.following) paced.ask();
+    }, SPAN_EVERY_MS);
+    return () => window.clearInterval(timer);
+  }, [active, mounted, paced]);
   useChanges(
     (change) => {
       if (change.items || change.works.length > 0) paced.ask();

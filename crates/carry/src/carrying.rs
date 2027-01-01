@@ -320,13 +320,13 @@ impl Carrying {
     }
 
     /// Only a running engine starts the samplers. Preparing settings starts none.
-    pub fn monitor_builders(&self) -> Arc<service::machine::History> {
+    pub fn monitor_builders(&self) -> Arc<service::machine::Monitor> {
         let machines = &self.fixed.machines;
         machines
             .sampling
             .get_or_init(Default::default)
-            .configure(&self.state().settings, &machines.history);
-        machines.history.clone()
+            .configure(&self.state().settings, &machines.monitor);
+        machines.monitor.clone()
     }
 
     /// The settings the carriers go on with.
@@ -545,7 +545,7 @@ impl Carrying {
         state.host_look = host_look;
         fixed.machines.set_engine_only(engine_only);
         if let Some(sampling) = fixed.machines.sampling.get() {
-            sampling.configure(&settings, &fixed.machines.history);
+            sampling.configure(&settings, &fixed.machines.monitor);
         }
         // What each project that goes on takes of the settings.
         for keeping in kept {

@@ -3481,23 +3481,22 @@ export const SYSTEM_CHARTS = {
 
 // System chart titles, explanations and labels. The markup here is static.
 export const SYSTEM_TIMELINE = {
-  liveBand: '<div class="group-bar"><span class="group-name">Live</span><span class="mono">Last hour</span></div>',
-  builder: `<div class="chart-title"><h2>Build machine</h2><span class="mono"></span><span class="grow"></span><span class="sub"></span></div>
+  builder: `<div class="chart-title"><h2>Build machine</h2><span class="mono"></span><span class="grow"></span><span class="sub">Load and checks cover all projects</span></div>
     <div class="graph" tabindex="0" role="group" aria-label="Build machine load and the merge queue’s checks. Point or use the arrow keys to read a time."><svg></svg></div>
     <div class="read"></div>`,
   threads: (n: number) => n === 1 ? '1 thread' : n + ' threads',
+  readings: (n: number) => n === 1 ? '1 reading' : n + ' readings',
   sinceReading: 'Reading since ',
   noReading: 'no reading',
-  streamLost: 'Live connection lost. Reconnecting…',
   cpu: 'CPU',
-  cpuTitle: 'CPU shows the share of all threads doing work, with one-minute load on the detail line.',
+  cpuTitle: 'CPU shows the share of all threads doing work. The line shows the mean and the shading shows the peak.',
   memory: 'Memory',
-  memoryTitle: 'Memory in use out of all memory, with ticks when every active program stalled for memory for 1% of the time or more.',
+  memoryTitle: 'Memory in use out of all memory. The line averages minute peaks. Ticks show when every active program stalled for memory for 1% of the time or more.',
   stalled: 'Stalled for memory',
   diskWait: 'Disk wait',
-  diskWaitTitle: 'The share of time when every program with work to do waited for the disk.',
+  diskWaitTitle: 'The share of time when every busy program waited for the disk. The line shows the mean and the shading shows the peak.',
   io: 'Disk I/O',
-  ioTitle: 'The solid line shows reads and the dashed line shows writes on the home disk in MB per second.',
+  ioTitle: 'Solid shows reads and dashed shows writes on the home disk in MB per second. Shading shows the highest minute rates.',
   free: ' GB free',
   gb: ' GB',
   rate: ' MB/s',
@@ -3517,10 +3516,7 @@ export const SYSTEM_TIMELINE = {
   runningFor: ' running',
   minutes: 'm ',
   seconds: 's',
-  cursor: '<g class="chart-guide">',
-  sampleGap: '<g class="sample-gap">',
   loadAverage: '1m load ',
-  liveGuide: 'Point or drag to read the last hour',
 
   quickChecks: 'Quick checks',
   quickChecksTitle: 'The checks an agent asks for while it writes. Each dot is one check at the time it ended.',
@@ -3916,7 +3912,6 @@ export const SYSTEM_TIMELINE = {
   </div>
 </div>
 <main>
-<div id="machines"></div>
 <div class="chart-group" id="by-time" role="group" aria-labelledby="time-group">
   <div class="group-bar"><span class="group-name" id="time-group">By time</span><span id="time-selection" class="mono"></span></div>
 <section>

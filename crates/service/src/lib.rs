@@ -138,6 +138,7 @@ pub struct Service {
     stopwatch: Arc<dyn Stopwatch>,
     /// How long the loop was busy since the last sample was kept.
     busy: Busy,
+    pub builders: Arc<machine::Monitor>,
     /// The way into the loop's own channel, which the carriers' replies are given. Held by the loop, so that the
     /// channel never closes while the loop runs.
     to: mpsc::UnboundedSender<Message>,
@@ -1194,6 +1195,7 @@ impl ToTheLoop for Handle {
 /// The way to the loop for whoever is not the loop: the pages and the commands.
 #[derive(Clone)]
 pub struct Handle {
+    pub builders: Arc<machine::Monitor>,
     to: mpsc::UnboundedSender<Message>,
     changed: broadcast::Sender<Changed>,
     /// Shared with the loop so each handle can read what the carriers kept without copying their settings and words.
@@ -1312,6 +1314,7 @@ impl Service {
             clock,
             stopwatch: Arc::new(RuntimeStopwatch::new()),
             busy: Busy::default(),
+            builders: Arc::default(),
             to,
             changed,
             wake: None,
@@ -1416,6 +1419,7 @@ impl Service {
     /// The way to the loop.
     pub fn handle(&self) -> Handle {
         Handle {
+            builders: self.builders.clone(),
             to: self.to.clone(),
             changed: self.changed.clone(),
             carriers: self.carriers.clone(),
@@ -1741,6 +1745,7 @@ impl Service {
                     loop_busy_ms,
                     loop_longest_ms,
                     routes: stretch.routes,
+                    machines: self.builders.take(),
                     kinds,
                 };
                 self.driver.keep_sample(&sample).map_err(Fault::Driver)?;

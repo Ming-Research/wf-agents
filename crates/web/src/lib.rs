@@ -52,7 +52,6 @@ pub mod item_texts;
 pub mod items_cache;
 pub mod load;
 pub mod look;
-pub mod machine;
 pub mod observations;
 pub mod outside;
 pub mod overseer_messages;

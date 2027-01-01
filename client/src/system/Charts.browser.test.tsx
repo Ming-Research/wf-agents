@@ -62,6 +62,7 @@ it('keeps the System time and work guides independent across reports', async () 
     until,
     works: [merged(1, from + hour), merged(2, until - 25 * 60000), merged(3, until - hour / 4)],
     load: [],
+    machines: {},
     load_error: null,
   };
   // The cursor starts half an hour before the end. In five minutes W2 runs
@@ -188,62 +189,63 @@ it('keeps the System time and work guides independent across reports', async () 
   }
 });
 
-it('follows the visible builder independently and shows what the merge queue runs on it', async () => {
+it('keeps the builder on the shared window and cursor across gaps and scrolling', async () => {
   const frame = document.body.appendChild(document.createElement('div'));
   frame.className = 'view';
+  frame.style.height = '500px';
   const root = createRoot(frame);
-  let opened = 0;
-  let closed = 0;
-  let send: (data: unknown) => void = () => { throw new Error('No stream'); };
+  const minute = 60_000;
+  const cursor = until - hour / 2;
+  const data: ChartPage = {
+    first: from - 24 * hour, from, until, works: [merged(1, until - hour)],
+    load: [1, 2, 10].map((i) => [cursor + i * minute, minute, 1, 1, 1, 0, 0, 0]),
+    load_error: null,
+    machines: {
+      builder: {
+        since: cursor,
+        minutes: [1, 2, 10].map((i) => [
+          cursor + i * minute, 5500, 10000, 400, 8, 6e9, 12e9, 1, 200, 400, 4e6, 7e6, 120e9, 30,
+        ]),
+        checks: [
+          ...[true, false, null].map((passed, i) => ({
+            asked: until - (i + 1) * hour, work: 10 + i, kind: 'named' as const, waited: minute, ran: 2 * minute, passed,
+          })),
+          { asked: until - 10 * minute, work: 20, kind: 'whole', waited: minute, ran: null, passed: null },
+        ],
+      },
+    },
+  };
   const source = {
     ...reports,
-    machineStream: () => {
-      opened++;
-      const stream = { close: () => closed++ } as unknown as EventSource;
-      send = (data) => stream.onmessage!.call(stream, new MessageEvent('message', { data: JSON.stringify(data) }));
-      return stream;
-    },
-    loadChartPage: async (): Promise<ChartPage> => ({
-      first: from, from, until, works: [merged(1, until - hour)], load: [], load_error: null,
-    }),
+    loadChartPage: async (start?: number, before?: number): Promise<ChartPage> =>
+      start === undefined || before === undefined ? data :
+        { ...data, from: start, until: before, works: [], machines: {}, load: [] },
   };
-  const render = (active: boolean) => root.render(
-    <SourceContext.Provider value={FIXTURES}>
-      <SystemSourceContext.Provider value={source}>
-        <SystemView period="week" active={active} />
-      </SystemSourceContext.Provider>
-    </SourceContext.Provider>,
-  );
-  const reading = (ago: number) => ({
-    at: until - ago, threads: 8, cpu: 55, load: 4, used: 6e9, total: 12e9, stalled: true,
-    wait: 2, read: 4e6, written: 7e6, free: 120e9,
-  });
-  const checks = [true, false, null].map((passed, i) => ({
-    asked: until - (i + 1) * 600000, work: 10 + i, kind: 'named', waited: 60000, ran: 120000, passed,
-  }));
-  const empty = { since: until - 900000, samples: [], checks: [], running: [] };
   try {
-    render(true);
-    await expect.poll(() => opened).toBe(1);
-    const shadow = Array.from(frame.children).find((el) => el.shadowRoot)!.shadowRoot!;
-    const live = shadow.getElementById('machines')!;
+    root.render(
+      <SourceContext.Provider value={FIXTURES}>
+        <SystemSourceContext.Provider value={source}>
+          <SystemView period="week" />
+        </SystemSourceContext.Provider>
+      </SourceContext.Provider>,
+    );
+    const charts = () => Array.from(frame.children).find((el) => el.shadowRoot)?.shadowRoot;
+    await expect.poll(() => charts()?.querySelector('.builder .read')?.textContent).toContain('55.0%');
+    const shadow = charts()!;
+    const builder = shadow.querySelector('#by-time > section')!;
     const activity = shadow.getElementById('activity')!;
-    send({ now: until, machines: { builder: empty } });
-    expect(live.nextElementSibling!.id).toBe('by-time');
-    expect(live.textContent).toContain('Reading since');
-    expect(live.textContent).toContain('no reading');
-    const data = { ...empty, samples: [reading(800000), reading(798000), reading(2000), reading(0)], checks };
-    send({ now: until, machines: { builder: data, other: empty } });
-    expect(live.querySelectorAll('section')).toHaveLength(2);
-    const builder = live.querySelector('section')!;
     expect(builder.textContent).toContain('builder · 8 threads');
-    expect(builder.textContent).toContain('55.0%');
-    expect(builder.querySelectorAll('.sample-gap')).toHaveLength(2);
-    expect(builder.querySelectorAll('path[fill="var(--measure)"]')).toHaveLength(2);
+    expect(builder.textContent).toContain('Reading since');
+    expect(builder.textContent).toContain('all projects');
+    // Four solid lines and one dashed line, each in two pieces. The first minute reached full CPU.
+    expect(builder.querySelectorAll('path[stroke="var(--measure)"]')).toHaveLength(8);
+    expect(builder.querySelectorAll('path[stroke="var(--flow-line-3)"]')).toHaveLength(2);
+    expect(builder.querySelector('path[fill="var(--measure)"]')?.getAttribute('d')).toContain(',18H');
     const runs = () => Array.from(builder.querySelectorAll('rect[height="12"]'));
-    expect(runs().map((run) => run.getAttribute('fill'))).toEqual(['var(--muted)', 'var(--red)', 'var(--green)']);
-    // A wait is not drawn: it is said of the bar pointed at.
-    expect(builder.querySelectorAll('rect[height="2"]')).toHaveLength(0);
+    expect(runs().map((run) => run.getAttribute('fill'))).toEqual([
+      'var(--muted)', 'var(--red)', 'var(--green)', 'var(--muted)',
+    ]);
+    expect(runs().every((run) => Number(run.getAttribute('width')) >= 1)).toBe(true);
     const point = (mark: Element) => {
       const box = mark.getBoundingClientRect();
       mark.dispatchEvent(new PointerEvent('pointermove', {
@@ -254,39 +256,40 @@ it('follows the visible builder independently and shows what the merge queue run
     point(runs()[1]);
     expect(detail.querySelector('a')?.getAttribute('href')).toBe('/#/works/11');
     for (const words of ['Repair checks', 'failed', '1m 0s waited', '2m 0s ran']) expect(detail.textContent).toContain(words);
-    const whole = { ...checks[0], kind: 'whole', work: 20, ran: 300000, passed: null };
-    send({ name: 'builder', span: { ...whole, ran: 0 }, active: true });
-    expect(runs()).toHaveLength(4);
     point(runs()[3]);
-    expect(detail.textContent).toContain('Merge checks');
     expect(detail.textContent).toContain('9m 0s running');
-    expect(detail.querySelector('a')?.textContent).toBe('W20');
-    send({ name: 'builder', span: { ...whole, ran: 0 }, active: false });
-    send({ name: 'builder', check: { ...whole, passed: true } });
-    expect(runs()[3].getAttribute('fill')).toBe('var(--green)');
-    point(runs()[3]);
-    expect(detail.textContent).toContain('5m 0s ran');
-    // What a row means shows while its name is pointed at, and stays as the next reading draws the chart again.
-    const named = Array.from(builder.querySelectorAll('.label')).find((name) => name.textContent === 'Repair checks')!;
-    point(named);
+    point(Array.from(builder.querySelectorAll('.label')).find((n) => n.textContent === 'Repair checks')!);
     expect(detail.textContent).toContain('while it repairs a batch');
-    const first = activity.querySelector('svg')!.firstChild;
-    send({ name: 'builder', sample: { ...reading(0), cpu: 75 } });
-    expect(detail.textContent).toContain('while it repairs a batch');
-    expect(builder.textContent).toContain('75.0%');
-    expect(activity.querySelector('svg')!.firstChild).toBe(first);
-    render(false);
-    await expect.poll(() => closed).toBe(1);
-    render(true);
-    await expect.poll(() => opened).toBe(2);
-    send({ now: until, machines: {} });
-    expect(live.childElementCount).toBe(0);
-    expect(closed).toBe(2);
+    const guide = (plot: Element) => plot.querySelector<SVGGElement>('.chart-guide')!.dataset.x;
+    const before = guide(activity);
+    builder.querySelector('.graph')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(guide(builder)).toBe(guide(activity));
+    expect(guide(activity)).not.toBe(before);
+    expect(detail.textContent).toContain('no reading');
+    const height = builder.getBoundingClientRect().height;
+    shadow.getElementById('time-before')!.click();
+    expect(runs()).toHaveLength(0);
+    expect(builder.querySelector('path[stroke="var(--measure)"]')).toBeNull();
+    expect(builder.getBoundingClientRect().height).toBe(height);
+    shadow.getElementById('time-after')!.click();
+    expect(runs()).toHaveLength(4);
+    const bar = runs()[0];
+    const scroller = shadow.host;
+    scroller.scrollTop = scroller.scrollHeight;
+    await expect.poll(() => builder.getBoundingClientRect().bottom).toBeLessThan(scroller.getBoundingClientRect().top);
+    const painted = () => new Promise(requestAnimationFrame);
+    await painted();
+    await painted();
+    scroller.scrollTop = 0;
+    await painted();
+    await painted();
+    expect(shadow.querySelector('#by-time > section')).toBe(builder);
+    expect(runs()[0]).toBe(bar);
+    expect(builder.getBoundingClientRect().height).toBe(height);
   } finally {
     root.unmount();
     frame.remove();
   }
-  expect(closed).toBe(opened);
 });
 
 it('draws the checks of works and the merge queue on the shared time, and says what a mark is', async () => {
@@ -321,7 +324,7 @@ it('draws the checks of works and the merge queue on the shared time, and says w
   const source = {
     ...reports,
     loadChartPage: async (): Promise<ChartPage> => ({
-      first: from, from, until, works: [work, queue], load: [], load_error: null,
+      first: from, from, until, works: [work, queue], machines: {}, load: [], load_error: null,
     }),
   };
   try {

@@ -52,25 +52,30 @@ It clears the work's saved calls.
    its own work's directory. Proofs and tests are programs an agent wrote (principle agent-writing-is-data), and one
    that could write another work's directory, main's build or a batch's could turn a red check green. Only `whole` may write the batch build. Only `main` may promote it.
 
-### The live hour
+### Build machine readings
 
 The engine keeps one SSH channel per distinct `github.direct.ssh` name. It uses the checks' client and
 control socket. Starting Python once lets it keep the previous counters without starting a program at
 each reading. It reads Linux counters every two seconds. A lost channel retries after one second,
 then twice as long each time up to a minute. This never changes where checks run.
 
-System shows the last hour above By time. CPU counts busy time across all threads. Memory in use
-excludes available memory. A tick marks a rise in full memory pressure. Disk wait measures full I/O
-pressure over the interval. The rates count sectors read and written on the device holding home.
-Each machine keeps up to 1,800 readings in memory. A missed reading breaks the lines. A restart starts
-them afresh. The page takes the hour and then changes over one event stream while Live is visible.
+The engine writes one row per machine with each of its own minute samples. Both live as long as the store.
+A minute with no reading has no row. A stop loses only the unfinished sample. Each row gives the reading count,
+mean and peak CPU across all threads, mean load, thread count, peak memory in use and total memory. Memory in use
+excludes available memory. A tick marks a minute in which all active programs stalled for memory for at least
+one percent of a reading. Disk wait gives mean and peak full I/O pressure. The engine keeps mean bytes read
+and written per second on the device holding home, and the last free space it saw.
 
-Only the merge queue uses the machine, so its two rows of checks are the batch's: Repair checks, which
-its agents ask for, and Merge checks, the whole check. The checks' own job gives the work, machine, request time, wait, run
-and verdict. The job names `direct` and `whole` give the kind. The engine reads recent answers again at
-startup. It keeps those under way in memory. A bar stands for one check while it ran. Green passed,
-red failed, and grey runs or ended without a verdict. The wait before it is said on the detail line. The history below shows the same whole checks in the
-course of their batches.
+The System charts read both sets of minutes over the same connection apart from the loop. Each page gives the
+minutes that ended in its time range. Build machine breaks the lines at missing minutes. When several minutes
+share a pixel, the line gives their mean weighted by reading count. Light shading shows the highest value.
+For memory the values are minute peaks, and for disk rates they are minute means.
+
+Repair checks are the checks agents ask for while mending a batch. Merge checks are whole checks of a batch.
+The page gets both from the works' records. The job names `direct` and `whole` give the kind. Each job gives
+the machine, request time, wait, run and verdict. The engine holds checks still running in memory. Each page
+a run reaches gives the whole bar. Green passed, red failed and grey runs or ended without a verdict. Point at
+the bar to see the wait. The project choice leaves both rows and the machine readings alone.
 
 ### A request
 

@@ -401,3 +401,46 @@ async fn sampling_does_not_begin_where_the_processor_cannot_be_read_at_the_start
     let cpu = Readings(VecDeque::from([Err("no reading".to_string())]));
     sampling::run(service.handle(), Box::new(cpu), Box::new(Vec::new), sampling::EVERY).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_loses_only_the_unfinished_machine_minute_and_silence_is_not_zero() {
+    let mut trial = Trial::open();
+    let names = BTreeSet::from(["builder".to_string()]);
+    trial.service.builders.configure(&names);
+    let sample = |cpu| service::machine::Sample {
+        cpu,
+        threads: 8,
+        load: u32::from(cpu),
+        used: u64::from(cpu),
+        total: 10000,
+        stalled: cpu == 8000,
+        wait: cpu / 2,
+        read: u64::from(cpu),
+        written: 2,
+        free: 3,
+    };
+    let tick = || Message::Sampled {
+        stretch: Stretch {
+            span_ms: 60_000,
+            cpu_ms: 1,
+            routes: vec![],
+        },
+    };
+    trial.service.builders.sample("builder", sample(8000));
+    trial.service.builders.sample("builder", sample(2000));
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    trial.service.take(tick()).unwrap();
+    trial.service.builders.sample("builder", sample(9000));
+    tokio::time::advance(std::time::Duration::from_secs(30)).await;
+    trial.restart();
+    trial.service.builders.configure(&names);
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    trial.service.take(tick()).unwrap();
+    let samples = store::Samples::open(&trial.path).unwrap();
+    let (load, machines) = samples.minutes(0, i64::MAX as u64).unwrap();
+    assert_eq!(load.len(), 2);
+    let row = [
+        load[0][0], 5000, 8000, 5000, 8, 8000, 10000, 1, 2500, 4000, 5000, 2, 3, 2,
+    ];
+    assert_eq!(machines[0].rows, [row]);
+}

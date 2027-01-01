@@ -248,3 +248,50 @@ async fn the_engine_counts_what_the_pages_ask_and_keeps_a_sample_of_it_each_stre
         "{load}"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn chart_pages_give_only_machine_minutes_in_the_half_open_window() {
+    let (router, _running, handle, _) = sampled_on().await;
+    handle.builders.configure(&["builder".to_string()].into());
+    let mut times = Vec::new();
+    for cpu in [1200, 3400, 5600] {
+        tokio::time::advance(Duration::from_secs(60)).await;
+        handle.builders.sample(
+            "builder",
+            service::machine::Sample {
+                cpu,
+                threads: 8,
+                load: 120,
+                used: 10,
+                total: 20,
+                stalled: false,
+                wait: 4,
+                read: 5,
+                written: 6,
+                free: 7,
+            },
+        );
+        assert!(handle.sampled(stretch(1, vec![])));
+        times.push(handle.now().await.unwrap().0);
+    }
+    let _running_check = handle.builders.running(
+        "builder",
+        service::machine::Kind::Whole,
+        store::WorkNumber(9),
+        times[0],
+        100,
+    );
+    let page = get_json(
+        &router,
+        &format!("/api/v1/system/charts?from={}&before={}", times[1], times[2]),
+    )
+    .await;
+    let machine = &page["machines"]["builder"];
+    assert_eq!(machine["since"], times[0] - 60_000);
+    assert_eq!(
+        machine["minutes"],
+        json!([[times[1], 3400, 3400, 120, 8, 10, 20, 0, 4, 4, 5, 6, 7, 1]])
+    );
+    assert_eq!(machine["checks"][0]["work"], 9);
+    assert_eq!(machine["checks"][0]["ran"], Value::Null);
+}
