@@ -1217,9 +1217,6 @@ details p {
   stroke: var(--muted);
   stroke-dasharray: var(--space-4);
 }
-#ci .statkey .above-mark {
-  stroke: var(--muted);
-}
 .agent-block {
   fill: var(--measure);
 }

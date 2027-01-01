@@ -293,7 +293,7 @@ it('draws the checks of works and the merge queue on the shared time, and says w
   const minute = 60000;
   const work = merged(1, until - 2 * hour);
   work.pull_url = 'https://github.com/example/sample/pull/7';
-  // Forty short checks and one of forty minutes: the long one stands above the scale.
+  // Forty short checks and one of forty minutes.
   work.quick = Array.from({ length: 40 }, (_, i) => {
     const ended = from + hour + i * 10 * minute;
     return [ended, ended - 3 * minute, minute];
@@ -338,7 +338,7 @@ it('draws the checks of works and the merge queue on the shared time, and says w
     const at = (id: string) => chart.getElementById(id)!;
     expect(at('ci').closest('.chart-group')!.id).toBe('by-time');
     const checks = at('work-checks');
-    for (const words of ['1 over 5m', '3m 0s', '2 checks · 1 failed', '10m 0s']) expect(checks.textContent).toContain(words);
+    for (const words of ['longest 40m 0s', '3m 0s', '2 checks · 1 failed', '10m 0s']) expect(checks.textContent).toContain(words);
     const axis = checks.querySelector<SVGGElement>('.time-axis')!;
     const x = (time: number) =>
       checks.getBoundingClientRect().left + Number(axis.dataset.left) + (Number(axis.dataset.width) * (time - from)) / (until - from);
@@ -348,8 +348,8 @@ it('draws the checks of works and the merge queue on the shared time, and says w
         bubbles: true, clientX: x(time), clientY: svg.getBoundingClientRect().top + y,
       }));
     };
-    // The mark above the scale stands at its top edge.
-    event('work-checks', 'pointermove', until - 3 * hour, 14);
+    // The scale goes up by ratio to an hour: forty minutes stand a tenth of it below the top.
+    event('work-checks', 'pointermove', until - 3 * hour, 23);
     const read = at('work-checks-read');
     for (const words of ['W1', 'Quick check 40m 0s', '0s waiting']) expect(read.textContent).toContain(words);
     const queued = at('merge-queue').querySelector('svg')!;
