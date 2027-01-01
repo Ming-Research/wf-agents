@@ -1,6 +1,6 @@
 # Why this cell exists: so that the design tree is read before any work on the item, once for every line of the work.
 # The principles and decisions it holds bind every later step, and one missed costs dearly: the entries it names are
-# given whole to each line that builds or judges the work, so that the reviews know what the engineer worked from.
+# given by name to each line that builds or judges the work, so that the reviews know what the engineer worked from.
 title = "Understand the problem and the design tree"
 kind = "agent"
 line = "engineer"

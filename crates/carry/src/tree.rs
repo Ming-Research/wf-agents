@@ -7,8 +7,8 @@
 //! A block whose lines name entries of the tree (`names_tree_entries` of its file) is read by the tree's format
 //! (`agents/tree.toml`), which says how an entry is found and referred to: a return that writes it is sent back for
 //! each line that names no entry the tree holds at the head of the work's branch ([`unknown`]), and a round that lacks
-//! its latest version is given, in place of the names, each entry named whole, as the tree's latest version has it
-//! ([`entries`]).
+//! its latest version is given the names under the files the tree's latest version has them in ([`entries`]), for the
+//! agent to read there.
 //!
 //! Where the work's own change against main changes the tree, the files of the tree at the commit are held to the
 //! forms of the tree's rules ([`unformed`]), as a round of a line that may change more than the project's tests ends,
@@ -121,10 +121,10 @@ pub(crate) fn commit_of(content: &str) -> Option<String> {
     Version::read(content).map(|v| v.commit)
 }
 
-/// A file of the design tree, by its path, with the entries it holds, each by its kind and name, whole.
+/// A file of the design tree, by its path, with the entries it holds, each by its kind and name.
 struct TreeFile {
     path: String,
-    entries: Vec<(String, String, String)>,
+    entries: Vec<(String, String)>,
 }
 
 /// The files of the design tree in this directory of the checkout, at the commit, that are under the directory of a
@@ -179,26 +179,13 @@ async fn tree_files(dir: &Path, tree: &str, format: &TreeFormat, commit: &str) -
     Ok(files)
 }
 
-/// The entries of a file of the tree, in their order: each from a line the format's `heading` fits to the line before
-/// the next it fits, of any kind, or to the file's end, less the blank lines at its end.
-fn entries_of(format: &TreeFormat, text: &str) -> Vec<(String, String, String)> {
-    let lines: Vec<&str> = text.lines().collect();
-    let begins: Vec<(usize, &str, &str)> = (lines.iter().enumerate())
-        .filter_map(|(i, line)| format.heading_of(line).map(|(kind, name)| (i, kind, name)))
-        .collect();
-    let mut entries = Vec::new();
-    for (n, (start, kind, name)) in begins.iter().enumerate() {
-        // default: the lines that are no heading are skipped by design and the last entry ends at the file's end.
-        let end = begins.get(n + 1).map_or(lines.len(), |(next, ..)| *next);
-        let mut whole = &lines[*start..end];
-        while let [rest @ .., last] = whole
-            && last.trim().is_empty()
-        {
-            whole = rest;
-        }
-        entries.push((kind.to_string(), name.to_string(), whole.join("\n")));
-    }
-    entries
+/// The entries of a file of the tree, in their order, each by its kind and name: one for each line the format's
+/// `heading` fits.
+fn entries_of(format: &TreeFormat, text: &str) -> Vec<(String, String)> {
+    (text.lines())
+        .filter_map(|line| format.heading_of(line))
+        .map(|(kind, name)| (kind.to_string(), name.to_string()))
+        .collect()
 }
 
 /// Each line written of a block whose lines name entries of the tree, trimmed, each once, in its order, but a blank one.
@@ -217,16 +204,16 @@ fn named_lines(text: &str) -> Vec<&str> {
 fn found(format: &TreeFormat, files: &[TreeFile], line: &str) -> Option<(usize, usize)> {
     let (kind, name) = format.referred(line)?;
     (files.iter().enumerate()).find_map(|(f, file)| {
-        let e = (file.entries.iter()).position(|(k, n, _)| k == kind && n == name)?;
+        let e = (file.entries.iter()).position(|(k, n)| k == kind && n == name)?;
         Some((f, e))
     })
 }
 
-/// What a round is given in place of the names a block's lines write (`names_tree_entries`), as the design tree in
-/// this directory of the checkout has the entries at the commit, none where the tree has no version: each entry named,
-/// whole, once, those of one file after the words of `file` with its path, the files in the order [`tree_files`] gives
-/// them and the entries in their file's order; and after the files, each line that names none of them, in the words of
-/// `gone`. The parts are joined by a blank line.
+/// What a round is given in place of the lines of a block that names entries of the tree (`names_tree_entries`), as the
+/// design tree in this directory of the checkout has the entries at the commit, none where the tree has no version: each
+/// entry's reference, once, on a line, those of one file after the words of `file` with its path, the files in the order
+/// [`tree_files`] gives them and the entries in their file's order; and after the files, each line that names none of
+/// them, in the words of `gone`. The parts are joined by a blank line.
 pub(crate) async fn entries(
     dir: &Path,
     tree: &str,
@@ -239,12 +226,12 @@ pub(crate) async fn entries(
         Some(commit) => tree_files(dir, tree, format, commit).await?,
         None => Vec::new(),
     };
-    let mut chosen: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    let mut chosen: BTreeMap<usize, BTreeMap<usize, &str>> = BTreeMap::new();
     let mut gone = Vec::new();
     for line in named_lines(names) {
         match found(format, &files, line) {
             Some((f, e)) => {
-                chosen.entry(f).or_default().insert(e);
+                chosen.entry(f).or_default().insert(e, line);
             }
             None => gone.push(fill(&words.gone, &[("reference", line)])),
         }
@@ -252,8 +239,9 @@ pub(crate) async fn entries(
     let mut parts = Vec::new();
     for (f, of_file) in &chosen {
         let file = &files[*f];
-        parts.push(fill(&words.file, &[("path", file.path.as_str())]));
-        parts.extend(of_file.iter().map(|e| file.entries[*e].2.clone()));
+        let names: Vec<&str> = of_file.values().copied().collect();
+        let head = fill(&words.file, &[("path", file.path.as_str())]);
+        parts.push(format!("{head}\n{}", names.join("\n")));
     }
     parts.extend(gone);
     Ok(parts.join("\n\n"))

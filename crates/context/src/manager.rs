@@ -82,8 +82,8 @@ pub struct Carried<'a> {
     /// version, which a round given the datum `last_and_latest` is told once, with the latest whole or with what changed
     /// ([`message::Datum::against`]).
     pub against: &'a BTreeMap<BlockId, String>,
-    /// What a version is given as in place of its own content, by the block and the version's place: the entries of
-    /// the design tree a block's lines name, whole (`names_tree_entries`), as the carrier reads them; or, of a block
+    /// What a version is given as in place of its own content, by the block and the version's place: the names
+    /// of entries of the design tree under their files (`names_tree_entries`), as the carrier reads them; or, of a block
     /// that holds test results (`holds_test_results`), the version with what each test said cut; and, of a version new
     /// to the cell that names an item (`names_item`), the version with the item whole after it ([`with_items`]). The
     /// records keep the version as it was written.

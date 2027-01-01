@@ -4,8 +4,8 @@ kind = "agent"
 line = "engineer"
 takes_main = true
 task = '''
-Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond
-`tree_entries`, for what the change touches. For each question put to the owner, follow the option taken, or
+Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say
+for what the change touches. For each question put to the owner, follow the option taken, or
 else the one it recommends. Write into the design tree each choice that a question of the work asks about and that its
 rules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.
 
@@ -88,7 +88,7 @@ engineer_agent_messages = { new_entries = 3 }
 engineer_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
-# The entries of the design tree the plan was worked from, whole.
+# The names of the entries of the design tree the plan was worked from.
 tree_entries = "latest"
 background = "latest"
 test_times = "latest"

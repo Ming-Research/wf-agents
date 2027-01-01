@@ -5,7 +5,7 @@ kind = "agent"
 line = "plan_reviewer"
 task = '''
 You review the plan against the design tree, in a session that did not write it. Read the design tree as its rules
-say, beyond `tree_entries`, for each part of the plan it leaves out, and read the code the plan changes. The plan is
+say for each part of the plan it leaves out, and read the code the plan changes. The plan is
 `plan_owner`, `plan_agent` and `acceptance`.
 
 Judge whether the plan goes against the design tree: an article of the constitution, a principle or a decision.
@@ -30,7 +30,7 @@ plan_reviewer_agent_messages = { new_entries = 3 }
 plan_reviewer_fyi_messages = { latest_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
-# The entries of the design tree the plan was worked from, whole.
+# The names of the entries of the design tree the plan was worked from.
 tree_entries = "latest"
 background = "latest"
 plan_owner = "last_and_latest"

@@ -314,11 +314,11 @@ state and a historical resend uses the saved message.
 25. The design tree is read by the agent, which chooses what bears on the problem. The cell that reads it for the work
     at its start names in `tree_entries` each entry of the tree that bears on the item, one to a line, and the cell that
     writes the plan, or brings it to another option, names it again, whole, where the plan reaches further. A cell that
-    reads `tree_entries` is given, in place of the names, each entry named whole, under its file, as the tree's latest
-    version on the branch has it, and each name that version no longer holds said so; the tree's format, which the
+    reads `tree_entries` is given the names under the files the tree's latest version on the branch has them in, and each
+    name that version no longer holds said so; the tree's format, which the
     flow's files give (`agents/tree.toml`), says how an entry is found and named. A return whose line names no entry of
-    the tree at the head of the branch is sent back. From the entries the agent reads further as the tree's rules say,
-    for what they leave out. A session reopened is filled with the entries as with any datum it lacks, and nothing reads
+    the tree at the head of the branch is sent back. The agent reads those entries in the tree first, then further as the
+    tree's rules say, for what they leave out. A session reopened is filled with the entries as with any datum it lacks, and nothing reads
     the tree again for it; one of a work that has no `tree_entries` yet has nothing to be given, and reads the tree for
     itself, as the rules say. The tree runs no cell: a changed tree reaches the next cell that enters the session as the
     files that changed (23), and the entries given before stay as the session took them.
@@ -607,7 +607,7 @@ state and a historical resend uses the saved message.
     cell that may ask also watches its own questions, or another cell of its line does, and each cell that receives
     watches its line's `{line}_agent_messages`, and its `{line}_owner_messages` where the line may ask the owner,
     reads its line's `{line}_fyi_messages` unless it only handles messages, and replies with `conversation` (30, 35); a cell that
-    reads `tree_entries` is given the entries it names whole, and reads the tree further as its rules say (25). None of
+    reads `tree_entries` is given the names under their files, and reads the tree as its rules say (25). None of
     this is repeated in the table, and a blank under "Runs where" is every work.
 
     | Cell | Runs where | Watches | Reads | Writes |

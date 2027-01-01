@@ -43,7 +43,7 @@ plan_agent = "latest"
 code = "last_and_latest"
 acceptance = "latest"
 testing = "all"
-# The entries of the design tree the plan was worked from, whole, and the files of the tree that changed since, so that
+# The names of the entries of the design tree the plan was worked from, and the files of the tree that changed since, so that
 # what the testing judges by is what the plan's writer worked from.
 tree_entries = "latest"
 tree = "last_and_latest"

@@ -256,8 +256,8 @@ struct Said {
 }
 
 /// What the round of this number of the run, of this cell, is given in place of the latest version of each block it
-/// is given whose lines name entries of the design tree (`names_tree_entries`): the entries whole, as the tree in the
-/// worktree at `dir` has them at the commit of the tree's latest version as the round began, by the block and the
+/// is given whose lines name entries of the design tree (`names_tree_entries`): the names under their files, as the tree in
+/// the worktree at `dir` has them at the commit of the tree's latest version as the round began, by the block and the
 /// version's place. None of a cell given no such block; each name said to be held by no tree where the tree has no
 /// version.
 async fn entries_given(
