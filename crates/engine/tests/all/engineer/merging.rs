@@ -924,10 +924,10 @@ fn a_check_taken_again_after_a_question_was_asked_and_answered_is_not_run_once_m
 }
 
 // A check whose round meets a main the records do not have, in conflict, fails in passing: the look at whether the work
-// merges finds it, the implementation mends it and the check's run is taken again. The check's count of its own sends
-// back holds what failed before and after, and not the conflict.
+// merges finds it, the implementation mends it and the check's run is taken again. Checks that fail before and after it,
+// each of new code, stop the work nowhere.
 #[test]
-fn a_conflict_the_check_leaves_to_the_look_adds_nothing_to_the_checks_count_of_sends_back() {
+fn a_conflict_the_check_leaves_to_the_look_is_mended_and_the_check_goes_on() {
     let mut w = reviewed_at_c1();
     let fails = |w: &mut W, head: &str| {
         w.hands_in("M5", &[("checked", Some("no")), ("check", None)], Vec::new());
@@ -974,13 +974,10 @@ fn a_conflict_the_check_leaves_to_the_look_adds_nothing_to_the_checks_count_of_s
     assert_eq!(w.round(), (run, "M5".to_string()), "the check's run is taken again");
     fails(&mut w, "c4");
     w.hands_in("M5", &[("checked", Some("no")), ("check", None)], Vec::new());
-    assert!(
-        matches!(
-            w.decision(),
-            Decision::Wait { at, on } if at.as_str() == "I1"
-                && on.iter().any(|w| matches!(w, decide::Waited::Limit { runs: 3, by } if by.as_str() == "M5"))
-        ),
-        "the third failure of the check stops the work: {:?}",
+    assert_eq!(
+        w.round().1,
+        "I1",
+        "the third failure, of new code again, is mended too: {:?}",
         w.decision()
     );
 }

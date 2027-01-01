@@ -213,6 +213,19 @@ impl World {
         self.install(self.flow.cells().to_vec());
     }
 
+    /// Makes the block the content of the work's branch: a source outside the work writes it, and a cell's run hands in
+    /// what it changed there.
+    pub fn branch_content(&mut self, block: &str) {
+        let outsiders = Outsiders {
+            people: true,
+            outside: Some("head".to_string()),
+            content: true,
+            ..Outsiders::default()
+        };
+        self.outsiders.insert(block.into(), outsiders);
+        self.install(self.flow.cells().to_vec());
+    }
+
     /// Makes this source outside the work the writer of the block, each new version of which stops a lot's check that
     /// has no verdict yet, and no other act: as a message to a line of the work.
     pub fn stopping_lot_checks(&mut self, block: &str, source: &str) {

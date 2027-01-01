@@ -3296,16 +3296,34 @@ impl<'a> Walk<'a> {
         p <= q && self.meanings.same_meaning(block, b, p, q)
     }
 
+    /// Where a run of the cell last handed in new content of the work's branch ([`crate::flow::Outsiders::content`])
+    /// after this place; none where none did.
+    fn new_content(&self, cell: &CellId, after: Option<Seq>) -> Option<Seq> {
+        (self.flow.content())
+            .filter_map(|block| {
+                let b = self.ix().block(block)?;
+                (0..b.count())
+                    .rev()
+                    .map(|k| (k, self.ix().raw(b, k)))
+                    .take_while(|(_, v)| after.is_none_or(|at| v.at > at))
+                    .find(|(k, v)| self.own(cell, v) && self.changes(block, b, *k))
+                    .map(|(_, v)| v.at)
+            })
+            .max()
+    }
+
     /// The wait where a cell that wrote what is new to the cell has sent it back, in a row, as many times as the
     /// cell's limit allows. A cell sends this one back in a run of its own that wrote a version, changing its meaning,
     /// of a block that runs this one; a run of it that dealt with something and wrote none is a pass, which starts its
-    /// count anew, and a run that dealt with nothing is passed over. Only runs after the cut count: the owner's last
-    /// letting the cell go on, and the start of the cell's latest run with a reason from before it. Of several
-    /// senders at the limit, the one with the longest row, the first in the order of the flow where they tie.
+    /// count anew, and a run that dealt with nothing is passed over. Only runs after the cut count: the latest of the
+    /// owner's last letting the cell go on, the start of the cell's latest run with a reason from before it, and the
+    /// latest new content of the work's branch a run of the cell handed in. Of several senders at the limit, the one
+    /// with the longest row, the first in the order of the flow where they tie.
     fn sent_back_to_the_limit(&self, cell: &Cell, because: &[Cause], let_go: Option<Seq>) -> Option<Waited> {
         // The latest start of a finished run with a reason from before the cell is the latest after the letting go
         // too, where one is after it; where none is, the letting go is the cut either way.
         let cut = self.ix().forward(&cell.id).max(let_go);
+        let cut = self.new_content(&cell.id, cut).max(cut);
         // Whether the run sent a cell back through a block that runs this one: it wrote a version of such a block that
         // changes its meaning and is no point the owner ruled on.
         let sends = |run: &RunView<'a>| {

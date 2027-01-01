@@ -411,6 +411,10 @@ fn what_is_new_to_each_cell_and_what_a_run_was_told_are_what_the_independent_rea
         let mut rng = Rng::new(seed);
         // Some histories have a cell that is sent back to its limit, whose way round is read from who wrote what is new.
         let mut w = work([2, 3, 5][rng.below(3)]);
+        // In half of them what the build writes is the content of the work's branch, from which the count starts anew.
+        if seed % 2 == 0 {
+            w.branch_content("code");
+        }
         let mut trace = Vec::new();
         for _ in 0..16 {
             let done = step(&mut w, &mut rng);

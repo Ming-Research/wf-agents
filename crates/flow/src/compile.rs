@@ -315,6 +315,8 @@ pub struct Limits {
 pub const WORDS: &str = "words";
 /// An entry of the item conversation for a single work line.
 pub const CONVERSATION: &str = "conversation";
+/// The work's head, the content of its branch.
+pub const HEAD: &str = "head";
 /// What is said to the architect in a project's items, each entry pointing to a message or a choice of the owner's.
 pub const TALKS: &str = "talks";
 const LINE: &str = "{line}";
@@ -1185,6 +1187,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 interrupts: b.interrupts,
                 put_in: b.put_in,
                 words: b.outside.as_deref() == Some(CONVERSATION) && b.interrupts,
+                content: b.outside.as_deref() == Some(HEAD),
                 stops_acts: b.stops_acts == StopsActs::Every && b.outside.is_some(),
                 stops_lot_check: b.stops_acts == StopsActs::LotCheck && b.outside.is_some(),
                 holds_rounds: b.holds_rounds && b.outside.is_some(),
