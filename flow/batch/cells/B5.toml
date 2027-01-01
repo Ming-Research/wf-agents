@@ -1,4 +1,4 @@
-title = "Reserve, publish and push once, or close without landing"
+title = "Reserve, publish, push once and offer the build without waiting, or close without landing"
 kind = "engine"
 act = "land"
 when = { test = "ready" }

@@ -1181,6 +1181,11 @@ pub trait Host: Send + Sync + 'static {
     /// none: gives what the push answered, and a failure where it did not say.
     fn land(&self, lot: &[Ready]) -> impl Future<Output = Result<Pushed, Failed>> + Send;
 
+    /// Carry promoted builds beside the watch of main, including after a restart.
+    fn send_builds(&self) -> impl Future<Output = ()> + Send {
+        std::future::pending()
+    }
+
     fn promote_batch(
         &self,
         _work: store::WorkNumber,
@@ -1648,6 +1653,10 @@ impl<H: Host> Host for Arc<H> {
         stop: &mut Stop,
     ) -> Result<Readied, NotMerged> {
         (**self).ready(branch, checked, beneath, stop).await
+    }
+
+    async fn send_builds(&self) {
+        (**self).send_builds().await;
     }
 
     async fn promote_batch(&self, work: store::WorkNumber, tip: &str, publication: &str) -> Result<(), String> {

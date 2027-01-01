@@ -1754,6 +1754,12 @@ impl Declaration {
                 if ci.fast.direct.is_none() {
                     faults.push("ci.full.whole needs ci.fast.direct".into());
                 }
+                if let Some(name) = &whole.receive
+                    && (!name.ends_with(".yml") && !name.ends_with(".yaml")
+                        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+                {
+                    faults.push("ci.full.whole.receive: give a workflow file name".into());
+                }
                 if let Err(why) = budget_of(&whole.too_long) {
                     faults.push(format!("ci.full.whole.too_long: {why}"));
                 }
@@ -2845,6 +2851,8 @@ pub struct CiFull {
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Whole {
+    /// Workflow on main that receives the promoted build from the direct command.
+    pub receive: Option<String>,
     pub workflows: Vec<String>,
     pub too_long: String,
 }

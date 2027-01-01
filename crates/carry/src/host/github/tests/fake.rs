@@ -32,6 +32,7 @@ pub(crate) struct Fake {
 
 #[derive(Default)]
 struct Kept {
+    drafts: BTreeMap<String, Vec<Vec<u8>>>,
     returns_dispatch_details: bool,
     first_dispatch_ids: BTreeMap<String, u64>,
     default_workflow_results: BTreeMap<String, ByHand>,
@@ -1633,7 +1634,40 @@ fn main_moved_on(bare: &std::path::Path) -> Result<String, String> {
     run_in(bare, &["commit-tree", &tree, "-p", &main, "-m", "main moves on"])
 }
 
+impl Fake {
+    pub(crate) fn build_parts(&self) -> Vec<Vec<u8>> {
+        self.kept().drafts.values().flatten().cloned().collect()
+    }
+}
+
 impl Api for Fake {
+    async fn cache_keys(&self, branch: &str) -> Result<Vec<String>, Failed> {
+        assert_eq!(branch, "main");
+        Ok(vec!["base".into()])
+    }
+
+    async fn clear_builds(&self, prefix: &str) -> Result<(), Failed> {
+        self.kept().drafts.retain(|tag, _| !tag.starts_with(prefix));
+        Ok(())
+    }
+
+    async fn draft_build(&self, tag: &str, commit: &str) -> Result<u64, Failed> {
+        assert_eq!(self.head("main").as_deref(), Some(commit));
+        assert!(self.kept().drafts.insert(tag.into(), vec![]).is_none());
+        Ok(21)
+    }
+
+    async fn upload_build(&self, tag: &str, part: &std::path::Path) -> Result<(), Failed> {
+        let mut kept = self.kept();
+        let parts = kept.drafts.get_mut(tag).unwrap();
+        assert_eq!(
+            part.file_name().unwrap().to_str().unwrap(),
+            format!("part-{:06}", parts.len())
+        );
+        parts.push(std::fs::read(part).unwrap());
+        Ok(())
+    }
+
     fn repository(&self) -> &str {
         "o/r"
     }

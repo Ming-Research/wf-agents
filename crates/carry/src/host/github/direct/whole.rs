@@ -349,6 +349,15 @@ impl<A: Api> GitHub<A> {
         if reply.status != Some(0) {
             return Err(format!("The main command failed on {} for {tip}.", target.machine.ssh));
         }
+        if let Some(workflow) = self
+            .given()
+            .ci
+            .as_ref()
+            .and_then(|ci| ci.full.whole.as_ref())
+            .and_then(|w| w.receive.as_deref())
+        {
+            self.offer_build(target, workflow, input)?;
+        }
         Ok(())
     }
 }

@@ -515,7 +515,12 @@ impl<H: Host> Acts<H> {
     pub fn watch(&self, every: Duration) -> Watch {
         let inner = self.inner.clone();
         Watch(Box::new(move |say, left| {
-            Box::pin(async move { inner.watch(every, say, left).await })
+            Box::pin(async move {
+                tokio::select! {
+                    () = inner.watch(every, say, left) => {},
+                    () = inner.host.send_builds() => {},
+                }
+            })
         }))
     }
 

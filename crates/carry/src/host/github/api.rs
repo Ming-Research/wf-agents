@@ -458,6 +458,13 @@ pub trait Api: Send + Sync + 'static {
     /// The configured repository as owner/name.
     fn repository(&self) -> &str;
 
+    /// Cache names visible on this branch, newest first.
+    fn cache_keys(&self, branch: &str) -> impl Future<Output = Result<Vec<String>, Failed>> + Send;
+    /// Remove abandoned drafts in this installation's namespace.
+    fn clear_builds(&self, prefix: &str) -> impl Future<Output = Result<(), Failed>> + Send;
+    fn draft_build(&self, tag: &str, commit: &str) -> impl Future<Output = Result<u64, Failed>> + Send;
+    fn upload_build(&self, tag: &str, part: &std::path::Path) -> impl Future<Output = Result<(), Failed>> + Send;
+
     /// The pull requests whose head is this branch of the repository, open or not.
     fn pulls(&self, branch: &str) -> impl Future<Output = Result<Vec<Pull>, Failed>> + Send;
 

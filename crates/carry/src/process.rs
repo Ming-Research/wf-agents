@@ -1506,7 +1506,7 @@ async fn output_with(
     limit: Duration,
     pace: Pace,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, Input::Bytes(stdin), limit, pace, None, None).await
+    output_ended_by(command, Input::Bytes(stdin), limit, pace, None, None, Stdio::piped()).await
 }
 
 /// Runs the program as [`output_given`] does, given the contents of a file on its standard input: they are copied to the
@@ -1524,7 +1524,7 @@ pub(crate) async fn output_given_file(
             input.display()
         ))
     })?;
-    output_ended_by(command, Input::File(file), limit, PACE, None, None).await
+    output_ended_by(command, Input::File(file), limit, PACE, None, None, Stdio::piped()).await
 }
 
 /// What [`output_ended_by`] gives the program on its standard input.
@@ -1540,7 +1540,17 @@ pub(crate) async fn output_open(
     stdin: &[u8],
     limit: Duration,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, Input::Open(stdin), limit, PACE, None, None).await
+    output_ended_by(command, Input::Open(stdin), limit, PACE, None, None, Stdio::piped()).await
+}
+
+/// Stream a binary answer straight to disk. As in output_open, the far end watches for a stop.
+pub(crate) async fn output_open_file(
+    command: Command,
+    stdin: &[u8],
+    file: std::fs::File,
+    limit: Duration,
+) -> Result<std::process::Output, Unrun> {
+    output_ended_by(command, Input::Open(stdin), limit, PACE, None, None, Stdio::from(file)).await
 }
 
 /// Whether a line of a program's standard output, without its line break, is the answer a program is read until.
@@ -1559,7 +1569,16 @@ pub(crate) async fn output_until(
     limit: Duration,
     answered: Answered<'_>,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, Input::Bytes(stdin), limit, PACE, Some(answered), None).await
+    output_ended_by(
+        command,
+        Input::Bytes(stdin),
+        limit,
+        PACE,
+        Some(answered),
+        None,
+        Stdio::piped(),
+    )
+    .await
 }
 
 /// Runs a short command and gives its stdout lines to the reader without keeping a second copy of them.
@@ -1569,7 +1588,16 @@ pub(crate) async fn output_given_with_lines(
     limit: Duration,
     lines: Lines<'_>,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, Input::Bytes(stdin), limit, PACE, None, Some(lines)).await
+    output_ended_by(
+        command,
+        Input::Bytes(stdin),
+        limit,
+        PACE,
+        None,
+        Some(lines),
+        Stdio::piped(),
+    )
+    .await
 }
 
 /// A program the engine talks with a line at a time over a stretch of time that holds other work: it is given lines on
@@ -1781,6 +1809,7 @@ async fn output_ended_by(
     pace: Pace,
     answered: Option<Answered<'_>>,
     mut lines: Option<Lines<'_>>,
+    stdout: Stdio,
 ) -> Result<std::process::Output, Unrun> {
     let program = crate::programs::named(command.as_std().get_program());
     let piped = match &input {
@@ -1791,7 +1820,7 @@ async fn output_ended_by(
     command
         .process_group(0)
         .stdin(if piped { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = command

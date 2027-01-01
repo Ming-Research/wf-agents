@@ -291,6 +291,7 @@ pub struct Behind {
 
 /// GitHub, reached through the API given.
 pub struct GitHub<A> {
+    promoted: tokio::sync::Notify,
     ssh: Arc<dyn direct::Ssh>,
     api: A,
     project: Project,
@@ -474,6 +475,7 @@ impl<A: Api> GitHub<A> {
             app_id: std::mem::take(&mut config.app_id),
         });
         GitHub {
+            promoted: tokio::sync::Notify::new(),
             ssh: Arc::new(direct::OpenSsh),
             api,
             project,
@@ -1384,6 +1386,10 @@ impl<A: Api> Host for GitHub<A> {
         stop: &mut Stop,
     ) -> Result<Readied, NotMerged> {
         self.ready_pull(branch, checked, beneath, stop).await
+    }
+
+    async fn send_builds(&self) {
+        self.follow_builds().await;
     }
 
     async fn promote_batch(&self, work: store::WorkNumber, tip: &str, publication: &str) -> Result<(), String> {

@@ -50,7 +50,8 @@ It clears the work's saved calls.
    One whole check may run at a time. The installed command sets memory limits and processor weights.
 4. The installed command must give a request a sandbox (`bwrap`) with no network, no home directory, the toolchain and main's build read-only, and
    its own work's directory. Proofs and tests are programs an agent wrote (principle agent-writing-is-data), and one
-   that could write another work's directory, main's build or a batch's could turn a red check green. Only `whole` may write the batch build. Only `main` may promote it.
+   that could write another work's directory, main's build or a batch's could turn a red check green. Only a passing `whole` may mark the batch build ready. Any further write first clears that mark.
+   Only `main` may promote it.
 
 ### Build machine readings
 
@@ -164,7 +165,7 @@ while it waits. E1 checks the forms of the design tree.
 B2 asks `Host::verdict` once for the whole manifest. On GitHub the declaration must supply a lot manifest input and
 the App must be able to write checks. Check keeps the host's proposed record in `publication` and Land publishes
 it on the checked tip after reservation. The local host has only its check command and keeps the result on the
-work. The mender uses the installed `run_tests` tool. Its direct builds have a separate directory from the whole check.
+work. The mender uses the installed `run_tests` tool. In Whitefoot its direct builds share the batch directory with the whole check.
 
 The engine defines `whole` and `closed` beside the other shared data. The batch's records also hold the branch's
 commits, the mender's resolutions and its repairs in `parts`, the list for the agents in `works`, what each failed check
@@ -242,7 +243,7 @@ the watches has no meaning.
 | B2 Check | engine | `assembled` holds every work | runs the whole check on it |
 | B3 Mend | agent | `assembled` names works that conflict, `whole` reports a failure, or `mend_talk` has a point of B4 | merges, mends, answers |
 | B4 Review | agent | a new `assembled` that has every work and holds a mend, or an answer of B3 in `mend_talk` | judges every mend in it |
-| B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where it holds a mend; or the batch has no work left | lands or lands nothing, and writes `closed` |
+| B5 Land | engine | `whole` all passed on `assembled`, and `mend_ok` is yes where it holds a mend; or the batch has no work left | lands or lands nothing, offers the promoted build where declared and writes `closed` |
 
 A batch with no conflict and no failure goes B1, B2, B5, and no agent is paid for. After each `mend` B1 assembles again. Works
 that conflict go to B3 without a check, so B2 never judges a part. After `closed` the walk is at B1 again: it begins the
@@ -303,6 +304,7 @@ direct = "bin/check"
 checks_input = "checks"
 
 [ci.full.whole]
+receive = "take-build.yml"
 workflows = ["proof.yml"]
 too_long = "40m"
 ```
@@ -314,11 +316,11 @@ limit is for all of them together, and for whatever the mender names.
 The workflows of the table run on the machine alone, and the others hosted beside them, as those that need another
 system. A project without `ci.full.whole`, or an installation without a machine, checks its batches hosted: that is its
 declaration. Only a batch uses the table.
-The engine supplies the kind and enforces the time limit.
+The engine supplies the kind and enforces the time limit. Omit `receive` to keep the promoted build on the machine alone.
 
 The engine pushes the assembly and runs the direct executable with the word `whole`. Use the
 [direct request and JUnit format](fast-checks.md#direct-checks), including the work lock, attempt
-counter and replay of a finished call. Here `work` is the batch item's work. Use a separate whole-build
+counter and replay of a finished call. Here `work` is the batch item's work. Use the batch's own build
 directory keyed by repository, installation and work. Keep it across mends. A new assembly gets a new
 call. A lost connection and a restart keep the call of the check. Here are the fields with shortened IDs.
 
@@ -372,16 +374,60 @@ On a missing, conflicting or unknown record, run the checks.
 After confirming the push, the engine skips promotion if main has moved past the batch. It checks main
 again after taking the machine slot. If the tip still heads main, it asks the same command for `main`
 with the same repository, installation, work, commit and call and a new attempt. The installed
-command finds the whole-build directory from the work and invokes Whitefoot's `main <commit> <directory>`.
+command finds the build by work. Whitefoot checks the commit, call, passing reply and directory inode
+before it exchanges that directory with main's.
 Accept only that commit's completed build. Make replay safe. The engine allows one minute, reports a
 failure on the batch item, closes the batch either way, and asks once more as the next batch opens. A check with no part on the machine has no build to promote.
+
+#### Sending a promoted build
+
+B5 (or B1 on a second try) records the offer after the machine confirms promotion. This is an effect of
+promotion. No work waits for it and no verdict depends on it. A flow cell after Land would hold up Gather
+and could not resume the transfer while the queue was idle. The host carries the offer out alongside its
+watch of main. Its direct records hold one request per repository and installation, the last dispatch
+attempt and the commit dealt with. A new promotion replaces the request and interrupts the transfer.
+The host checks main again before uploading and before dispatch. It drops an older request when main moves.
+
+The project names the receiver in `ci.full.whole.receive`. The same installed executable that answered
+`main` answers two read-only calls on the same SSH connection. Neither takes a check slot or the work lock.
+They get the fields of `main` except `attempt`. Pin the promoted directory for each read and refuse another
+commit. Keep stdout for the answer. A closed pipe or a time limit stops the command as for a check.
+
+1. `index` gets `caches`, the cache keys on main, newest first. Answer `{"skip":true}` for an existing
+   build, `{}` for a whole build or `{"run":123,"artifact":"name"}` for the one text file needed to compare
+   the two. The engine asks GitHub for this artifact. The machine never gets a GitHub credential.
+2. `pack` gets the requested `artifact` name if any and its text in `index`, or null without a usable copy.
+   Write the pack itself. These two SSH calls let the project choose the index before the engine reads it.
+   Only the small choice has to fit in memory with the index. The engine streams the pack to disk.
+3. The App needs contents write and Actions read and write. It creates a draft release and uploads
+   numbered parts of at most 1,900,000,000 bytes. Each part needs a separate upload for GitHub's asset limit.
+   The workflow runs on main with string inputs `commit`, `release` (the ID), `sha256` of the joined parts and
+   `call`. Put `call` as a word in the run name. Check the sender, commit, draft tag `wf-build-<call>` and
+   digest before use. Delete the draft even on failure.
+4. At start and after a lost reply the host looks for the call on that commit. It follows a running receiver,
+   remembers a success and allows the installation's start interval for an unlisted dispatch. It removes
+   abandoned drafts in its own namespace before trying again. Failures go to the engine log and retry with
+   growing pauses. No failure asks GitHub to rebuild.
+
+Whitefoot installs `.github/direct-check` with `proof-sources.pl` and `actions/proof-restore/{lake.sh,index.py}`
+beside it in the same layout. A formal save of a whole build uploads its index as an artifact named by
+the cache key. The key names its run and attempt. The newest anchor of this configuration in main's history
+serves. A missing or expired index or a difference over 600 MB makes a new whole build. The receiver
+applies a difference only to its exact anchor and saves only if Lake finds the model and fixtures current.
+On a verified machine pass the push needs neither the proof stages (coverage, build, theorems, runs and
+syntax) nor the cleanup regression. The machine ran them where in scope. A hosted pass keeps its cache fill.
+Without a verified record the ordinary checks still run.
+
+On 2027-01-01 at `41f764dee7`, packing 12 GB took 11 seconds, uploading 2.63 GB in two parts took
+169 seconds and fetching and unpacking took 111 seconds. Lake found all 12,902 jobs current. An earlier
+difference was 97 MB. Rebuilding took 26 to 40 minutes a batch and 87 minutes after a configuration change.
 
 ### B3 Mend
 
 1. A new session for each batch, and none of an earlier one. It goes on until the batch lands.
 2. It is given names: the works, what conflicts and what failed. It reads the items, the branch and what a check printed
    itself, through git and `query`. Nothing it is given grows with what a command printed or with the size of a change.
-3. It has direct checks on the batch, in a directory apart from the one B2 judges in.
+3. It has direct checks on the batch. Where they share B2's directory, a new build clears B2's mark first.
 4. It makes every merge asked of it, in the order given, and then the repairs, each a commit, by the rules of the branch.
    It hands all in at once with `mend`. The engine checks the form as the round ends and says what does not hold.
 5. It may not change a statement to be proved, a test's expectation or a protected file to make a check pass. In a

@@ -376,6 +376,74 @@ impl Gh {
 }
 
 impl Api for Gh {
+    async fn cache_keys(&self, branch: &str) -> Result<Vec<String>, Failed> {
+        let reference = format!("refs/heads/{branch}");
+        let path = format!(
+            "repos/{}/actions/caches?ref={}&per_page=100&sort=created_at&direction=desc",
+            self.repository,
+            query_value(&reference)
+        );
+        let first = self.json("GET", &path, None, &[200]).await?;
+        let mut entries = self.listed(&path, "actions_caches", first, 100, Short::Refused).await?;
+        // The selector uses the higher ID to break a tie in creation time.
+        entries.sort_by(|a, b| {
+            (b["created_at"].as_str(), b["id"].as_u64()).cmp(&(a["created_at"].as_str(), a["id"].as_u64()))
+        });
+        entries
+            .iter()
+            .filter(|entry| entry["ref"] == reference)
+            .map(|entry| {
+                entry["key"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| missing_field(&path, "key"))
+            })
+            .collect()
+    }
+
+    async fn clear_builds(&self, prefix: &str) -> Result<(), Failed> {
+        let releases = format!("repos/{}/releases", self.repository);
+        let mut remove = Vec::new();
+        for page in 1.. {
+            let path = format!("{releases}?per_page=100&page={page}");
+            let list = self.json("GET", &path, None, &[200]).await?;
+            let list = list.as_array().ok_or_else(|| missing_field(&path, "releases"))?;
+            for draft in list {
+                if draft["draft"] == true
+                    && draft["tag_name"]
+                        .as_str()
+                        .and_then(|tag| tag.strip_prefix(prefix))
+                        .is_some_and(|call| call.len() == 32 && call.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    remove.push(draft["id"].as_u64().ok_or_else(|| missing_field(&path, "id"))?);
+                }
+            }
+            if list.len() < 100 {
+                break;
+            }
+        }
+        for id in remove {
+            self.want("DELETE", &format!("{releases}/{id}"), None, &[204, 404])
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn draft_build(&self, tag: &str, commit: &str) -> Result<u64, Failed> {
+        let path = format!("repos/{}/releases", self.repository);
+        let body = json!({"tag_name":tag, "target_commitish":commit, "draft":true});
+        let created = self.json("POST", &path, Some(body), &[201]).await?;
+        created["id"].as_u64().ok_or_else(|| missing_field(&path, "id"))
+    }
+
+    async fn upload_build(&self, tag: &str, part: &Path) -> Result<(), Failed> {
+        let size = part.metadata().map_err(|e| e.to_string())?.len();
+        let file = part.to_str().ok_or("Invalid build path")?;
+        let args = ["release", "upload", tag, file, "--repo", &self.repository];
+        self.output(&args, GhOffsite::upload_limit(self.limit, size)).await?;
+        Ok(())
+    }
+
     fn repository(&self) -> &str {
         &self.repository
     }

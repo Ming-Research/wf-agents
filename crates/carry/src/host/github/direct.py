@@ -50,10 +50,15 @@ def run():
         raise OSError("cannot take in the command's descendants")
     # One byte per work. After a restart, wait for the old writer to leave.
     with open(request["repository"] + "/wf-lock", "a") as lock:
-        fcntl.lockf(lock, fcntl.LOCK_EX, 1, request["work"])
+        # A reader pins main itself and never writes the work. No check
+        # or landing may have to wait for the pack to cross the connection.
+        reader = action in ("index", "pack")
+        if not reader:
+            fcntl.lockf(lock, fcntl.LOCK_EX, 1, request["work"])
         if select.select([0], [], [], 0)[0]:
             return 1
-        request["attempt"] = next_attempt(request)
+        if not reader:
+            request["attempt"] = next_attempt(request)
         line = (json.dumps(request) + "\n").encode("ascii")
         with os.fdopen(os.memfd_create("request"), "wb+") as data:
             data.write(line)

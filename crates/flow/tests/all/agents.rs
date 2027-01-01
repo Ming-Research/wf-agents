@@ -1180,6 +1180,11 @@ fn the_direct_command_is_optional_and_only_the_installation_can_name_a_machine()
         )
     };
     assert!(declared(&whole("'ci.yml'", "40m")).is_ok());
+    let receive = |file: &str| format!("{}\nreceive = '{file}'", whole("'ci.yml'", "40m"));
+    assert!(declared(&receive("receive.yml")).is_ok());
+    for invalid in ["", "../receive.yml", "bad?file.yml"] {
+        assert!(declared(&receive(invalid)).is_err());
+    }
     for (names, limit) in [
         ("'ci.yml'", "oops"),
         ("'other.yml'", "1m"),

@@ -3,6 +3,7 @@
 
 pub(crate) mod load;
 mod record;
+mod send;
 pub(super) mod whole;
 
 use record::{Record, Target};
@@ -31,6 +32,14 @@ pub(super) struct Reply {
 pub(super) type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(super) trait Ssh: Send + Sync {
+    fn pack<'a>(
+        &'a self,
+        host: &'a str,
+        command: &'a str,
+        input: &'a [u8],
+        file: std::fs::File,
+        limit: Duration,
+    ) -> Pending<'a, Result<(), String>>;
     fn push<'a>(&'a self, repo: &'a Path, destination: &'a str, target: &'a str, with: With) -> Pending<'a, bool>;
     fn command<'a>(&'a self, host: &'a str, command: &'a str, input: &'a [u8], limit: Duration) -> Pending<'a, Reply>;
 }
@@ -70,6 +79,29 @@ impl OpenSsh {
 }
 
 impl Ssh for OpenSsh {
+    fn pack<'a>(
+        &'a self,
+        host: &'a str,
+        command: &'a str,
+        input: &'a [u8],
+        file: std::fs::File,
+        limit: Duration,
+    ) -> Pending<'a, Result<(), String>> {
+        Box::pin(async move {
+            let output = process::output_open_file(
+                Self::client(host, command),
+                input,
+                file,
+                limit + Duration::from_secs(15),
+            )
+            .await?;
+            if !output.status.success() {
+                return Err(format!("Packing on {host} failed: {}", process::tail(&output.stderr)));
+            }
+            Ok(())
+        })
+    }
+
     fn push<'a>(&'a self, repo: &'a Path, destination: &'a str, target: &'a str, mut with: With) -> Pending<'a, bool> {
         Box::pin(async move {
             Self::transport(&mut with);

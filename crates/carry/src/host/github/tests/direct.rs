@@ -28,6 +28,25 @@ impl Builder {
 }
 
 impl Ssh for Builder {
+    fn pack<'a>(
+        &'a self,
+        host: &'a str,
+        command: &'a str,
+        input: &'a [u8],
+        mut file: std::fs::File,
+        limit: Duration,
+    ) -> Pending<'a, Result<(), String>> {
+        Box::pin(async move {
+            use std::io::Write;
+            let reply = self.command(host, command, input, limit).await;
+            if reply.status != Some(0) {
+                return Err("failed to pack".into());
+            }
+            file.write_all(&reply.stdout).unwrap();
+            Ok(())
+        })
+    }
+
     fn push<'a>(&'a self, _: &'a Path, destination: &'a str, target: &'a str, with: With) -> Pending<'a, bool> {
         Box::pin(async move {
             assert!(with.env.iter().all(|(key, _)| key != TOKEN));
@@ -79,6 +98,7 @@ fn enabled(mut hub: Hub) -> (Hub, Arc<Builder>) {
     let ci = given.ci.as_mut().unwrap();
     ci.fast.direct = Some("bin/check".into());
     ci.full.whole.get_or_insert_with(|| flow::agents::Whole {
+        receive: None,
         workflows: vec!["ci.yml".into()],
         too_long: "1m".into(),
     });
@@ -213,6 +233,7 @@ async fn either_half_alone_keeps_the_hosted_workflow() {
 fn enabled_whole(hub: &Hub) {
     let mut given = (*hub.host.given()).clone();
     given.ci.as_mut().unwrap().full.whole = Some(flow::agents::Whole {
+        receive: None,
         workflows: vec!["ci.yml".into()],
         too_long: "1m".into(),
     });
@@ -881,6 +902,7 @@ fn batch_on(hub: Hub, mixed: bool) -> (Hub, Arc<Builder>) {
         }
         full.workflows.push("proof.yml".into());
         full.whole = Some(flow::agents::Whole {
+            receive: None,
             workflows: vec!["proof.yml".into()],
             too_long: "40m".into(),
         });
@@ -1350,4 +1372,107 @@ async fn a_batch_names_whole_workflows_beside_its_checks() {
     let said = ask(&hub, &mixed, hub.call(), Stop::never()).await.unwrap();
     assert!(said.contains("apart from"), "{said}");
     assert!(hub.dispatched().is_empty());
+}
+
+async fn promoted() -> (Hub, Arc<Builder>, String) {
+    let (hub, builder) = batch_hub(false);
+    let mut given = (*hub.host.given()).clone();
+    given.ci.as_mut().unwrap().full.whole.as_mut().unwrap().receive = Some("receive.yml".into());
+    hub.host.given.set(given);
+    let head = hub.committed().await;
+    builder.reply(0, WHOLE);
+    let (_, record) = whole(&hub, &head, hub.round()).await;
+    run(
+        &hub.place().dir,
+        &["push", "-q", &hub.github().bare.display().to_string(), "HEAD:main"],
+    );
+    hub.github().branch_at("main", &head);
+    builder.reply(0, "");
+    hub.host.promote_batch(WORK, &head, &record.unwrap()).await.unwrap();
+    assert_eq!(builder.calls.lock().unwrap().len(), 2);
+    assert!(hub.dispatched().is_empty());
+    (hub, builder, head)
+}
+
+#[tokio::test]
+async fn the_watch_resumes_the_promoted_build_and_finds_the_run_after_a_lost_reply() {
+    let (mut hub, builder, head) = promoted().await;
+    restart(&mut hub);
+    builder.reply(0, "{}");
+    builder.reply(1, "");
+    assert!(hub.host.send_latest().await.is_err());
+    assert!(hub.dispatched().is_empty());
+    restart(&mut hub);
+    builder.reply(0, "{}");
+    builder.reply(0, "abc");
+    hub.github().runs_go_on();
+    assert!(hub.host.send_latest().await.unwrap().is_some());
+    assert_eq!(hub.github().build_parts(), vec![b"abc".to_vec()]);
+    let Asked::Dispatch {
+        workflow,
+        branch,
+        inputs,
+    } = hub.dispatched().remove(0)
+    else {
+        panic!()
+    };
+    assert_eq!((workflow.as_str(), branch.as_str()), ("receive.yml", "main"));
+    let inputs: BTreeMap<_, _> = inputs.into_iter().collect();
+    assert_eq!(inputs["commit"], head);
+    assert_eq!(inputs["release"], "21");
+    assert_eq!(
+        inputs["sha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    restart(&mut hub);
+    assert!(hub.host.send_latest().await.unwrap().is_some());
+    hub.github().finish_dispatched("receive.yml", &head, "success");
+    assert_eq!(hub.host.send_latest().await.unwrap(), None);
+    assert!(hub.github().build_parts().is_empty());
+    restart(&mut hub);
+    hub.github().refuse_runs("done needs no listing");
+    assert_eq!(hub.host.send_latest().await.unwrap(), None);
+    assert_eq!(hub.dispatched().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_receiver_gets_another_try_only_while_its_commit_heads_main() {
+    let (mut hub, builder, _) = promoted().await;
+    for id in [1000, 1001] {
+        builder.reply(0, "{}");
+        builder.reply(0, "data");
+        assert!(hub.host.send_latest().await.unwrap().is_some());
+        hub.github().set_run_conclusion(id, "failure");
+        restart(&mut hub);
+        if id == 1000 {
+            assert!(hub.host.send_latest().await.unwrap_err().contains("receiver"));
+        }
+    }
+    hub.github().branch_at("main", &"2".repeat(40));
+    assert_eq!(hub.host.send_latest().await.unwrap(), None);
+    assert!(hub.github().build_parts().is_empty());
+    assert_eq!(hub.dispatched().len(), 2);
+}
+
+#[tokio::test]
+async fn the_builder_gets_the_one_index_it_named_from_the_main_cache_listing() {
+    let (hub, builder, head) = promoted().await;
+    hub.github().of_workflow(
+        "check.yml",
+        &head,
+        vec![],
+        Some(("base", vec![("index".into(), b"contents".to_vec())])),
+    );
+    hub.github()
+        .dispatch("check.yml", "main", &[("commit".into(), head)])
+        .await
+        .unwrap();
+    builder.reply(0, r#"{"run":1000,"artifact":"base"}"#);
+    builder.reply(0, "delta");
+    assert!(hub.host.send_latest().await.unwrap().is_some());
+    let calls = builder.calls.lock().unwrap();
+    assert_eq!(calls[2].1["caches"], serde_json::json!(["base"]));
+    assert_eq!(calls[3].1["index"], "contents");
+    assert_eq!(calls[3].1["artifact"], "base");
+    assert_eq!(hub.github().build_parts(), vec![b"delta".to_vec()]);
 }
