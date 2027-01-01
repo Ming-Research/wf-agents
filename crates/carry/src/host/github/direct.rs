@@ -66,6 +66,16 @@ impl OpenSsh {
         with.env.push(("GIT_SSH_VARIANT".into(), "ssh".into()));
         with.env.push(("GIT_ALLOW_PROTOCOL".into(), "ssh".into()));
     }
+
+    fn client(host: &str, command: &str) -> tokio::process::Command {
+        let mut ssh = programs::command(Purpose::Direct);
+        ssh.env_clear()
+            .envs(programs::kept().iter().cloned())
+            .envs(Self::agent())
+            .args(OPTIONS.split_ascii_whitespace())
+            .args(["--", host, command]);
+        ssh
+    }
 }
 
 impl Ssh for OpenSsh {
@@ -100,12 +110,7 @@ impl Ssh for OpenSsh {
         file: Option<std::fs::File>,
     ) -> Pending<'a, Reply> {
         Box::pin(async move {
-            let mut ssh = programs::command(Purpose::Direct);
-            ssh.env_clear()
-                .envs(programs::kept().iter().cloned())
-                .envs(Self::agent())
-                .args(OPTIONS.split_ascii_whitespace())
-                .args(["--", host, command]);
+            let ssh = Self::client(host, command);
             // The builder enforces the command limit. Allow for connection setup and the final reply.
             match process::output_open(ssh, input, limit.saturating_add(Duration::from_secs(15)), file).await {
                 Ok(output) => Reply {
