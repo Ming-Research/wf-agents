@@ -51,6 +51,7 @@ fn sample(time: u64, cpu_ms: u64, busy: [u64; 2], routes: Vec<RouteSample>) -> S
         loop_longest_ms: busy[1],
         routes,
         kinds: vec![],
+        machines: vec![],
     }
 }
 
@@ -326,4 +327,38 @@ fn a_store_made_before_the_kinds_keeps_its_samples_with_no_rows_by_kind() {
     assert_eq!(count("SELECT count(*) FROM load_samples WHERE loop_busy_ms = 7"), 1);
     assert_eq!(count("SELECT count(*) FROM loop_samples"), 0);
     assert_eq!(count("SELECT count(*) FROM loop_kinds"), 0);
+    assert_eq!(count("SELECT count(*) FROM machine_samples"), 0);
+}
+
+#[test]
+fn machine_minutes_share_the_engine_sample_and_skip_a_silent_minute() {
+    let db = Db::new();
+    let mut store = db.open();
+    launched(&mut store);
+    let mut minute = sample(START, 1, [0, 0], vec![]);
+    minute.machines.push(store::MachineSample {
+        name: "builder".into(),
+        cpu: 11,
+        peak_cpu: 22,
+        load: 33,
+        threads: 4,
+        used: 5,
+        total: 6,
+        stalled: true,
+        wait: 7,
+        peak_wait: 8,
+        read: 9,
+        written: 10,
+        free: 11,
+        readings: 12,
+    });
+    store.keep_sample(&minute).unwrap();
+    store.keep_sample(&sample(START + 60_000, 1, [0, 0], vec![])).unwrap();
+    drop(store);
+    let samples = Samples::open(&db.path).unwrap();
+    let (load, machines) = samples.minutes(START, START + DAY).unwrap();
+    assert_eq!(load.len(), 2);
+    assert_eq!(machines[0].name, "builder");
+    assert_eq!(machines[0].since, START.saturating_sub(60_000));
+    assert_eq!(machines[0].rows, [[START, 11, 22, 33, 4, 5, 6, 1, 7, 8, 9, 10, 11, 12]]);
 }

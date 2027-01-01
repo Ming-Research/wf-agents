@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use service::machine::{History, Sample};
+use service::machine::{Monitor, Sample};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::task::JoinHandle;
 
@@ -34,14 +34,13 @@ fn parse(line: &[u8]) -> Option<Sample> {
         return None;
     }
     Some(Sample {
-        at: 0,
-        load: f64::from(load) / 100.,
+        load,
         threads,
-        cpu: f64::from(cpu) / 100.,
+        cpu,
         used,
         total,
         stalled,
-        wait: f64::from(wait) / 100.,
+        wait,
         read,
         written,
         free,
@@ -70,11 +69,11 @@ async fn receive(mut input: impl AsyncRead + Unpin, mut accept: impl FnMut(Sampl
 }
 
 trait Session: Send + Sync {
-    fn run<'a>(&'a self, name: &'a str, history: &'a History) -> Pending<'a, ()>;
+    fn run<'a>(&'a self, name: &'a str, monitor: &'a Monitor) -> Pending<'a, ()>;
 }
 
 impl Session for OpenSsh {
-    fn run<'a>(&'a self, name: &'a str, history: &'a History) -> Pending<'a, ()> {
+    fn run<'a>(&'a self, name: &'a str, monitor: &'a Monitor) -> Pending<'a, ()> {
         Box::pin(async move {
             let program = format!("exec python3 -I -c {}", quote(include_str!("load.py")));
             // default: if ssh cannot start, retry on the same schedule as a lost connection.
@@ -88,18 +87,18 @@ impl Session for OpenSsh {
                 return;
             };
             if let Some(out) = child.stdout.take() {
-                receive(out, |s| history.sample(name, s)).await;
+                receive(out, |s| monitor.sample(name, s)).await;
             }
             // Keep stdin open until EOF. Dropping the child also closes it on cancellation.
         })
     }
 }
 
-async fn follow(session: impl Session, name: String, history: Arc<History>) {
+async fn follow(session: impl Session, name: String, monitor: Arc<Monitor>) {
     let mut seconds = 1;
     loop {
         let start = Instant::now();
-        session.run(&name, &history).await;
+        session.run(&name, &monitor).await;
         if start.elapsed() >= Duration::from_secs(60) {
             seconds = 1
         }
@@ -112,7 +111,7 @@ async fn follow(session: impl Session, name: String, history: Arc<History>) {
 pub(crate) struct Sessions(Mutex<BTreeMap<String, JoinHandle<()>>>);
 
 impl Sessions {
-    pub(crate) fn configure(&self, settings: &crate::Settings, history: &Arc<History>) {
+    pub(crate) fn configure(&self, settings: &crate::Settings, monitor: &Arc<Monitor>) {
         let names: BTreeSet<_> = settings
             .projects
             .values()
@@ -128,11 +127,11 @@ impl Sessions {
                 false
             }
         });
-        history.configure(&names);
+        monitor.configure(&names);
         for name in names {
             tasks
                 .entry(name.clone())
-                .or_insert_with(|| tokio::spawn(follow(OpenSsh, name, history.clone())));
+                .or_insert_with(|| tokio::spawn(follow(OpenSsh, name, monitor.clone())));
         }
     }
 }
@@ -162,24 +161,20 @@ mod tests {
         let mut rows = vec![];
         receive(input.as_slice(), |s| rows.push(s)).await;
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].cpu, 25.1);
-        assert_eq!(rows[0].load, 2.5);
+        assert_eq!(rows[0].cpu, 2510);
+        assert_eq!(rows[0].load, 250);
     }
 
     struct Ends(tokio::sync::mpsc::UnboundedSender<Instant>);
     impl Session for Ends {
-        fn run<'a>(&'a self, _: &'a str, _: &'a History) -> Pending<'a, ()> {
+        fn run<'a>(&'a self, _: &'a str, _: &'a Monitor) -> Pending<'a, ()> {
             Box::pin(async move { self.0.send(Instant::now()).unwrap() })
         }
     }
     #[tokio::test(start_paused = true)]
     async fn a_closed_session_reopens_after_a_growing_wait() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let task = tokio::spawn(follow(
-            Ends(tx),
-            "builder".into(),
-            History::new(Arc::new(service::SystemClock)),
-        ));
+        let task = tokio::spawn(follow(Ends(tx), "builder".into(), Arc::default()));
         let mut last = rx.recv().await.unwrap();
         for delay in [1, 2, 4, 8, 16, 32, 60, 60] {
             let next = rx.recv().await.unwrap();

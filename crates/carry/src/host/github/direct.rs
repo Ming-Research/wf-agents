@@ -278,8 +278,7 @@ impl<A: Api> GitHub<A> {
         };
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
-        let history = &self.config.machines.history;
-        let running = history.running(
+        let running = self.config.machines.monitor.running(
             &machine.ssh,
             service::machine::Kind::Named,
             request.work,
@@ -345,7 +344,6 @@ impl<A: Api> GitHub<A> {
         let said = tell(vec![said]);
         record::replace(&dir.join("answers"), &answer, named.with_lock(said.clone()).as_bytes())?;
         drop(running);
-        history.answer(request.work, &reading);
         stop.timed(reading);
         Ok(said)
     }

@@ -41,7 +41,7 @@ export interface Drawing {
   esc(value: string): string;
 }
 
-interface Hit {
+export interface Hit {
   x0: number;
   x1: number;
   y0: number;
@@ -76,11 +76,12 @@ function scale(times: number[], goal: number) {
 }
 
 /// Keeps what is said under a chart: of the mark pointed at or kept, else of the time cursor.
-function reader(graph: HTMLElement, read: HTMLElement) {
+export function reader(graph: HTMLElement, read: HTMLElement) {
   const svg = graph.querySelector('svg')!;
   let hits: Hit[] = [];
   let kept = false;
   let rest = () => '';
+  let preview: ((x: number) => string) | undefined;
   function under(event: MouseEvent) {
     const box = svg.getBoundingClientRect();
     const x = event.clientX - box.left;
@@ -100,6 +101,7 @@ function reader(graph: HTMLElement, read: HTMLElement) {
     if (kept || event.buttons) return;
     const hit = under(event);
     if (hit) read.innerHTML = hit.detail;
+    else if (preview) read.innerHTML = preview(event.clientX - svg.getBoundingClientRect().left);
   };
   svg.onclick = (event) => {
     const hit = under(event);
@@ -107,11 +109,12 @@ function reader(graph: HTMLElement, read: HTMLElement) {
     read.innerHTML = hit ? hit.detail : rest();
   };
   return {
-    draw(body: string, height: number, marks: Hit[], atCursor: () => string) {
+    draw(body: string, height: number, marks: Hit[], atCursor: () => string, atPointer?: (x: number) => string) {
       svg.setAttribute('height', String(height));
       svg.innerHTML = body;
       hits = marks;
       rest = atCursor;
+      preview = atPointer;
       kept = false;
       read.innerHTML = rest();
     },

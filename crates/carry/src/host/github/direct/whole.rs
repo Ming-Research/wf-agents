@@ -211,7 +211,7 @@ impl<A: Api> GitHub<A> {
         }
         let queued = waiting.elapsed().as_millis() as u64;
         let started = Instant::now();
-        let running = machines.history.running(
+        let running = machines.monitor.running(
             &machine.ssh,
             service::machine::Kind::Whole,
             request.work,
@@ -300,7 +300,6 @@ impl<A: Api> GitHub<A> {
         let saved = record.whole.insert(saved).clone();
         record.save(&self.direct_dir(request.work))?;
         drop(running);
-        machines.history.answer(request.work, &reading);
         stop.timed(reading);
         Ok(saved)
     }

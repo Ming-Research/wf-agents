@@ -345,25 +345,15 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
-        let builders = match &carrying {
-            Some(carrying) => carrying.monitor_builders(),
-            None => service::machine::History::new(Arc::new(SystemClock)),
-        };
-        // Settled works leave the driver as it opens. Read their recent jobs before that.
-        let pages = web::pages();
-        let history = builders.clone();
+        // Opening the service can already start checks.
+        let builders = carrying.as_ref().map(|c| c.monitor_builders());
         let (mut service, inbox) = match Service::open_with(
             Box::new(store),
             flows,
             carriers,
             Arc::new(SystemClock),
             launch.with_declarations(&readings),
-            Some(Box::new(move |driver, number| {
-                if let Some(kept) = driver.work(number) {
-                    history.restore(kept)
-                }
-                pages(driver, number)
-            })),
+            Some(web::pages()),
         ) {
             Ok(opened) => opened,
             Err(fault) => {
@@ -371,8 +361,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
-        for kept in service.driver().unsettled() {
-            builders.restore(kept)
+        if let Some(builders) = builders {
+            service.builders = builders;
         }
         // What the engine read of each project's declaration as it started is kept by the loop, as what it reads after.
         for reading in readings {
@@ -449,8 +439,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         let read = (talks, overseer);
-        let router = web::with_works_live(flows_shown, handle, standing.clone(), read, about)
-            .merge(web::machine::router(builders));
+        let router = web::with_works_live(flows_shown, handle, standing.clone(), read, about);
         // The observations are read, added to and changed through connections of their own to the store's file.
         let router = router.merge(web::observations::router(
             service.handle(),

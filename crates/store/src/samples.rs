@@ -51,6 +51,35 @@ pub struct KindSample {
     pub max_ms: u64,
 }
 
+/// One builder over the same stretch. CPU, load and wait use the sampler's hundredths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MachineSample {
+    pub name: String,
+    pub cpu: u64,
+    pub peak_cpu: u64,
+    pub load: u64,
+    pub threads: u32,
+    pub used: u64,
+    pub total: u64,
+    pub stalled: bool,
+    pub wait: u64,
+    pub peak_wait: u64,
+    pub read: u64,
+    pub written: u64,
+    pub free: u64,
+    pub readings: u64,
+}
+
+/// Engine rows and the machine rows that go with them.
+pub type Minutes = (Vec<[u64; 8]>, Vec<MachineMinutes>);
+
+/// One machine's first sample start and the rows in the requested page.
+pub struct MachineMinutes {
+    pub name: String,
+    pub since: u64,
+    pub rows: Vec<[u64; 14]>,
+}
+
 /// What the engine measured of its load over one stretch of about a minute.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sample {
@@ -70,9 +99,11 @@ pub struct Sample {
     pub routes: Vec<RouteSample>,
     /// What the loop took each kind of thing it took in the stretch.
     pub kinds: Vec<KindSample>,
+    /// One row for each builder that reported during this stretch.
+    pub machines: Vec<MachineSample>,
 }
 
-/// Keeps a sample, the route rows and the kind rows it names, in one transaction the caller holds.
+/// Keeps the engine, machine, route and loop rows in the caller's transaction.
 pub(crate) fn keep(db: &Connection, sample: &Sample) -> Result<(), Fault> {
     let summed = |of: fn(&RouteSample) -> u64| -> u64 { sample.routes.iter().map(of).sum() };
     execute(
@@ -92,6 +123,37 @@ pub(crate) fn keep(db: &Connection, sample: &Sample) -> Result<(), Fault> {
             summed(|route| route.total_ms)
         ],
     )?;
+    for m in &sample.machines {
+        execute(
+            db,
+            "INSERT INTO build_machines (name) VALUES (?1) ON CONFLICT DO NOTHING",
+            [&m.name],
+        )?;
+        execute(
+            db,
+            "INSERT INTO machine_samples (machine, time, cpu, peak_cpu, load, threads, used, total,
+            stalled, wait, peak_wait, read_rate, write_rate, free, readings)
+            VALUES ((SELECT id FROM build_machines WHERE name = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+            ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            params![
+                m.name,
+                sample.time.0,
+                m.cpu,
+                m.peak_cpu,
+                m.load,
+                m.threads,
+                m.used,
+                m.total,
+                m.stalled,
+                m.wait,
+                m.peak_wait,
+                m.read,
+                m.written,
+                m.free,
+                m.readings
+            ],
+        )?;
+    }
     for route in &sample.routes {
         execute(
             db,
@@ -200,9 +262,12 @@ fn day_of(weeks: &[u64]) -> String {
 
 impl Samples {
     /// Minute points for the System charts, in time order. The HTTP reader bounds each page.
-    /// Each row holds time, span, CPU, loop busy and longest times, requests, failures and aborts.
-    pub fn minutes(&self, from: u64, until: u64) -> Result<Vec<[u64; 8]>, Fault> {
-        let db = self.connect()?;
+    /// Each engine row holds time, span, CPU, loop busy and longest times, requests, failures and aborts.
+    /// Each builder row holds the same end time and the fields of MachineSample after its name.
+    pub fn minutes(&self, from: u64, until: u64) -> Result<Minutes, Fault> {
+        let connection = self.connect()?;
+        // The engine and builder rows must describe the same snapshot.
+        let db = connection.unchecked_transaction()?;
         let mut query = db.prepare(
             "SELECT time, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms, \
             requests, failures, aborted FROM load_samples WHERE time >= ?1 AND time < ?2 ORDER BY time",
@@ -219,7 +284,36 @@ impl Samples {
                 r.get(7)?,
             ])
         })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        let load = rows.collect::<Result<Vec<_>, _>>()?;
+        // The primary key gives both the first minute and the range without scanning earlier pages.
+        let mut names = db.prepare(
+            "SELECT b.id, b.name, max(0, l.time - l.span_ms)
+            FROM build_machines b JOIN load_samples l ON l.time =
+            (SELECT min(time) FROM machine_samples WHERE machine = b.id) ORDER BY b.name",
+        )?;
+        let mut minutes = db.prepare(
+            "SELECT time, cpu, peak_cpu, load, threads, used, total, stalled,
+            wait, peak_wait, read_rate, write_rate, free, readings FROM machine_samples
+            WHERE machine = ?1 AND time >= ?2 AND time < ?3 ORDER BY time",
+        )?;
+        let mut machines = Vec::new();
+        let mut names = names.query([])?;
+        while let Some(row) = names.next()? {
+            let id: u64 = row.get(0)?;
+            let rows = minutes.query_map([id, from, until], |r| {
+                let mut values = [0; 14];
+                for (i, v) in values.iter_mut().enumerate() {
+                    *v = r.get(i)?;
+                }
+                Ok(values)
+            })?;
+            machines.push(MachineMinutes {
+                name: row.get(1)?,
+                since: row.get(2)?,
+                rows: rows.collect::<Result<_, _>>()?,
+            });
+        }
+        Ok((load, machines))
     }
 
     /// Opens the store's file for the samples. The file is the store's: one whose migrations done are not the program's

@@ -55,14 +55,16 @@ and those of its look.
     Usage limits count for works whose rounds would use the limited account. Where older records cannot establish the
     cause, the time bar and Waited show that the cause is unknown.
 
-    System opens with the last hour on each direct build machine. Live shares one time axis across the
-    machine's load and checks. Point at a check to compare its wait and run with the load at that time.
-    The project and window controls leave Live alone. With no direct machine the view begins at By time.
-    See [the machine readings](direct-checks-and-batches.md#the-live-hour).
+    System opens on a rolling day. Build machine comes first under By time, once for each direct builder.
+    Each machine serves the whole installation. Its load and checks cover all projects whatever the project choice.
+    Narrow the window at the right edge to see the present. The charts take new minutes together.
+    Point at a row name for its meaning or at a check for its wait and run. A missing minute breaks the lines.
+    The chart says when readings began if the window reaches further back.
+    See [the machine readings](direct-checks-and-batches.md#build-machine-readings).
 
-    The history opens on a rolling day. The time bar shows nearby merges. The owner can move either edge, pan or zoom
-    the window, step by its width, or go back to the latest data. Each history chart follows the window and the project.
-    Activity, Failures and retries, Agent efficiency and CI and the merge queue share a time cursor. Totals use clock intervals. A finer
+    The time bar shows nearby merges. The owner can move either edge, pan or zoom the window, step by its width,
+    or go back to the latest data. Build machine, Activity, Failures and retries, Agent efficiency and CI and
+    the merge queue share a time cursor. Totals use clock intervals. A finer
     cursor lets the owner see average concurrency without splitting the totals. Each step divides the time
     works ran by the interval length, including idle time. A work counts once while its rounds or tools overlap.
     Each group keeps its name and selection below the time bar as the owner scrolls within the group.
@@ -97,10 +99,9 @@ and those of its look.
 
 13. The view is all of the measures, each line of one watched by a monitor of its own, the simplest the mean and the
     spread of seven days, and a spike raises a warning. There is no part for what is out of the ordinary: the watching
-    is on the line itself, and a page where everything takes long to find is of no use. Of these measures the engine's own
-    load is on the page so far, by day and by route in the Load part (decision
-    the-engines-own-load-is-sampled-each-minute-and-what-records-hold-is-not); its monitors and its curves are still to
-    be built.
+    is on the line itself, and a page where everything takes long to find is of no use. The charts show the engine's
+    load over the window. The Load report gives it by day and by route (decision
+    the-engines-own-load-is-sampled-each-minute-and-what-records-hold-is-not). Its monitors are still to be built.
 
 14. The charts use a consistent order of colours. Failures and retries use warm reds, with different marks
     and line patterns for the causes. In the dark theme a white guide stays distinct from every series (Article 8).

@@ -1184,12 +1184,17 @@ details p {
   overscroll-behavior-x: contain;
 }
 
-#machines .read {
+.builder .read {
+  height: var(--bar);
   flex-wrap: nowrap;
   overflow-x: auto;
 }
-#machines .chart-title .mono {
-  overflow-wrap: anywhere;
+.builder .chart-title .mono {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #ci .read + .chart-title {

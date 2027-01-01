@@ -132,7 +132,9 @@ pub use observations::{
 pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
 };
-pub use samples::{KindSample, RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
+pub use samples::{
+    KindSample, MachineMinutes, MachineSample, Minutes, RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples,
+};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 pub use talks::{MessageAddress, MessageCursor, MessageFilter, MessagePage};
 
@@ -1135,8 +1137,8 @@ pub trait Storage {
     /// end has none for it: the launch ended without the engine saying how.
     fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault>;
 
-    /// Keeps what the engine measured of its own load over one stretch, with what each route asked of in it had asked of
-    /// it, in one transaction. A sample at a time that has one is refused, and a launch the store does not keep is.
+    /// Keeps the engine and builder loads, loop times and route counts for one stretch in one transaction.
+    /// Refuses a second sample at the same time or a sample for an unknown launch.
     fn keep_sample(&mut self, sample: &Sample) -> Result<(), Fault>;
 
     /// Every reading of a nightly workflow of a project that was kept, in the order they were kept; none in a store that

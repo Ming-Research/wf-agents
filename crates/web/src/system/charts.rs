@@ -37,8 +37,16 @@ struct Page {
     from: u64,
     until: u64,
     works: Vec<Series>,
+    machines: BTreeMap<String, Machine>,
     load: Vec<[u64; 8]>,
     load_error: Option<String>,
+}
+
+#[derive(Serialize, Default)]
+struct Machine {
+    since: Option<u64>,
+    minutes: Vec<[u64; 14]>,
+    checks: Vec<service::machine::Check>,
 }
 
 // Repeated rows use fixed columns. The browser names them in the chart reader.
@@ -119,10 +127,18 @@ pub(crate) async fn read(
             "The chart must end after it starts.".to_string(),
         );
     }
+    let builders = handle.builders.clone();
     let read = move |driver: &Driver, now: Time| {
         // default: recover the same revision-checked parts after a poisoned lock.
         let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-        page(driver, &mut parts, now, window)
+        let mut result = page(driver, &mut parts, now, window)?;
+        for (name, running) in builders.current() {
+            let machine = result.machines.entry(name).or_default();
+            machine
+                .checks
+                .extend(running.into_iter().filter(|c| c.overlaps(result.from, result.until)));
+        }
+        Ok::<_, Broken>(result)
     };
     let mut result = match handle.read_at(read).await {
         Ok(Ok(result)) => result,
@@ -132,7 +148,15 @@ pub(crate) async fn read(
     let (from, until) = (result.from, result.until);
     match samples {
         Ok(Extension(samples)) => match tokio::task::spawn_blocking(move || samples.minutes(from, until)).await {
-            Ok(Ok(rows)) => result.load = rows,
+            Ok(Ok((load, machines))) => {
+                result.load = load;
+                for m in machines {
+                    result.first = result.first.min(m.since);
+                    let machine = result.machines.entry(m.name).or_default();
+                    machine.since = Some(m.since);
+                    machine.minutes = m.rows;
+                }
+            }
             Ok(Err(e)) => result.load_error = Some(e.to_string()),
             Err(e) => result.load_error = Some(e.to_string()),
         },
@@ -167,6 +191,16 @@ fn page(driver: &Driver, parts: &mut Parts, now: Time, window: Window) -> Result
         let Some(taken) = Taken::read(driver, id, part, from)? else {
             continue;
         };
+        // Give a bar whole on each page it crosses. A queue's own checks belong here too.
+        for (name, check) in &taken.direct {
+            if check.overlaps(from, until) {
+                page.machines
+                    .entry(name.clone())
+                    .or_default()
+                    .checks
+                    .push(check.clone());
+            }
+        }
         let mut series = series(part, &taken, from, until);
         for (work, pull) in series.batches.iter_mut().flat_map(|batch| &mut batch.works) {
             let member = parts.kept.get(&store::WorkNumber(*work));
