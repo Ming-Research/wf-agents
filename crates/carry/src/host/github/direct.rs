@@ -3,6 +3,7 @@
 
 pub(crate) mod load;
 mod record;
+mod send;
 pub(super) mod whole;
 
 use record::{Record, Target};
@@ -26,13 +27,21 @@ use crate::settings::Direct;
 pub(super) struct Reply {
     pub status: Option<i32>,
     pub stdout: Vec<u8>,
+    pub error: String,
 }
 
 pub(super) type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub(super) trait Ssh: Send + Sync {
     fn push<'a>(&'a self, repo: &'a Path, destination: &'a str, target: &'a str, with: With) -> Pending<'a, bool>;
-    fn command<'a>(&'a self, host: &'a str, command: &'a str, input: &'a [u8], limit: Duration) -> Pending<'a, Reply>;
+    fn command<'a>(
+        &'a self,
+        host: &'a str,
+        command: &'a str,
+        input: &'a [u8],
+        limit: Duration,
+        file: Option<std::fs::File>,
+    ) -> Pending<'a, Reply>;
 }
 
 pub(super) struct OpenSsh;
@@ -92,17 +101,26 @@ impl Ssh for OpenSsh {
         })
     }
 
-    fn command<'a>(&'a self, host: &'a str, command: &'a str, input: &'a [u8], limit: Duration) -> Pending<'a, Reply> {
+    fn command<'a>(
+        &'a self,
+        host: &'a str,
+        command: &'a str,
+        input: &'a [u8],
+        limit: Duration,
+        file: Option<std::fs::File>,
+    ) -> Pending<'a, Reply> {
         Box::pin(async move {
             let ssh = Self::client(host, command);
             // The builder enforces the command limit. Allow for connection setup and the final reply.
-            match process::output_open(ssh, input, limit.saturating_add(Duration::from_secs(15))).await {
+            match process::output_open(ssh, input, limit.saturating_add(Duration::from_secs(15)), file).await {
                 Ok(output) => Reply {
                     status: output.status.code(),
                     stdout: output.stdout,
+                    error: process::tail(&output.stderr),
                 },
                 // default: a result that never arrived is said by a status of none, which is read as unknown.
-                Err(_) => Reply {
+                Err(why) => Reply {
+                    error: why.into(),
                     status: None,
                     stdout: Vec::new(),
                 },
@@ -167,6 +185,20 @@ fn away(machine: &Direct) -> Failed {
 }
 
 impl<A: Api> GitHub<A> {
+    async fn machine_command(
+        &self,
+        host: &str,
+        program: &str,
+        action: &str,
+        input: &Value,
+        limit: Duration,
+        file: Option<std::fs::File>,
+    ) -> Reply {
+        let command = remote(program, action, limit);
+        let line = format!("{input}\n");
+        self.ssh.command(host, &command, line.as_bytes(), limit, file).await
+    }
+
     /// The call the machine keeps its reply under. A reply without a verdict must not be read again, so the next try
     /// has another.
     fn call_id(&self, key: &str, unjudged: u32) -> String {
@@ -308,13 +340,7 @@ impl<A: Api> GitHub<A> {
         input["seconds"] = json!(budget);
         input["test_seconds"] = json!(stop.test_seconds());
         let reply = self
-            .ssh
-            .command(
-                &machine.ssh,
-                &remote(command, Kind::Run.word(), limit),
-                format!("{input}\n").as_bytes(),
-                limit,
-            )
+            .machine_command(&machine.ssh, command, Kind::Run.word(), &input, limit, None)
             .await;
         let millis = started.elapsed().as_millis() as u64;
         let results = results::direct(reply.stdout, &call, commit);
@@ -415,13 +441,7 @@ impl<A: Api> GitHub<A> {
                 "work": work.0,
             });
             let reply = self
-                .ssh
-                .command(
-                    &target.machine.ssh,
-                    &remote(&target.command, "remove", limit),
-                    format!("{input}\n").as_bytes(),
-                    limit,
-                )
+                .machine_command(&target.machine.ssh, &target.command, "remove", &input, limit, None)
                 .await;
             Ok::<_, String>((key.clone(), reply.status == Some(0)))
         });

@@ -235,13 +235,7 @@ impl<A: Api> GitHub<A> {
         input["seconds"] = json!(limit.as_secs());
         input["test_seconds"] = json!(stop.test_seconds());
         let reply = self
-            .ssh
-            .command(
-                &machine.ssh,
-                &remote(command, Kind::Whole.word(), limit),
-                format!("{input}\n").as_bytes(),
-                limit,
-            )
+            .machine_command(&machine.ssh, command, Kind::Whole.word(), &input, limit, None)
             .await;
         let results = results::direct(reply.stdout, &call, request.commit);
         let reached = !matches!(reply.status, None | Some(255));
@@ -338,16 +332,19 @@ impl<A: Api> GitHub<A> {
         let limit = Duration::from_secs(60);
         let input = json!({"repository":target.repository,"installation":self.config.installation.to_string(),"work":work.0,"commit":tip,"call":saved.call});
         let reply = self
-            .ssh
-            .command(
-                &target.machine.ssh,
-                &remote(&target.command, "main", limit),
-                format!("{input}\n").as_bytes(),
-                limit,
-            )
+            .machine_command(&target.machine.ssh, &target.command, "main", &input, limit, None)
             .await;
         if reply.status != Some(0) {
             return Err(format!("The main command failed on {} for {tip}.", target.machine.ssh));
+        }
+        if let Some(workflow) = self
+            .given()
+            .ci
+            .as_ref()
+            .and_then(|ci| ci.full.whole.as_ref())
+            .and_then(|w| w.receive.as_deref())
+        {
+            self.offer_build(target, workflow, input)?;
         }
         Ok(())
     }

@@ -980,6 +980,7 @@ fn gh_with_answer(dir: &std::path::Path, status: &str, body: &Value) -> Gh {
 echo '--' >> '{dir}/asked'
 printf '%s\n' "$@" >> '{dir}/asked'
 case "$*" in
+*'DELETE '*'/releases/assets/'*) printf 'HTTP/2.0 204 No Content\r\n\r\n' ;;
 *'If-None-Match: W/"7"'*)
   printf 'HTTP/2.0 304 Not Modified\nEtag: "7"\r\nX-Ratelimit-Used: 7\r\n\r\n'
   echo 'gh: HTTP 304' >&2
@@ -1008,6 +1009,25 @@ fn looks_asked(dir: &std::path::Path) -> Vec<Vec<String>> {
     (asked.split("--\n").skip(1))
         .map(|look| look.lines().map(str::to_string).collect())
         .collect()
+}
+
+#[tokio::test]
+async fn only_an_interrupted_part_is_deleted_before_resuming_the_recorded_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let gh = gh_with_body(
+        dir.path(),
+        &json!({"draft":true, "tag_name":"tag", "assets":[
+            {"id":7, "name":"part-000000", "state":"uploaded"},
+            {"id":8, "name":"part-000001", "state":"starter"},
+            {"id":9, "name":"other", "state":"starter"}
+        ]}),
+    );
+    assert_eq!(gh.uploaded_parts("tag", 42).await.unwrap(), ["part-000000"]);
+    let asked = looks_asked(dir.path());
+    assert_eq!(asked.len(), 2);
+    assert!(asked[0].iter().any(|a| a == "repos/o/r/releases/42"));
+    assert!(asked[1].iter().any(|a| a == "DELETE"));
+    assert!(asked[1].iter().any(|a| a == "repos/o/r/releases/assets/8"));
 }
 
 // A look at a workflow's runs sends the entity tag of the answer it is given, and GitHub's 304 to it, on which `gh`
@@ -3677,4 +3697,20 @@ esac
     }
     let (kind, _) = crate::acts::failing::kind(&failed, async || Some(true)).await;
     assert_eq!(kind, Failure::Held, "{failed:?}");
+}
+
+#[tokio::test]
+async fn cleanup_leaves_a_published_release_or_another_transfers_draft_alone() {
+    for entry in [
+        json!({"id":9,"tag_name":"wf-build-other","draft":true}),
+        json!({"id":9,"tag_name":"wf-build-ours","draft":false}),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = gh_with_body(dir.path(), &entry);
+        assert!(gh.clear_build("wf-build-ours", 9).await.is_err());
+        let asked = looks_asked(dir.path());
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].iter().any(|a| a == "GET"));
+        assert!(asked[0].iter().any(|a| a == "repos/o/r/releases/9"));
+    }
 }

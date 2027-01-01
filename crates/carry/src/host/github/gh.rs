@@ -347,6 +347,22 @@ impl Gh {
 }
 
 impl Gh {
+    async fn build_draft(&self, tag: &str, release: u64) -> Result<Option<Value>, Failed> {
+        let path = format!("repos/{}/releases/{release}", self.repository);
+        let answer = self.ask("GET", &path, None).await?;
+        match answer.status {
+            404 => Ok(None),
+            200 => {
+                let draft = answer.json("GET", &path)?;
+                if draft["draft"] != true || draft["tag_name"] != tag {
+                    return Err("The recorded release is no longer the build draft".into());
+                }
+                Ok(Some(draft))
+            }
+            _ => Err(refused(&answer, "GET", &path)),
+        }
+    }
+
     async fn list_open_pulls(&self, filters: &str) -> Result<Vec<Pull>, Failed> {
         let mut open = Vec::new();
         for page in 1.. {
@@ -376,6 +392,110 @@ impl Gh {
 }
 
 impl Api for Gh {
+    async fn cache_keys(&self, branch: &str) -> Result<Vec<String>, Failed> {
+        let reference = format!("refs/heads/{branch}");
+        let path = format!(
+            "repos/{}/actions/caches?ref={}&per_page=100&sort=created_at&direction=desc",
+            self.repository,
+            query_value(&reference)
+        );
+        let first = self.json("GET", &path, None, &[200]).await?;
+        let mut entries = self.listed(&path, "actions_caches", first, 100, Short::Refused).await?;
+        // The selector uses the higher ID to break a tie in creation time.
+        entries.sort_by(|a, b| {
+            (b["created_at"].as_str(), b["id"].as_u64()).cmp(&(a["created_at"].as_str(), a["id"].as_u64()))
+        });
+        entries
+            .iter()
+            .filter(|entry| entry["ref"] == reference)
+            .map(|entry| {
+                entry["key"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| missing_field(&path, "key"))
+            })
+            .collect()
+    }
+
+    async fn find_build(&self, tag: &str, commit: &str, app: u64) -> Result<Option<u64>, Failed> {
+        let releases = format!("repos/{}/releases", self.repository);
+        let mut page = 1;
+        loop {
+            let path = format!("{releases}?per_page=100&page={page}");
+            let list = self.json("GET", &path, None, &[200]).await?;
+            let list = list.as_array().ok_or_else(|| missing_field(&path, "releases"))?;
+            for draft in list {
+                if draft["draft"] == true && draft["tag_name"] == tag {
+                    // Only the App's check on the landed commit supplies its bot login.
+                    let checks = format!("repos/{}/commits/{commit}/check-runs?app_id={app}", self.repository);
+                    let reply = self.json("GET", &checks, None, &[200]).await?;
+                    let ours = reply["check_runs"]
+                        .as_array()
+                        .ok_or_else(|| missing_field(&checks, "check_runs"))?
+                        .iter()
+                        .any(|check| {
+                            check["app"]["id"] == app
+                                && check["app"]["slug"]
+                                    .as_str()
+                                    .is_some_and(|slug| draft["author"]["login"] == format!("{slug}[bot]"))
+                        });
+                    if !ours {
+                        return Err("Another author owns the build tag".into());
+                    }
+                    return Ok(Some(draft["id"].as_u64().ok_or_else(|| missing_field(&path, "id"))?));
+                }
+            }
+            if list.len() < 100 {
+                return Ok(None);
+            }
+            page += 1;
+        }
+    }
+
+    async fn uploaded_parts(&self, tag: &str, release: u64) -> Result<Vec<String>, Failed> {
+        let draft = self.build_draft(tag, release).await?.ok_or("Missing build draft")?;
+        let assets = draft["assets"].as_array().ok_or("Missing build assets")?;
+        let mut sent = Vec::new();
+        for asset in assets {
+            let name = asset["name"].as_str().ok_or("Missing asset name")?;
+            if asset["state"].as_str().ok_or("Missing asset state")? == "uploaded" {
+                sent.push(name.to_owned());
+            } else if name
+                .strip_prefix("part-")
+                .is_some_and(|n| n.len() == 6 && n.bytes().all(|b| b.is_ascii_digit()))
+            {
+                // An interrupted upload can leave the name taken by an empty asset.
+                let id = asset["id"].as_u64().ok_or("Missing asset ID")?;
+                let path = format!("repos/{}/releases/assets/{id}", self.repository);
+                self.want("DELETE", &path, None, &[204, 404]).await?;
+            }
+        }
+        Ok(sent)
+    }
+
+    async fn clear_build(&self, tag: &str, release: u64) -> Result<(), Failed> {
+        if self.build_draft(tag, release).await?.is_some() {
+            let path = format!("repos/{}/releases/{release}", self.repository);
+            self.want("DELETE", &path, None, &[204, 404]).await?;
+        }
+        Ok(())
+    }
+
+    async fn draft_build(&self, tag: &str, commit: &str) -> Result<u64, Failed> {
+        let path = format!("repos/{}/releases", self.repository);
+        let body = json!({"tag_name":tag, "target_commitish":commit, "draft":true});
+        let created = self.json("POST", &path, Some(body), &[201]).await?;
+        created["id"].as_u64().ok_or_else(|| missing_field(&path, "id"))
+    }
+
+    async fn upload_build(&self, tag: &str, part: &Path) -> Result<(), Failed> {
+        let size = part.metadata().map_err(|e| e.to_string())?.len();
+        let file = part.to_str().ok_or("Invalid build path")?;
+        let args = ["release", "upload", tag, file, "--repo", &self.repository];
+        self.output(&args, GhOffsite::upload_limit(self.limit, size)).await?;
+        Ok(())
+    }
+
     fn repository(&self) -> &str {
         &self.repository
     }

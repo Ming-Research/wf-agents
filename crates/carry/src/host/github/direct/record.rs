@@ -36,22 +36,25 @@ pub(super) struct Call {
     pub unjudged: u32,
 }
 
+pub(super) fn read<T: serde::de::DeserializeOwned + Default>(file: &Path) -> Result<T, String> {
+    match fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
+}
+
+pub(super) fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
+    replace(dir, name, &serde_json::to_vec(value).map_err(|e| e.to_string())?)
+}
+
 impl Record {
     pub fn read(dir: &Path) -> Result<Self, String> {
-        let file = dir.join("requests.json");
-        match fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", file.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(format!("{}: {e}", file.display())),
-        }
+        read(&dir.join("requests.json"))
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
-        replace(
-            dir,
-            "requests.json",
-            &serde_json::to_vec(self).map_err(|e| e.to_string())?,
-        )
+        save(dir, "requests.json", self)
     }
 
     pub fn call(&mut self, asking: Asking, commit: &str) -> &mut Call {

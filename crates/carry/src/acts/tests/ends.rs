@@ -2778,7 +2778,7 @@ async fn stop_check(
                 assert!(came.writes.is_empty(), "a replaced check returns no verdict");
                 break;
             }
-            service::Message::WorkObservation { work, title, text } => observations.push((work, title, text)),
+            service::Message::WorkObservation { work, title, text, .. } => observations.push((work, title, text)),
             service::Message::Happened {
                 event: engine::Event::Failed { why, .. },
                 ..
@@ -2989,7 +2989,7 @@ async fn a_restarted_check_reports_an_unanswered_cancellation_before_returning()
     })
     .await
     .expect("cleanup reports the unanswered request and finishes");
-    let service::Message::WorkObservation { work, title, text } = observation else {
+    let service::Message::WorkObservation { work, title, text, .. } = observation else {
         panic!("the observation must arrive before the stop reply");
     };
     assert_eq!(work, WORK);

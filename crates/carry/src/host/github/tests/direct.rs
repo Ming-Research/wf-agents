@@ -21,6 +21,7 @@ struct Builder {
 impl Builder {
     fn reply(&self, status: i32, xml: &str) {
         self.replies.lock().unwrap().push_back(Reply {
+            error: String::new(),
             status: Some(status),
             stdout: xml.as_bytes().to_vec(),
         });
@@ -36,7 +37,14 @@ impl Ssh for Builder {
         })
     }
 
-    fn command<'a>(&'a self, host: &'a str, command: &'a str, input: &'a [u8], _: Duration) -> Pending<'a, Reply> {
+    fn command<'a>(
+        &'a self,
+        host: &'a str,
+        command: &'a str,
+        input: &'a [u8],
+        _: Duration,
+        file: Option<std::fs::File>,
+    ) -> Pending<'a, Reply> {
         Box::pin(async move {
             self.hosts.lock().unwrap().push(host.into());
             assert!(input.ends_with(b"\n"));
@@ -60,6 +68,11 @@ impl Ssh for Builder {
                 .replace("$call", request["call"].as_str().unwrap_or_default())
                 .replace("$commit", request["commit"].as_str().unwrap_or_default())
                 .into_bytes();
+            if let Some(mut file) = file {
+                use std::io::Write;
+                file.write_all(&reply.stdout).unwrap();
+                reply.stdout.clear();
+            }
             reply
         })
     }
@@ -79,6 +92,7 @@ fn enabled(mut hub: Hub) -> (Hub, Arc<Builder>) {
     let ci = given.ci.as_mut().unwrap();
     ci.fast.direct = Some("bin/check".into());
     ci.full.whole.get_or_insert_with(|| flow::agents::Whole {
+        receive: None,
         workflows: vec!["ci.yml".into()],
         too_long: "1m".into(),
     });
@@ -213,6 +227,7 @@ async fn either_half_alone_keeps_the_hosted_workflow() {
 fn enabled_whole(hub: &Hub) {
     let mut given = (*hub.host.given()).clone();
     given.ci.as_mut().unwrap().full.whole = Some(flow::agents::Whole {
+        receive: None,
         workflows: vec!["ci.yml".into()],
         too_long: "1m".into(),
     });
@@ -312,6 +327,7 @@ async fn stopping_then_asking_again_uses_the_same_ref_and_call_and_removal_needs
     let call = hub.call();
     let (tell, told) = tokio::sync::watch::channel(false);
     builder.replies.lock().unwrap().push_back(Reply {
+        error: String::new(),
         status: None,
         stdout: vec![],
     });
@@ -428,7 +444,7 @@ signal.pause()
     for pid in ids.split_whitespace() {
         assert!(!Path::new("/proc").join(pid).exists(), "{pid} was left running");
     }
-    let output = crate::process::output_open(command("remove", bound), line.as_bytes(), bound)
+    let output = crate::process::output_open(command("remove", bound), line.as_bytes(), bound, None)
         .await
         .unwrap();
     assert_eq!(
@@ -724,6 +740,7 @@ printf '%s\n' "$line"
         crate::process::shell(&cmd, dir, &[]),
         format!("{request}\n").as_bytes(),
         bound,
+        None,
     )
     .await
     .unwrap();
@@ -881,6 +898,7 @@ fn batch_on(hub: Hub, mixed: bool) -> (Hub, Arc<Builder>) {
         }
         full.workflows.push("proof.yml".into());
         full.whole = Some(flow::agents::Whole {
+            receive: None,
             workflows: vec!["proof.yml".into()],
             too_long: "40m".into(),
         });
@@ -1052,6 +1070,7 @@ async fn whole_restarts_with_the_same_call_and_replays_the_saved_result() {
     let (hub, builder) = batch_hub(false);
     let head = hub.committed().await;
     builder.replies.lock().unwrap().push_back(Reply {
+        error: String::new(),
         status: None,
         stdout: vec![],
     });
@@ -1349,5 +1368,193 @@ async fn a_batch_names_whole_workflows_beside_its_checks() {
     mixed.log.push("lint".into());
     let said = ask(&hub, &mixed, hub.call(), Stop::never()).await.unwrap();
     assert!(said.contains("apart from"), "{said}");
+    assert!(hub.dispatched().is_empty());
+}
+
+async fn promoted() -> (Hub, Arc<Builder>, String) {
+    let (hub, builder) = batch_hub(false);
+    let mut given = (*hub.host.given()).clone();
+    given.ci.as_mut().unwrap().full.whole.as_mut().unwrap().receive = Some("receive.yml".into());
+    hub.host.given.set(given);
+    let head = hub.committed().await;
+    builder.reply(0, WHOLE);
+    let (_, record) = whole(&hub, &head, hub.round()).await;
+    run(
+        &hub.place().dir,
+        &["push", "-q", &hub.github().bare.display().to_string(), "HEAD:main"],
+    );
+    hub.github().branch_at("main", &head);
+    builder.reply(0, "");
+    hub.host.promote_batch(WORK, &head, &record.unwrap()).await.unwrap();
+    assert_eq!(builder.calls.lock().unwrap().len(), 2);
+    assert!(hub.dispatched().is_empty());
+    (hub, builder, head)
+}
+
+async fn send(hub: &Hub) -> Option<Duration> {
+    hub.host.send_latest(&|_, _, why| panic!("{why}")).await.unwrap()
+}
+
+fn transfer(hub: &Hub) -> Value {
+    serde_json::from_slice(&std::fs::read(hub.host.sends().join("transfer")).unwrap()).unwrap()
+}
+
+fn receiver(hub: &Hub, head: &str, step: &str) {
+    let mut job = passed("receive");
+    job.steps.push(super::super::api::Step {
+        name: step.into(),
+        outcome: Outcome::Passed,
+        took: None,
+        reported_time: None,
+    });
+    hub.github().of_workflow("receive.yml", head, vec![job], None);
+}
+
+#[tokio::test]
+async fn the_watch_resumes_the_promoted_build_and_finds_the_run_after_a_lost_reply() {
+    let (mut hub, builder, head) = promoted().await;
+    restart(&mut hub);
+    builder.reply(0, "{}");
+    builder.reply(1, "");
+    assert!(send(&hub).await.is_some());
+    assert!(hub.dispatched().is_empty());
+    restart(&mut hub);
+    builder.reply(0, "{}");
+    builder.reply(0, "abc");
+    hub.github().runs_go_on();
+    assert!(send(&hub).await.is_some());
+    assert_eq!(hub.github().build_parts(), vec![b"abc".to_vec()]);
+    let Asked::Dispatch {
+        workflow,
+        branch,
+        inputs,
+    } = hub.dispatched().remove(0)
+    else {
+        panic!()
+    };
+    assert_eq!((workflow.as_str(), branch.as_str()), ("receive.yml", "main"));
+    let inputs: BTreeMap<_, _> = inputs.into_iter().collect();
+    assert_eq!(inputs["commit"], head);
+    assert_eq!(inputs["release"], "21");
+    assert_eq!(transfer(&hub)["release"], 21);
+    assert!(transfer(&hub)["run"].is_null());
+    assert_eq!(
+        inputs["call"],
+        builder.calls.lock().unwrap()[1].1["call"].as_str().unwrap()
+    );
+    hub.github().created_at(1000, transfer(&hub)["asked"].as_u64().unwrap());
+    hub.github().list_existing_runs_only_by_date();
+    assert_eq!(
+        inputs["sha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    restart(&mut hub);
+    assert!(send(&hub).await.is_some());
+    assert_eq!(transfer(&hub)["run"], 1000);
+    restart(&mut hub);
+    hub.github().hide_runs();
+    receiver(&hub, &head, "Build kept");
+    hub.github().finish_dispatched("receive.yml", &head, "success");
+    assert_eq!(send(&hub).await, None);
+    assert_eq!(transfer(&hub)["end"], "Kept");
+    restart(&mut hub);
+    assert_eq!(send(&hub).await, None);
+    assert_eq!(hub.dispatched().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_receiver_gets_another_try_only_while_its_commit_heads_main() {
+    let (mut hub, builder, _) = promoted().await;
+    hub.github().return_dispatch_details();
+    for id in [1000, 1001] {
+        builder.reply(0, "{}");
+        builder.reply(0, "data");
+        assert!(send(&hub).await.is_some());
+        hub.github().set_run_conclusion(id, "failure");
+        restart(&mut hub);
+        if id == 1000 {
+            assert!(send(&hub).await.is_some());
+        }
+    }
+    hub.github().branch_at("main", &"2".repeat(40));
+    assert_eq!(send(&hub).await, None);
+    assert!(hub.github().build_parts().is_empty());
+    assert_eq!(hub.dispatched().len(), 2);
+}
+
+#[tokio::test]
+async fn the_builder_gets_the_one_index_it_named_from_the_main_cache_listing() {
+    let (hub, builder, head) = promoted().await;
+    hub.github().of_workflow(
+        "check.yml",
+        &head,
+        vec![],
+        Some(("base", vec![("index".into(), b"contents".to_vec())])),
+    );
+    hub.github()
+        .dispatch("check.yml", "main", &[("commit".into(), head)])
+        .await
+        .unwrap();
+    builder.reply(0, r#"{"run":1000,"artifact":"base"}"#);
+    builder.reply(0, "delta");
+    assert!(send(&hub).await.is_some());
+    let calls = builder.calls.lock().unwrap();
+    assert_eq!(calls[2].1["caches"], serde_json::json!(["base"]));
+    assert_eq!(calls[3].1["index"], "contents");
+    assert_eq!(calls[3].1["artifact"], "base");
+    assert_eq!(hub.github().build_parts(), vec![b"delta".to_vec()]);
+}
+
+#[tokio::test]
+async fn a_refusal_ends_delivery_and_the_run_number_survives_a_stop() {
+    let (mut hub, builder, head) = promoted().await;
+    hub.github().return_dispatch_details();
+    builder.reply(0, "{}");
+    builder.reply(0, "data");
+    assert!(send(&hub).await.is_some());
+    assert_eq!(transfer(&hub)["run"], 1000);
+    restart(&mut hub);
+    receiver(&hub, &head, "Build refused");
+    hub.github().set_run_conclusion(1000, "success");
+    assert_eq!(send(&hub).await, None);
+    assert_eq!(transfer(&hub)["end"], "Refused");
+    restart(&mut hub);
+    assert_eq!(send(&hub).await, None);
+    assert_eq!(hub.dispatched().len(), 1);
+}
+
+#[tokio::test]
+async fn infrastructure_failures_stop_at_the_engine_limit_and_report_once() {
+    let (mut hub, builder, _) = promoted().await;
+    let notes = Lock::new(Vec::new());
+    let observe = |work, title, text| {
+        let (kept, answer) = tokio::sync::oneshot::channel();
+        let mut notes = notes.lock().unwrap();
+        notes.push((work, title, text));
+        if notes.len() > 1 {
+            kept.send(()).unwrap();
+        }
+        answer
+    };
+    for n in 1..=decide::run::PASSING {
+        restart(&mut hub);
+        builder.reply(1, "");
+        assert_eq!(
+            hub.host.send_latest(&observe).await.unwrap(),
+            Some(Duration::from_millis(decide::run::wait(n)))
+        );
+    }
+    builder.reply(1, "");
+    assert!(hub.host.send_latest(&observe).await.is_err());
+    assert!(transfer(&hub)["end"].is_null());
+    for _ in 0..2 {
+        restart(&mut hub);
+        assert_eq!(hub.host.send_latest(&observe).await.unwrap(), None);
+    }
+    let notes = notes.lock().unwrap();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0], notes[1]);
+    assert_eq!(notes[0].0, WORK);
+    assert_eq!(transfer(&hub)["end"]["Unresolved"], notes[0].2);
     assert!(hub.dispatched().is_empty());
 }

@@ -1529,7 +1529,7 @@ pub(crate) async fn output_given_file(
 
 /// What [`output_ended_by`] gives the program on its standard input.
 enum Input<'a> {
-    Open(&'a [u8]),
+    Open(&'a [u8], Option<std::fs::File>),
     Bytes(&'a [u8]),
     File(tokio::fs::File),
 }
@@ -1539,8 +1539,9 @@ pub(crate) async fn output_open(
     command: Command,
     stdin: &[u8],
     limit: Duration,
+    file: Option<std::fs::File>,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, Input::Open(stdin), limit, PACE, None, None).await
+    output_ended_by(command, Input::Open(stdin, file), limit, PACE, None, None).await
 }
 
 /// Whether a line of a program's standard output, without its line break, is the answer a program is read until.
@@ -1776,22 +1777,27 @@ impl Drop for Dialogue {
 /// [`output_given`] and [`output_until`] say, keeping the times `pace` gives.
 async fn output_ended_by(
     mut command: Command,
-    input: Input<'_>,
+    mut input: Input<'_>,
     limit: Duration,
     pace: Pace,
     answered: Option<Answered<'_>>,
     mut lines: Option<Lines<'_>>,
 ) -> Result<std::process::Output, Unrun> {
     let program = crate::programs::named(command.as_std().get_program());
+    let stdout = match &mut input {
+        // default: with no file to fill, the output is read from a pipe as every other program's is.
+        Input::Open(_, file) => file.take().map_or_else(Stdio::piped, Stdio::from),
+        _ => Stdio::piped(),
+    };
     let piped = match &input {
-        Input::Open(_) => true,
+        Input::Open(..) => true,
         Input::Bytes(bytes) => !bytes.is_empty(),
         Input::File(_) => true,
     } || answered.is_some();
     command
         .process_group(0)
         .stdin(if piped { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let mut child = command
@@ -1820,11 +1826,11 @@ async fn output_ended_by(
             told.notify_one();
         }
     };
-    let keep = matches!(input, Input::Open(_));
+    let keep = matches!(input, Input::Open(..));
     let mut pipes = Pipes::of(
         &mut child,
         piped.then(|| match input {
-            Input::Bytes(bytes) | Input::Open(bytes) => Given::Bytes(bytes.to_vec()),
+            Input::Bytes(bytes) | Input::Open(bytes, _) => Given::Bytes(bytes.to_vec()),
             Input::File(file) => Given::File(file),
         }),
         stream.then_some(&mut each as Lines<'_>),

@@ -711,6 +711,8 @@ pub enum Message {
     },
     /// An observation from the carrier about an act that can finish even though it met a problem.
     WorkObservation {
+        /// A sender waiting for confirmation may repeat the same words after a stop.
+        kept: Option<oneshot::Sender<()>>,
         work: WorkNumber,
         title: String,
         text: String,
@@ -1168,6 +1170,7 @@ pub trait ToTheLoop: Send + Sync + 'static {
     fn main_unreadable(&self, project: &str, why: &str);
     /// An update of a checkout of the project left something to be said, which the loop says once in an observation.
     fn checkout_left(&self, project: &str, left: store::CheckoutLeft);
+    fn work_observation(&self, work: store::WorkNumber, title: String, text: String) -> oneshot::Receiver<()>;
 }
 
 impl ToTheLoop for Handle {
@@ -1189,6 +1192,18 @@ impl ToTheLoop for Handle {
 
     fn checkout_left(&self, project: &str, left: store::CheckoutLeft) {
         Handle::checkout_left(self, project, left);
+    }
+
+    fn work_observation(&self, work: store::WorkNumber, title: String, text: String) -> oneshot::Receiver<()> {
+        let (kept, answer) = oneshot::channel();
+        // default: a closed loop drops the sender, so the answer never comes and the observation stays due.
+        let _ = self.to.send(Message::WorkObservation {
+            work,
+            title,
+            text,
+            kept: Some(kept),
+        });
+        answer
     }
 }
 
@@ -1803,12 +1818,21 @@ impl Service {
                 self.driver.main_unreadable(now, &project, &why);
                 self.main_looked = true;
             }
-            Message::WorkObservation { work, title, text } => {
+            Message::WorkObservation {
+                work,
+                title,
+                text,
+                kept,
+            } => {
                 let now = self.now()?;
                 self.driver
-                    .note_work_observation(now, work, (title, text), &self.carriers.engine_project)
+                    .note_work_observation(now, work, (title, text), &self.carriers.engine_project, kept.is_some())
                     .map_err(Fault::Driver)?;
                 self.observed = true;
+                if let Some(kept) = kept {
+                    // default: a stopped sender will ask again.
+                    let _ = kept.send(());
+                }
             }
             Message::MainLine { project, read } => {
                 let now = self.now()?;
@@ -8004,16 +8028,21 @@ mod tests {
         let mut going = Going::new();
         let title = "Could not cancel all workflows";
         let text = "Merge check run 7, round 1.\nproof.yml (GitHub run 1000): no reply to the cancellation request.";
-        going
-            .service
-            .take(Message::WorkObservation {
-                work: going.work,
-                title: title.to_string(),
-                text: text.to_string(),
-            })
-            .expect("the loop keeps the observation");
+        for _ in 0..2 {
+            let (kept, answer) = oneshot::channel();
+            going
+                .service
+                .take(Message::WorkObservation {
+                    kept: Some(kept),
+                    work: going.work,
+                    title: title.to_string(),
+                    text: text.to_string(),
+                })
+                .expect("the loop keeps the observation");
+            answer.await.unwrap();
+            assert_eq!(going.observed().len(), 1);
+        }
         let kept = going.observed();
-        assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].title.as_deref(), Some(title));
         assert_eq!(kept[0].text, text);
         assert_eq!(going.pause(), None);

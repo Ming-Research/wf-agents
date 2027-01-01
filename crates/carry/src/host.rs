@@ -38,6 +38,7 @@ use futures_util::stream::FuturesUnordered;
 use futures_util::{FutureExt, StreamExt};
 use service::{OpenPull, PullMerged};
 use store::{Continues, ItemNumber, WorkNumber};
+
 use tokio::sync::{Mutex, watch};
 
 use crate::commit_lines::Whose;
@@ -47,6 +48,9 @@ use crate::programs::Git;
 
 pub use github::GitHub;
 pub use local::Local;
+
+/// Report an effect that could not finish after its work went on.
+pub type Observe = Box<dyn Fn(WorkNumber, String, String) -> tokio::sync::oneshot::Receiver<()> + Send + Sync>;
 
 /// The work's branch, as a host is given it: with the work, the number of its item, which the commits the host makes
 /// name, the name of its merge and what the work says of itself, which a host may show where it shows the branch and
@@ -1181,6 +1185,11 @@ pub trait Host: Send + Sync + 'static {
     /// none: gives what the push answered, and a failure where it did not say.
     fn land(&self, lot: &[Ready]) -> impl Future<Output = Result<Pushed, Failed>> + Send;
 
+    /// Carry promoted builds beside the watch of main, including after a restart.
+    fn send_builds(&self, _observe: Observe) -> impl Future<Output = ()> + Send {
+        std::future::pending()
+    }
+
     fn promote_batch(
         &self,
         _work: store::WorkNumber,
@@ -1648,6 +1657,10 @@ impl<H: Host> Host for Arc<H> {
         stop: &mut Stop,
     ) -> Result<Readied, NotMerged> {
         (**self).ready(branch, checked, beneath, stop).await
+    }
+
+    async fn send_builds(&self, observe: Observe) {
+        (**self).send_builds(observe).await;
     }
 
     async fn promote_batch(&self, work: store::WorkNumber, tip: &str, publication: &str) -> Result<(), String> {
