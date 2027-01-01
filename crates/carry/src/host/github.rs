@@ -1388,8 +1388,8 @@ impl<A: Api> Host for GitHub<A> {
         self.ready_pull(branch, checked, beneath, stop).await
     }
 
-    async fn send_builds(&self) {
-        self.follow_builds().await;
+    async fn send_builds(&self, observe: super::Observe) {
+        self.follow_builds(observe).await;
     }
 
     async fn promote_batch(&self, work: store::WorkNumber, tip: &str, publication: &str) -> Result<(), String> {

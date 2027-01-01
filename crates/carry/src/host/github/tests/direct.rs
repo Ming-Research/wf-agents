@@ -1394,19 +1394,38 @@ async fn promoted() -> (Hub, Arc<Builder>, String) {
     (hub, builder, head)
 }
 
+async fn send(hub: &Hub) -> Option<Duration> {
+    hub.host.send_latest(&|_, _, why| panic!("{why}")).await.unwrap()
+}
+
+fn transfer(hub: &Hub) -> Value {
+    serde_json::from_slice(&std::fs::read(hub.host.sends().join("transfer")).unwrap()).unwrap()
+}
+
+fn receiver(hub: &Hub, head: &str, step: &str) {
+    let mut job = passed("receive");
+    job.steps.push(super::super::api::Step {
+        name: step.into(),
+        outcome: Outcome::Passed,
+        took: None,
+        reported_time: None,
+    });
+    hub.github().of_workflow("receive.yml", head, vec![job], None);
+}
+
 #[tokio::test]
 async fn the_watch_resumes_the_promoted_build_and_finds_the_run_after_a_lost_reply() {
     let (mut hub, builder, head) = promoted().await;
     restart(&mut hub);
     builder.reply(0, "{}");
     builder.reply(1, "");
-    assert!(hub.host.send_latest().await.is_err());
+    assert!(send(&hub).await.is_some());
     assert!(hub.dispatched().is_empty());
     restart(&mut hub);
     builder.reply(0, "{}");
     builder.reply(0, "abc");
     hub.github().runs_go_on();
-    assert!(hub.host.send_latest().await.unwrap().is_some());
+    assert!(send(&hub).await.is_some());
     assert_eq!(hub.github().build_parts(), vec![b"abc".to_vec()]);
     let Asked::Dispatch {
         workflow,
@@ -1420,36 +1439,48 @@ async fn the_watch_resumes_the_promoted_build_and_finds_the_run_after_a_lost_rep
     let inputs: BTreeMap<_, _> = inputs.into_iter().collect();
     assert_eq!(inputs["commit"], head);
     assert_eq!(inputs["release"], "21");
+    assert_eq!(transfer(&hub)["release"], 21);
+    assert!(transfer(&hub)["run"].is_null());
+    assert_eq!(
+        inputs["call"],
+        builder.calls.lock().unwrap()[1].1["call"].as_str().unwrap()
+    );
+    hub.github().created_at(1000, transfer(&hub)["asked"].as_u64().unwrap());
+    hub.github().list_existing_runs_only_by_date();
     assert_eq!(
         inputs["sha256"],
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
     restart(&mut hub);
-    assert!(hub.host.send_latest().await.unwrap().is_some());
-    hub.github().finish_dispatched("receive.yml", &head, "success");
-    assert_eq!(hub.host.send_latest().await.unwrap(), None);
-    assert!(hub.github().build_parts().is_empty());
+    assert!(send(&hub).await.is_some());
+    assert_eq!(transfer(&hub)["run"], 1000);
     restart(&mut hub);
-    hub.github().refuse_runs("done needs no listing");
-    assert_eq!(hub.host.send_latest().await.unwrap(), None);
+    hub.github().hide_runs();
+    receiver(&hub, &head, "Build kept");
+    hub.github().finish_dispatched("receive.yml", &head, "success");
+    assert_eq!(send(&hub).await, None);
+    assert_eq!(transfer(&hub)["end"], "Kept");
+    restart(&mut hub);
+    assert_eq!(send(&hub).await, None);
     assert_eq!(hub.dispatched().len(), 1);
 }
 
 #[tokio::test]
 async fn a_failed_receiver_gets_another_try_only_while_its_commit_heads_main() {
     let (mut hub, builder, _) = promoted().await;
+    hub.github().return_dispatch_details();
     for id in [1000, 1001] {
         builder.reply(0, "{}");
         builder.reply(0, "data");
-        assert!(hub.host.send_latest().await.unwrap().is_some());
+        assert!(send(&hub).await.is_some());
         hub.github().set_run_conclusion(id, "failure");
         restart(&mut hub);
         if id == 1000 {
-            assert!(hub.host.send_latest().await.unwrap_err().contains("receiver"));
+            assert!(send(&hub).await.is_some());
         }
     }
     hub.github().branch_at("main", &"2".repeat(40));
-    assert_eq!(hub.host.send_latest().await.unwrap(), None);
+    assert_eq!(send(&hub).await, None);
     assert!(hub.github().build_parts().is_empty());
     assert_eq!(hub.dispatched().len(), 2);
 }
@@ -1469,10 +1500,51 @@ async fn the_builder_gets_the_one_index_it_named_from_the_main_cache_listing() {
         .unwrap();
     builder.reply(0, r#"{"run":1000,"artifact":"base"}"#);
     builder.reply(0, "delta");
-    assert!(hub.host.send_latest().await.unwrap().is_some());
+    assert!(send(&hub).await.is_some());
     let calls = builder.calls.lock().unwrap();
     assert_eq!(calls[2].1["caches"], serde_json::json!(["base"]));
     assert_eq!(calls[3].1["index"], "contents");
     assert_eq!(calls[3].1["artifact"], "base");
     assert_eq!(hub.github().build_parts(), vec![b"delta".to_vec()]);
+}
+
+#[tokio::test]
+async fn a_refusal_ends_delivery_and_the_run_number_survives_a_stop() {
+    let (mut hub, builder, head) = promoted().await;
+    hub.github().return_dispatch_details();
+    builder.reply(0, "{}");
+    builder.reply(0, "data");
+    assert!(send(&hub).await.is_some());
+    assert_eq!(transfer(&hub)["run"], 1000);
+    restart(&mut hub);
+    receiver(&hub, &head, "Build refused");
+    hub.github().set_run_conclusion(1000, "success");
+    assert_eq!(send(&hub).await, None);
+    assert_eq!(transfer(&hub)["end"], "Refused");
+    restart(&mut hub);
+    assert_eq!(send(&hub).await, None);
+    assert_eq!(hub.dispatched().len(), 1);
+}
+
+#[tokio::test]
+async fn infrastructure_failures_stop_at_the_engine_limit_and_report_once() {
+    let (mut hub, builder, _) = promoted().await;
+    let notes = Lock::new(Vec::new());
+    let observe = |work, title, text| notes.lock().unwrap().push((work, title, text));
+    for n in 1..=decide::run::PASSING + 1 {
+        restart(&mut hub);
+        builder.reply(1, "");
+        let delay = hub.host.send_latest(&observe).await.unwrap();
+        assert_eq!(
+            delay,
+            (n <= decide::run::PASSING).then(|| Duration::from_millis(decide::run::wait(n)))
+        );
+    }
+    restart(&mut hub);
+    assert_eq!(hub.host.send_latest(&observe).await.unwrap(), None);
+    let notes = notes.lock().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].0, WORK);
+    assert_eq!(transfer(&hub)["end"]["Unresolved"], notes[0].2);
+    assert!(hub.dispatched().is_empty());
 }

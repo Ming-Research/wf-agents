@@ -1,6 +1,6 @@
 //! One send per project. Promotion replaces the request. The watch of main alone writes its answer.
 //! Neither the machine's work lock nor the repository lock is held across a transfer.
-use super::super::api::{Artifact, Listed};
+use super::super::api::{Artifact, DispatchInputs, DispatchReceipt, Jobs, One, Outcome, Run, RunAt};
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,11 +20,38 @@ struct SendBuild {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Attempt {
+enum End {
+    Kept,
+    Refused,
+    Skipped,
+    Superseded,
+    Unresolved(String),
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Transfer {
     call: String,
-    /// None after a failed run has been reported and before a retry is dispatched.
-    at: Option<u64>,
-    previous: Option<u64>,
+    commit: String,
+    work: u64,
+    creating: Option<u64>,
+    release: Option<u64>,
+    digest: Option<String>,
+    asked: Option<u64>,
+    run: Option<u64>,
+    failures: u32,
+    end: Option<End>,
+}
+
+impl Transfer {
+    fn tag(&self) -> String {
+        format!("wf-build-{}", self.call)
+    }
+
+    fn matches(&self, run: &Run, release: &str) -> bool {
+        run.source.as_deref() == Some(self.commit.as_str())
+            && run.title.split_whitespace().any(|word| word == self.call)
+            && run.title.split_whitespace().any(|word| word == release)
+    }
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
@@ -42,7 +69,7 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), String> {
 }
 
 impl<A: Api> GitHub<A> {
-    fn sends(&self) -> PathBuf {
+    pub(in crate::host::github) fn sends(&self) -> PathBuf {
         let id = uuid::Uuid::new_v5(&self.config.installation, self.api.repository().as_bytes());
         self.config.direct_dir.join(format!("build-{id}"))
     }
@@ -59,139 +86,269 @@ impl<A: Api> GitHub<A> {
         Ok(())
     }
 
-    pub(in crate::host::github) async fn follow_builds(&self) {
-        let mut delay = 60;
+    pub(in crate::host::github) async fn follow_builds(&self, observe: crate::host::Observe) {
         loop {
-            let wait = tokio::select! {
+            let delay = tokio::select! {
                 biased;
-                () = self.promoted.notified() => { delay = 60; continue; }
-                result = self.send_latest() => match result {
-                    Ok(None) => { self.promoted.notified().await; delay = 60; continue; }
+                () = self.promoted.notified() => continue,
+                result = self.send_latest(&observe) => match result {
+                    Ok(None) => { self.promoted.notified().await; continue; }
                     Ok(Some(wait)) => wait,
                     Err(why) => {
-                        engine_log::say!("Sending the build of {} failed: {why}. Trying again in {delay} seconds.", self.api.repository());
-                        let wait = Duration::from_secs(delay);
-                        delay = (delay * 2).min(3600);
-                        wait
+                        // No outside call can proceed without its record.
+                        engine_log::say!("Cannot keep the build transfer of {}: {why}", self.api.repository());
+                        Duration::from_millis(decide::run::LONGEST_WAIT)
                     }
                 }
             };
             tokio::select! {
-                () = self.promoted.notified() => delay = 60,
-                () = tokio::time::sleep(wait) => {},
+                () = self.promoted.notified() => {},
+                () = tokio::time::sleep(delay) => {},
             }
         }
     }
 
-    /// Read GitHub before sending. A stop can lose the dispatch reply, or the receiver can have
-    /// finished and deleted its draft before the watch sees the run.
-    pub(in crate::host::github) async fn send_latest(&self) -> Result<Option<Duration>, String> {
+    pub(in crate::host::github) async fn send_latest(
+        &self,
+        observe: &(dyn Fn(WorkNumber, String, String) + Send + Sync),
+    ) -> Result<Option<Duration>, String> {
         let dir = self.sends();
         let Some(request) = read::<SendBuild>(&dir.join("request"))? else {
             return Ok(None);
         };
-        // Cancellation or a crash during an upload can leave the numbered part on disk.
-        let parts = dir.join("parts");
-        if parts.try_exists().map_err(|e| e.to_string())? {
-            fs::remove_dir_all(&parts).map_err(|e| e.to_string())?;
-        }
         let commit = request.input["commit"].as_str().ok_or("Missing build commit")?;
-        if read::<String>(&dir.join("done"))?.as_deref() == Some(commit) {
+        let work = request.input["work"].as_u64().ok_or("Missing batch work")?;
+        let call = request.input["call"].as_str().ok_or("Missing machine call")?;
+        let mut effect = read::<Transfer>(&dir.join("transfer"))?.unwrap_or_default();
+        let superseded = effect.call != call && !effect.call.is_empty() && effect.end.is_none();
+        if effect.call != call && !superseded {
+            effect = Transfer {
+                call: call.to_string(),
+                commit: commit.to_string(),
+                work,
+                ..Transfer::default()
+            };
+            save(&dir, "transfer", &effect)?;
+        }
+        if effect.end.is_some() {
             return Ok(None);
         }
-        let prefix = format!("wf-build-{}-", self.config.installation.simple());
-        let id = self.call_id(&format!("send/{}/{commit}", self.api.repository()), 0);
-        let tag = format!("{prefix}{id}");
-        let call = format!("{}-{id}", self.config.installation.simple());
-        let main = &self.project.main;
-        let done = || save(&dir, "done", &commit).map(|()| None);
-        if self.api.branch_head(main).await? != commit {
-            self.api.clear_builds(&prefix).await?;
-            return done();
-        }
-        let Listed::Runs { runs, .. } = self.api.runs(&request.workflow, main, None).await? else {
-            return Err("Missing list of runs".into());
+        let step = if superseded {
+            self.discard(&mut effect, &dir)
+                .await
+                .map(|gone| gone.then_some(End::Superseded))
+        } else {
+            self.advance(&request, &dir, &mut effect).await
         };
-        let last = runs
-            .iter()
-            .find(|r| r.source.as_deref() == Some(commit) && r.title.split_whitespace().any(|word| word == call));
-        if let Some(run) = last {
-            if !run.completed {
-                return Ok(Some(POLL));
+        let delay = match step {
+            Ok(Some(end)) => {
+                effect.end = Some(end);
+                None
             }
-            if run.conclusion.as_deref() == Some("success") {
-                self.api.clear_builds(&prefix).await?;
-                return done();
+            // The calls that change a draft or a run already saved their numbers.
+            Ok(None) => return Ok(Some(POLL)),
+            Err(why) => {
+                effect.failures += 1;
+                engine_log::say!(
+                    "Sending the build of {} at {} failed: {why}",
+                    self.api.repository(),
+                    effect.commit
+                );
+                if effect.failures > decide::run::PASSING {
+                    let mut text = format!(
+                        "The build of {} remains undelivered after {} failures. {why}",
+                        effect.commit, effect.failures
+                    );
+                    match self.discard(&mut effect, &dir).await {
+                        Ok(true) => {}
+                        Ok(false) => text.push_str(" Draft creation is still uncertain."),
+                        Err(e) => text.push_str(&format!(" Draft cleanup failed: {e}")),
+                    }
+                    observe(
+                        WorkNumber(effect.work),
+                        "Could not deliver the batch build".into(),
+                        text.clone(),
+                    );
+                    effect.end = Some(End::Unresolved(text));
+                    None
+                } else {
+                    Some(Duration::from_millis(decide::run::wait(effect.failures)))
+                }
+            }
+        };
+        save(&dir, "transfer", &effect)?;
+        Ok(if superseded && delay.is_none() {
+            Some(Duration::ZERO)
+        } else {
+            delay
+        })
+    }
+
+    // A lost POST may still create the draft. Give it the same visibility
+    // interval as a dispatch. Only recover this exact tag and App.
+    async fn recover_draft(&self, effect: &mut Transfer, dir: &Path) -> Result<bool, String> {
+        let tag = effect.tag();
+        if let Some(at) = effect.creating {
+            effect.release = self.api.find_build(&tag, &effect.commit, self.tuned().app_id).await?;
+            if effect.release.is_none() && self.wait_for_listing(at)? {
+                return Ok(false);
+            }
+            effect.creating = None;
+            save(dir, "transfer", effect)?;
+        }
+        Ok(true)
+    }
+
+    async fn discard(&self, effect: &mut Transfer, dir: &Path) -> Result<bool, String> {
+        remove_parts(dir)?;
+        if !self.recover_draft(effect, dir).await? {
+            return Ok(false);
+        }
+        if let Some(id) = effect.release {
+            self.api.clear_build(&effect.tag(), id).await?;
+        }
+        Ok(true)
+    }
+
+    fn wait_for_listing(&self, at: u64) -> Result<bool, String> {
+        Ok(self.config.machines.now()?.0.saturating_sub(at) < self.tuned().start.as_millis() as u64)
+    }
+
+    async fn advance(&self, request: &SendBuild, dir: &Path, effect: &mut Transfer) -> Result<Option<End>, String> {
+        let main = &self.project.main;
+        let parts = dir.join("parts");
+        if self.api.branch_head(main).await? != effect.commit {
+            return Ok(self.discard(effect, dir).await?.then_some(End::Superseded));
+        }
+        if effect.digest.is_none() {
+            if effect.run.is_some() {
+                // A failed receiver may already have deleted its draft.
+                if !self.discard(effect, dir).await? {
+                    return Ok(None);
+                }
+                effect.release = None;
+                effect.run = None;
+                effect.asked = None;
+            }
+            if !self.recover_draft(effect, dir).await? {
+                return Ok(None);
+            }
+            let tag = effect.tag();
+            let (file, sent) = if let Some(id) = effect.release {
+                // A stop can lose even the reply to the last part. The receiver
+                // checks the digest over the joined bytes before using them.
+                let sent = self.api.uploaded_parts(&tag, id).await?;
+                let file = fs::File::open(parts.join("pack")).map_err(|e| e.to_string())?;
+                (file, sent)
+            } else {
+                remove_parts(dir)?;
+                fs::create_dir(&parts).map_err(|e| e.to_string())?;
+                let Some(file) = self.pack(request, &parts).await? else {
+                    remove_parts(dir)?;
+                    return Ok(Some(End::Skipped));
+                };
+                if self.api.branch_head(main).await? != effect.commit {
+                    remove_parts(dir)?;
+                    return Ok(Some(End::Superseded));
+                }
+                effect.creating = Some(self.config.machines.now()?.0);
+                save(dir, "transfer", effect)?;
+                effect.release = Some(self.api.draft_build(&tag, &effect.commit).await?);
+                effect.creating = None;
+                save(dir, "transfer", effect)?;
+                (file, Vec::new())
+            };
+            effect.digest = Some(self.upload_parts(file, &parts, &tag, PART, &sent).await?);
+            save(dir, "transfer", effect)?;
+        }
+        if effect.asked.is_none() {
+            remove_parts(dir)?;
+            if self.api.branch_head(main).await? != effect.commit {
+                return Ok(self.discard(effect, dir).await?.then_some(End::Superseded));
             }
         }
-        let previous = last.map(|r| r.id);
-        if let Some(asked) = read::<Attempt>(&dir.join("dispatch"))?
-            && asked.call == call
+        let release = effect.release.ok_or("Missing build draft")?.to_string();
+        if effect.run.is_none()
+            && let Some(at) = effect.asked
         {
-            if let Some(run) = last
-                && previous != asked.previous
-            {
-                self.api.clear_builds(&prefix).await?;
-                save(
-                    &dir,
-                    "dispatch",
-                    &Attempt {
-                        call,
-                        previous,
-                        at: None,
-                    },
-                )?;
+            let window = self
+                .api
+                .runs_since(&request.workflow, main, at.saturating_sub(60_000))
+                .await?;
+            if let Some(run) = window.runs.iter().find(|r| effect.matches(r, &release)) {
+                effect.run = Some(run.id);
+                save(dir, "transfer", effect)?;
+            } else if !window.complete {
+                return Err("The list of possible receivers is incomplete".into());
+            } else if self.wait_for_listing(at)? {
+                return Ok(None);
+            } else {
+                effect.asked = None;
+                return Err("GitHub did not list the receiver".into());
+            }
+        }
+        if let Some(id) = effect.run {
+            let One::Run { run, .. } = self.api.one_run(id.into(), None).await? else {
+                return Err("Missing receiver run".into());
+            };
+            if !effect.matches(&run, &release) {
+                return Err("The recorded receiver does not match the transfer".into());
+            }
+            if !run.completed {
+                return Ok(None);
+            }
+            if run.conclusion.as_deref() != Some("success") {
+                effect.digest = None;
                 return Err(format!("The receiver did not succeed: {}", run.url));
             }
-            if let Some(at) = asked.at
-                && self.config.machines.now()?.0.saturating_sub(at) < self.tuned().start.as_millis() as u64
-            {
-                return Ok(Some(POLL));
+            let at = RunAt {
+                id,
+                attempt: run.attempt,
+            };
+            let Jobs::Listed { jobs, .. } = self.api.jobs(at, None).await? else {
+                return Err("Missing receiver jobs".into());
+            };
+            let mut results = jobs
+                .iter()
+                .flat_map(|job| &job.steps)
+                .filter(|s| s.outcome == Outcome::Passed)
+                .filter_map(|s| match s.name.as_str() {
+                    "Build kept" => Some(End::Kept),
+                    "Build refused" => Some(End::Refused),
+                    _ => None,
+                });
+            let end = results.next().ok_or("The receiver gave no result")?;
+            if results.next().is_some() {
+                return Err("The receiver gave conflicting results".into());
             }
-        }
-        self.api.clear_builds(&prefix).await?;
-        let Some(file) = self.pack(&request, &dir).await? else {
-            return done();
-        };
-        if self.api.branch_head(main).await? != commit {
-            return done();
-        }
-        fs::create_dir(&parts).map_err(|e| e.to_string())?;
-        let release = self.api.draft_build(&tag, commit).await?;
-        let digest = match self.upload_parts(file, &parts, &tag, PART).await {
-            Ok(digest) => digest,
-            Err(why) => {
-                self.api.clear_builds(&prefix).await?;
-                return Err(why);
-            }
-        };
-        if self.api.branch_head(main).await? != commit {
-            self.api.clear_builds(&prefix).await?;
-            return done();
+            return Ok(Some(end));
         }
         let inputs = [
-            ("call".into(), call.clone()),
-            ("commit".into(), commit.into()),
-            ("release".into(), release.to_string()),
-            ("sha256".into(), digest),
+            ("call".into(), effect.call.clone()),
+            ("commit".into(), effect.commit.clone()),
+            ("release".into(), release),
+            ("sha256".into(), effect.digest.clone().ok_or("Missing build digest")?),
         ];
-        save(
-            &dir,
-            "dispatch",
-            &Attempt {
-                call,
-                previous,
-                at: Some(self.config.machines.now()?.0),
-            },
-        )?;
-        if let Err(failed) = self.api.dispatch(&request.workflow, main, &inputs).await {
-            // A lost reply can mean the run is already using the draft.
-            if failed.http.is_some_and(|http| (400..500).contains(&http.status)) {
-                self.api.clear_builds(&prefix).await?;
+        effect.asked = Some(self.config.machines.now()?.0);
+        save(dir, "transfer", effect)?;
+        match self
+            .api
+            .dispatch_request(&request.workflow, main, DispatchInputs::new(&inputs), true)
+            .await
+        {
+            Ok(DispatchReceipt::Run(id)) => {
+                effect.run = Some(id);
+                save(dir, "transfer", effect)?;
             }
-            return Err(failed.why);
+            Ok(DispatchReceipt::NoDetails | DispatchReceipt::InvalidDetails) => {}
+            Err(failed) => {
+                if failed.http.is_some_and(|http| (400..500).contains(&http.status)) {
+                    effect.asked = None;
+                }
+                return Err(failed.why);
+            }
         }
-        Ok(Some(POLL))
+        Ok(None)
     }
 
     async fn pack(&self, request: &SendBuild, dir: &Path) -> Result<Option<fs::File>, String> {
@@ -228,7 +385,12 @@ impl<A: Api> GitHub<A> {
         } else if choice != json!({}) {
             return Err("Invalid build index request".into());
         }
-        let file = tempfile::tempfile_in(dir).map_err(|e| e.to_string())?;
+        let file = fs::File::options()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(dir.join("pack"))
+            .map_err(|e| e.to_string())?;
         let limit = Duration::from_secs(600);
         self.ssh
             .pack(
@@ -242,7 +404,14 @@ impl<A: Api> GitHub<A> {
         Ok(Some(file))
     }
 
-    async fn upload_parts(&self, file: fs::File, dir: &Path, tag: &str, limit: u64) -> Result<String, String> {
+    async fn upload_parts(
+        &self,
+        file: fs::File,
+        dir: &Path,
+        tag: &str,
+        limit: u64,
+        sent: &[String],
+    ) -> Result<String, String> {
         let mut file = tokio::fs::File::from_std(file);
         file.rewind().await.map_err(|e| e.to_string())?;
         let mut hash = Sha256::new();
@@ -253,7 +422,8 @@ impl<A: Api> GitHub<A> {
         }
         let mut number = 0;
         while left > 0 {
-            let path = dir.join(format!("part-{number:06}"));
+            let name = format!("part-{number:06}");
+            let path = dir.join(&name);
             let mut part = tokio::fs::File::create(&path).await.map_err(|e| e.to_string())?;
             let mut bytes = left.min(limit);
             left -= bytes;
@@ -265,12 +435,24 @@ impl<A: Api> GitHub<A> {
                 bytes -= n as u64;
             }
             part.flush().await.map_err(|e| e.to_string())?;
-            let result = self.api.upload_build(tag, &path).await;
+            let result = if sent.contains(&name) {
+                Ok(())
+            } else {
+                self.api.upload_build(tag, &path).await
+            };
             fs::remove_file(&path).map_err(|e| e.to_string())?;
             result?;
             number += 1;
         }
         Ok(format!("{:x}", hash.finalize()))
+    }
+}
+
+fn remove_parts(dir: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(dir.join("parts")) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -296,7 +478,15 @@ mod tests {
         let mut file = tempfile::tempfile().unwrap();
         file.write_all(b"abcde").unwrap();
         hub.github().draft_build("draft", &hub.main_on_github()).await.unwrap();
-        let hash = hub.host.upload_parts(file, dir.path(), "draft", 2).await.unwrap();
+        let first = dir.path().join("part-000000");
+        fs::write(&first, b"ab").unwrap();
+        hub.github().upload_build("draft", &first).await.unwrap();
+        let sent = hub.github().uploaded_parts("draft", 21).await.unwrap();
+        let hash = hub
+            .host
+            .upload_parts(file, dir.path(), "draft", 2, &sent)
+            .await
+            .unwrap();
         assert_eq!(hash, format!("{:x}", Sha256::digest(b"abcde")));
         assert_eq!(
             hub.github().build_parts(),

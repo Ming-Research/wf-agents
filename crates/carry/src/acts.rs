@@ -454,7 +454,7 @@ pub const WATCH: Duration = Duration::from_secs(60);
 /// acts', and says what it found, for the loop to write into the block of main of each work ([`MAIN`]). A head that
 /// could not be read is said too, with why, at each look until it can be: the loop keeps it for the owner's page, and
 /// main's block keeps the last head that was read.
-pub struct Watch(Box<dyn FnOnce(Say, Left) -> Watching + Send>);
+pub struct Watch(Box<dyn FnOnce(Say, Left, crate::host::Observe) -> Watching + Send>);
 
 /// What one look of the watch found: main's head, or why it could not be read.
 pub type Head = Result<String, String>;
@@ -505,8 +505,9 @@ impl Watch {
         self,
         say: impl Fn(Head) + Send + Sync + 'static,
         left: impl Fn(store::CheckoutLeft) + Send + Sync + 'static,
+        observe: impl Fn(WorkNumber, String, String) + Send + Sync + 'static,
     ) {
-        (self.0)(Box::new(say), Box::new(left)).await;
+        (self.0)(Box::new(say), Box::new(left), Box::new(observe)).await;
     }
 }
 
@@ -514,11 +515,11 @@ impl<H: Host> Acts<H> {
     /// The watch of main of these acts, looking this often.
     pub fn watch(&self, every: Duration) -> Watch {
         let inner = self.inner.clone();
-        Watch(Box::new(move |say, left| {
+        Watch(Box::new(move |say, left, observe| {
             Box::pin(async move {
                 tokio::select! {
                     () = inner.watch(every, say, left) => {},
-                    () = inner.host.send_builds() => {},
+                    () = inner.host.send_builds(observe) => {},
                 }
             })
         }))
@@ -6018,6 +6019,7 @@ pub(crate) mod tests {
                 let _ = said.send(head);
             },
             |_| {},
+            |_, _, _| {},
         ));
         let waited = tokio::time::timeout(Duration::from_secs(10), heard.recv())
             .await
@@ -6049,6 +6051,7 @@ pub(crate) mod tests {
                 let _ = said.send(head);
             },
             |_| {},
+            |_, _, _| {},
         ));
         let within = Duration::from_secs(10);
         for look in 0..2 {
@@ -6126,6 +6129,7 @@ pub(crate) mod tests {
             move |left| {
                 let _ = said.send((left, tokio::time::Instant::now()));
             },
+            |_, _, _| {},
         ));
         let woken = async {
             loop {
@@ -6237,6 +6241,7 @@ pub(crate) mod tests {
                 let _ = said.send(head);
             },
             |_| {},
+            |_, _, _| {},
         ));
         let within = Duration::from_secs(10);
         let first = tokio::time::timeout(within, heard.recv()).await.expect("said at once");

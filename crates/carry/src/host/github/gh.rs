@@ -347,6 +347,22 @@ impl Gh {
 }
 
 impl Gh {
+    async fn build_draft(&self, tag: &str, release: u64) -> Result<Option<Value>, Failed> {
+        let path = format!("repos/{}/releases/{release}", self.repository);
+        let answer = self.ask("GET", &path, None).await?;
+        match answer.status {
+            404 => Ok(None),
+            200 => {
+                let draft = answer.json("GET", &path)?;
+                if draft["draft"] != true || draft["tag_name"] != tag {
+                    return Err("The recorded release is no longer the build draft".into());
+                }
+                Ok(Some(draft))
+            }
+            _ => Err(refused(&answer, "GET", &path)),
+        }
+    }
+
     async fn list_open_pulls(&self, filters: &str) -> Result<Vec<Pull>, Failed> {
         let mut open = Vec::new();
         for page in 1.. {
@@ -401,30 +417,60 @@ impl Api for Gh {
             .collect()
     }
 
-    async fn clear_builds(&self, prefix: &str) -> Result<(), Failed> {
+    async fn find_build(&self, tag: &str, commit: &str, app: u64) -> Result<Option<u64>, Failed> {
         let releases = format!("repos/{}/releases", self.repository);
-        let mut remove = Vec::new();
-        for page in 1.. {
+        let mut page = 1;
+        loop {
             let path = format!("{releases}?per_page=100&page={page}");
             let list = self.json("GET", &path, None, &[200]).await?;
             let list = list.as_array().ok_or_else(|| missing_field(&path, "releases"))?;
             for draft in list {
-                if draft["draft"] == true
-                    && draft["tag_name"]
-                        .as_str()
-                        .and_then(|tag| tag.strip_prefix(prefix))
-                        .is_some_and(|call| call.len() == 32 && call.bytes().all(|b| b.is_ascii_hexdigit()))
-                {
-                    remove.push(draft["id"].as_u64().ok_or_else(|| missing_field(&path, "id"))?);
+                if draft["draft"] == true && draft["tag_name"] == tag {
+                    // Only the App's check on the landed commit supplies its bot login.
+                    let checks = format!("repos/{}/commits/{commit}/check-runs?app_id={app}", self.repository);
+                    let reply = self.json("GET", &checks, None, &[200]).await?;
+                    let ours = reply["check_runs"]
+                        .as_array()
+                        .ok_or_else(|| missing_field(&checks, "check_runs"))?
+                        .iter()
+                        .any(|check| {
+                            check["app"]["id"] == app
+                                && check["app"]["slug"]
+                                    .as_str()
+                                    .is_some_and(|slug| draft["author"]["login"] == format!("{slug}[bot]"))
+                        });
+                    if !ours {
+                        return Err("Another author owns the build tag".into());
+                    }
+                    return Ok(Some(draft["id"].as_u64().ok_or_else(|| missing_field(&path, "id"))?));
                 }
             }
             if list.len() < 100 {
-                break;
+                return Ok(None);
             }
+            page += 1;
         }
-        for id in remove {
-            self.want("DELETE", &format!("{releases}/{id}"), None, &[204, 404])
-                .await?;
+    }
+
+    async fn uploaded_parts(&self, tag: &str, release: u64) -> Result<Vec<String>, Failed> {
+        let draft = self.build_draft(tag, release).await?.ok_or("Missing build draft")?;
+        let assets = draft["assets"].as_array().ok_or("Missing build assets")?;
+        assets
+            .iter()
+            .filter(|asset| asset["state"] == "uploaded")
+            .map(|asset| {
+                asset["name"]
+                    .as_str()
+                    .map(String::from)
+                    .ok_or_else(|| Failed::from("Missing asset name"))
+            })
+            .collect()
+    }
+
+    async fn clear_build(&self, tag: &str, release: u64) -> Result<(), Failed> {
+        if self.build_draft(tag, release).await?.is_some() {
+            let path = format!("repos/{}/releases/{release}", self.repository);
+            self.want("DELETE", &path, None, &[204, 404]).await?;
         }
         Ok(())
     }

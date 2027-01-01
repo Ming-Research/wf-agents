@@ -1635,6 +1635,16 @@ fn main_moved_on(bare: &std::path::Path) -> Result<String, String> {
 }
 
 impl Fake {
+    pub(crate) fn created_at(&self, id: u64, at: u64) {
+        self.kept()
+            .runs
+            .iter_mut()
+            .find(|d| d.run.id == id)
+            .unwrap()
+            .run
+            .created = at;
+    }
+
     pub(crate) fn build_parts(&self) -> Vec<Vec<u8>> {
         self.kept().drafts.values().flatten().cloned().collect()
     }
@@ -1646,8 +1656,20 @@ impl Api for Fake {
         Ok(vec!["base".into()])
     }
 
-    async fn clear_builds(&self, prefix: &str) -> Result<(), Failed> {
-        self.kept().drafts.retain(|tag, _| !tag.starts_with(prefix));
+    async fn find_build(&self, tag: &str, _: &str, _: u64) -> Result<Option<u64>, Failed> {
+        Ok(self.kept().drafts.contains_key(tag).then_some(21))
+    }
+
+    async fn uploaded_parts(&self, tag: &str, release: u64) -> Result<Vec<String>, Failed> {
+        assert_eq!(release, 21);
+        Ok((0..self.kept().drafts[tag].len())
+            .map(|n| format!("part-{n:06}"))
+            .collect())
+    }
+
+    async fn clear_build(&self, tag: &str, release: u64) -> Result<(), Failed> {
+        assert_eq!(release, 21);
+        self.kept().drafts.remove(tag);
         Ok(())
     }
 
@@ -2199,7 +2221,10 @@ impl Api for Fake {
                 run: Run {
                     source: Some(source.clone()),
                     id,
-                    title: format!("fast {call} on {runner}"),
+                    title: match input("release") {
+                        Some(release) => format!("Receive {call} {release}"),
+                        None => format!("fast {call} on {runner}"),
+                    },
                     started: ran,
                     completed: ran && !going,
                     conclusion: None,

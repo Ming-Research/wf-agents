@@ -401,19 +401,30 @@ commit. Keep stdout for the answer. A closed pipe or a time limit stops the comm
    Only the small choice has to fit in memory with the index. The engine streams the pack to disk.
 3. The App needs contents write and Actions read and write. It creates a draft release and uploads
    numbered parts of at most 1,900,000,000 bytes. Each part needs a separate upload for GitHub's asset limit.
-   The workflow runs on main with string inputs `commit`, `release` (the ID), `sha256` of the joined parts and
-   `call`. Put `call` as a word in the run name. Check the sender, commit, draft tag `wf-build-<call>` and
-   digest before use. Delete the draft even on failure.
-4. At start and after a lost reply the host looks for the call on that commit. It follows a running receiver,
-   remembers a success and allows the installation's start interval for an unlisted dispatch. It removes
-   abandoned drafts in its own namespace before trying again. Failures go to the engine log and retry with
-   growing pauses. No failure asks GitHub to rebuild.
+   The host records the draft number at creation. A stopped upload resumes from the file on disk and the
+   parts already on that draft. A lost creation reply needs a lookup by the exact tag and the App's bot
+   login from its check on the commit. Delete only that recorded draft, checking the tag and draft flag.
+4. The workflow runs on main with string inputs `commit`, `release` (the ID), `sha256` of the joined parts and
+   `call` (the whole check's call). Put both `call` and `release` as words in the run name. Check the sender,
+   commit, draft tag `wf-build-<call>` and digest before use. Delete the draft even on failure.
+5. The host records the run number at dispatch and follows that run. With no number it searches from a
+   minute before dispatch for clock skew. It allows the installation's start interval for a missing run.
+   An incomplete search cannot justify another dispatch. A successful run must have exactly one passing
+   result step, `Build kept` or `Build refused`. The host records either as final. The extra jobs request
+   tells those results apart. Infrastructure failures use the engine's delays and eight retries across
+   restarts. The next failure leaves an unresolved record and a work observation. Nothing asks for a rebuild.
 
 Whitefoot installs `.github/direct-check` with `proof-sources.pl` and `actions/proof-restore/{lake.sh,index.py}`
-beside it in the same layout. A formal save of a whole build uploads its index as an artifact named by
-the cache key. The key names its run and attempt. The newest anchor of this configuration in main's history
-serves. A missing or expired index or a difference over 600 MB makes a new whole build. The receiver
-applies a difference only to its exact anchor and saves only if Lake finds the model and fixtures current.
+beside it in the same layout. The machine records whether it ran and passed the full proof in the promoted
+call. Without that mark, `index` answers skip and `pack` refuses. A formal whole save uploads the index
+as an artifact named by the cache key. The key names its run and attempt. The sender uses `live_entries`
+as the reader does. A missing index, a difference over 600 MB or a key that still exists after dropping
+out of the ten live differences calls for a fresh whole build.
+
+Only the download job can write repository contents. It runs no checkout and leaves the verified pack in
+a one-day artifact. The read-only job checks the App's batch record including the machine and call, applies
+a difference only to its exact anchor and asks Lake about all default targets. It drops the executables
+before saving, as the formal writer does. Lake's exit 3 refuses the build. Other failures need another try.
 On a verified machine pass the push needs neither the proof stages (coverage, build, theorems, runs and
 syntax) nor the cleanup regression. The machine ran them where in scope. A hosted pass keeps its cache fill.
 Without a verified record the ordinary checks still run.

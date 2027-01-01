@@ -1168,6 +1168,7 @@ pub trait ToTheLoop: Send + Sync + 'static {
     fn main_unreadable(&self, project: &str, why: &str);
     /// An update of a checkout of the project left something to be said, which the loop says once in an observation.
     fn checkout_left(&self, project: &str, left: store::CheckoutLeft);
+    fn work_observation(&self, work: store::WorkNumber, title: String, text: String);
 }
 
 impl ToTheLoop for Handle {
@@ -1189,6 +1190,11 @@ impl ToTheLoop for Handle {
 
     fn checkout_left(&self, project: &str, left: store::CheckoutLeft) {
         Handle::checkout_left(self, project, left);
+    }
+
+    fn work_observation(&self, work: store::WorkNumber, title: String, text: String) {
+        // default: once the loop has ended, nothing can be kept.
+        let _ = self.to.send(Message::WorkObservation { work, title, text });
     }
 }
 

@@ -3678,3 +3678,19 @@ esac
     let (kind, _) = crate::acts::failing::kind(&failed, async || Some(true)).await;
     assert_eq!(kind, Failure::Held, "{failed:?}");
 }
+
+#[tokio::test]
+async fn cleanup_leaves_a_published_release_or_another_transfers_draft_alone() {
+    for entry in [
+        json!({"id":9,"tag_name":"wf-build-other","draft":true}),
+        json!({"id":9,"tag_name":"wf-build-ours","draft":false}),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = gh_with_body(dir.path(), &entry);
+        assert!(gh.clear_build("wf-build-ours", 9).await.is_err());
+        let asked = looks_asked(dir.path());
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].iter().any(|a| a == "GET"));
+        assert!(asked[0].iter().any(|a| a == "repos/o/r/releases/9"));
+    }
+}

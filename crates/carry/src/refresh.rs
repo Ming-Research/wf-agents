@@ -148,9 +148,11 @@ pub fn watching(
     let heads = refresh.following(project, to.clone());
     let (project, main) = (project.to_string(), main.to_string());
     let (stuck, of) = (to.clone(), project.clone());
+    let observations = to.clone();
     tokio::spawn(watch.run(
         move |read| main_read((&project, &main, main_says.as_deref()), &heads, to.as_ref(), read),
         move |left| stuck.checkout_left(&of, left),
+        move |work, title, text| observations.work_observation(work, title, text),
     ))
     .abort_handle()
 }
@@ -1084,6 +1086,7 @@ mod tests {
         }
 
         fn checkout_left(&self, _: &str, _: store::CheckoutLeft) {}
+        fn work_observation(&self, _: store::WorkNumber, _: String, _: String) {}
     }
 
     /// Takes what the loop is told into `seen`, up to and with the first that `last` holds of. Fails, saying what was
