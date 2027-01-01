@@ -6,8 +6,8 @@ told = "alone"
 words = '''
 Each block you write is a field of `outputs` under the block's name. A block that is a choice holds `value`, one of
 its values, and `why`, a line that says why, in `owner.language`; any other block holds its whole new version. Of the
-blocks listed under "What this cell returns", write only those you change and those marked "hand it in every time". Leave
-out every other, even as an empty one.'''
+blocks listed under "What this cell returns", write only those you change, unless the list says otherwise. Leave out
+every other, even as an empty one.'''
 
 # The shape of `outputs`, which the form gives the blocks of the line under `properties`.
 [shape]
