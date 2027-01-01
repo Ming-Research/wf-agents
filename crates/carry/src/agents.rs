@@ -1298,6 +1298,7 @@ impl Inner {
                 expected: declared.declaration.expected().to_vec(),
                 protected: declared.declaration.protected.paths.clone(),
                 temporary: declared.declaration.protected.temporary.clone(),
+                texts: crate::sent_texts::Texts::of(&declared.declaration.protected, &of.beside.asks),
                 ask: Some(of.beside.asks.protected.clone()),
             },
             identity: of.project().identity.clone(),
@@ -4161,18 +4162,19 @@ pub(crate) async fn looks_at_the_end(
             came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
         let temporary = declared.declaration.protected.temporary.as_slice();
         let of_paths = (paths.as_slice(), temporary, judging.as_ref());
+        let texts = crate::sent_texts::Texts::of(&declared.declaration.protected, &of.beside.asks);
         let looked = protected::look(
             place,
             base.as_deref(),
             of_paths,
-            words,
+            protected::Asked::of(words, &texts),
             kept,
             (given, answers_here),
             snapshot.as_deref(),
         )
         .await;
         let looked = looked.map_err(unreadable)?;
-        came.engine.extend(looked.asks);
+        came.engine.extend(looked.asks.into_iter().chain(looked.asks_owner));
         came.protected_reasons = looked.reasons;
         let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
         came.found.extend(unexplained);
@@ -6209,9 +6211,10 @@ mod tests {
 
     // How often a writing round's end starts git, in the order it asks: the configuration, then the branch read for the
     // engineer's flow's design tree and the work's head, the agent's merge of main on the branch worked out; then where
-    // the branch left main, the protected paths of this repository's declaration with one file of them changed, its
-    // expected values with none changed, the design tree's forms, who made each commit the branch holds and main does
-    // not, and what the worktree holds uncommitted.
+    // the branch left main, the protected paths of this repository's declaration with one file of them changed, what
+    // agents are sent of it before and after and of its path (three starts, its path having a ceiling), its expected
+    // values with none changed, the design tree's forms, who made each commit the branch holds and main does not, and what
+    // the worktree holds uncommitted.
     #[tokio::test]
     async fn a_writing_rounds_end_starts_git_this_often() {
         use crate::git::tests::Repo;
@@ -6248,7 +6251,7 @@ mod tests {
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
         ended.expect("the round's end looks");
         assert!(came.found.is_empty(), "{came:?}");
-        crate::git::tests::starts::made(&starts, &[("git read", 15), ("git change", 1)]);
+        crate::git::tests::starts::made(&starts, &[("git read", 18), ("git change", 1)]);
     }
 
     // A round's end that finds the work's change to the project's declaration one the engine that is running cannot use
@@ -6321,7 +6324,10 @@ mod tests {
         let repo = Repo::new("true");
         let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
-        commit(&place.dir, "AGENTS.md", "Rules.\n");
+        // A protected file with no ceiling, so that the owner is asked of any change of it.
+        let file = ".github/workflows/ci.yml";
+        std::fs::create_dir_all(place.dir.join(".github/workflows")).unwrap();
+        commit(&place.dir, file, "on: push\n");
         let (of, flow) = of_repo(&repo);
         let asks_in = flow.engine_asks_in.clone().expect("the flow names the cell");
         let cell = |answers: bool| {
@@ -6330,7 +6336,7 @@ mod tests {
                 .expect("the flow has a cell that writes besides the one asked in")
                 .clone()
         };
-        let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
+        let reasons = BTreeMap::from([(file.to_string(), "It must.".to_string())]);
         let nothing = BTreeMap::new();
         let found = async |cell: &flow::CellSpec, kept: &Work, mut came: Came| {
             let ends = Vec::new();
@@ -6350,9 +6356,7 @@ mod tests {
         let take_back = 2;
         assert_ne!(take_back, of.beside.asks.protected.merges);
         let kept = crate::protected::tests::asked_with(asked[0].clone(), Some(take_back));
-        let refused = Unmet::Refused {
-            path: "AGENTS.md".to_string(),
-        };
+        let refused = Unmet::Refused { path: file.to_string() };
         let hands_in = found(&cell(true), &kept, Came::default()).await;
         assert_eq!(hands_in, (Vec::new(), vec![refused]));
         let asks = found(&cell(true), &kept, Came::asks(asking())).await;

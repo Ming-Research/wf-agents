@@ -61,6 +61,10 @@ only where section 3 says, and writes `wf-agents write <work> outside_step --val
 or why not and what the owner is to do> --why <reason>`. A line that names items the step still waits for is not
 yet the overseer's to do: it leaves it until the line names none, when `wait` gives it again.
 
+An outside item may ask it to try words that agents' sessions begin with (`docs/texts-agents-are-sent.md`). It runs the
+branch's words and main's in new sessions on the same real cases, asks a fork of each what is unclear or unneeded, and
+writes both results in `outside_step`.
+
 ## 3. What it asks the owner first
 
 The overseer asks the owner before any step that cannot be undone, sends something outward, or touches keys or
@@ -134,7 +138,8 @@ answer, the overseer fixes what led it to (section 4).
 A question left to the owner the overseer passes on with the choices, what each brings and the architect's advice;
 `wf-agents reserved` lists all of them that wait for an answer. One that holds back many items, or one the project's
 policy puts first, it passes on as `wf-agents wait` gives it. The others it keeps and passes on together, at most once a
-day, with a short table of what the architects decided of their projects' rules by themselves. It says a question once,
+day, with a short table of what the architects decided of their projects' rules by themselves. Once a day it also tells
+the owner which texts sent to agents changed, as `wf-agents texts` says in each project's repository. It says a question once,
 and again only where the question changed or the owner asks what waits.
 Why: Questions that could wait came one by one through the night, each repeated in every report, and nearly all were
 answered as advised.

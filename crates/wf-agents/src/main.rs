@@ -280,6 +280,7 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::Texts { repo, branch, since } => texts(&repo, &branch, &since),
         Command::Settings(SettingsCommand::Check {
             data,
             flows,
@@ -1486,6 +1487,23 @@ fn offered(dirs: &[PathBuf]) -> Result<web::Flows, String> {
         ));
     }
     Ok(web::Flows(offered))
+}
+
+#[allow(clippy::print_stdout, clippy::print_stderr)] // the command line's own output, not the engine's log
+fn texts(repo: &Path, branch: &str, since: &str) -> ExitCode {
+    let said = (tokio::runtime::Builder::new_current_thread().enable_all().build())
+        .map_err(|e| format!("git cannot be run: {e}"))
+        .and_then(|runtime| runtime.block_on(carry::sent_texts::report(repo, branch, since)));
+    match said {
+        Ok(lines) => {
+            lines.iter().for_each(|line| println!("{line}"));
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log

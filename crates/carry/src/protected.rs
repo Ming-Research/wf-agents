@@ -36,6 +36,10 @@
 //! is one. Deleting a temporary file main holds is a change like any other. What a return says of a temporary file is
 //! kept as of any other, for the list the reviews are given.
 //!
+//! A text agents are sent has a ceiling ([`crate::sent_texts`]). Its change waits for the work's review alone, for the
+//! same question, or for one of another name that only the owner answers ([`parted`]); what is said here of the question
+//! holds of each.
+//!
 //! The guarantee is at the merge: the check before it looks at the change of the exact head it checks, and does not
 //! pass while the owner has not let a file of that change merge, by the option `merges` names; it asks, or asks again,
 //! where the question does not stand unanswered for those files, with the reasons the question that stands says and a
@@ -54,28 +58,116 @@ use flow::agents::{AskProtected, fill};
 use serde_json::{Value, json};
 use work::{Question, Way, Work};
 
-use crate::file_changes::{Change, File, Told, change};
+use crate::file_changes::{Change, File, Told, Waits, change};
 use crate::git::{self, Place};
 use crate::programs::Git;
 use crate::refresh::Judging;
+use crate::sent_texts::Texts;
+
+/// The words of the engine's questions of protected files: the one asked of any of them, and the one the owner alone
+/// answers, of a text agents are sent ([`crate::sent_texts`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Asked<'a> {
+    words: &'a AskProtected,
+    texts: Option<&'a Texts>,
+}
+
+impl<'a> Asked<'a> {
+    pub(crate) fn of(words: &'a AskProtected, texts: &'a Texts) -> Asked<'a> {
+        Asked {
+            words,
+            texts: Some(texts),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alone(words: &'a AskProtected) -> Asked<'a> {
+        Asked { words, texts: None }
+    }
+
+    fn owners(self) -> Option<&'a AskProtected> {
+        self.texts.and_then(Texts::question)
+    }
+
+    pub(crate) fn all(self) -> Vec<&'a AskProtected> {
+        [Some(self.words), self.owners()].into_iter().flatten().collect()
+    }
+}
+
+/// Fills in each file of the change what its question is to know: its earlier tellings ([`carry`]) and what it waits
+/// for ([`Texts::weigh`]). The change is between the last two of `commits`, to merge into the first.
+pub(crate) async fn prepare(
+    place: &Place,
+    work: &Work,
+    asked: Asked<'_>,
+    commits: (&str, &str, &str),
+    change: &mut Change,
+) -> Result<(), String> {
+    for words in asked.all() {
+        carry(place, work, words, change).await?;
+    }
+    match asked.texts {
+        Some(texts) => texts.weigh(&place.dir, commits, &mut change.files).await,
+        None => Ok(()),
+    }
+}
+
+/// The change by the question each file is of: the one asked of any protected file, and the owner's own. A file of
+/// neither waits for the work's review alone.
+#[derive(Debug, Default)]
+pub(crate) struct Parts {
+    pub(crate) answered: Change,
+    pub(crate) owners: Change,
+}
+
+/// Parts the change ([`Parts`]). A file waits for the review alone only where the work says why it changes it, in
+/// `given` or before, so that the review is given why, and where no answer turned the change down. A change the owner's
+/// own question was answered about stays of that question.
+pub(crate) fn parted(work: &Work, asked: Asked<'_>, change: Change, given: &BTreeMap<String, String>) -> Parts {
+    let all = Approvals::of(work, &asked.all());
+    let owners = asked.owners().map(|words| (words, Approvals::of(work, &[words])));
+    let mut parts = Parts::default();
+    for file in change.files {
+        let down = |words| !turned_down(work, words, &[&file]).is_empty();
+        let answered_by_the_owner =
+            (owners.as_ref()).is_some_and(|(words, answers)| answers.lets_merge(&file) || down(words));
+        let explained = || {
+            (given.get(&file.path)).is_some_and(|why| !why.trim().is_empty())
+                || crate::reasons::kept_protected(work, &file).is_some()
+                || all.why(&file).is_some()
+        };
+        if matches!(file.waits, Waits::Owner(_)) || answered_by_the_owner {
+            parts.owners.files.push(file);
+        } else if file.waits == Waits::Answer || !explained() || down(asked.words) {
+            parts.answered.files.push(file);
+        }
+    }
+    parts
+}
 
 /// What the engine says beside a file of the question, by the file's path: of the project's declaration, that the engine
-/// that is running cannot use it as the change leaves it. A question that stands without it is asked again.
+/// that is running cannot use it as the change leaves it; of a file that waits for the owner's own yes, why. A question
+/// that stands without it is asked again.
 pub(crate) type Notes = BTreeMap<String, String>;
 
 /// The notes of these files, the change leaving the declaration as `commit` holds it, which `judging` judges.
 pub(crate) async fn notes(judging: Option<&Judging>, words: &AskProtected, held: &[&File], commit: &str) -> Notes {
-    let mut notes = Notes::new();
+    let mut notes: Notes = (held.iter())
+        .filter_map(|file| match &file.waits {
+            Waits::Owner(why) => Some((file.path.clone(), why.clone())),
+            _ => None,
+        })
+        .collect();
     let Some(judging) = judging else {
         return notes;
     };
     if held.iter().any(|file| file.path == flow::agents::DECLARATION)
         && let Some(why) = judging.unusable_at(commit).await
     {
-        notes.insert(
-            flow::agents::DECLARATION.to_string(),
-            fill(&words.declaration_unusable, &[("why", &why)]),
-        );
+        let unusable = fill(&words.declaration_unusable, &[("why", &why)]);
+        (notes.entry(flow::agents::DECLARATION.to_string()))
+            .and_modify(|note| *note = format!("{note}\n\n{unusable}"))
+            .or_insert(unusable);
     }
     notes
 }
@@ -175,7 +267,7 @@ impl Standing {
 /// merge, an object it has not) makes another change, so that it is asked about. A git that cannot make the comparison,
 /// by not starting, by not knowing an option or by a signal, fails the look.
 pub(crate) async fn carry(place: &Place, work: &Work, words: &AskProtected, change: &mut Change) -> Result<(), String> {
-    let approvals = Approvals::of(work, words);
+    let approvals = Approvals::of(work, &[words]);
     for file in &mut change.files {
         approvals.carry(place, file).await?;
     }
@@ -190,10 +282,12 @@ struct Answer<'w> {
     lets: bool,
 }
 
-/// The answered versions of the question, oldest answer first.
-fn answered<'w>(work: &'w Work, words: &AskProtected) -> Vec<Answer<'w>> {
+/// The answered versions of these questions, oldest answer first.
+fn answered<'w>(work: &'w Work, words: &[&AskProtected]) -> Vec<Answer<'w>> {
     let records = &work.records;
-    let mut answers: Vec<&Answered> = (records.answers.iter()).filter(|a| a.question == words.name).collect();
+    let mut answers: Vec<&Answered> = (records.answers.iter())
+        .filter(|a| words.iter().any(|words| a.question == words.name))
+        .collect();
     answers.sort_by_key(|answer| answer.at);
     (answers.into_iter())
         .filter_map(|answer| {
@@ -203,7 +297,9 @@ fn answered<'w>(work: &'w Work, words: &AskProtected) -> Vec<Answer<'w>> {
                 Question::Asked { about, reasons, .. } => Some(Answer {
                     files: kept(about.as_deref()?),
                     reasons,
-                    lets: answer.option == words.merges,
+                    lets: words
+                        .iter()
+                        .any(|w| w.name == answer.question && w.merges == answer.option),
                 }),
                 Question::Withdrawn { .. } => None,
             }
@@ -215,7 +311,7 @@ fn answered<'w>(work: &'w Work, words: &AskProtected) -> Vec<Answer<'w>> {
 /// asked with, oldest answer first, `None` for one that said none. A file is not among them where its change was never
 /// turned down, or the latest answer about it lets it merge.
 fn turned_down(work: &Work, words: &AskProtected, files: &[&File]) -> BTreeMap<String, Vec<Option<String>>> {
-    let answered = answered(work, words);
+    let answered = answered(work, &[words]);
     let mut past = BTreeMap::new();
     for file in files {
         let about_it = (answered.iter()).filter(|a| a.files.get(&file.path).is_some_and(|kept| kept.is(file)));
@@ -278,12 +374,13 @@ pub(crate) struct Approvals {
 }
 
 impl Approvals {
-    pub(crate) fn of(work: &Work, words: &AskProtected) -> Approvals {
+    /// Of the questions in these words, read as one.
+    pub(crate) fn of(work: &Work, words: &[&AskProtected]) -> Approvals {
         let answered = (answered(work, words).into_iter())
             .map(|answer| (answer.files, answer.lets))
             .collect();
         let mut versions: Vec<_> = (work.records.questions.iter())
-            .filter(|q| q.engine && q.name == words.name)
+            .filter(|q| q.engine && words.iter().any(|words| q.name == words.name))
             .collect();
         versions.sort_by_key(|q| std::cmp::Reverse(q.at));
         let asked = (versions.into_iter())
@@ -338,7 +435,7 @@ impl Approvals {
 
 /// The files of the change the owner has not let merge ([`Approvals::lets_merge`]), in the change's order.
 pub(crate) fn held<'c>(work: &Work, words: &AskProtected, change: &'c Change) -> Vec<&'c File> {
-    let approvals = Approvals::of(work, words);
+    let approvals = Approvals::of(work, &[words]);
     change.files.iter().filter(|file| !approvals.lets_merge(file)).collect()
 }
 
@@ -359,7 +456,7 @@ fn kept_by_a_return(work: &Work, file: &File) -> bool {
 /// alone is kept again with the change as it now is.
 pub(crate) fn entries(
     work: &Work,
-    words: &AskProtected,
+    words: &[&AskProtected],
     files: &[&File],
     worktree: &[File],
     given: &BTreeMap<String, String>,
@@ -433,7 +530,8 @@ fn reasons(
     reasons
 }
 
-/// What the engine asks of the change, where it is to ask anything, as the check before the merge asks it: of the files
+/// What the engine asks of the change in these words, where it is to ask anything, as the check before the merge asks
+/// it: of the files
 /// the owner has not let merge ([`held`]), each with why the work changes it as `given` or the question that stands
 /// says it ([`reasons`]), the question asked, or asked anew where the one that stands is of other files or other
 /// changes of them, or is answered, or says other reasons; where there is none of them, the question that stands
@@ -551,8 +649,10 @@ fn asked(
 /// What the engine finds of the work's change under the protected paths as a round ends.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Looked {
-    /// What it asks the owner, where it asks anything.
+    /// What it asks of a protected file, where it asks anything.
     pub(crate) asks: Option<Question>,
+    /// What it asks that the owner alone answers ([`Parts::owners`]).
+    pub(crate) asks_owner: Option<Question>,
     /// What the return keeps of the files of the change ([`entries`]).
     pub(crate) reasons: BTreeMap<String, work::Reasoned>,
     /// The path of each file of the change of which neither the return nor the question that stands says why, and that
@@ -575,26 +675,96 @@ pub(crate) async fn look(
     place: &Place,
     base: Option<&str>,
     (paths, temporary, judging): (&[String], &[String], Option<&Judging>),
-    words: &AskProtected,
+    of: Asked<'_>,
     work: &Work,
     (given, answers_here): (&BTreeMap<String, String>, bool),
     snapshot: Option<&str>,
 ) -> Result<Looked, String> {
+    let head = place.reference();
     let mut change = match base {
-        Some(base) => change(place, base, &place.reference(), paths).await?,
+        Some(base) => change(place, base, &head, paths).await?,
         None if paths.is_empty() => Change::default(),
         None => {
             return Err("the protected paths were to be looked at without where the work's branch left main".into());
         }
     };
-    carry(place, work, words, &mut change).await?;
+    if let Some(base) = base {
+        prepare(place, work, of, (base, base, &head), &mut change).await?;
+    }
     let worktree = match (base, snapshot) {
         (Some(base), Some(tree)) => crate::file_changes::change(place, base, tree, paths).await?.files,
         // default: a round that ends with nothing uncommitted under the paths has no other change to keep a reason with.
         _ => Vec::new(),
     };
+    let files: Vec<&File> = change.files.iter().collect();
+    let kept_now = entries(work, &of.all(), &files, &worktree, given, false)?;
+    let parts = parted(work, of, change, given);
+    let mut looked = Looked {
+        reasons: kept_now,
+        ..Looked::default()
+    };
+    let answered = look_at(work, of.words, &parts.answered, temporary, given);
+    let owners = (of.owners()).map(|words| (words, look_at(work, words, &parts.owners, temporary, given)));
+    for part in [Some(&answered), owners.as_ref().map(|(_, part)| part)]
+        .into_iter()
+        .flatten()
+    {
+        looked.unexplained.extend(part.unexplained.iter().cloned());
+        looked.refused.extend(part.refused.iter().cloned());
+    }
+    if !answers_here {
+        looked.refused.clear();
+    }
+    if !looked.unexplained.is_empty() || !looked.refused.is_empty() {
+        return Ok(looked);
+    }
+    looked.asks = answered.asks(of.words, &parts.answered, judging, &head).await;
+    if let Some((words, part)) = owners {
+        looked.asks_owner = part.asks(words, &parts.owners, judging, &head).await;
+    }
+    Ok(looked)
+}
+
+/// What a look finds of the files of one question: those it is to ask of, why the work changes each, and those it is
+/// not asked of, [`Looked::unexplained`] and [`Looked::refused`].
+struct Part<'c> {
+    standing: Option<Standing>,
+    held: Vec<&'c File>,
+    reasons: BTreeMap<String, String>,
+    before: Before,
+    unexplained: Vec<String>,
+    refused: Vec<String>,
+}
+
+impl Part<'_> {
+    /// What the engine asks of them, in these words.
+    async fn asks(
+        self,
+        words: &AskProtected,
+        change: &Change,
+        judging: Option<&Judging>,
+        head: &str,
+    ) -> Option<Question> {
+        let notes = notes(judging, words, &self.held, head).await;
+        let shown = Shown {
+            files: &self.held,
+            reasons: self.reasons,
+            notes: &notes,
+            before: &self.before,
+        };
+        asked(self.standing.as_ref(), words, change, shown, false)
+    }
+}
+
+fn look_at<'c>(
+    work: &Work,
+    words: &AskProtected,
+    change: &'c Change,
+    temporary: &[String],
+    given: &BTreeMap<String, String>,
+) -> Part<'c> {
     let standing = standing(work, words);
-    let mut held = held(work, words, &change);
+    let mut held = held(work, words, change);
     held.retain(|file| !never_merges(temporary, file));
     let mut reasons = reasons(work, standing.as_ref(), &held, given);
     let past = turned_down(work, words, &held);
@@ -631,34 +801,14 @@ pub(crate) async fn look(
         .filter(|file| !reasons.contains_key(&file.path))
         .map(|file| file.path.clone())
         .collect();
-    let refused_here = if answers_here { refused } else { Vec::new() };
-    let files: Vec<&File> = change.files.iter().collect();
-    let kept_now = entries(work, words, &files, &worktree, given, false)?;
-    if !unexplained.is_empty() || !refused_here.is_empty() {
-        return Ok(Looked {
-            asks: None,
-            reasons: kept_now,
-            unexplained,
-            refused: refused_here,
-        });
+    Part {
+        standing,
+        held,
+        reasons,
+        before,
+        unexplained,
+        refused,
     }
-    let notes = notes(judging, words, &held, &place.reference()).await;
-    Ok(Looked {
-        asks: asked(
-            standing.as_ref(),
-            words,
-            &change,
-            Shown {
-                files: &held,
-                reasons,
-                notes: &notes,
-                before: &before,
-            },
-            false,
-        ),
-        reasons: kept_now,
-        ..Looked::default()
-    })
 }
 
 #[cfg(test)]
@@ -772,7 +922,16 @@ pub(crate) mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(place, Some(&base), (&paths(), &[], None), &words(), work, said, None).await
+        look(
+            place,
+            Some(&base),
+            (&paths(), &[], None),
+            Asked::alone(&words()),
+            work,
+            said,
+            None,
+        )
+        .await
     }
 
     /// What the engine asks as a round ends with the work's branch as it is, its return saying why of every file the
@@ -1412,7 +1571,7 @@ pub(crate) mod tests {
             place,
             Some(&base),
             (&paths(), &[], None),
-            &words(),
+            Asked::alone(&words()),
             work,
             said,
             tree.as_deref(),
@@ -1854,9 +2013,17 @@ pub(crate) mod tests {
         .await
         .unwrap();
         let of = (&paths[..], &temporary[..], None);
-        look(place, Some(&base), of, &words(), work, (given, true), None)
-            .await
-            .unwrap()
+        look(
+            place,
+            Some(&base),
+            of,
+            Asked::alone(&words()),
+            work,
+            (given, true),
+            None,
+        )
+        .await
+        .unwrap()
     }
 
     const TRIAL: &str = ".github/workflows/tmp-trial.yml";
@@ -1928,7 +2095,7 @@ pub(crate) mod tests {
             &place,
             None,
             (&[], &[], None),
-            &words(),
+            Asked::alone(&words()),
             &Work::default(),
             (&BTreeMap::new(), true),
             None,

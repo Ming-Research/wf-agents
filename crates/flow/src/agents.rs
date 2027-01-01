@@ -2013,6 +2013,16 @@ pub struct Protected {
     /// and `*`, under a directory of `paths`. A file of one that a work holds is never asked about and never merges.
     #[serde(default)]
     pub temporary: Vec<String>,
+    /// The texts the project's agents are sent, by path, each one of `paths` or under one, with the most characters
+    /// agents may be sent of it: a change of their words that keeps to it merges on the work's review, and one that goes
+    /// over it, or changes a ceiling, only by the owner's own answer ([`AskTexts`]).
+    #[serde(default)]
+    pub ceilings: BTreeMap<String, u64>,
+}
+
+/// Whether the path is `of`, or under it where it is a directory, ending in `/`.
+pub fn under(of: &str, path: &str) -> bool {
+    path == of || (of.ends_with('/') && path.starts_with(of))
 }
 
 /// Whether the path is one of a temporary file by these patterns ([`Protected::temporary`]): it begins with a pattern
@@ -2024,8 +2034,8 @@ pub fn is_temporary(temporary: &[String], path: &str) -> bool {
 }
 
 impl Protected {
-    /// What is wrong with what it has a work say of a change, and with its temporary patterns, each in words with its
-    /// key: a path it does not protect, words that say nothing, and a pattern that is no start of a file's name, ending
+    /// What is wrong with what it has a work say of a change, its ceilings and its temporary patterns, each in words with
+    /// its key: a path it does not protect, words that say nothing, and a pattern that is no start of a file's name, ending
     /// in one `*`, under a protected directory.
     fn faults(&self) -> Vec<String> {
         let mut faults = Vec::new();
@@ -2039,6 +2049,11 @@ impl Protected {
                     "protected.temporary: {pattern:?} is not the start of a file's name and one `*`, under a directory \
                      of protected.paths"
                 ));
+            }
+        }
+        for path in self.ceilings.keys() {
+            if !self.paths.iter().any(|protected| under(protected, path)) {
+                faults.push(format!("protected.ceilings: {path:?} is not under protected.paths"));
             }
         }
         for (path, say) in &self.say {
@@ -3127,6 +3142,8 @@ pub struct Asks {
     pub protected: AskProtected,
     pub hold: AskHold,
     pub completion_hold: Option<AskCompletionHold>,
+    // default: files beside the flows kept from before the ceilings have no such question.
+    pub texts: Option<AskTexts>,
 }
 
 /// The question the engine asks where the check before the merge finds that the work's item holds before its merge
@@ -3183,6 +3200,21 @@ pub struct AskProtected {
     pub merges: u64,
     /// Why it is withdrawn, once the work's change touches no path the project protects but what the owner let merge.
     pub withdrawn: String,
+}
+
+/// The question the engine asks in the place of [`AskProtected`] of a file whose change takes a text agents are sent
+/// over its ceiling, or changes a ceiling (`[protected.ceilings]`): it says each file, and offers the same options, as
+/// that one does.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct AskTexts {
+    pub name: String,
+    pub owner_only: bool,
+    pub ask: String,
+    /// Said after a file that goes over: `{source}` the path the ceiling is of, `{total}` the characters agents would
+    /// be sent of it, and `{ceiling}`.
+    pub over: String,
+    /// Said after the declaration, where the change changes a ceiling.
+    pub moved: String,
 }
 
 /// An option of a question the engine asks: what the work does by it, and what follows from it.
@@ -5606,6 +5638,18 @@ fn asks_file(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<A
     if hold.name == asks.protected.name {
         let what = format!("[hold] and [protected] both name the question `{}`", hold.name);
         return Err(format!("{}: {what}", path.display()));
+    }
+    if let Some(texts) = &asks.texts {
+        let others = [&protected.name, &hold.name];
+        let others = others
+            .into_iter()
+            .chain(asks.completion_hold.iter().map(|ask| &ask.name));
+        if !texts.owner_only || others.into_iter().any(|name| *name == texts.name) {
+            return Err(format!(
+                "{}: [texts] must be owner-only and name a question of its own",
+                path.display()
+            ));
+        }
     }
     if let Some(completion) = &asks.completion_hold {
         if completion.name == hold.name || completion.name == protected.name {

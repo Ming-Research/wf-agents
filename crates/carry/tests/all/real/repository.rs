@@ -59,8 +59,8 @@ fn copied(from: &Path, to: &Path) {
     }
 }
 
-/// The declaration of the tests' project: this repository's own, less its table of nightly workflows, with `check` as
-/// the command that checks a project hosted in its local repository.
+/// The declaration of the tests' project: this repository's own, less its nightly workflows and its
+/// ceilings, with `check` as the command that checks a project hosted in its local repository.
 fn declared(check: &str) -> String {
     let declaration = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../")
@@ -69,8 +69,8 @@ fn declared(check: &str) -> String {
     // a round that is given the value the declaration names is told from one given a value the engine wrote itself.
     let text = std::fs::read_to_string(declaration).expect("the repository's declaration is read");
     // Less its table of nightly workflows, which a project hosted in its local repository cannot have: it has no
-    // schedule to read.
-    let own = test_support::without_tables(&text, &["[ci.nightly]"]);
+    // schedule to read, and less its ceilings, so that a change of the guide is asked about as of any protected file.
+    let own = test_support::without_tables(&text, &["[ci.nightly]", "[protected.ceilings]"]);
     let named = own.replace(
         "RUSTUP_AUTO_INSTALL = \"0\"",
         &format!("RUSTUP_AUTO_INSTALL = \"{DECLARED_VARIABLE}\""),

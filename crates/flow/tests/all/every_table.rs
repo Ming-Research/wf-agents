@@ -793,7 +793,8 @@ const EXPECTED_BESIDE: &[&str] = &[
 // the measurements (`ci.measure`) and the inputs, metrics and resolutions of each (a resolution's key that is no metric
 // is refused as none of metrics), the nightly workflows the engine starts, each with its time (`ci.nightly.start_every`:
 // a planted name is refused as none of the workflows), the project's files, its settings (`project`), its environment
-// variables, and the words said of a change to each protected path (`protected.say`).
+// variables, the words said of a change to each protected path (`protected.say`), and the ceilings of the texts agents
+// are sent (`protected.ceilings`: a planted name's text is refused as no number).
 const EXPECTED_DECLARATION: &[&str] = &[
     "wf-agents.toml: ci.measure (0 lines name it)",
     "wf-agents.toml: ci.measure.<name>.inputs (0 lines name it)",
@@ -803,5 +804,6 @@ const EXPECTED_DECLARATION: &[&str] = &[
     "wf-agents.toml: environment (0 lines name it)",
     "wf-agents.toml: files (0 lines name it)",
     "wf-agents.toml: project (0 lines name it)",
+    "wf-agents.toml: protected.ceilings (0 lines name it)",
     "wf-agents.toml: protected.say (0 lines name it)",
 ];

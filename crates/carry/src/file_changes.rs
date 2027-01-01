@@ -105,6 +105,20 @@ pub(crate) struct File {
     /// The earlier tellings of the file that are this change on main's file as it is now, filled by the look that
     /// compares them ([`crate::protected::carry`]).
     pub(crate) carried: Vec<Told>,
+    /// What its change waits for, filled by the look that weighs it ([`crate::sent_texts`]).
+    pub(crate) waits: Waits,
+}
+
+/// What the change of a protected file waits for before it merges.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Waits {
+    /// The answer to the engine's question, as every protected file does.
+    #[default]
+    Answer,
+    /// The work's review alone, which judges it with why it is made.
+    Review,
+    /// The owner's own answer, for this reason.
+    Owner(String),
 }
 
 impl File {
@@ -129,7 +143,18 @@ impl File {
             },
             diff: String::from_utf8_lossy(diff).trim_end().to_string(),
             carried: Vec::new(),
+            waits: Waits::default(),
         })
+    }
+
+    /// Whether the change leaves the file a plain one: it changes no mode, and adds no link and nothing that runs.
+    pub(crate) fn regular(&self) -> bool {
+        (self.diff.lines())
+            .take_while(|line| !line.starts_with("@@"))
+            .all(|line| {
+                !line.starts_with("old mode ")
+                    && (line.strip_prefix("new file mode ")).is_none_or(|mode| mode == "100644")
+            })
     }
 
     /// How many words the lines its change adds and removes hold, as (added, removed), counted from its diff.

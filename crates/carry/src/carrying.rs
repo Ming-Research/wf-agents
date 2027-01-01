@@ -693,6 +693,7 @@ fn build(
     let protecting = Swap::new(crate::acts::Protecting {
         paths: declaration.protected.paths.clone(),
         temporary: declaration.protected.temporary.clone(),
+        texts: crate::sent_texts::Texts::of(&declaration.protected, &beside.asks),
         words: Some(beside.asks.protected.clone()),
         hold: Some(beside.asks.hold.clone()),
         completion_hold: beside.asks.completion_hold.clone(),
